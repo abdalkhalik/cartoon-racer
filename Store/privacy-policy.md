@@ -20,9 +20,9 @@ Cartoon Racer does not collect, request, store or transmit any personal informat
 
 ## What the game does not do
 
-- **No internet connection is used.** Cartoon Racer is a single-player offline game. It does not send or receive data over a network during play.
+- **No internet connection is used.** Cartoon Racer is a single-player offline game. The Android package does not request the `INTERNET` permission at all, so the game is incapable of sending or receiving data over a network.
 - **No advertising.** There are no ads and no advertising networks in the game.
-- **No third-party SDKs or services.** The game does not include analytics libraries, crash reporting services, social media integrations, or any other third-party code that collects information.
+- **No third-party SDKs or services.** The game includes no analytics, crash-reporting, advertising or social integrations, and no third-party code that collects information. Unity's own analytics and networking modules have been removed from the build, and with no network permission nothing could be transmitted in any case.
 - **No user accounts.** There is nothing to register for and no profile to create.
 - **No data sharing or selling.** Since no data is collected, there is nothing to share, sell or disclose to anyone.
 
@@ -46,6 +46,8 @@ Cartoon Racer is distributed through the Google Play Store. Downloading and inst
 
 Cartoon Racer collects no personal information from anyone, and that includes children. There is no way for a child (or anyone) to enter personal details, create an account, communicate with other players, see advertising, or spend money in the game. Because nothing is collected, there is no children's data for us to access, store or delete.
 
+Cartoon Racer is directed to a general audience that includes children. We do not knowingly collect personal information from children under 13 (or under 16 in the EEA and UK), because the game collects no personal information from anyone. We comply with the Children's Online Privacy Protection Act (COPPA) and with the GDPR, including Article 8. The game uses no advertising identifier, shows no advertising, and contains no third-party data-collection code.
+
 If you are a parent or guardian and have questions about the game, please get in touch using the contact details below.
 
 ## Changes to this policy
@@ -58,16 +60,4 @@ If you have any questions about this privacy policy or about Cartoon Racer, you 
 
 **abudhussien@gmail.com**
 
-## Children's privacy
-
-Cartoon Racer is directed to a general audience that includes children. We do not
-knowingly collect any personal information from children under 13 (or under 16 in the
-EEA and UK), because the game collects no personal information from anyone. We comply
-with the Children's Online Privacy Protection Act (COPPA) and with the GDPR, including
-Article 8. The game does not use an advertising identifier, shows no advertising, and
-contains no third-party data-collection code.
-
-## Contact
-
-Cartoon Racer is published by Abdalkhalik W. Hussain. If you have any questions about
-this privacy policy or about the game, contact: abudhussien@gmail.com
+Cartoon Racer is published by Abdalkhalik W. Hussain.
