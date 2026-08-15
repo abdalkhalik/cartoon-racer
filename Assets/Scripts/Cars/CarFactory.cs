@@ -1,0 +1,132 @@
+using UnityEngine;
+
+namespace CartoonRacer
+{
+    /// <summary>Assembles a complete, drivable car: body, physics, controller and effects.</summary>
+    public static class CarFactory
+    {
+        static PhysicsMaterial _slippy;
+
+        static PhysicsMaterial SlipperyShell
+        {
+            get
+            {
+                if (_slippy == null)
+                {
+                    _slippy = new PhysicsMaterial("CarShell")
+                    {
+                        dynamicFriction = 0.05f,
+                        staticFriction = 0.05f,
+                        bounciness = 0.15f,
+                        frictionCombine = PhysicsMaterialCombine.Minimum,
+                        bounceCombine = PhysicsMaterialCombine.Maximum
+                    };
+                }
+                return _slippy;
+            }
+        }
+
+        static void AddBox(GameObject go, Vector3 center, Vector3 size)
+        {
+            var box = go.AddComponent<BoxCollider>();
+            box.center = center;
+            box.size = size;
+            box.material = SlipperyShell;
+        }
+
+        public static GameObject Spawn(int colorIndex, string displayName, bool isPlayer,
+                                       AIPersonality personality, Pose pose, Transform parent,
+                                       VehicleType vehicle = VehicleType.Car)
+        {
+            var go = new GameObject((isPlayer ? "PlayerCar_" : "AICar_") + displayName.Replace(" ", ""));
+            if (parent != null) go.transform.SetParent(parent, false);
+            go.transform.SetPositionAndRotation(pose.position, pose.rotation);
+
+            Color color = Palette.BodyColor(colorIndex);
+
+            CarVisual visual;
+            switch (vehicle)
+            {
+                case VehicleType.Plane: visual = PlaneVisualBuilder.Create(go.transform, color); break;
+                case VehicleType.Boat: visual = BoatVisualBuilder.Create(go.transform, color); break;
+                case VehicleType.Bike: visual = BikeVisualBuilder.Create(go.transform, color); break;
+                case VehicleType.Speedboat: visual = SpeedboatVisualBuilder.Create(go.transform, color); break;
+                case VehicleType.Tank: visual = TankVisualBuilder.Create(go.transform, color); break;
+                default: visual = CarVisualBuilder.Create(go.transform, color); break;
+            }
+
+            // Compound colliders hug the silhouette, so contacts land where the bodywork actually
+            // is — a single big box registered hits from visibly empty air.
+            switch (vehicle)
+            {
+                case VehicleType.Plane:
+                    AddBox(go, new Vector3(0f, 1.05f, 0.1f), new Vector3(1.25f, 1.05f, 4.4f));
+                    AddBox(go, new Vector3(0f, 1.12f, 0.35f), new Vector3(4.9f, 0.35f, 1.4f));
+                    break;
+                case VehicleType.Boat:
+                    AddBox(go, new Vector3(0f, 0.85f, -0.1f), new Vector3(1.9f, 0.95f, 4.5f));
+                    AddBox(go, new Vector3(0f, 1.6f, -0.7f), new Vector3(1.25f, 0.6f, 1.45f));
+                    break;
+                case VehicleType.Bike:
+                    // Narrow: wheels + engine low, rider high.
+                    AddBox(go, new Vector3(0f, 0.85f, 0.05f), new Vector3(0.75f, 1.05f, 3.35f));
+                    AddBox(go, new Vector3(0f, 1.80f, -0.15f), new Vector3(0.65f, 0.85f, 1.30f));
+                    break;
+                case VehicleType.Tank:
+                    // Wide hull plus the turret dome.
+                    AddBox(go, new Vector3(0f, 0.95f, 0f), new Vector3(2.45f, 1.35f, 4.35f));
+                    AddBox(go, new Vector3(0f, 1.85f, -0.15f), new Vector3(1.85f, 0.95f, 2.10f));
+                    break;
+                case VehicleType.Speedboat:
+                    // Long narrow wedge, low in the water.
+                    AddBox(go, new Vector3(0f, 0.75f, -0.1f), new Vector3(1.5f, 0.85f, 5.1f));
+                    AddBox(go, new Vector3(0f, 1.35f, -0.5f), new Vector3(1.2f, 0.55f, 2.0f));
+                    break;
+                default:
+                    // The cabin box hugs the open cockpit and the driver's helmet — the old one
+                    // still covered a roof that no longer exists.
+                    AddBox(go, new Vector3(0f, 0.95f, 0f), new Vector3(1.72f, 0.85f, 3.95f));
+                    AddBox(go, new Vector3(0f, 1.62f, -0.45f), new Vector3(1.30f, 0.80f, 1.75f));
+                    break;
+            }
+
+            var rb = go.AddComponent<Rigidbody>();
+            // Mass is applied by ConfigureVehicle below — CarController.Awake runs inside this
+            // AddComponent call and would overwrite anything set here.
+
+            var car = go.AddComponent<CarController>();
+            car.Visual = visual;
+            car.ConfigureVehicle(vehicle);
+            car.DisplayName = displayName;
+            car.BodyColor = color;
+            car.IsPlayer = isPlayer;
+            car.SetSafePoint(pose.position, pose.rotation);
+
+            var progress = go.AddComponent<RacerProgress>();
+            progress.RacerName = displayName;
+            progress.IsPlayer = isPlayer;
+            progress.CarIndex = colorIndex;
+
+            go.AddComponent<PowerUpUser>();
+
+            // Tanks carry a main gun that works during the race, not just in the arena.
+            if (vehicle == VehicleType.Tank) go.AddComponent<TankGun>();
+
+            if (isPlayer)
+            {
+                go.AddComponent<PlayerCarController>();
+            }
+            else
+            {
+                var ai = go.AddComponent<AICarController>();
+                ai.ApplyPersonality(personality);
+                // Small per-car variation so no two rivals drive identically.
+                car.TopSpeed *= Random.Range(0.98f, 1.03f);
+                car.TurnSpeed *= Random.Range(0.97f, 1.04f);
+            }
+
+            go.AddComponent<CarStatusFX>();
+            return go;
+        }
+    }
+}

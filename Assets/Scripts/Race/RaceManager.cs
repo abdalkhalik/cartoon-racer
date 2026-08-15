@@ -1,0 +1,347 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace CartoonRacer
+{
+    /// <summary>
+    /// Runs the race: the 3-2-1-GO countdown, lap and checkpoint validation, live positions and
+    /// the finishing order that feeds the results screen.
+    /// </summary>
+    public class RaceManager : MonoBehaviour
+    {
+        public static RaceManager Instance { get; private set; }
+
+        public RaceState State { get; private set; }
+        public int TotalLaps = 3;
+
+        [Tooltip("How long the remaining racers get after the winner crosses the line.")]
+        public float FinishWindowSeconds = 45f;
+        public float RaceTime { get; private set; }
+        public BuiltTrack Track { get; private set; }
+        public RacerProgress PlayerProgress { get; private set; }
+
+        public readonly List<RacerProgress> Racers = new List<RacerProgress>();
+        public readonly List<RacerProgress> FinishOrder = new List<RacerProgress>();
+
+        public event Action<RacerProgress> OnOutOfBounds;   // fired once when a racer strays too far
+        public event Action<int> OnCountdownTick;      // 3, 2, 1, then 0 for "GO!"
+        public event Action OnRaceStarted;
+        public event Action<RacerProgress> OnLapCompleted;
+        public event Action<RacerProgress> OnRacerFinished;
+        public event Action OnRaceEnded;
+
+        int _checkpointCount = 1;
+        float _positionTimer;
+        float _stallTimer;
+        bool _finishWindowOpen;
+
+        void Awake()
+        {
+            Instance = this;
+        }
+
+        void OnDestroy()
+        {
+            if (Instance == this) Instance = null;
+        }
+
+        public void Setup(BuiltTrack track, int laps)
+        {
+            Track = track;
+            TotalLaps = Mathf.Max(1, laps);
+            _checkpointCount = Mathf.Max(1, track.Checkpoints.Count);
+            Racers.Clear();
+            FinishOrder.Clear();
+            RaceTime = 0f;
+            State = RaceState.Idle;
+            _finishWindowOpen = false;
+        }
+
+        public void Register(RacerProgress racer)
+        {
+            if (racer == null || Racers.Contains(racer)) return;
+            racer.ResetProgress();
+            racer.StallAnchor = racer.transform.position;
+            Racers.Add(racer);
+            if (racer.IsPlayer) PlayerProgress = racer;
+        }
+
+        public void BeginCountdown(float secondsPerBeat = 1f)
+        {
+            StopAllCoroutines();
+            StartCoroutine(CountdownRoutine(secondsPerBeat));
+        }
+
+        IEnumerator CountdownRoutine(float beat)
+        {
+            State = RaceState.Countdown;
+            SetControlsEnabled(false);
+            RaceTime = 0f;
+
+            for (int i = 3; i >= 1; i--)
+            {
+                if (OnCountdownTick != null) OnCountdownTick(i);
+                yield return new WaitForSeconds(beat);
+            }
+
+            if (OnCountdownTick != null) OnCountdownTick(0);   // GO!
+            State = RaceState.Racing;
+            SetControlsEnabled(true);
+
+            for (int i = 0; i < Racers.Count; i++)
+                Racers[i].CurrentLapStartTime = 0f;
+
+            if (OnRaceStarted != null) OnRaceStarted();
+        }
+
+        void SetControlsEnabled(bool enabled)
+        {
+            for (int i = 0; i < Racers.Count; i++)
+            {
+                if (Racers[i] == null || Racers[i].Car == null) continue;
+                Racers[i].Car.ControlsEnabled = enabled;
+            }
+        }
+
+        void Update()
+        {
+            if (State == RaceState.Racing)
+            {
+                RaceTime += Time.deltaTime;
+                _positionTimer -= Time.deltaTime;
+                if (_positionTimer <= 0f)
+                {
+                    _positionTimer = 0.2f;
+                    UpdatePositions();
+                }
+
+                _stallTimer -= Time.deltaTime;
+                if (_stallTimer <= 0f)
+                {
+                    _stallTimer = 0.5f;
+                    CheckForStalledRacers(0.5f);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Safety net: nobody gets to be stranded forever. This measures distance actually covered
+        /// rather than instantaneous speed, because a car wedged against another one wiggles at a
+        /// few km/h forever and a speed threshold never catches it.
+        /// </summary>
+        void CheckForStalledRacers(float step)
+        {
+            for (int i = 0; i < Racers.Count; i++)
+            {
+                var r = Racers[i];
+                if (r == null || r.Finished || r.Car == null) continue;
+
+                // The player idling on purpose is not stuck.
+                if (r.IsPlayer && Mathf.Abs(r.Car.Input.Throttle) < 0.05f)
+                {
+                    r.StalledTime = 0f;
+                    r.StallAnchor = r.transform.position;
+                    continue;
+                }
+
+                r.StalledTime += step;
+                // The radius is generous on purpose: a car spinning in circles covers plenty of
+                // distance without ever getting anywhere, and a speed check misses that entirely.
+                if (Vector3.Distance(r.transform.position, r.StallAnchor) > 25f)
+                {
+                    r.StalledTime = 0f;
+                    r.StallAnchor = r.transform.position;
+                    continue;
+                }
+
+                // Less than 25 m of real progress means something has it pinned. Planes get a much
+                // shorter fuse — they auto-cruise, so a slow plane is always a wedged plane.
+                float stallLimit = r.Car.Vehicle == VehicleType.Plane ? 3.5f
+                                 : r.Car.Vehicle == VehicleType.Speedboat ? 5f : 8f;
+                if (r.StalledTime >= stallLimit)
+                {
+                    r.StalledTime = 0f;
+                    r.StallAnchor = r.transform.position;
+                    r.Car.RespawnAtLastSafePoint();
+                }
+
+                CheckOutOfBounds(r, step);
+            }
+        }
+
+        /// <summary>
+        /// The world extends far past the track, and parts of the track sit metres above the outer
+        /// ground — wander far enough out and drive back and you end up UNDER the elevated road,
+        /// moving freely but unrecoverable. Warn once, then pop the car back onto the racing line.
+        /// Being below the track is treated as urgent; being merely far away gets a grace period.
+        /// </summary>
+        void CheckOutOfBounds(RacerProgress r, float step)
+        {
+            var wp = Track.Waypoints;
+            int nearest = wp.NearestIndex(r.transform.position);
+            Vector3 c = wp.Point(nearest);
+            float lateral = Mathf.Abs(Vector3.Dot(r.transform.position - c, wp.Right(nearest)));
+
+            // Planes get a shorter leash — there is nothing worth visiting outside the sky lane.
+            bool plane = r.Car.Vehicle == VehicleType.Plane;
+            bool fastHull = r.Car.Vehicle == VehicleType.Speedboat;
+            bool tooFar = lateral > wp.Width * 0.5f + (plane ? 8f : fastHull ? 12f : 18f);
+            bool underground = (c.y - r.transform.position.y) > 3f;
+
+            if (!tooFar && !underground)
+            {
+                r.OutOfBoundsTime = 0f;
+                r.WarnedOutOfBounds = false;
+                return;
+            }
+
+            r.OutOfBoundsTime += step;
+
+            if (r.IsPlayer && !r.WarnedOutOfBounds && r.OutOfBoundsTime >= (underground ? 0.1f : 1.0f))
+            {
+                r.WarnedOutOfBounds = true;
+                if (OnOutOfBounds != null) OnOutOfBounds(r);
+            }
+
+            float limit = underground ? 1.5f : (plane ? 2f : 3.5f);
+            if (r.OutOfBoundsTime >= limit)
+            {
+                r.OutOfBoundsTime = 0f;
+                r.WarnedOutOfBounds = false;
+                r.Car.RespawnAtLastSafePoint();
+            }
+        }
+
+        // -------------------------------------------------------------------------------
+        public void OnCheckpointPassed(RacerProgress racer, Checkpoint checkpoint)
+        {
+            if (State != RaceState.Racing || racer.Finished) return;
+            if (checkpoint.Index != racer.NextCheckpointIndex) return;   // ignore out-of-order gates
+
+            racer.CheckpointsPassed++;
+            racer.NextCheckpointIndex = (checkpoint.Index + 1) % _checkpointCount;
+
+            // Give the car a sane place to be dropped back in if it flips or falls off.
+            if (racer.Car != null)
+                racer.Car.SetSafePoint(checkpoint.transform.position - Vector3.up * 2.2f, checkpoint.transform.rotation);
+
+            if (!checkpoint.IsFinishLine) return;
+
+            // Crossed the line having visited every gate — that is a lap.
+            float lapTime = RaceTime - racer.CurrentLapStartTime;
+            racer.CurrentLapStartTime = RaceTime;
+            if (lapTime > 1f && lapTime < racer.BestLapTime) racer.BestLapTime = lapTime;
+
+            if (racer.Lap >= TotalLaps)
+            {
+                FinishRacer(racer);
+            }
+            else
+            {
+                racer.Lap++;
+                if (OnLapCompleted != null) OnLapCompleted(racer);
+            }
+        }
+
+        void FinishRacer(RacerProgress racer)
+        {
+            racer.Finished = true;
+            racer.FinishTime = RaceTime;
+            FinishOrder.Add(racer);
+            racer.Position = FinishOrder.Count;
+
+            if (racer.Car != null)
+            {
+                racer.Car.ControlsEnabled = false;
+                racer.Car.Input.Clear();
+            }
+
+            if (OnRacerFinished != null) OnRacerFinished(racer);
+
+            if (racer.IsPlayer || FinishOrder.Count >= Racers.Count)
+            {
+                StartCoroutine(EndRaceSoon(racer.IsPlayer ? 2.0f : 0f));
+            }
+            else if (!_finishWindowOpen)
+            {
+                // Once somebody has won, the stragglers get a fixed window to come home. Without
+                // this the race would run forever whenever a car cannot complete its last lap.
+                _finishWindowOpen = true;
+                StartCoroutine(EndRaceSoon(FinishWindowSeconds));
+            }
+        }
+
+        IEnumerator EndRaceSoon(float delay)
+        {
+            if (State == RaceState.Finished) yield break;
+            yield return new WaitForSeconds(delay);
+            if (State == RaceState.Finished) yield break;
+
+            // Anyone still driving gets classified in their current running order.
+            UpdatePositions();
+            var remaining = new List<RacerProgress>();
+            for (int i = 0; i < Racers.Count; i++)
+                if (!Racers[i].Finished) remaining.Add(Racers[i]);
+            remaining.Sort((a, b) => b.SortKey.CompareTo(a.SortKey));
+            for (int i = 0; i < remaining.Count; i++)
+            {
+                remaining[i].Finished = true;
+                remaining[i].FinishTime = RaceTime;
+                FinishOrder.Add(remaining[i]);
+                remaining[i].Position = FinishOrder.Count;
+                if (remaining[i].Car != null) remaining[i].Car.ControlsEnabled = false;
+            }
+
+            State = RaceState.Finished;
+            if (OnRaceEnded != null) OnRaceEnded();
+        }
+
+        // -------------------------------------------------------------------------------
+        /// <summary>Sorts everyone by how far around the race they are and stamps their place.</summary>
+        public void UpdatePositions()
+        {
+            if (Track == null || Track.Waypoints == null) return;
+
+            for (int i = 0; i < Racers.Count; i++)
+            {
+                var r = Racers[i];
+                if (r == null) continue;
+                if (r.Finished)
+                {
+                    r.SortKey = 1000000f - r.FinishTime;
+                    continue;
+                }
+
+                Checkpoint next = Track.Checkpoints[Mathf.Clamp(r.NextCheckpointIndex, 0, Track.Checkpoints.Count - 1)];
+                float dist = Vector3.Distance(r.transform.position, next.transform.position);
+                r.SortKey = r.CheckpointsPassed * 1000f - dist;
+            }
+
+            var ordered = new List<RacerProgress>(Racers);
+            ordered.Sort((a, b) => b.SortKey.CompareTo(a.SortKey));
+            for (int i = 0; i < ordered.Count; i++)
+                if (!ordered[i].Finished) ordered[i].Position = i + 1;
+        }
+
+        public string PositionSuffix(int position)
+        {
+            switch (position)
+            {
+                case 1: return "st";
+                case 2: return "nd";
+                case 3: return "rd";
+                default: return "th";
+            }
+        }
+
+        public static string FormatTime(float seconds)
+        {
+            if (seconds <= 0f || float.IsInfinity(seconds) || seconds >= float.MaxValue * 0.5f) return "--:--.--";
+            int minutes = Mathf.FloorToInt(seconds / 60f);
+            float rest = seconds - minutes * 60f;
+            return string.Format("{0:00}:{1:00.00}", minutes, rest);
+        }
+    }
+}

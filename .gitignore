@@ -1,0 +1,47 @@
+# Unity generated folders — all rebuildable, and enormous.
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+
+# Never commit build artefacts — the APK/AAB are 50–115 MB and GitHub rejects >100 MB.
+*.apk
+*.aab
+*.unitypackage
+*.app
+
+# Signing material must never leave this machine.
+*.keystore
+*.jks
+keystore.properties
+
+# IDE / OS noise
+.vs/
+.idea/
+.vscode/
+*.csproj
+*.sln
+*.user
+*.pidb
+*.booproj
+*.svd
+*.suo
+.DS_Store
+Thumbs.db
+
+# Crash and profiler output
+sysinfo.txt
+crashlytics-build.properties
+*.stackdump
+
+# Development screenshots of the editor/desktop — not needed to build, and not worth
+# publishing to a public repo without inspecting every frame.
+/Assets/Screenshots/
+
+# Native build intermediates from the Android/IL2CPP toolchain.
+/.utmp/

@@ -1,0 +1,351 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace CartoonRacer
+{
+    /// <summary>
+    /// The power-up slot bolted to every car. Holds at most one power, fires it on request, and
+    /// tells the AI whether now is a sensible moment to press the button.
+    /// </summary>
+    [RequireComponent(typeof(CarController))]
+    public class PowerUpUser : MonoBehaviour
+    {
+        public PowerUpType Held = PowerUpType.None;
+        public int Rounds;      // shots left on the held power (arena dumb-fire weapons get 5)
+        public int Coins;
+
+        public event Action<PowerUpType> OnPowerChanged;
+        public event Action<PowerUpType> OnPowerUsed;
+        public event Action<int> OnCoinsChanged;
+
+        public bool HasPower { get { return Held != PowerUpType.None; } }
+
+        CarController _car;
+        RacerProgress _progress;
+
+        void Awake()
+        {
+            _car = GetComponent<CarController>();
+            _progress = GetComponent<RacerProgress>();
+        }
+
+        public void Grant(PowerUpType type)
+        {
+            if (type == PowerUpType.None) return;
+            Held = type;
+            Rounds = RoundsFor(type);
+            if (OnPowerChanged != null) OnPowerChanged(Held);
+        }
+
+        /// <summary>
+        /// In the arena, weapons you have to aim yourself come with 5 rounds; anything that
+        /// homes, self-targets or is an area blast stays single-use. Races stay single-use too.
+        /// </summary>
+        static int RoundsFor(PowerUpType type)
+        {
+            bool fighting = BattleManager.Instance != null && BattleManager.Instance.Fighting;
+            if (!fighting) return 1;
+            switch (type)
+            {
+                case PowerUpType.Bullets:
+                case PowerUpType.Arrow:
+                case PowerUpType.Mine:
+                case PowerUpType.Tornado:
+                    return 5;
+                default:
+                    return 1;
+            }
+        }
+
+        public void AddCoins(int amount)
+        {
+            // Capture the car's own base speed on the first coin, so the bonus stacks on top of
+            // per-car tuning instead of resetting everyone to one hardcoded value.
+            if (_baseTopSpeed <= 0f) _baseTopSpeed = _car.TopSpeed;
+
+            Coins += amount;
+            if (OnCoinsChanged != null) OnCoinsChanged(Coins);
+            // Coins are worth a sliver of top speed, so collecting them actually matters.
+            _car.TopSpeed = Mathf.Min(_baseTopSpeed + 6f, _baseTopSpeed + Coins * 0.08f);
+        }
+
+        float _baseTopSpeed;
+
+        /// <summary>The competitor list for the current mode — race or battle.</summary>
+        public static List<RacerProgress> ActiveRacers()
+        {
+            if (BattleManager.Instance != null && BattleManager.Instance.Fighters.Count > 0)
+                return BattleManager.Instance.Fighters;
+            if (RaceManager.Instance != null) return RaceManager.Instance.Racers;
+            return _empty;
+        }
+        static readonly List<RacerProgress> _empty = new List<RacerProgress>();
+
+        public bool TryUse()
+        {
+            if (!HasPower || _car == null) return false;
+
+            bool racing = RaceManager.Instance != null && RaceManager.Instance.State == RaceState.Racing;
+            bool fighting = BattleManager.Instance != null && BattleManager.Instance.Fighting;
+            if (!racing && !fighting) return false;
+
+            PowerUpType type = Held;
+            Rounds--;
+            if (Rounds <= 0) Held = PowerUpType.None;
+
+            Activate(type);
+
+            if (OnPowerUsed != null) OnPowerUsed(type);
+            if (OnPowerChanged != null) OnPowerChanged(Held);
+            return true;
+        }
+
+        void Activate(PowerUpType type)
+        {
+            switch (type)
+            {
+                case PowerUpType.Turbo:
+                    _car.AddBoost(2.4f);
+                    PowerUpEffects.SpawnBoostFlames(_car);
+                    AudioManager.Play(SfxId.Boost, transform.position);
+                    break;
+
+                case PowerUpType.Shield:
+                    _car.ShieldTimer = 7f;
+                    AudioManager.Play(SfxId.Shield, transform.position);
+                    break;
+
+                case PowerUpType.Rocket:
+                    PowerUpEffects.FireRocket(_car, FindTargetAhead());
+                    AudioManager.Play(SfxId.Rocket, transform.position);
+                    break;
+
+                case PowerUpType.Banana:
+                    PowerUpEffects.DropTrap(_car, PowerUpType.Banana);
+                    AudioManager.Play(SfxId.Drop, transform.position);
+                    break;
+
+                case PowerUpType.Oil:
+                    PowerUpEffects.DropTrap(_car, PowerUpType.Oil);
+                    AudioManager.Play(SfxId.Drop, transform.position);
+                    break;
+
+                case PowerUpType.Shockwave:
+                    PowerUpEffects.Shockwave(_car, 14f, 9f);
+                    AudioManager.Play(SfxId.Shockwave, transform.position);
+                    break;
+
+                case PowerUpType.Freeze:
+                    {
+                        var victim = FindTargetAhead();
+                        if (victim != null && !victim.ConsumeShield()) victim.ApplyFreeze(1.9f);
+                        PowerUpEffects.FreezeFlash(victim != null ? victim : _car);
+                        AudioManager.Play(SfxId.Freeze, transform.position);
+                    }
+                    break;
+
+                case PowerUpType.Magnet:
+                    _car.MagnetTimer = 7f;
+                    AudioManager.Play(SfxId.Magnet, transform.position);
+                    break;
+
+                case PowerUpType.Giant:
+                    _car.GiantTimer = 7f;
+                    AudioManager.Play(SfxId.Giant, transform.position);
+                    break;
+
+                case PowerUpType.Teleport:
+                    PowerUpEffects.Teleport(_car, _progress);
+                    AudioManager.Play(SfxId.Teleport, transform.position);
+                    break;
+
+                case PowerUpType.Mine:
+                    PowerUpEffects.DropMine(_car);
+                    AudioManager.Play(SfxId.Drop, transform.position);
+                    break;
+
+                case PowerUpType.Tornado:
+                    PowerUpEffects.FireTornado(_car);
+                    AudioManager.Play(SfxId.Shockwave, transform.position, 0.8f);
+                    break;
+
+                case PowerUpType.Ghost:
+                    _car.ApplyGhost(4.5f);
+                    FX.Burst(transform.position + Vector3.up, new Color(0.8f, 0.9f, 1f), 30, 6f, 0.6f, 0.7f);
+                    AudioManager.Play(SfxId.Teleport, transform.position, 0.7f);
+                    break;
+
+                case PowerUpType.Bullets:
+                    var volley = gameObject.AddComponent<BulletVolley>();
+                    volley.Init(_car);
+                    break;
+
+                case PowerUpType.GuidedMissile:
+                    PowerUpEffects.FireRocket(_car, FindTargetAhead(90f), 30f, 260f, 30f);
+                    AudioManager.Play(SfxId.Rocket, transform.position);
+                    break;
+
+                case PowerUpType.Arrow:
+                    BattleWeapons.FireArrow(_car);
+                    break;
+
+                case PowerUpType.SwordGuard:
+                    BattleWeapons.AttachSwordGuard(_car);
+                    break;
+            }
+        }
+
+        /// <summary>Nearest opponent in front of us — the natural victim for rockets and freezes.</summary>
+        public CarController FindTargetAhead(float maxDistance = 70f)
+        {
+            if (ActiveRacers().Count == 0) return null;
+
+            CarController best = null;
+            float bestScore = float.MaxValue;
+            var racers = ActiveRacers();
+
+            for (int i = 0; i < racers.Count; i++)
+            {
+                var other = racers[i];
+                if (other == null || other.Car == null || other.Car == _car) continue;
+
+                // Eliminated fighters stay in the list (their wreck is left where it died), so
+                // without this every weapon in the game would happily target a corpse.
+                var health = other.Car.GetComponent<VehicleHealth>();
+                if (health != null && health.Dead) continue;
+
+                Vector3 to = other.transform.position - transform.position;
+                float dist = to.magnitude;
+                if (dist > maxDistance || dist < 1f) continue;
+                if (Vector3.Dot(to / dist, transform.forward) < 0.35f) continue;   // must be ahead
+
+                if (dist < bestScore) { bestScore = dist; best = other.Car; }
+            }
+            return best;
+        }
+
+        /// <summary>Simple heuristics so AI power use looks intentional.</summary>
+        public bool ShouldAIUseNow(AICarController ai)
+        {
+            switch (Held)
+            {
+                case PowerUpType.Turbo:
+                case PowerUpType.Giant:
+                    // Save the speed powers for a straight.
+                    return _car.SpeedFactor > 0.55f && Mathf.Abs(_car.Input.Steer) < 0.3f;
+
+                case PowerUpType.Shield:
+                    return _progress != null && _progress.Position > 1 && UnityEngine.Random.value < 0.5f;
+
+                case PowerUpType.Rocket:
+                case PowerUpType.Freeze:
+                    return FindTargetAhead(55f) != null;
+
+                case PowerUpType.Shockwave:
+                    return AnyoneWithin(11f);
+
+                case PowerUpType.Banana:
+                case PowerUpType.Oil:
+                case PowerUpType.Mine:
+                    return AnyoneBehind(26f) ||
+                           (BattleManager.Instance != null && BattleManager.Instance.Fighting && AnyoneWithin(16f));
+
+                case PowerUpType.Tornado:
+                    return FindTargetAhead(45f) != null;
+
+                case PowerUpType.Ghost:
+                    // Escape button: pop it when rivals are breathing down our neck.
+                    return AnyoneWithin(9f) && _progress != null && _progress.Position > 1;
+
+                case PowerUpType.Magnet:
+                    return true;
+
+                case PowerUpType.Teleport:
+                    return _progress != null && _progress.Position >= 3;
+
+                case PowerUpType.Bullets:
+                case PowerUpType.Arrow:
+                case PowerUpType.GuidedMissile:
+                    return FindTargetAhead(50f) != null;
+
+                case PowerUpType.SwordGuard:
+                    return AnyoneWithin(13f);
+            }
+            return false;
+        }
+
+        bool AnyoneWithin(float radius)
+        {
+            var racers = ActiveRacers();
+            for (int i = 0; i < racers.Count; i++)
+            {
+                if (racers[i] == null || racers[i].Car == _car) continue;
+                if (Vector3.Distance(racers[i].transform.position, transform.position) < radius) return true;
+            }
+            return false;
+        }
+
+        bool AnyoneBehind(float radius)
+        {
+            var racers = ActiveRacers();
+            for (int i = 0; i < racers.Count; i++)
+            {
+                if (racers[i] == null || racers[i].Car == _car) continue;
+                Vector3 to = racers[i].transform.position - transform.position;
+                if (to.magnitude < radius && Vector3.Dot(to.normalized, transform.forward) < -0.3f) return true;
+            }
+            return false;
+        }
+
+        public static string DisplayName(PowerUpType type)
+        {
+            switch (type)
+            {
+                case PowerUpType.Turbo: return "TURBO";
+                case PowerUpType.Shield: return "SHIELD";
+                case PowerUpType.Rocket: return "ROCKET";
+                case PowerUpType.Banana: return "BANANA";
+                case PowerUpType.Oil: return "OIL SLICK";
+                case PowerUpType.Shockwave: return "SHOCKWAVE";
+                case PowerUpType.Freeze: return "FREEZE";
+                case PowerUpType.Magnet: return "MAGNET";
+                case PowerUpType.Giant: return "GIANT";
+                case PowerUpType.Teleport: return "WARP";
+                case PowerUpType.Mine: return "MINE";
+                case PowerUpType.Tornado: return "TWISTER";
+                case PowerUpType.Ghost: return "GHOST";
+                case PowerUpType.Bullets: return "BULLETS";
+                case PowerUpType.GuidedMissile: return "MISSILE";
+                case PowerUpType.Arrow: return "ARROW";
+                case PowerUpType.SwordGuard: return "SWORDS";
+                default: return "";
+            }
+        }
+
+        public static Color DisplayColor(PowerUpType type)
+        {
+            switch (type)
+            {
+                case PowerUpType.Turbo: return Palette.Boost;
+                case PowerUpType.Shield: return Palette.Shield;
+                case PowerUpType.Rocket: return new Color(1f, 0.35f, 0.25f);
+                case PowerUpType.Banana: return new Color(1f, 0.87f, 0.20f);
+                case PowerUpType.Oil: return new Color(0.25f, 0.22f, 0.28f);
+                case PowerUpType.Shockwave: return new Color(0.75f, 0.45f, 1f);
+                case PowerUpType.Freeze: return new Color(0.6f, 0.95f, 1f);
+                case PowerUpType.Magnet: return new Color(1f, 0.45f, 0.55f);
+                case PowerUpType.Giant: return new Color(0.55f, 1f, 0.45f);
+                case PowerUpType.Teleport: return new Color(0.45f, 0.8f, 1f);
+                case PowerUpType.Mine: return new Color(0.95f, 0.42f, 0.18f);
+                case PowerUpType.Tornado: return new Color(0.72f, 0.80f, 0.92f);
+                case PowerUpType.Ghost: return new Color(0.80f, 0.90f, 1f);
+                case PowerUpType.Bullets: return new Color(1f, 0.72f, 0.2f);
+                case PowerUpType.GuidedMissile: return new Color(0.9f, 0.2f, 0.3f);
+                case PowerUpType.Arrow: return new Color(0.35f, 0.85f, 0.8f);
+                case PowerUpType.SwordGuard: return new Color(0.8f, 0.83f, 0.9f);
+                default: return Color.white;
+            }
+        }
+    }
+}
