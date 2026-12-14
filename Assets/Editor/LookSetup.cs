@@ -15,8 +15,10 @@ namespace CartoonRacerEditor
         const string MatsDir = "Assets/Resources/CRMats";
         const string LookDir = "Assets/Resources/CRLook";
         const string SkyMatPath = MatsDir + "/CR_Sky.mat";
+        const string SceneryMatPath = MatsDir + "/CR_Scenery.mat";
         const string ProfilePath = LookDir + "/CR_LookProfile.asset";
         const string SkyShaderName = "CartoonRacer/GradientSky";
+        const string SceneryShaderName = "CartoonRacer/SceneryLit";
 
         const string MobileRpPath = "Assets/Settings/Mobile_RPAsset.asset";
         const string MobileRendererPath = "Assets/Settings/Mobile_Renderer.asset";
@@ -33,6 +35,7 @@ namespace CartoonRacerEditor
             EnsureFolder("Assets/Resources", "CRLook");
 
             EnsureSkyMaterial();
+            EnsureSceneryMaterial();
             EnsureLookProfile();
             var ssaoRenderer = EnsureMobileSsaoRenderer();
             ConfigureMobilePipelineAsset(ssaoRenderer);
@@ -69,6 +72,34 @@ namespace CartoonRacerEditor
             {
                 mat.shader = shader;
                 EditorUtility.SetDirty(mat);
+            }
+        }
+
+        static void EnsureSceneryMaterial()
+        {
+            Shader shader = Shader.Find(SceneryShaderName);
+            if (shader == null)
+            {
+                Debug.LogWarning("[LookSetup] Shader not found: " + SceneryShaderName);
+                return;
+            }
+
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(SceneryMatPath);
+            if (mat == null)
+            {
+                mat = new Material(shader) { name = "CR_Scenery" };
+                mat.enableInstancing = true;
+                if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", Color.white);
+                if (mat.HasProperty("_NoiseScale")) mat.SetFloat("_NoiseScale", 0.055f);
+                if (mat.HasProperty("_NoiseStrength")) mat.SetFloat("_NoiseStrength", 0f);
+                AssetDatabase.CreateAsset(mat, SceneryMatPath);
+            }
+            else
+            {
+                bool dirty = false;
+                if (mat.shader != shader) { mat.shader = shader; dirty = true; }
+                if (!mat.enableInstancing) { mat.enableInstancing = true; dirty = true; }
+                if (dirty) EditorUtility.SetDirty(mat);
             }
         }
 

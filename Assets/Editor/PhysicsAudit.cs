@@ -28,7 +28,9 @@ namespace CartoonRacerEditor
             "Stick", "CandyCane", "RollingBoulder", "MovingWall", "FallingCrate", "Buoy",
             "FloatingLog", "BreakableBarrier", "Wall_L", "Wall_R", "Floor", "Sand",
             // Phase 8 environment props that racers can hit.
-            "Bale", "Cart", "Crystal"
+            "Bale", "Cart", "Crystal",
+            // Scenery kit solid landmarks and sandstone formations.
+            "MesaButte", "StoneArch"
         };
 
         public static void Run()

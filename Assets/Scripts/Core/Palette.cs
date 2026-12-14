@@ -81,6 +81,7 @@ namespace CartoonRacer
         static readonly Dictionary<string, Material> Cache = new Dictionary<string, Material>();
         static Shader _lit;
         static Shader _unlit;
+        static Shader _scenery;
 
         static Shader Lit
         {
@@ -102,6 +103,16 @@ namespace CartoonRacer
                 if (_unlit == null) _unlit = Shader.Find("Unlit/Color");
                 if (_unlit == null) _unlit = Lit;
                 return _unlit;
+            }
+        }
+
+        static Shader SceneryShader
+        {
+            get
+            {
+                if (_scenery == null) _scenery = Shader.Find("CartoonRacer/SceneryLit");
+                if (_scenery == null) _scenery = Lit;
+                return _scenery;
             }
         }
 
@@ -224,6 +235,23 @@ namespace CartoonRacer
             m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
             m.SetOverrideTag("RenderType", "Transparent");
             m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            Cache[key] = m;
+            return m;
+        }
+
+        /// <summary>Opaque vertex-coloured scenery material (wrap diffuse, shadows, SSAO, instancing).</summary>
+        public static Material Scenery(Color tint, float noise = 0f)
+        {
+            string key = string.Format("SC|{0:F3}|{1:F3}|{2:F3}|{3:F3}", tint.r, tint.g, tint.b, noise);
+            Material cached;
+            if (Cache.TryGetValue(key, out cached) && cached != null) return cached;
+
+            var m = FromTemplate("CR_Scenery", SceneryShader);
+            m.name = "CR_Scenery";
+            m.enableInstancing = true;
+            SetColor(m, tint);
+            if (m.HasProperty("_NoiseStrength")) m.SetFloat("_NoiseStrength", noise);
+            if (m.HasProperty("_NoiseScale")) m.SetFloat("_NoiseScale", 0.055f);
             Cache[key] = m;
             return m;
         }

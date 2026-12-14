@@ -182,6 +182,7 @@ namespace CartoonRacer
             bool sky = def.Vehicle == VehicleType.Plane;
             bool water = def.Vehicle.IsWater();
             bool tank = def.Vehicle == VehicleType.Tank;
+            bool stylizedTerrain = !sky && !water && LookSettings.Current != LookTier.Classic;
 
             // ---- surfaces ----------------------------------------------------------------
             var surfaces = Build.Empty("Surfaces", result.Root).transform;
@@ -205,6 +206,11 @@ namespace CartoonRacer
                     groundMat, Vector3.zero, true);
                 ground.isStatic = true;
                 ground.AddComponent<OffRoadSurface>().SpeedMultiplier = 0.55f;
+                if (stylizedTerrain)
+                {
+                    var groundMr = ground.GetComponent<MeshRenderer>();
+                    if (groundMr != null) groundMr.enabled = false;
+                }
             }
 
             Material roadMat = sky
@@ -227,6 +233,15 @@ namespace CartoonRacer
             {
                 shoulderL.AddComponent<OffRoadSurface>();
                 shoulderR.AddComponent<OffRoadSurface>();
+            }
+            if (stylizedTerrain)
+            {
+                // Keep shoulder colliders and OffRoadSurface physics intact, while hiding the
+                // flat monochrome ribbons so the vertex-coloured terrain shoulder bands show cleanly.
+                var mrL = shoulderL.GetComponent<MeshRenderer>();
+                var mrR = shoulderR.GetComponent<MeshRenderer>();
+                if (mrL != null) mrL.enabled = false;
+                if (mrR != null) mrR.enabled = false;
             }
 
             Build.MeshObject("EdgeLine_L", surfaces,
@@ -273,10 +288,19 @@ namespace CartoonRacer
             Material wallMat = def.Vehicle == VehicleType.Plane
                 ? MatFactory.Glass(def.Wall, 0.28f)
                 : MatFactory.Solid(def.Wall, 0.2f);
-            Build.MeshObject("Wall_L", walls,
+            var wallL = Build.MeshObject("Wall_L", walls,
                 Wall(lat, centers, rights, -half - 2.0f, def.WallHeight, true), wallMat, true);
-            Build.MeshObject("Wall_R", walls,
+            var wallR = Build.MeshObject("Wall_R", walls,
                 Wall(lat, centers, rights, half + 2.0f, def.WallHeight, false), wallMat, true);
+            if (stylizedTerrain && def.Theme == TrackTheme.Mesa)
+            {
+                // Keep Wall_L and Wall_R colliders untouched for physics and PhysicsAudit;
+                // EnvironmentDecorator builds restyled sandstone block walls / rock edging along the same line.
+                var wmrL = wallL.GetComponent<MeshRenderer>();
+                var wmrR = wallR.GetComponent<MeshRenderer>();
+                if (wmrL != null) wmrL.enabled = false;
+                if (wmrR != null) wmrR.enabled = false;
+            }
 
             // ---- start / finish -----------------------------------------------------------
             BuildStartLine(result, centers, rights, 0, def);
@@ -313,6 +337,10 @@ namespace CartoonRacer
 
             // ---- shortcut ----------------------------------------------------------------------
             BuildShortcut(result, centers, rights, def);
+
+            // ---- visual terrain (non-Classic land tracks; slab + shoulder colliders stay intact)
+            if (stylizedTerrain)
+                TrackTerrain.Build(surfaces, def, centers, result.ShortcutPoints);
 
             // ---- scenery ----------------------------------------------------------------------
             TrackDecorator.Decorate(result, centers, rights);

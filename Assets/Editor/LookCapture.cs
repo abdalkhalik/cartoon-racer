@@ -25,7 +25,9 @@ namespace CartoonRacerEditor
         const int ChaseWaypoint = 12;
         const string MobileQualityName = "Mobile";
 
-        static readonly LookTier[] Tiers = { LookTier.Classic, LookTier.Balanced, LookTier.Best };
+        static readonly LookTier[] ClassicTierOnly = { LookTier.Classic };
+        static readonly LookTier[] StylizedTiers = { LookTier.Balanced, LookTier.Best };
+        static readonly int[] SceneryChaseWaypoints = { 12, 60, 110 };
 
         struct SavedRenderState
         {
@@ -119,117 +121,14 @@ namespace CartoonRacerEditor
                     if (level == null) continue;
 
                     themeNum++;
-                    GameObject root = new GameObject("LookCapture_" + theme);
 
-                    try
-                    {
-                        // Fixed deterministic seed per theme so all tiers and runs capture the exact same scene.
-                        UnityEngine.Random.InitState(10007 + (int)theme * 997);
-
-                        TrackDefinition def = level.MakeDef();
-                        BuiltTrack track = TrackBuilder.Generate(def, root.transform);
-                        var obstacles = root.AddComponent<ObstacleManager>();
-                        obstacles.BuildFor(track);
-
-                        // Spawn 5 racers on the start grid, calling Init + ConfigureVehicle as HandlingAudit does.
-                        int spawnCount = Mathf.Min(5, track.StartGrid.Count);
-                        GameObject heroCar = null;
-                        for (int slot = 0; slot < spawnCount; slot++)
-                        {
-                            Pose pose = track.StartGrid[slot];
-                            var carGo = CarFactory.Spawn(
-                                slot % Palette.CarBody.Length,
-                                "CaptureRacer" + slot,
-                                slot == 0,
-                                AIPersonality.Speedy,
-                                pose,
-                                root.transform,
-                                level.Vehicle);
-
-                            var controller = carGo.GetComponent<CarController>();
-                            if (controller != null)
-                            {
-                                controller.Init();
-                                controller.ConfigureVehicle(level.Vehicle);
-                            }
-
-                            if (slot == 0) heroCar = carGo;
-                        }
-
-                        // Position the hero car on waypoint 12 facing along the track.
-                        int wpIdx = track.Waypoints.Wrap(ChaseWaypoint);
-                        Vector3 wpPos = track.Waypoints.Point(wpIdx);
-                        Vector3 wpFwd = track.Waypoints.Forward(wpIdx);
-                        wpFwd.y = 0f;
-                        if (wpFwd.sqrMagnitude < 0.0001f) wpFwd = Vector3.forward;
-                        wpFwd.Normalize();
-
-                        float rideY = def.Vehicle == VehicleType.Plane ? 4.6f : 0.4f;
-                        Vector3 carPos = wpPos + Vector3.up * rideY;
-                        Quaternion carRot = Quaternion.LookRotation(wpFwd, Vector3.up);
-                        Vector3 camPos = carPos - wpFwd * 7f + Vector3.up * 3f;
-                        Vector3 camTarget = carPos + wpFwd * 12f;
-
-                        // Create sun and race-like chase camera (7 m behind, 3 m above, looking 12 m ahead).
-                        var sunGo = new GameObject("CaptureSun");
-                        sunGo.transform.SetParent(root.transform, false);
-                        var sun = sunGo.AddComponent<Light>();
-                        sun.type = LightType.Directional;
-
-                        var camGo = new GameObject("CaptureCamera");
-                        camGo.transform.SetParent(root.transform, false);
-                        var cam = camGo.AddComponent<Camera>();
-                        cam.fieldOfView = 62f;
-                        cam.nearClipPlane = 0.3f;
-                        cam.farClipPlane = 600f;
-                        cam.allowHDR = true;
-                        cam.GetUniversalAdditionalCameraData();
-                        activeCaptureCam = cam;
-
-                        FrameHeroCar(heroCar, carPos, carRot, cam, camPos, camTarget);
-
-                        Bounds worldBounds = WorldLook.ComputeWorldBounds(track.Root, track.Waypoints);
-
-                        // Render one throwaway warm-up frame after building the world so URP shaders,
-                        // shadows and render-target state settle before the first saved tier.
-                        LookSettings.Override = Tiers[0];
-                        WorldLook.Apply(def, cam, sun, worldBounds);
-                        RefreshVolumeStack(cam);
-                        var warmupRequest = new UniversalRenderPipeline.SingleCameraRequest { destination = rt };
-                        RenderPipeline.SubmitRenderRequest(cam, warmupRequest);
-
-                        for (int k = 0; k < Tiers.Length; k++)
-                        {
-                            LookTier tier = Tiers[k];
-                            FrameHeroCar(heroCar, carPos, carRot, cam, camPos, camTarget);
-
-                            LookSettings.Override = tier;
-                            WorldLook.Apply(def, cam, sun, worldBounds);
-                            RefreshVolumeStack(cam);
-
-                            var request = new UniversalRenderPipeline.SingleCameraRequest { destination = rt };
-                            RenderPipeline.SubmitRenderRequest(cam, request);
-
-                            RenderTexture prevActive = RenderTexture.active;
-                            RenderTexture.active = rt;
-                            tex.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
-                            tex.Apply(false, false);
-                            RenderTexture.active = prevActive;
-
-                            string fileName = string.Format("{0:00}-{1}-{2}.png", themeNum, theme, tier);
-                            string filePath = Path.Combine(outDir, fileName);
-                            File.WriteAllBytes(filePath, tex.EncodeToPNG());
-                            imageCount++;
-
-                            Debug.Log("[LookCapture] Saved " + filePath);
-                        }
-                    }
-                    finally
-                    {
-                        activeCaptureCam = null;
-                        WorldLook.Cleanup();
-                        if (root != null) UnityEngine.Object.DestroyImmediate(root);
-                    }
+                    // Rebuild Classic separately from Balanced/Best so Classic captures keep the
+                    // original slab, primitive scenery and cars while Balanced/Best capture the
+                    // stylized terrain, scenery kit and car kit.
+                    CaptureThemeTierGroup(level, theme, themeNum, LookTier.Classic, ClassicTierOnly,
+                        outDir, rt, tex, c => activeCaptureCam = c, ref imageCount);
+                    CaptureThemeTierGroup(level, theme, themeNum, LookTier.Balanced, StylizedTiers,
+                        outDir, rt, tex, c => activeCaptureCam = c, ref imageCount);
                 }
             }
             finally
@@ -255,6 +154,287 @@ namespace CartoonRacerEditor
             }
 
             Debug.Log("LOOK CAPTURE DONE: " + imageCount + " images");
+        }
+
+        static void CaptureThemeTierGroup(LevelDef level, TrackTheme theme, int themeNum,
+                                          LookTier buildTier, LookTier[] renderTiers,
+                                          string outDir, RenderTexture rt, Texture2D tex,
+                                          Action<Camera> setActiveCam, ref int imageCount)
+        {
+            GameObject root = new GameObject("LookCapture_" + theme + "_" + buildTier);
+            try
+            {
+                LookSettings.Override = buildTier;
+                UnityEngine.Random.InitState(10007 + (int)theme * 997);
+
+                TrackDefinition def = level.MakeDef();
+                BuiltTrack track = TrackBuilder.Generate(def, root.transform);
+                var obstacles = root.AddComponent<ObstacleManager>();
+                obstacles.BuildFor(track);
+
+                GameObject heroCar = SpawnCaptureGrid(track, level, root.transform);
+
+                Vector3 carPos, camPos, camTarget;
+                Quaternion carRot;
+                ComputeChasePose(track, def, ChaseWaypoint, out carPos, out carRot, out camPos, out camTarget);
+
+                var sunGo = new GameObject("CaptureSun");
+                sunGo.transform.SetParent(root.transform, false);
+                var sun = sunGo.AddComponent<Light>();
+                sun.type = LightType.Directional;
+
+                var camGo = new GameObject("CaptureCamera");
+                camGo.transform.SetParent(root.transform, false);
+                var cam = camGo.AddComponent<Camera>();
+                cam.fieldOfView = 62f;
+                cam.nearClipPlane = 0.3f;
+                cam.farClipPlane = 750f;
+                cam.allowHDR = true;
+                cam.GetUniversalAdditionalCameraData();
+                setActiveCam(cam);
+
+                FrameHeroCar(heroCar, carPos, carRot, cam, camPos, camTarget);
+                Bounds worldBounds = WorldLook.ComputeWorldBounds(track.Root, track.Waypoints);
+
+                // Warm-up render so URP shaders, shadows and render-target state settle cleanly.
+                LookSettings.Override = renderTiers[0];
+                WorldLook.Apply(def, cam, sun, worldBounds);
+                RefreshVolumeStack(cam);
+                RenderPipeline.SubmitRenderRequest(cam, new UniversalRenderPipeline.SingleCameraRequest { destination = rt });
+
+                for (int k = 0; k < renderTiers.Length; k++)
+                {
+                    LookTier tier = renderTiers[k];
+                    FrameHeroCar(heroCar, carPos, carRot, cam, camPos, camTarget);
+
+                    LookSettings.Override = tier;
+                    WorldLook.Apply(def, cam, sun, worldBounds);
+                    string fileName = string.Format("{0:00}-{1}-{2}.png", themeNum, theme, tier);
+                    CaptureShowroomShot(cam, rt, tex, Path.Combine(outDir, fileName));
+                    imageCount++;
+                }
+            }
+            finally
+            {
+                setActiveCam(null);
+                WorldLook.Cleanup();
+                if (root != null) UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [MenuItem("Cartoon Racer/Capture Scenery", false, 14)]
+        public static void RunScenery()
+        {
+            LookSetup.EnsureAssets();
+
+            string outDir = GetOutputDir();
+            Directory.CreateDirectory(outDir);
+
+            int savedQualityLevel = QualitySettings.GetQualityLevel();
+            bool switchedQuality = false;
+
+            SavedRenderState savedState = SaveRenderState();
+            UnityEngine.Random.State savedRandomState = UnityEngine.Random.state;
+            var disabledLights = DisableExistingDirectionalLights();
+
+            RenderTexture rt = null;
+            Texture2D tex = null;
+            Camera activeCaptureCam = null;
+            GameObject root = null;
+
+            Action<ScriptableRenderContext, Camera> onBeginCamera = (ctx, cam) =>
+            {
+                if (cam != activeCaptureCam) return;
+                if (!VolumeManager.instance.isInitialized) return;
+                VolumeManager.instance.ResetMainStack();
+                var data = cam.GetUniversalAdditionalCameraData();
+                LayerMask mask = data != null ? data.volumeLayerMask : (LayerMask)1;
+                VolumeManager.instance.Update(cam.transform, mask);
+            };
+
+            int imageCount = 0;
+
+            try
+            {
+                int mobileQualityIndex = FindQualityLevelIndex(MobileQualityName);
+                if (mobileQualityIndex >= 0)
+                {
+                    QualitySettings.SetQualityLevel(mobileQualityIndex, true);
+                    switchedQuality = true;
+                }
+                else
+                {
+                    Debug.LogWarning("[LookCapture] Quality level '" + MobileQualityName + "' not found; using current quality level.");
+                }
+
+                var rtDesc = new RenderTextureDescriptor(Width, Height, RenderTextureFormat.ARGB32, 24)
+                {
+                    sRGB = true,
+                    msaaSamples = 1
+                };
+                rt = new RenderTexture(rtDesc);
+                rt.Create();
+
+                tex = new Texture2D(Width, Height, TextureFormat.RGBA32, false, false);
+                RenderPipelineManager.beginCameraRendering += onBeginCamera;
+
+                LevelDef level = FindFirstLevelForTheme(TrackTheme.Mesa);
+                if (level == null)
+                {
+                    Debug.LogError("[LookCapture] No non-battle level found for TrackTheme.Mesa.");
+                    return;
+                }
+
+                LookSettings.Override = LookTier.Balanced;
+                UnityEngine.Random.InitState(10007 + (int)TrackTheme.Mesa * 997);
+
+                root = new GameObject("LookCapture_Scenery_Mesa");
+                TrackDefinition def = level.MakeDef();
+                BuiltTrack track = TrackBuilder.Generate(def, root.transform);
+                var obstacles = root.AddComponent<ObstacleManager>();
+                obstacles.BuildFor(track);
+
+                GameObject heroCar = SpawnCaptureGrid(track, level, root.transform);
+
+                var sunGo = new GameObject("ScenerySun");
+                sunGo.transform.SetParent(root.transform, false);
+                var sun = sunGo.AddComponent<Light>();
+                sun.type = LightType.Directional;
+
+                var camGo = new GameObject("SceneryCamera");
+                camGo.transform.SetParent(root.transform, false);
+                var cam = camGo.AddComponent<Camera>();
+                cam.fieldOfView = 62f;
+                cam.nearClipPlane = 0.3f;
+                cam.farClipPlane = 950f;
+                cam.allowHDR = true;
+                cam.GetUniversalAdditionalCameraData();
+                activeCaptureCam = cam;
+
+                Bounds worldBounds = WorldLook.ComputeWorldBounds(track.Root, track.Waypoints);
+                WorldLook.Apply(def, cam, sun, worldBounds);
+
+                // Warm-up render at waypoint 12 before saving views.
+                Vector3 carPos, camPos, camTarget;
+                Quaternion carRot;
+                ComputeChasePose(track, def, SceneryChaseWaypoints[0], out carPos, out carRot, out camPos, out camTarget);
+                FrameHeroCar(heroCar, carPos, carRot, cam, camPos, camTarget);
+                RefreshVolumeStack(cam);
+                RenderPipeline.SubmitRenderRequest(cam, new UniversalRenderPipeline.SingleCameraRequest { destination = rt });
+
+                // Views 1-3: race chase view spread along the Mesa track (waypoints 12, 60, 110).
+                for (int i = 0; i < SceneryChaseWaypoints.Length; i++)
+                {
+                    ComputeChasePose(track, def, SceneryChaseWaypoints[i], out carPos, out carRot, out camPos, out camTarget);
+                    FrameHeroCar(heroCar, carPos, carRot, cam, camPos, camTarget);
+                    string filePath = Path.Combine(outDir, string.Format("scenery-Mesa-{0}.png", i + 1));
+                    CaptureShowroomShot(cam, rt, tex, filePath);
+                    imageCount++;
+                }
+
+                // View 4: high wide shot from ~60 m above the southeastern rim of the track looking
+                // across the entire canyon valley, rolling hills, arch, mesas and horizon ring.
+                int wideWp = FindSoutheastWaypoint(track.Waypoints);
+                Vector3 wideOrigin = track.Waypoints.Point(wideWp) + Vector3.up * 60f;
+                Vector3 wideTarget = track.Center + Vector3.up * 6f;
+
+                ComputeChasePose(track, def, SceneryChaseWaypoints[0], out carPos, out carRot, out camPos, out camTarget);
+                cam.fieldOfView = 56f;
+                FrameHeroCar(heroCar, carPos, carRot, cam, wideOrigin, wideTarget);
+                CaptureShowroomShot(cam, rt, tex, Path.Combine(outDir, "scenery-Mesa-4.png"));
+                imageCount++;
+            }
+            finally
+            {
+                activeCaptureCam = null;
+                RenderPipelineManager.beginCameraRendering -= onBeginCamera;
+                LookSettings.Override = null;
+                WorldLook.Cleanup();
+
+                if (root != null)
+                    UnityEngine.Object.DestroyImmediate(root);
+
+                if (rt != null)
+                {
+                    rt.Release();
+                    UnityEngine.Object.DestroyImmediate(rt);
+                }
+                if (tex != null)
+                    UnityEngine.Object.DestroyImmediate(tex);
+
+                RestoreDirectionalLights(disabledLights);
+                RestoreRenderState(savedState);
+                UnityEngine.Random.state = savedRandomState;
+
+                if (switchedQuality)
+                    QualitySettings.SetQualityLevel(savedQualityLevel, true);
+            }
+
+            Debug.Log("SCENERY CAPTURE DONE: " + imageCount + " images");
+        }
+
+        static GameObject SpawnCaptureGrid(BuiltTrack track, LevelDef level, Transform parent)
+        {
+            int spawnCount = Mathf.Min(5, track.StartGrid.Count);
+            GameObject heroCar = null;
+            for (int slot = 0; slot < spawnCount; slot++)
+            {
+                Pose pose = track.StartGrid[slot];
+                var carGo = CarFactory.Spawn(
+                    slot % Palette.CarBody.Length,
+                    "CaptureRacer" + slot,
+                    slot == 0,
+                    AIPersonality.Speedy,
+                    pose,
+                    parent,
+                    level.Vehicle);
+
+                var controller = carGo.GetComponent<CarController>();
+                if (controller != null)
+                {
+                    controller.Init();
+                    controller.ConfigureVehicle(level.Vehicle);
+                }
+
+                if (slot == 0) heroCar = carGo;
+            }
+            return heroCar;
+        }
+
+        static void ComputeChasePose(BuiltTrack track, TrackDefinition def, int waypointIndex,
+                                     out Vector3 carPos, out Quaternion carRot,
+                                     out Vector3 camPos, out Vector3 camTarget)
+        {
+            int wpIdx = track.Waypoints.Wrap(waypointIndex);
+            Vector3 wpPos = track.Waypoints.Point(wpIdx);
+            Vector3 wpFwd = track.Waypoints.Forward(wpIdx);
+            wpFwd.y = 0f;
+            if (wpFwd.sqrMagnitude < 0.0001f) wpFwd = Vector3.forward;
+            wpFwd.Normalize();
+
+            float rideY = def.Vehicle == VehicleType.Plane ? 4.6f : 0.4f;
+            carPos = wpPos + Vector3.up * rideY;
+            carRot = Quaternion.LookRotation(wpFwd, Vector3.up);
+            camPos = carPos - wpFwd * 7f + Vector3.up * 3f;
+            camTarget = carPos + wpFwd * 12f;
+        }
+
+        static int FindSoutheastWaypoint(WaypointTrack waypoints)
+        {
+            if (waypoints == null || waypoints.Count == 0) return 0;
+            int best = 0;
+            float bestScore = float.MinValue;
+            for (int i = 0; i < waypoints.Count; i++)
+            {
+                Vector3 p = waypoints.Point(i);
+                float score = p.x - p.z;
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = i;
+                }
+            }
+            return best;
         }
 
         [MenuItem("Cartoon Racer/Capture Showroom", false, 13)]
