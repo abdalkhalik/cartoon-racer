@@ -798,25 +798,25 @@ namespace CartoonRacer
                     };
 
                 case TrackTheme.Mesa:
-                    // Rich sunset orange over red rock, crisp near field, cool twilight-blue shadows.
+                    // Clear blue-teal upper sky, pale peach-gold horizon, neutral grade, cool violet shadows, lighter far haze.
                     return new WorldMood
                     {
-                        SkyTop = new Color(0.30f, 0.24f, 0.48f), SkyTopBlend = 0.62f,
-                        SkyHorizon = new Color(1.00f, 0.54f, 0.28f), SkyHorizonBlend = 0.68f,
-                        SkyBottom = new Color(0.54f, 0.26f, 0.16f), SkyBottomBlend = 0.50f,
-                        HorizonSharpness = 3.6f,
-                        SunPitch = 20f, SunYaw = 70f,
-                        SunColor = new Color(1.00f, 0.78f, 0.48f),
-                        SkySunColor = new Color(1.00f, 0.66f, 0.34f),
-                        SunIntensity = 1.95f, SunSize = 0.070f, ShadowStrength = 0.90f,
-                        CloudColor = new Color(1.00f, 0.78f, 0.60f), CloudCover = 0.30f, CloudScale = 2.4f, CloudSpeed = 0.020f,
-                        AmbientSky = new Color(0.42f, 0.50f, 0.82f), AmbientEquator = new Color(0.76f, 0.56f, 0.46f),
-                        AmbientScale = 0.62f, FogStart = 150f, FogEnd = 480f,
+                        SkyTop = new Color(0.20f, 0.54f, 0.72f), SkyTopBlend = 0.94f,
+                        SkyHorizon = new Color(0.98f, 0.85f, 0.67f), SkyHorizonBlend = 0.86f,
+                        SkyBottom = new Color(0.76f, 0.64f, 0.48f), SkyBottomBlend = 0.65f,
+                        HorizonSharpness = 4.6f,
+                        SunPitch = 26f, SunYaw = 64f,
+                        SunColor = new Color(1.00f, 0.93f, 0.80f),
+                        SkySunColor = new Color(1.00f, 0.88f, 0.66f),
+                        SunIntensity = 1.65f, SunSize = 0.060f, ShadowStrength = 0.88f,
+                        CloudColor = new Color(1.00f, 0.95f, 0.88f), CloudCover = 0.26f, CloudScale = 2.5f, CloudSpeed = 0.018f,
+                        AmbientSky = new Color(0.50f, 0.56f, 0.90f), AmbientEquator = new Color(0.58f, 0.52f, 0.80f),
+                        AmbientScale = 0.78f, FogStart = 260f, FogEnd = 860f,
                         Tonemapping = TonemappingMode.None,
-                        BloomThreshold = 0.95f, BloomIntensity = 0.28f, BloomScatter = 0.66f, BloomTint = new Color(1.00f, 0.86f, 0.72f),
-                        PostExposure = 0.08f, Contrast = 18f, Saturation = 16f, ColorFilter = Color.white,
-                        Temperature = 8f, Tint = 2f,
-                        VignetteIntensity = 0.14f, VignetteSmoothness = 0.46f, VignetteColor = new Color(0.18f, 0.06f, 0.04f)
+                        BloomThreshold = 1.25f, BloomIntensity = 0.20f, BloomScatter = 0.58f, BloomTint = Color.white,
+                        PostExposure = 0.02f, Contrast = 14f, Saturation = 12f, ColorFilter = Color.white,
+                        Temperature = 0f, Tint = 0f,
+                        VignetteIntensity = 0.10f, VignetteSmoothness = 0.50f, VignetteColor = new Color(0.12f, 0.10f, 0.20f)
                     };
 
                 default:
