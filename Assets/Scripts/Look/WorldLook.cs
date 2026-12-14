@@ -819,6 +819,29 @@ namespace CartoonRacer
                         VignetteIntensity = 0.10f, VignetteSmoothness = 0.50f, VignetteColor = new Color(0.12f, 0.10f, 0.20f)
                     };
 
+                case TrackTheme.Riverside:
+                    // Warm golden late afternoon over the Tigris: clear soft blue sky with light clouds,
+                    // gentle pale-cream river haze, warm sun ahead-right with cool readable lane shadows, no orange wash.
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.30f, 0.62f, 0.88f), SkyTopBlend = 0.88f,
+                        SkyHorizon = new Color(0.92f, 0.88f, 0.78f), SkyHorizonBlend = 0.84f,
+                        SkyBottom = new Color(0.72f, 0.67f, 0.56f), SkyBottomBlend = 0.60f,
+                        HorizonSharpness = 4.2f,
+                        SunPitch = 30f, SunYaw = -32f,
+                        SunColor = new Color(1.00f, 0.94f, 0.82f),
+                        SkySunColor = new Color(1.00f, 0.92f, 0.74f),
+                        SunIntensity = 1.72f, SunSize = 0.056f, ShadowStrength = 0.86f,
+                        CloudColor = new Color(1.00f, 0.98f, 0.94f), CloudCover = 0.22f, CloudScale = 2.6f, CloudSpeed = 0.016f,
+                        AmbientSky = new Color(0.48f, 0.65f, 0.92f), AmbientEquator = new Color(0.66f, 0.68f, 0.74f),
+                        AmbientScale = 0.74f, FogStart = 185f, FogEnd = 680f,
+                        Tonemapping = TonemappingMode.None,
+                        BloomThreshold = 1.22f, BloomIntensity = 0.18f, BloomScatter = 0.56f, BloomTint = Color.white,
+                        PostExposure = 0.04f, Contrast = 14f, Saturation = 12f, ColorFilter = Color.white,
+                        Temperature = 2f, Tint = 0f,
+                        VignetteIntensity = 0.09f, VignetteSmoothness = 0.50f, VignetteColor = new Color(0.10f, 0.12f, 0.18f)
+                    };
+
                 default:
                     return MoodFor(TrackTheme.SunnyMeadow);
             }

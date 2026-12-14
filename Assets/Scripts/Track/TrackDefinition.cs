@@ -805,6 +805,54 @@ namespace CartoonRacer
             };
         }
 
+        /// <summary>Warm stone riverbank and old-town Baghdad lanes beside the Tigris.</summary>
+        public static TrackDefinition TigrisRiverside()
+        {
+            return new TrackDefinition
+            {
+                Name = "Tigris Riverside",
+                Tagline = "Race the riverbank of old Baghdad.",
+                Theme = TrackTheme.Riverside,
+                Vehicle = VehicleType.Car,
+                Surface = SurfaceType.Asphalt,
+                Laps = 3,
+                Width = 15.5f,
+                WallHeight = 1.6f,
+                // Counter-clockwise loop (~1,210 m): a long straight-and-sweeping run along the
+                // Tigris embankment on the south side (river on the right, houses on the left),
+                // turning north inland through winding old-town lanes and sweeping back to the bank.
+                ControlPoints = new[]
+                {
+                    new Vector3(-115f, 0f,  -55f),   // rejoin the Tigris embankment from west quarter
+                    new Vector3( -40f, 0f,  -55f),   // embankment straight (collinear with neighbours)
+                    new Vector3(  35f, 0f,  -55f),
+                    new Vector3( 110f, 0f,  -55f),   // eastern embankment approaching arched bridge view
+                    new Vector3( 176f, 0f,  -45f),   // sweeping riverside curve
+                    new Vector3( 232f, 0f,  -10f),   // bend turning north into old town
+                    new Vector3( 256f, 0f,   52f),   // east old-town bazaar lane
+                    new Vector3( 244f, 0f,  118f),
+                    new Vector3( 198f, 0f,  174f),   // north-east quarter curve
+                    new Vector3( 130f, 0f,  204f),   // inland old-town lane
+                    new Vector3(  56f, 0f,  188f),   // gentle urban S-bend through market lanes
+                    new Vector3( -20f, 0f,  212f),
+                    new Vector3( -96f, 0f,  206f),   // north-west terrace lane
+                    new Vector3(-162f, 0f,  172f),
+                    new Vector3(-196f, 0f,  110f),   // west old-town lane returning south
+                    new Vector3(-190f, 0f,   38f),
+                    new Vector3(-168f, 0f,  -20f)    // final sweep back onto the river embankment
+                },
+                Ground = new Color(0.84f, 0.75f, 0.56f),
+                GroundAlt = new Color(0.74f, 0.64f, 0.46f),
+                Road = new Color(0.66f, 0.60f, 0.50f),
+                EdgeLine = new Color(0.86f, 0.80f, 0.68f),
+                Curb = new Color(0.76f, 0.57f, 0.36f),
+                Wall = new Color(0.80f, 0.66f, 0.44f),
+                DecorA = new Color(0.24f, 0.58f, 0.32f),
+                DecorB = new Color(0.20f, 0.56f, 0.64f),
+                Sky = new Color(0.58f, 0.78f, 0.92f)
+            };
+        }
+
         public static TrackDefinition RobotFactory()
         {
             return new TrackDefinition

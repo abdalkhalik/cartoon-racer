@@ -278,17 +278,18 @@ namespace CartoonRacerEditor
                 tex = new Texture2D(Width, Height, TextureFormat.RGBA32, false, false);
                 RenderPipelineManager.beginCameraRendering += onBeginCamera;
 
-                LevelDef level = FindFirstLevelForTheme(TrackTheme.Mesa);
+                TrackTheme theme = GetSceneryTheme();
+                LevelDef level = FindFirstLevelForTheme(theme);
                 if (level == null)
                 {
-                    Debug.LogError("[LookCapture] No non-battle level found for TrackTheme.Mesa.");
+                    Debug.LogError("[LookCapture] No non-battle level found for TrackTheme." + theme + ".");
                     return;
                 }
 
                 LookSettings.Override = LookTier.Balanced;
-                UnityEngine.Random.InitState(10007 + (int)TrackTheme.Mesa * 997);
+                UnityEngine.Random.InitState(10007 + (int)theme * 997);
 
-                root = new GameObject("LookCapture_Scenery_Mesa");
+                root = new GameObject("LookCapture_Scenery_" + theme);
                 TrackDefinition def = level.MakeDef();
                 BuiltTrack track = TrackBuilder.Generate(def, root.transform);
                 var obstacles = root.AddComponent<ObstacleManager>();
@@ -322,26 +323,29 @@ namespace CartoonRacerEditor
                 RefreshVolumeStack(cam);
                 RenderPipeline.SubmitRenderRequest(cam, new UniversalRenderPipeline.SingleCameraRequest { destination = rt });
 
-                // Views 1-3: race chase view spread along the Mesa track (waypoints 12, 60, 110).
+                // Views 1-3: race chase views spread along the track (waypoints 12, 60, 110).
                 for (int i = 0; i < SceneryChaseWaypoints.Length; i++)
                 {
                     ComputeChasePose(track, def, SceneryChaseWaypoints[i], out carPos, out carRot, out camPos, out camTarget);
                     FrameHeroCar(heroCar, carPos, carRot, cam, camPos, camTarget);
-                    string filePath = Path.Combine(outDir, string.Format("scenery-Mesa-{0}.png", i + 1));
+                    string filePath = Path.Combine(outDir, string.Format("scenery-{0}-{1}.png", theme, i + 1));
                     CaptureShowroomShot(cam, rt, tex, filePath);
                     imageCount++;
                 }
 
-                // View 4: high wide shot from ~60 m above the southeastern rim of the track looking
-                // across the entire canyon valley, rolling hills, arch, mesas and horizon ring.
+                // View 4: high wide overview shot of the whole world.
                 int wideWp = FindSoutheastWaypoint(track.Waypoints);
-                Vector3 wideOrigin = track.Waypoints.Point(wideWp) + Vector3.up * 60f;
-                Vector3 wideTarget = track.Center + Vector3.up * 6f;
+                Vector3 wideOrigin = theme == TrackTheme.Riverside
+                    ? track.Waypoints.Point(wideWp) + new Vector3(55f, 68f, -155f)
+                    : track.Waypoints.Point(wideWp) + Vector3.up * 60f;
+                Vector3 wideTarget = theme == TrackTheme.Riverside
+                    ? track.Center + new Vector3(15f, 4f, -45f)
+                    : track.Center + Vector3.up * 6f;
 
                 ComputeChasePose(track, def, SceneryChaseWaypoints[0], out carPos, out carRot, out camPos, out camTarget);
                 cam.fieldOfView = 56f;
                 FrameHeroCar(heroCar, carPos, carRot, cam, wideOrigin, wideTarget);
-                CaptureShowroomShot(cam, rt, tex, Path.Combine(outDir, "scenery-Mesa-4.png"));
+                CaptureShowroomShot(cam, rt, tex, Path.Combine(outDir, string.Format("scenery-{0}-4.png", theme)));
                 imageCount++;
             }
             finally
@@ -703,6 +707,24 @@ namespace CartoonRacerEditor
                     return level;
             }
             return null;
+        }
+
+        static TrackTheme GetSceneryTheme()
+        {
+            string[] args = Environment.GetCommandLineArgs();
+            for (int i = 0; i < args.Length - 1; i++)
+            {
+                if (string.Equals(args[i], "-sceneryTheme", StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrEmpty(args[i + 1]))
+                {
+                    TrackTheme parsed;
+                    if (Enum.TryParse(args[i + 1].Trim(), true, out parsed) && Enum.IsDefined(typeof(TrackTheme), parsed))
+                        return parsed;
+                    Debug.LogWarning("[LookCapture] Unknown -sceneryTheme '" + args[i + 1] + "'; defaulting to Mesa.");
+                    return TrackTheme.Mesa;
+                }
+            }
+            return TrackTheme.Mesa;
         }
 
         static string GetOutputDir()

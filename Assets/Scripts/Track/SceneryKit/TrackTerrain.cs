@@ -39,6 +39,7 @@ namespace CartoonRacer
             var hills = new float[total];
 
             int seed = (def.Name != null ? def.Name.GetHashCode() : 17) ^ ((int)def.Theme * 7919);
+            bool isRiverside = def.Theme == TrackTheme.Riverside;
             float hillAmp = HillAmplitudeFor(def.Theme);
             float ridgeWeight = RidgeWeightFor(def.Theme);
             float corridor = field.CorridorRadius; // halfWidth + 8 m
@@ -57,27 +58,65 @@ namespace CartoonRacer
 
                     float flatY = baseY - 0.10f;
                     float h = 0f;
+                    float y;
 
-                    if (d > corridor)
+                    if (isRiverside)
                     {
-                        float nearMask = SceneryNoise.SmootherStep(corridor, corridor + 28f, d);
-                        float farMask = SceneryNoise.SmootherStep(corridor + 6f, corridor + 80f, d);
-                        float rimBoost = 1f + 0.35f * SceneryNoise.SmoothStep(110f, 260f, d);
+                        // Tigris Riverside: keep the entire town flat, carve a smooth riverbed
+                        // south of the embankment, and keep the far riverbank flat-to-gently-rolling.
+                        float nearZ = RiversideLayout.NearBankZ(x);
+                        float farZ = RiversideLayout.FarBankZ(x);
 
-                        // Broad rolling hills + medium desert dunes + optional subtle ridged foothills.
-                        float broad = SceneryNoise.Fbm2D(x * 0.0065f, z * 0.0065f, 3, seed);
-                        float dune = SceneryNoise.Fbm2D(x * 0.0175f + 43.1f, z * 0.0175f - 19.7f, 2, seed + 131);
-                        float ridge = SceneryNoise.Ridged2D(x * 0.0085f - 21.4f, z * 0.0085f + 37.9f, 3, seed + 277);
+                        if (z < nearZ + 0.5f && d > field.HalfWidth + 2.4f)
+                        {
+                            float roadProtect = SceneryNoise.SmoothStep(field.HalfWidth + 2.4f, field.HalfWidth + 4.8f, d);
+                            float nearDrop = 1f - SceneryNoise.SmoothStep(nearZ - 8.5f, nearZ + 0.5f, z);
+                            float farRise = 1f - SceneryNoise.SmoothStep(farZ - 10f, farZ + 11f, z);
+                            float inChannel = nearDrop * (1f - farRise) * roadProtect;
 
-                        // Keep some low open sandy flats so the world breathes between hills.
-                        float broadShaped = Mathf.Pow(Mathf.Clamp01(broad * 1.18f - 0.10f), 1.35f);
-                        float lowSwell = (0.35f + 0.65f * dune) * 2.8f * nearMask;
-                        float highRelief = Mathf.Lerp(broadShaped, ridge, ridgeWeight) * hillAmp * farMask * rimBoost;
-
-                        h = lowSwell + highRelief;
+                            float bedDepth = (RiversideLayout.RiverBedY - flatY) * inChannel;
+                            float farPlain = 0f;
+                            if (z < farZ - 4f)
+                            {
+                                float farOff = SceneryNoise.SmoothStep(farZ - 95f, farZ - 14f, z);
+                                float swell = SceneryNoise.Fbm2D(x * 0.007f, z * 0.007f, 2, seed + 47);
+                                // Keep far riverbank slightly lower near water (-0.20) and gently flat behind.
+                                farPlain = -0.15f * farRise + (1f - farOff) * swell * 3.2f;
+                            }
+                            h = bedDepth + farPlain;
+                        }
+                        else if (d > 68f)
+                        {
+                            // Only far outside the old-town perimeter does the alluvial plain rise slightly.
+                            float outerMask = SceneryNoise.SmootherStep(68f, 185f, d);
+                            float broad = SceneryNoise.Fbm2D(x * 0.006f, z * 0.006f, 2, seed);
+                            h = broad * hillAmp * outerMask;
+                        }
+                        y = flatY + h;
                     }
+                    else
+                    {
+                        if (d > corridor)
+                        {
+                            float nearMask = SceneryNoise.SmootherStep(corridor, corridor + 28f, d);
+                            float farMask = SceneryNoise.SmootherStep(corridor + 6f, corridor + 80f, d);
+                            float rimBoost = 1f + 0.35f * SceneryNoise.SmoothStep(110f, 260f, d);
 
-                    float y = flatY + h;
+                            // Broad rolling hills + medium desert dunes + optional subtle ridged foothills.
+                            float broad = SceneryNoise.Fbm2D(x * 0.0065f, z * 0.0065f, 3, seed);
+                            float dune = SceneryNoise.Fbm2D(x * 0.0175f + 43.1f, z * 0.0175f - 19.7f, 2, seed + 131);
+                            float ridge = SceneryNoise.Ridged2D(x * 0.0085f - 21.4f, z * 0.0085f + 37.9f, 3, seed + 277);
+
+                            // Keep some low open sandy flats so the world breathes between hills.
+                            float broadShaped = Mathf.Pow(Mathf.Clamp01(broad * 1.18f - 0.10f), 1.35f);
+                            float lowSwell = (0.35f + 0.65f * dune) * 2.8f * nearMask;
+                            float highRelief = Mathf.Lerp(broadShaped, ridge, ridgeWeight) * hillAmp * farMask * rimBoost;
+
+                            h = lowSwell + highRelief;
+                        }
+
+                        y = flatY + h;
+                    }
 
                     // Keep shortcut dirt paths uncovered if present on this track.
                     float scY;
@@ -346,6 +385,82 @@ namespace CartoonRacer
                 return;
             }
 
+            if (def.Theme == TrackTheme.Riverside)
+            {
+                // Paved warm brick/sandstone near houses & lanes, dusty earth across open flats,
+                // palm-shaded olive-earth patches along banks/courtyards, and dark silt riverbed.
+                Color pavedSun   = new Color(0.878f, 0.788f, 0.608f);
+                Color pavedWarm  = new Color(0.808f, 0.690f, 0.490f);
+                Color pavedDark  = new Color(0.710f, 0.585f, 0.405f);
+                Color dustyEarth = new Color(0.792f, 0.686f, 0.498f);
+                Color earthAlt   = new Color(0.725f, 0.612f, 0.435f);
+                Color palmShade  = new Color(0.515f, 0.535f, 0.345f);
+                Color bankSilt   = new Color(0.475f, 0.415f, 0.300f);
+                Color riverBed   = new Color(0.115f, 0.225f, 0.240f);
+                Color wallCrease = new Color(0.585f, 0.480f, 0.335f);
+
+                for (int iz = 0; iz < nz; iz++)
+                {
+                    float z = zs[iz];
+                    int row = iz * nx;
+                    for (int ix = 0; ix < nx; ix++)
+                    {
+                        float x = xs[ix];
+                        int idx = row + ix;
+                        float d = dists[idx];
+
+                        float nearZ = RiversideLayout.NearBankZ(x);
+                        float farZ = RiversideLayout.FarBankZ(x);
+
+                        float patch = SceneryNoise.Fbm2D(x * 0.016f, z * 0.016f, 3, seed + 503);
+                        float fine = SceneryNoise.Value2D(x * 0.075f + 7.1f, z * 0.075f - 13.4f, seed + 613);
+                        float blockGrid = SceneryNoise.Hash(Mathf.FloorToInt(x * 0.14f), Mathf.FloorToInt(z * 0.14f), seed + 709);
+
+                        // Base dusty packed earth.
+                        Color col = Color.Lerp(earthAlt, dustyEarth, Mathf.Clamp01(patch * 0.72f + fine * 0.28f));
+
+                        // Paved warm brick/courtyard stone near houses and along both sides of lanes.
+                        if (z >= nearZ - 1.5f)
+                        {
+                            float townBand = 1f - SceneryNoise.SmoothStep(halfWidth + 4f, halfWidth + 28f, d);
+                            Color paveCol = Color.Lerp(pavedWarm, pavedSun, blockGrid * 0.65f + fine * 0.35f);
+                            if (blockGrid < 0.22f)
+                                paveCol = Color.Lerp(paveCol, pavedDark, 0.42f);
+                            col = Color.Lerp(col, paveCol, townBand * 0.82f);
+
+                            // Palm-shaded green-earth pockets in courtyards and along the embankment edge.
+                            float shadeNoise = SceneryNoise.Fbm2D(x * 0.028f + 23.1f, z * 0.028f - 9.4f, 2, seed + 827);
+                            float embEdge = 1f - SceneryNoise.SmoothStep(0f, 16f, Mathf.Abs(z - nearZ));
+                            float shadeMask = Mathf.Clamp01(SceneryNoise.SmoothStep(0.57f, 0.78f, shadeNoise) * 0.65f + embEdge * 0.42f);
+                            col = Color.Lerp(col, palmShade, shadeMask * 0.48f);
+
+                            // Grounding crease under the yellow-brick walls.
+                            float crease = Mathf.Exp(-Mathf.Pow((d - (halfWidth + 2.25f)) * 0.58f, 2f));
+                            col = Color.Lerp(col, wallCrease, crease * 0.28f);
+                        }
+                        else if (z < farZ + 4f)
+                        {
+                            // Far riverbank: palm-shaded lush bank margin transitioning to dusty warm plain.
+                            float bankStrip = 1f - SceneryNoise.SmoothStep(0f, 34f, farZ - z);
+                            float palmPatch = SceneryNoise.SmoothStep(0.45f, 0.75f, patch);
+                            col = Color.Lerp(col, palmShade, bankStrip * (0.35f + 0.45f * palmPatch));
+                            float siltEdge = 1f - SceneryNoise.SmoothStep(-3f, 8f, farZ - z);
+                            col = Color.Lerp(col, bankSilt, siltEdge * 0.55f);
+                        }
+
+                        // Dark teal-brown silt inside the submerged riverbed.
+                        if (hills[idx] < -1.1f)
+                        {
+                            float sub = 1f - SceneryNoise.SmoothStep(-2.8f, -1.1f, hills[idx]);
+                            col = Color.Lerp(col, riverBed, sub * 0.92f);
+                        }
+
+                        outColors[idx] = col;
+                    }
+                }
+                return;
+            }
+
             Color mainCol = def.Ground;
             Color altCol = def.GroundAlt;
             Color sandCrest = Palette.Lighter(def.Ground, 0.16f);
@@ -408,6 +523,7 @@ namespace CartoonRacer
                 case TrackTheme.Swamp: return 7f;
                 case TrackTheme.NeonCity: return 6f;
                 case TrackTheme.RobotFactory: return 9f;
+                case TrackTheme.Riverside: return 4.5f;
                 default: return 14f;
             }
         }

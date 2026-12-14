@@ -14,6 +14,8 @@ namespace CartoonRacer
                                        TrackField field, Material sceneryMat)
         {
             if (field == null) return null;
+            if (def.Theme == TrackTheme.Riverside)
+                return BuildRiversideSkyline(sceneryRoot, def, field, sceneryMat);
 
             Vector3 mid = field.TrackMid;
             float halfSpanX = (field.TrackMax.x - field.TrackMin.x) * 0.5f;
@@ -151,6 +153,165 @@ namespace CartoonRacer
             }
 
             builder.AddSmoothIndexed(verts, cols, tris);
+        }
+
+        /// <summary>
+        /// Builds a 360-degree hazy distant Baghdad skyline for Tigris Riverside: low flat-roofed
+        /// house silhouettes and palm-crown silhouettes on the far riverbank and outer alluvial plain.
+        /// Strictly flat horizontal roofs and palms only — no domes, minarets or flags.
+        /// </summary>
+        static GameObject BuildRiversideSkyline(Transform sceneryRoot, TrackDefinition def,
+                                                TrackField field, Material sceneryMat)
+        {
+            Vector3 mid = field.TrackMid;
+            float halfSpanX = (field.TrackMax.x - field.TrackMin.x) * 0.5f;
+            float halfSpanZ = (field.TrackMax.z - field.TrackMin.z) * 0.5f;
+
+            float innerRx = Mathf.Clamp(halfSpanX + 185f, 340f, 430f);
+            float innerRz = Mathf.Clamp(halfSpanZ + 195f, 330f, 415f);
+            float outerRx = innerRx + 85f;
+            float outerRz = innerRz + 85f;
+
+            int seed = (def.Name != null ? def.Name.GetHashCode() : 91) ^ 0xB46D;
+            var builder = new SceneryMeshBuilder();
+            float baseY = field.SlabTopY - 4f;
+
+            // Hazy golden-blue atmospheric horizon colours so linear fog melts the far town softly into sky.
+            Color hazeBase  = new Color(0.755f, 0.700f, 0.595f); // warm misty sandstone low
+            Color hazeTop   = new Color(0.835f, 0.790f, 0.700f); // sunlit hazy brick parapet
+            Color hazeAlt   = new Color(0.795f, 0.745f, 0.645f);
+            Color hazePalm  = new Color(0.560f, 0.615f, 0.535f); // soft hazy olive-sage palm silhouettes
+            Color hazePalmT = new Color(0.655f, 0.695f, 0.625f);
+            Color outerLow  = new Color(0.820f, 0.795f, 0.745f);
+            Color outerHigh = new Color(0.870f, 0.855f, 0.810f);
+
+            // 1. Inner hazy skyline: flat-roofed Baghdadi town blocks & palm silhouettes (~340-430 m out).
+            const int blocks = 64;
+            for (int i = 0; i < blocks; i++)
+            {
+                float a = (i / (float)blocks) * (Mathf.PI * 2f);
+                float ca = Mathf.Cos(a);
+                float sa = Mathf.Sin(a);
+                float rJit = 0.94f + 0.12f * SceneryNoise.Hash(i, 3, seed);
+                Vector3 pos = new Vector3(mid.x + ca * innerRx * rJit, baseY, mid.z + sa * innerRz * rJit);
+                Vector3 inward = new Vector3(-ca, 0f, -sa).normalized;
+                Vector3 tangent = Vector3.Cross(Vector3.up, inward).normalized;
+
+                // Keep a fuller skyline across the far south riverbank & east horizon; lighter gaps elsewhere.
+                bool southRiverVista = sa < -0.10f;
+                float roll = SceneryNoise.Hash(i, 11, seed);
+                if (!southRiverVista && roll < 0.14f) continue;
+
+                // Flat-roofed stepped rectangular town block (strictly flat top, zero domes/minarets).
+                float bw = Mathf.Lerp(14f, 34f, SceneryNoise.Hash(i, 17, seed));
+                float bd = Mathf.Lerp(10f, 18f, SceneryNoise.Hash(i, 23, seed));
+                float bh = Mathf.Lerp(9f, southRiverVista ? 19f : 16f, SceneryNoise.Hash(i, 29, seed));
+
+                Color sideCol = (i % 2 == 0) ? hazeBase : hazeAlt;
+                AddFlatHorizonBlock(builder, pos, tangent, inward, bw, bh, bd, sideCol, hazeTop);
+
+                // Occasional slightly taller flat-roofed setback wing next to the main block.
+                if (SceneryNoise.Hash(i, 37, seed) > 0.45f)
+                {
+                    float w2 = bw * 0.48f;
+                    float h2 = bh + Mathf.Lerp(2.5f, 5.5f, SceneryNoise.Hash(i, 41, seed));
+                    Vector3 off = tangent * ((i % 2 == 0 ? 1f : -1f) * bw * 0.24f) - inward * 3.5f;
+                    AddFlatHorizonBlock(builder, pos + off, tangent, inward, w2, h2, bd * 0.8f, hazeAlt, hazeTop);
+                }
+
+                // Distant hazy palm silhouette clusters tucked between the flat-roofed blocks.
+                if (SceneryNoise.Hash(i, 53, seed) > 0.34f)
+                {
+                    int palms = 1 + (SceneryNoise.Hash(i, 59, seed) > 0.55f ? 1 : 0);
+                    for (int p = 0; p < palms; p++)
+                    {
+                        float sideOff = (p == 0 ? 1f : -1f) * (bw * 0.52f + 4f + SceneryNoise.Hash(i, 61 + p, seed) * 6f);
+                        Vector3 pp = pos + tangent * sideOff + inward * 6f;
+                        float ph = Mathf.Lerp(16f, 25f, SceneryNoise.Hash(i, 71 + p, seed));
+                        AddHorizonPalmSilhouette(builder, pp, tangent, inward, ph, hazePalm, hazePalmT);
+                    }
+                }
+            }
+
+            // 2. Outer misty alluvial horizon band sealing the far distance seamlessly into fog.
+            AddSilhouetteRing(builder, mid, baseY - 2f, outerRx, outerRz,
+                segments: 56, minHeight: 7f, maxHeight: 15f, ridgeDepth: 34f,
+                mesaPlateauBias: 0.80f,
+                outerLow, outerHigh, outerHigh, seed + 991);
+
+            Mesh mesh = builder.ToMesh("HorizonRing_Riverside");
+            var go = CartoonRacer.Build.MeshObject("HorizonRing", sceneryRoot, mesh, sceneryMat, false);
+            go.isStatic = true;
+            var mr = go.GetComponent<MeshRenderer>();
+            if (mr != null)
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+            return go;
+        }
+
+        static void AddFlatHorizonBlock(SceneryMeshBuilder b, Vector3 baseCenter, Vector3 right, Vector3 fwd,
+                                        float width, float height, float depth, Color sideCol, Color topCol)
+        {
+            float hw = width * 0.5f;
+            float hd = depth * 0.5f;
+            Vector3 u = Vector3.up * height;
+
+            Vector3 b00 = baseCenter - right * hw - fwd * hd;
+            Vector3 b10 = baseCenter + right * hw - fwd * hd;
+            Vector3 b11 = baseCenter + right * hw + fwd * hd;
+            Vector3 b01 = baseCenter - right * hw + fwd * hd;
+
+            Vector3 t00 = b00 + u;
+            Vector3 t10 = b10 + u;
+            Vector3 t11 = b11 + u;
+            Vector3 t01 = b01 + u;
+
+            Color botCol = Palette.Darker(sideCol, 0.10f);
+            // Inward-facing (+fwd), sides (+right/-right) and flat roof (+Y).
+            b.AddFlatQuad(b11, t11, t01, b01, botCol, sideCol, sideCol, botCol);
+            b.AddFlatQuad(b10, t10, t11, b11, botCol, sideCol, sideCol, botCol);
+            b.AddFlatQuad(b01, t01, t00, b00, botCol, sideCol, sideCol, botCol);
+            b.AddFlatQuad(t00, t01, t11, t10, topCol, topCol, topCol, topCol);
+        }
+
+        static void AddHorizonPalmSilhouette(SceneryMeshBuilder b, Vector3 basePos, Vector3 tangent, Vector3 inward,
+                                             float height, Color baseCol, Color crownCol)
+        {
+            // Slender hazy trunk billboard facing inward + 4 arching diamond frond fans.
+            Vector3 tBotL = basePos - tangent * 0.55f;
+            Vector3 tBotR = basePos + tangent * 0.55f;
+            Vector3 tTopL = basePos + Vector3.up * (height * 0.84f) - tangent * 0.34f;
+            Vector3 tTopR = basePos + Vector3.up * (height * 0.84f) + tangent * 0.34f;
+            b.AddFlatQuad(tBotR, tTopR, tTopL, tBotL, baseCol, baseCol, baseCol, baseCol);
+
+            Vector3 crown = basePos + Vector3.up * (height * 0.85f);
+            float span = height * 0.28f;
+            float rise = height * 0.16f;
+            // Left, right, upper-left, upper-right feathery palm crown silhouette petals.
+            Vector3[] tips =
+            {
+                crown - tangent * (span * 1.15f) - Vector3.up * (rise * 0.35f),
+                crown + tangent * (span * 1.15f) - Vector3.up * (rise * 0.35f),
+                crown - tangent * (span * 0.78f) + Vector3.up * (rise * 0.90f),
+                crown + tangent * (span * 0.78f) + Vector3.up * (rise * 0.90f)
+            };
+            for (int k = 0; k < tips.Length; k++)
+            {
+                Vector3 tip = tips[k];
+                Vector3 mid = Vector3.Lerp(crown, tip, 0.52f);
+                Vector3 puff = Vector3.up * (span * 0.24f);
+                bool isLeft = (k == 0 || k == 2);
+                // Orient every frond fan toward +inward (facing the track).
+                if (isLeft)
+                {
+                    b.AddFlatTriangle(crown, mid + puff, tip, baseCol, crownCol, crownCol, normalUpBias: 0.35f);
+                    b.AddFlatTriangle(crown, tip, mid - puff * 0.65f, baseCol, crownCol, baseCol, normalUpBias: 0.35f);
+                }
+                else
+                {
+                    b.AddFlatTriangle(crown, tip, mid + puff, baseCol, crownCol, crownCol, normalUpBias: 0.35f);
+                    b.AddFlatTriangle(crown, mid - puff * 0.65f, tip, baseCol, baseCol, crownCol, normalUpBias: 0.35f);
+                }
+            }
         }
     }
 }

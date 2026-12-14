@@ -30,7 +30,9 @@ namespace CartoonRacerEditor
             // Phase 8 environment props that racers can hit.
             "Bale", "Cart", "Crystal",
             // Scenery kit solid landmarks and sandstone formations.
-            "MesaButte", "StoneArch"
+            "MesaButte", "StoneArch",
+            // Tigris Riverside houses, bridge piers and market stalls.
+            "BaghdadiHouse", "BridgePier", "MarketStall"
         };
 
         public static void Run()

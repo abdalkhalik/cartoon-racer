@@ -26,6 +26,7 @@ namespace CartoonRacer
                 case TrackTheme.Mine: Mine(root, def, centers, rights); break;
                 case TrackTheme.Farm: Farm(root, def, centers, rights); break;
                 case TrackTheme.Mesa: Mesa(root, def, centers, rights); break;
+                case TrackTheme.Riverside: Riverside(root, def, centers, rights); break;
             }
         }
 
@@ -1887,6 +1888,1498 @@ namespace CartoonRacer
                 PlaceSceneryMesh("GrassTuft", detailTr, SceneryMeshes.GrassTuft(Random.Range(0, 3)), mat,
                     p, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f),
                     new Vector3(sc, sc * Random.Range(0.85f, 1.25f), sc), castShadows: false);
+            }
+        }
+
+        // =============================================================================
+        //  TIGRIS RIVERSIDE — old Baghdad riverbank, yellow-brick houses, shanasheel,
+        //  6-arch bridge, date palms, gufa & balam boats, bustling old-town markets
+        // =============================================================================
+
+        static void Riverside(Transform root, TrackDefinition def, List<Vector3> centers, List<Vector3> rights)
+        {
+            if (LookSettings.Current == LookTier.Classic)
+            {
+                RiversideClassic(root, def, centers, rights);
+                return;
+            }
+
+            RiversideStylized(root, def, centers, rights);
+        }
+
+        /// <summary>Simple primitive fallback for Classic tier so Classic keeps working cleanly.</summary>
+        static void RiversideClassic(Transform root, TrackDefinition def, List<Vector3> centers, List<Vector3> rights)
+        {
+            var brick = MatFactory.Solid(new Color(0.84f, 0.70f, 0.44f), 0.12f);
+            var wood = MatFactory.Solid(new Color(0.32f, 0.20f, 0.12f), 0.18f);
+            var trunk = MatFactory.Solid(new Color(0.54f, 0.40f, 0.25f), 0.12f);
+            var frond = MatFactory.Solid(new Color(0.24f, 0.56f, 0.24f), 0.12f);
+            var river = MatFactory.Solid(new Color(0.16f, 0.46f, 0.52f), 0.80f, 0.10f);
+            var awning = MatFactory.Solid(new Color(0.78f, 0.26f, 0.20f), 0.15f);
+            var reed = MatFactory.Solid(new Color(0.66f, 0.52f, 0.32f), 0.15f);
+
+            // Flat Tigris water strip south of the embankment, clear of the road.
+            Build.Part("RiverWater", PrimitiveType.Cube, root,
+                new Vector3(40f, 0.02f, -128f), new Vector3(560f, 0.08f, 114f), river);
+
+            // Simple 5-pier yellow-brick bridge spanning the river.
+            for (int p = 0; p < 5; p++)
+            {
+                float bz = -78f - p * 24f;
+                Build.Part("BridgePier", PrimitiveType.Cube, root,
+                    new Vector3(170f, 3.2f, bz), new Vector3(7f, 6.4f, 3.5f), brick, Vector3.zero, true);
+            }
+            Build.Part("BridgeDeck", PrimitiveType.Cube, root,
+                new Vector3(170f, 6.8f, -126f), new Vector3(7.6f, 1.2f, 108f), brick);
+
+            // A few primitive gufas on the water.
+            for (int g = 0; g < 6; g++)
+            {
+                float gx = -60f + g * 46f;
+                float gz = -88f - (g % 3) * 18f;
+                Build.Part("Gufa", PrimitiveType.Cylinder, root,
+                    new Vector3(gx, 0.35f, gz), new Vector3(3.0f, 0.35f, 3.0f), reed);
+            }
+
+            // Simple primitive Baghdadi houses with dark shanasheel boxes along the town sides.
+            Scatter(root, def, centers, rights, 6, 0.72f, 9f, 22f, (p, side) =>
+            {
+                if (p.z < RiversideLayout.NearBankZ(p.x) + 4f) return;
+                if (!TrackDecorator.ClearOfRoad(centers, p, def.Width * 0.5f + 7.5f)) return;
+                float w = Random.Range(7.5f, 11f);
+                float h = Random.Range(6.5f, 10.5f);
+                Build.Part("BaghdadiHouse", PrimitiveType.Cube, root, p + Vector3.up * (h * 0.5f),
+                    new Vector3(w, h, 8f), brick, Vector3.zero, true);
+                Build.Part("Shanasheel", PrimitiveType.Cube, root, p + Vector3.up * (h * 0.65f) + Vector3.forward * 4.4f,
+                    new Vector3(w * 0.55f, 2.2f, 1.2f), wood);
+            });
+
+            // Primitive date palms.
+            Scatter(root, def, centers, rights, 5, 0.55f, 4f, 18f, (p, side) =>
+            {
+                if (p.z < RiversideLayout.NearBankZ(p.x) - 1f && p.z > RiversideLayout.FarBankZ(p.x) + 2f) return;
+                float h = Random.Range(7f, 10.5f);
+                Build.Part("Trunk", PrimitiveType.Cylinder, root, p + Vector3.up * (h * 0.5f),
+                    new Vector3(0.55f, h * 0.5f, 0.55f), trunk, Vector3.zero, true);
+                for (int f = 0; f < 5; f++)
+                {
+                    float a = f * 72f;
+                    Vector3 dir = Quaternion.Euler(0f, a, 0f) * Vector3.forward;
+                    Build.Part("Frond", PrimitiveType.Cube, root, p + Vector3.up * (h + 0.1f) + dir * 1.6f,
+                        new Vector3(0.85f, 0.12f, 3.2f), frond, new Vector3(-20f, a, 0f));
+                }
+            });
+
+            // A handful of primitive market stalls outside the walls.
+            Scatter(root, def, centers, rights, 9, 0.45f, 4.5f, 7.5f, (p, side) =>
+            {
+                if (p.z < RiversideLayout.NearBankZ(p.x) + 3f) return;
+                Build.Part("MarketStall", PrimitiveType.Cube, root, p + Vector3.up * 0.6f,
+                    new Vector3(3.0f, 1.2f, 1.8f), wood, Vector3.zero, true);
+                Build.Part("Awning", PrimitiveType.Cube, root, p + Vector3.up * 2.5f,
+                    new Vector3(3.4f, 0.16f, 2.2f), awning, new Vector3(12f, 0f, 0f));
+            });
+        }
+
+        struct OpenSquareSpot
+        {
+            public Vector3 Center;
+            public Vector3 FaceRoad;
+            public Vector3 Along;
+        }
+
+        static void RiversideStylized(Transform root, TrackDefinition def, List<Vector3> centers, List<Vector3> rights)
+        {
+            int n = centers.Count;
+            if (n < 8) return;
+
+            float half = def.Width * 0.5f;
+            TrackField field = GetOrBuildField(def, centers);
+            Material mat = MatFactory.Scenery(Color.white, 0f);
+
+            var shadowRoot = Build.Empty("RiversideProps_Shadow", root);
+            var detailRoot = Build.Empty("RiversideProps_Detail", root);
+            Transform shadowTr = shadowRoot.transform;
+            Transform detailTr = detailRoot.transform;
+
+            var placedBig = new List<PlacedFootprint>(520);
+            int worldSeed = (def.Name != null ? def.Name.GetHashCode() : 77) ^ 0x7165;
+
+            // ---- 1. WARM STONE-PAVED ROAD WITH DARKER JOINTS & BRICK KERBS (physics & Road collider intact) ----
+            BuildRiversideStoneRoadAndKerbs(root, detailTr, mat, centers, worldSeed);
+
+            // ---- 2. COURSED BRICK LANE WALLS WITH PILLARS & STONE CAPS + EMBANKMENT IRON RAILING & STEPS ----
+            float[] stepTargetXs;
+            BuildRiversideWallsAndEmbankment(root, shadowTr, mat, half, centers, rights, field, worldSeed, out stepTargetXs);
+
+            // ---- 3. WIDE TEAL-BLUE TIGRIS RIVER SURFACE (MatFactory.Solid, high smoothness) ----
+            BuildTigrisRiverSurface(root, field);
+
+            // ---- 4. HERO LANDMARK: 6-ARCH YELLOW-BRICK BRIDGE SPANNING THE TIGRIS ----
+            Vector3[] pierWorldPositions;
+            Vector3 bridgeFlowDir;
+            PlaceArchedBridgeLandmark(shadowTr, mat, placedBig, out pierWorldPositions, out bridgeFlowDir);
+
+            // ---- 5. DENSE BAGHDADI TERRACES, COURTYARD WALL GAPS, OPEN SQUARES, COURTYARD BLOCKS & FAR BANK ----
+            var courtyardPalmSpots = new List<Vector3>(120);
+            var openSquares = new List<OpenSquareSpot>(8);
+            PlaceBaghdadiTown(shadowTr, mat, half, centers, rights, field, placedBig, courtyardPalmSpots, openSquares, worldSeed);
+
+            // ---- 6. TIGRIS BOATS (GUFAS & BALAMS) + WATER EDGE SHALLOWS & PIER/BOAT RIPPLE PATCHES ----
+            Vector4[] gufaPosRadius;
+            Vector4[] balamPosYaw;
+            PlaceRiverBoats(shadowTr, mat, out gufaPosRadius, out balamPosYaw);
+            BuildRiversideWaterDetails(detailTr, mat, field, stepTargetXs, pierWorldPositions, bridgeFlowDir, gufaPosRadius, balamPosYaw);
+
+            // ---- 7. MARKET & STREET LIFE CLUSTERS RIGHT BEHIND LANE WALLS (stalls, tea, carts, crates, plants, lamps) ----
+            // Placed before courtyard palm filler so prime bazaar clusters are never blocked by stray props.
+            PlaceMarketAndStreetLife(shadowTr, detailTr, mat, half, centers, rights, field, placedBig, openSquares, worldSeed);
+
+            // ---- 8. DATE PALM GROVES (embankment, behind courtyard walls, inside courtyards, squares & far bank) ----
+            PlaceDatePalmGroves(shadowTr, mat, half, field, placedBig, courtyardPalmSpots, openSquares, worldSeed);
+
+            // ---- 9. HAZY FAR SKYLINE (flat-roofed houses & palm silhouettes, no domes/minarets) ----
+            SceneryHorizon.Build(root, def, field, mat);
+
+            // ---- 10. STATIC BATCHING: collapse all shared SceneryLit props into minimal draw calls ----
+            if (shadowTr.childCount > 0) StaticBatchingUtility.Combine(shadowRoot);
+            if (detailTr.childCount > 0) StaticBatchingUtility.Combine(detailRoot);
+        }
+
+        // -----------------------------------------------------------------------------
+        //  1. WARM STONE-PAVED ROAD (VERTEX-COLOURED JOINTS) & WEATHERED BRICK KERBS
+        // -----------------------------------------------------------------------------
+
+        static void BuildRiversideStoneRoadAndKerbs(Transform sceneryRoot, Transform detailTr, Material mat,
+                                                    List<Vector3> centers, int worldSeed)
+        {
+            if (sceneryRoot == null || sceneryRoot.parent == null) return;
+            Transform surfacesTr = sceneryRoot.parent.Find("Surfaces");
+            if (surfacesTr == null) return;
+
+            Transform roadTr = surfacesTr.Find("Road");
+            if (roadTr == null) return;
+            var roadMf = roadTr.GetComponent<MeshFilter>();
+            if (roadMf == null || roadMf.sharedMesh == null) return;
+
+            int n = centers.Count;
+            Vector3[] verts = roadMf.sharedMesh.vertices;
+            if (verts == null || verts.Length != n * 2) return;
+
+            var roadLeft = new Vector3[n];
+            var roadRight = new Vector3[n];
+            for (int i = 0; i < n; i++)
+            {
+                roadLeft[i] = verts[i * 2];
+                roadRight[i] = verts[i * 2 + 1];
+            }
+
+            // Hide only the monochrome Road / Curb MeshRenderers — keep Road's MeshFilter & MeshCollider
+            // 100% untouched so Asphalt physics and PhysicsAudit's fold check work unchanged!
+            var roadMr = roadTr.GetComponent<MeshRenderer>();
+            if (roadMr != null) roadMr.enabled = false;
+
+            Transform curbA = surfacesTr.Find("Curb_A");
+            if (curbA != null)
+            {
+                var mr = curbA.GetComponent<MeshRenderer>();
+                if (mr != null) mr.enabled = false;
+            }
+            Transform curbB = surfacesTr.Find("Curb_B");
+            if (curbB != null)
+            {
+                var mr = curbB.GetComponent<MeshRenderer>();
+                if (mr != null) mr.enabled = false;
+            }
+
+            Mesh stoneRoadMesh = RiversideMeshes.BuildStoneRoadMesh(roadLeft, roadRight, worldSeed);
+            PlaceSceneryMesh("RiversideStoneRoad", detailTr, stoneRoadMesh, mat,
+                Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
+
+            Mesh brickKerbMesh = RiversideMeshes.BuildBrickKerbsMesh(roadLeft, roadRight, worldSeed + 131);
+            PlaceSceneryMesh("RiversideBrickKerbs", detailTr, brickKerbMesh, mat,
+                Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
+        }
+
+        // -----------------------------------------------------------------------------
+        //  2. COURSED BRICK LANE WALLS WITH PILLARS & STONE CAPS + EMBANKMENT IRON RAILING
+        // -----------------------------------------------------------------------------
+
+        static void BuildRiversideWallsAndEmbankment(Transform sceneryRoot, Transform shadowTr, Material mat,
+                                                     float half, List<Vector3> centers, List<Vector3> rights,
+                                                     TrackField field, int worldSeed, out float[] stepTargetXs)
+        {
+            int n = centers.Count;
+            Vector3[] leftLine = ExtractWallPolyline(sceneryRoot, "Wall_L", centers, rights, -(half + 2.0f));
+            Vector3[] rightLine = ExtractWallPolyline(sceneryRoot, "Wall_R", centers, rights, half + 2.0f);
+
+            var wallBuilder = new SceneryMeshBuilder();
+
+            Color[] brickTints =
+            {
+                new Color(0.845f, 0.710f, 0.455f), // warm Baghdadi honey brick
+                new Color(0.790f, 0.630f, 0.390f), // warm ochre brick
+                new Color(0.750f, 0.575f, 0.365f), // toasted tan brick
+                new Color(0.875f, 0.775f, 0.560f), // pale buff brick
+                new Color(0.815f, 0.670f, 0.435f)  // weathered straw-ochre brick
+            };
+            Color capSun     = new Color(0.925f, 0.855f, 0.700f);
+            Color capSide    = new Color(0.855f, 0.760f, 0.575f);
+            Color capAlt     = new Color(0.895f, 0.815f, 0.640f);
+            Color mortarTint = new Color(0.565f, 0.445f, 0.285f);
+            Color dampWall   = new Color(0.475f, 0.390f, 0.270f);
+            Color dampQuay   = new Color(0.385f, 0.345f, 0.265f);
+            Color ironPost   = new Color(0.155f, 0.160f, 0.170f);
+            Color ironMid    = new Color(0.220f, 0.225f, 0.240f);
+            Color ironTop    = new Color(0.320f, 0.330f, 0.350f);
+
+            stepTargetXs = new[] { -56f, 18f, 84f, 142f };
+            var stepPlaced = new bool[stepTargetXs.Length];
+
+            for (int sideIdx = 0; sideIdx < 2; sideIdx++)
+            {
+                int sideSign = sideIdx == 0 ? -1 : 1;
+                Vector3[] line = sideIdx == 0 ? leftLine : rightLine;
+
+                // Step by 2 waypoints (~6 m) with internal 3 m masonry subdivision & pillars every 6 m.
+                const int wallStep = 2;
+                for (int i = 0; i < n; i += wallStep)
+                {
+                    int iNext = (i + wallStep < n) ? (i + wallStep) : 0;
+                    Vector3 p0 = line[i];
+                    Vector3 p1 = line[iNext];
+                    Vector3 seg = p1 - p0;
+                    float segLen = new Vector2(seg.x, seg.z).magnitude;
+                    if (segLen < 0.75f) continue;
+
+                    Vector3 fwd = new Vector3(seg.x, 0f, seg.z) / segLen;
+                    Vector3 mid = (p0 + p1) * 0.5f;
+
+                    int iMid = (i + wallStep / 2) % n;
+                    Vector3 outDir = mid - centers[iMid];
+                    outDir.y = 0f;
+                    if (outDir.sqrMagnitude < 0.01f) outDir = rights[iMid] * sideSign;
+                    outDir.Normalize();
+
+                    int bSeed = worldSeed + sideIdx * 10007 + i * 79;
+                    Color brickA = brickTints[ModHash(bSeed, brickTints.Length)];
+                    Color brickB = brickTints[ModHash(bSeed + 37, brickTints.Length)];
+                    Color brickAO = Color.Lerp(brickA, dampWall, 0.65f);
+
+                    bool isRiverEdge = (sideSign > 0) && RiversideLayout.IsEmbankmentZone(mid.x, mid.z);
+
+                    if (isRiverEdge)
+                    {
+                        // A. Coursed brick embankment low curb wall + overhanging stone capstone.
+                        Vector3 wallPos = mid + outDir * 0.36f;
+                        float baseY = mid.y - 0.35f;
+                        float capBotY = mid.y + 0.62f;
+                        AddCoursedWallRun(wallBuilder, wallPos, fwd, outDir, 0.34f, baseY, capBotY, segLen * 0.51f,
+                            brickA, brickB, mortarTint, dampWall, courses: 2);
+                        // Overhanging pale sandstone capstone (2 stone slabs across the 6 m bay).
+                        AddCapstonePair(wallBuilder, wallPos, fwd, 0.41f, capBotY - 0.01f, capBotY + 0.17f,
+                            segLen * 0.515f, capSide, capSun, capAlt);
+
+                        // B. Deep vertical brick quay wall dropping into the Tigris with wet waterline band.
+                        Vector3 quayPos = mid + outDir * 1.48f;
+                        wallBuilder.AddStoneBlock(
+                            new Vector3(quayPos.x, -2.65f, quayPos.z), fwd,
+                            halfWidth: 0.88f, height: 2.59f, halfLength: segLen * 0.52f, topTaper: 0.99f,
+                            sideCol: brickA, topCol: capSide, baseAOCol: dampQuay);
+
+                        // C. Masonry embankment piers every 12 m + proper sturdy iron newel posts every 3 m!
+                        int bayIndex = i / wallStep;
+                        bool hasMasonryPier = (bayIndex % 2 == 0);
+                        if (hasMasonryPier)
+                        {
+                            Vector3 pierPos = p0 + outDir * 0.38f;
+                            wallBuilder.AddStoneBlock(
+                                new Vector3(pierPos.x, mid.y - 0.28f, pierPos.z), fwd,
+                                halfWidth: 0.42f, height: 1.76f, halfLength: 0.42f, topTaper: 0.96f,
+                                sideCol: brickA, topCol: capSun, baseAOCol: brickAO);
+                            wallBuilder.AddStoneBlock(
+                                new Vector3(pierPos.x, mid.y + 1.47f, pierPos.z), fwd,
+                                halfWidth: 0.49f, height: 0.15f, halfLength: 0.49f, topTaper: 0.88f,
+                                sideCol: capSide, topCol: capSun, baseAOCol: brickA);
+                        }
+                        else
+                        {
+                            // Sturdy iron main post at the bay boundary between masonry piers (6 m spacing).
+                            AddIronRailingPost(wallBuilder, p0 + outDir * 0.36f, fwd, mid.y + 0.78f, mid.y + 1.50f,
+                                ironPost, ironMid, ironTop);
+                        }
+
+                        // Mid-bay iron post (so iron posts stand every 3 m along the entire riverfront!).
+                        AddIronRailingPost(wallBuilder, wallPos, fwd, mid.y + 0.78f, mid.y + 1.48f,
+                            ironPost, ironMid, ironTop);
+
+                        // Bold wrought-iron top handrail + upper frieze rail + bottom rail (clearly readable!).
+                        wallBuilder.AddStoneBlock(
+                            new Vector3(wallPos.x, mid.y + 1.38f, wallPos.z), fwd,
+                            halfWidth: 0.062f, height: 0.095f, halfLength: segLen * 0.505f, topTaper: 0.96f,
+                            sideCol: ironMid, topCol: ironTop, baseAOCol: ironPost);
+                        wallBuilder.AddStoneBlock(
+                            new Vector3(wallPos.x, mid.y + 1.24f, wallPos.z), fwd,
+                            halfWidth: 0.040f, height: 0.048f, halfLength: segLen * 0.505f, topTaper: 1.0f,
+                            sideCol: ironPost, topCol: ironMid, baseAOCol: ironPost);
+                        wallBuilder.AddStoneBlock(
+                            new Vector3(wallPos.x, mid.y + 0.89f, wallPos.z), fwd,
+                            halfWidth: 0.046f, height: 0.060f, halfLength: segLen * 0.505f, topTaper: 1.0f,
+                            sideCol: ironPost, topCol: ironMid, baseAOCol: ironPost);
+
+                        // 4 crisp vertical iron balusters flanking the mid-post (2 per 3 m sub-bay).
+                        float[] balFracs = { 0.18f, 0.36f, 0.64f, 0.82f };
+                        for (int bIdx = 0; bIdx < balFracs.Length; bIdx++)
+                        {
+                            Vector3 bp = Vector3.Lerp(p0, p1, balFracs[bIdx]) + outDir * 0.36f;
+                            wallBuilder.AddStoneBlock(
+                                new Vector3(bp.x, mid.y + 0.80f, bp.z), fwd,
+                                halfWidth: 0.032f, height: 0.60f, halfLength: 0.032f, topTaper: 1.0f,
+                                sideCol: ironPost, topCol: ironMid, baseAOCol: ironPost);
+                        }
+
+                        // D. Brick steps descending from the embankment down into the Tigris water.
+                        for (int st = 0; st < stepTargetXs.Length; st++)
+                        {
+                            if (!stepPlaced[st] && Mathf.Abs(mid.x - stepTargetXs[st]) < 4.5f)
+                            {
+                                stepPlaced[st] = true;
+                                AddEmbankmentSteps(wallBuilder, mid + outDir * 2.25f, fwd, outDir, brickA, capSun, dampQuay);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        // Old-town roadside low brick wall: 3-course brick coursing, overhanging 2-slab stone capstone,
+                        // and chunky small brick pillars with stone caps EVERY ~6 m!
+                        float hVar = (SceneryNoise.Hash(bSeed, 1, 7) - 0.5f) * 0.04f;
+                        Vector3 wallPos = mid + outDir * 0.38f;
+                        float groundY = Mathf.Min(mid.y, field.SampleVisualY(wallPos.x, wallPos.z)) - 0.25f;
+                        float wallTopY = mid.y + 0.72f + hVar;
+
+                        AddCoursedWallRun(wallBuilder, wallPos, fwd, outDir, 0.34f, groundY, wallTopY, segLen * 0.51f,
+                            brickA, brickB, mortarTint, dampWall, courses: 3);
+
+                        // Individual pale sandstone capstone slabs with overhanging shadow lip.
+                        AddCapstonePair(wallBuilder, wallPos, fwd, 0.42f, wallTopY - 0.01f, wallTopY + 0.17f,
+                            segLen * 0.515f, capSide, capSun, capAlt);
+
+                        // Small brick pillar with stone cap EVERY 6 m breaking up the low wall rhythm!
+                        Vector3 pilPos = p0 + outDir * 0.39f;
+                        float pilTopY = mid.y + 1.04f + ((i / wallStep) % 2 == 0 ? 0.06f : 0f);
+                        wallBuilder.AddStoneBlock(
+                            new Vector3(pilPos.x, groundY, pilPos.z), fwd,
+                            halfWidth: 0.36f, height: Mathf.Max(0.6f, pilTopY - groundY),
+                            halfLength: 0.36f, topTaper: 0.96f,
+                            sideCol: brickA, topCol: capSide, baseAOCol: brickAO);
+                        wallBuilder.AddStoneBlock(
+                            new Vector3(pilPos.x, pilTopY - 0.01f, pilPos.z), fwd,
+                            halfWidth: 0.44f, height: 0.14f,
+                            halfLength: 0.44f, topTaper: 0.88f,
+                            sideCol: capSide, topCol: capSun, baseAOCol: brickA);
+                    }
+                }
+            }
+
+            if (wallBuilder.TriangleCount > 0)
+            {
+                PlaceSceneryMesh("RiversideWalls", shadowTr, wallBuilder.ToMesh("RiversideWalls"), mat,
+                    Vector3.zero, Quaternion.identity, Vector3.one, castShadows: true);
+            }
+        }
+
+        /// <summary>
+        /// Emits a lean open-ended wall run split into 2 longitudinal masonry halves, with 2-3 crisp
+        /// horizontal brick courses on the road-facing side and a single damp-to-brick face on the back.
+        /// </summary>
+        static void AddCoursedWallRun(SceneryMeshBuilder b, Vector3 center, Vector3 fwd, Vector3 outDir,
+                                      float halfW, float botY, float topY, float halfLen,
+                                      Color brickA, Color brickB, Color mortarCol, Color dampCol, int courses)
+        {
+            Vector3 f = new Vector3(fwd.x, 0f, fwd.z);
+            f = f.sqrMagnitude > 1e-6f ? f.normalized : Vector3.forward;
+            Vector3 r = Vector3.Cross(Vector3.up, f).normalized; // Cross(up, f) = r, Cross(f, r) = up
+            bool plusRFacesRoad = Vector3.Dot(outDir, r) < 0f;
+
+            float h = Mathf.Max(0.35f, topY - botY);
+            float cH = h / courses;
+
+            // Split longitudinally into 2 hand-laid brick sections (rear half & front half) for masonry variety.
+            for (int halfIdx = 0; halfIdx < 2; halfIdx++)
+            {
+                float z0 = halfIdx == 0 ? -halfLen : 0f;
+                float z1 = halfIdx == 0 ? 0f : halfLen;
+                Color baseCol = halfIdx == 0 ? brickA : brickB;
+
+                // Road-facing side gets full horizontal brick-coursing strips with mortar darkening & damp base.
+                for (int c = 0; c < courses; c++)
+                {
+                    float y0 = botY + c * cH;
+                    float y1 = botY + (c + 1) * cH;
+
+                    Color courseCol = (c == 0)
+                        ? Color.Lerp(baseCol, dampCol, 0.52f)
+                        : ((c % 2 == 1) ? Color.Lerp(baseCol, mortarCol, 0.22f) : baseCol);
+                    Color colBot = (c == 0) ? dampCol : Color.Lerp(courseCol, mortarCol, 0.34f);
+                    Color colTop = courseCol;
+
+                    if (plusRFacesRoad)
+                    {
+                        Vector3 pR00 = center + r * halfW + f * z0 + Vector3.up * y0;
+                        Vector3 pR01 = center + r * halfW + f * z0 + Vector3.up * y1;
+                        Vector3 pR11 = center + r * halfW + f * z1 + Vector3.up * y1;
+                        Vector3 pR10 = center + r * halfW + f * z1 + Vector3.up * y0;
+                        b.AddFlatQuad(pR00, pR01, pR11, pR10, colBot, colTop, colTop, colBot);
+                    }
+                    else
+                    {
+                        Vector3 pL10 = center - r * halfW + f * z1 + Vector3.up * y0;
+                        Vector3 pL11 = center - r * halfW + f * z1 + Vector3.up * y1;
+                        Vector3 pL01 = center - r * halfW + f * z0 + Vector3.up * y1;
+                        Vector3 pL00 = center - r * halfW + f * z0 + Vector3.up * y0;
+                        b.AddFlatQuad(pL10, pL11, pL01, pL00, colBot, colTop, colTop, colBot);
+                    }
+                }
+
+                // Away-from-road side gets a single lean damp-to-brick quad per half.
+                if (plusRFacesRoad)
+                {
+                    Vector3 pL10 = center - r * halfW + f * z1 + Vector3.up * botY;
+                    Vector3 pL11 = center - r * halfW + f * z1 + Vector3.up * topY;
+                    Vector3 pL01 = center - r * halfW + f * z0 + Vector3.up * topY;
+                    Vector3 pL00 = center - r * halfW + f * z0 + Vector3.up * botY;
+                    b.AddFlatQuad(pL10, pL11, pL01, pL00, dampCol, baseCol, baseCol, dampCol);
+                }
+                else
+                {
+                    Vector3 pR00 = center + r * halfW + f * z0 + Vector3.up * botY;
+                    Vector3 pR01 = center + r * halfW + f * z0 + Vector3.up * topY;
+                    Vector3 pR11 = center + r * halfW + f * z1 + Vector3.up * topY;
+                    Vector3 pR10 = center + r * halfW + f * z1 + Vector3.up * botY;
+                    b.AddFlatQuad(pR00, pR01, pR11, pR10, dampCol, baseCol, baseCol, dampCol);
+                }
+            }
+        }
+
+        /// <summary>Emits 2 overhanging pale sandstone capstone slabs along a 6 m wall bay (open-ended lean trim).</summary>
+        static void AddCapstonePair(SceneryMeshBuilder b, Vector3 center, Vector3 fwd,
+                                    float halfW, float botY, float topY, float halfLen,
+                                    Color sideCol, Color topA, Color topB)
+        {
+            Vector3 f = new Vector3(fwd.x, 0f, fwd.z);
+            f = f.sqrMagnitude > 1e-6f ? f.normalized : Vector3.forward;
+            Vector3 r = Vector3.Cross(Vector3.up, f).normalized;
+            float topHW = halfW * 0.94f;
+            Color lipShd = Palette.Darker(sideCol, 0.24f);
+
+            for (int halfIdx = 0; halfIdx < 2; halfIdx++)
+            {
+                float z0 = halfIdx == 0 ? -halfLen : 0.02f;
+                float z1 = halfIdx == 0 ? -0.02f : halfLen;
+                Color tc = halfIdx == 0 ? topA : topB;
+
+                Vector3 bL0 = center - r * halfW + f * z0 + Vector3.up * botY;
+                Vector3 bL1 = center - r * halfW + f * z1 + Vector3.up * botY;
+                Vector3 bR0 = center + r * halfW + f * z0 + Vector3.up * botY;
+                Vector3 bR1 = center + r * halfW + f * z1 + Vector3.up * botY;
+
+                Vector3 tL0 = center - r * topHW + f * z0 + Vector3.up * topY;
+                Vector3 tL1 = center - r * topHW + f * z1 + Vector3.up * topY;
+                Vector3 tR0 = center + r * topHW + f * z0 + Vector3.up * topY;
+                Vector3 tR1 = center + r * topHW + f * z1 + Vector3.up * topY;
+
+                // Top (+Y): tL0 -> tL1 -> tR1 -> tR0 (Cross(+f, +r) = +Y)
+                b.AddFlatQuad(tL0, tL1, tR1, tR0, tc, tc, tc, tc);
+                // +r side lip
+                b.AddFlatQuad(bR0, tR0, tR1, bR1, lipShd, sideCol, sideCol, lipShd);
+                // -r side lip
+                b.AddFlatQuad(bL1, tL1, tL0, bL0, lipShd, sideCol, sideCol, lipShd);
+            }
+        }
+
+        /// <summary>Sturdy wrought-iron embankment railing post with tapered shaft and finial cap (20 tris).</summary>
+        static void AddIronRailingPost(SceneryMeshBuilder b, Vector3 pos, Vector3 fwd, float botY, float topY,
+                                       Color ironDark, Color ironMid, Color ironTop)
+        {
+            b.AddStoneBlock(new Vector3(pos.x, botY - 0.02f, pos.z), fwd,
+                halfWidth: 0.068f, height: Mathf.Max(0.30f, topY - botY - 0.05f), halfLength: 0.068f, topTaper: 0.84f,
+                sideCol: ironMid, topCol: ironTop, baseAOCol: ironDark);
+            b.AddStoneBlock(new Vector3(pos.x, topY - 0.07f, pos.z), fwd,
+                halfWidth: 0.082f, height: 0.11f, halfLength: 0.082f, topTaper: 0.68f,
+                sideCol: ironMid, topCol: ironTop, baseAOCol: ironDark);
+        }
+
+        static void AddEmbankmentSteps(SceneryMeshBuilder b, Vector3 quayEdge, Vector3 fwd, Vector3 outDir,
+                                       Color brickCol, Color capCol, Color dampCol)
+        {
+            const int steps = 7;
+            const float halfLen = 2.85f;
+            const float stepDepth = 0.62f;
+
+            for (int side = -1; side <= 1; side += 2)
+            {
+                Vector3 cheekBase = quayEdge + fwd * (side * (halfLen + 0.34f)) + outDir * (steps * stepDepth * 0.46f);
+                b.AddStoneBlock(new Vector3(cheekBase.x, -2.5f, cheekBase.z), outDir,
+                    halfWidth: 0.34f, height: 2.35f, halfLength: steps * stepDepth * 0.50f, topTaper: 0.96f,
+                    sideCol: brickCol, topCol: capCol, baseAOCol: dampCol);
+            }
+
+            for (int s = 0; s < steps; s++)
+            {
+                float topY = Mathf.Lerp(-0.14f, -1.96f, s / (float)(steps - 1));
+                float outOff = (s + 0.5f) * stepDepth;
+                Vector3 treadPos = quayEdge + outDir * outOff;
+                Color topTint = s >= 5 ? dampCol : capCol;
+                Color sideTint = s >= 4 ? dampCol : brickCol;
+                b.AddStoneBlock(
+                    new Vector3(treadPos.x, -2.55f, treadPos.z), fwd,
+                    halfWidth: stepDepth * 0.54f, height: Mathf.Max(0.35f, topY + 2.55f),
+                    halfLength: halfLen, topTaper: 0.99f,
+                    sideCol: sideTint, topCol: topTint, baseAOCol: dampCol);
+            }
+
+            Color postWood = new Color(0.34f, 0.22f, 0.13f);
+            Color postDark = new Color(0.20f, 0.13f, 0.08f);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                Vector3 mp = quayEdge + fwd * (side * (halfLen + 1.05f)) + outDir * 0.45f;
+                b.AddStoneBlock(new Vector3(mp.x, -0.35f, mp.z), fwd,
+                    halfWidth: 0.16f, height: 1.05f, halfLength: 0.16f, topTaper: 0.92f,
+                    sideCol: postWood, topCol: capCol, baseAOCol: postDark);
+            }
+        }
+
+        // -----------------------------------------------------------------------------
+        //  3. TIGRIS RIVER WATER SURFACE + DECORATIVE BANK SHALLOWS & RIPPLE PATCHES
+        // -----------------------------------------------------------------------------
+
+        static void BuildTigrisRiverSurface(Transform sceneryRoot, TrackField field)
+        {
+            float xMin = field.TrackMin.x - 360f;
+            float xMax = field.TrackMax.x + 360f;
+            Mesh waterMesh = RiversideMeshes.BuildRiverSurfaceMesh(xMin, xMax);
+
+            Material waterMat = MatFactory.Solid(new Color(0.155f, 0.435f, 0.485f), smoothness: 0.88f, metallic: 0.12f);
+            var riverGo = Build.MeshObject("TigrisRiver", sceneryRoot, waterMesh, waterMat, addCollider: false);
+            riverGo.isStatic = true;
+            var mr = riverGo.GetComponent<MeshRenderer>();
+            if (mr != null)
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+        }
+
+        static void BuildRiversideWaterDetails(Transform detailTr, Material mat, TrackField field,
+                                               float[] stepXs, Vector3[] pierWorldPositions, Vector3 bridgeFlowDir,
+                                               Vector4[] gufaPosRadius, Vector4[] balamPosYaw)
+        {
+            float xMin = field.TrackMin.x - 120f;
+            float xMax = field.TrackMax.x + 120f;
+            Mesh detailsMesh = RiversideMeshes.BuildWaterDetailsMesh(
+                xMin, xMax, stepXs, pierWorldPositions, bridgeFlowDir, gufaPosRadius, balamPosYaw);
+            PlaceSceneryMesh("RiversideWaterDetails", detailTr, detailsMesh, mat,
+                Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
+        }
+
+        // -----------------------------------------------------------------------------
+        //  4. LANDMARK: 6-ARCH YELLOW-BRICK BRIDGE SPANNING THE TIGRIS
+        // -----------------------------------------------------------------------------
+
+        static void PlaceArchedBridgeLandmark(Transform shadowTr, Material mat, List<PlacedFootprint> placedBig,
+                                              out Vector3[] pierWorldPositions, out Vector3 bridgeFlowDir)
+        {
+            Vector3 nearEnd = new Vector3(150f, 0f, RiversideLayout.NearBankZ(150f) - 2.8f);
+            Vector3 farEnd  = new Vector3(194f, 0f, RiversideLayout.FarBankZ(194f) - 2.0f);
+            Vector3 mid = (nearEnd + farEnd) * 0.5f;
+            Vector3 spanVec = farEnd - nearEnd;
+            float spanLen = spanVec.magnitude;
+            Quaternion bridgeRot = Quaternion.LookRotation(spanVec.normalized, Vector3.up);
+            float zScale = spanLen / RiversideMeshes.BridgeSpan;
+            bridgeFlowDir = bridgeRot * Vector3.right;
+
+            var bridgeGo = PlaceSceneryMesh("ArchedBridge", shadowTr, RiversideMeshes.ArchedBridge(), mat,
+                mid, bridgeRot, new Vector3(1f, 1f, zScale), castShadows: true);
+
+            float[] pierZs = RiversideMeshes.BridgePierLocalZs;
+            pierWorldPositions = new Vector3[pierZs.Length];
+            for (int p = 0; p < pierZs.Length; p++)
+            {
+                bool isEnd = (p == 0 || p == pierZs.Length - 1);
+                var pierGo = new GameObject("BridgePier");
+                pierGo.transform.SetParent(bridgeGo.transform, false);
+                pierGo.transform.localPosition = new Vector3(0f, 2.2f, pierZs[p]);
+                pierGo.isStatic = true;
+                AddSimpleBoxCollider(pierGo, Vector3.zero,
+                    new Vector3(RiversideMeshes.BridgeDeckWidth + 0.8f, 13.6f, isEnd ? 6.4f : 3.2f));
+
+                Vector3 worldPier = bridgeGo.transform.TransformPoint(new Vector3(0f, 0f, pierZs[p]));
+                pierWorldPositions[p] = worldPier;
+                placedBig.Add(new PlacedFootprint(worldPier.x, worldPier.z, 7.5f));
+            }
+        }
+
+        // -----------------------------------------------------------------------------
+        //  5. BAGHDADI TERRACES, COURTYARD WALL GAPS, OPEN SQUARES, COURTYARD BLOCKS & FAR BANK
+        // -----------------------------------------------------------------------------
+
+        static bool HouseClearsTrackAndRiver(TrackField field, Vector3 pos, Vector3 right, Vector3 fwd,
+                                             float halfW, float halfD, float roadMargin, bool allowFarBank)
+        {
+            for (int ix = -1; ix <= 1; ix++)
+            {
+                for (int iz = -1; iz <= 1; iz++)
+                {
+                    Vector3 pt = pos + right * (ix * (halfW + 0.45f)) + fwd * (iz * (halfD + 0.45f));
+                    if (!field.IsClearOfRoad(pt, roadMargin)) return false;
+                    if (!field.IsClearOfShortcut(pt, 5.5f)) return false;
+                    if (!allowFarBank && pt.z < RiversideLayout.NearBankZ(pt.x) + 1.6f) return false;
+                }
+            }
+            return true;
+        }
+
+        static bool IsOpenSquareZone(int wpIndex, int sideSign, int n)
+        {
+            // Keep 3 deliberate open market squares near the inland lanes so the dense town breathes!
+            int sq1 = 122 % n; // east old-town lane (visible ahead in View 3!)
+            int sq2 = 212 % n; // north inland lane
+            int sq3 = 314 % n; // west old-town lane
+            if (sideSign < 0 && Mathf.Abs(wpIndex - sq1) <= 4) return true;
+            if (sideSign > 0 && Mathf.Abs(wpIndex - sq2) <= 4) return true;
+            if (sideSign < 0 && Mathf.Abs(wpIndex - sq3) <= 4) return true;
+            return false;
+        }
+
+        static void PlaceBaghdadiTown(Transform shadowTr, Material mat, float half,
+                                      List<Vector3> centers, List<Vector3> rights,
+                                      TrackField field, List<PlacedFootprint> placedBig,
+                                      List<Vector3> courtyardPalmSpots, List<OpenSquareSpot> openSquares,
+                                      int worldSeed)
+        {
+            int n = centers.Count;
+            var specs = RiversideMeshes.HouseSpecs;
+            var blockSpecs = RiversideMeshes.CourtyardSpecs;
+            var houseFootprints = new List<PlacedFootprint>(360);
+            var blockFootprints = new List<PlacedFootprint>(180);
+            float roadMargin = half + 3.0f;
+
+            // Track which of the 3 open squares have already been registered for market & palm dressing.
+            int[] squareWps = { 122 % n, 212 % n, 314 % n };
+            int[] squareSides = { -1, 1, -1 };
+            var squareRecorded = new bool[squareWps.Length];
+
+            // ---- A. Varied 1-3 storey street-facing terraces with courtyard wall gaps & open squares ----
+            for (int sideIdx = 0; sideIdx < 2; sideIdx++)
+            {
+                int sideSign = sideIdx == 0 ? -1 : 1;
+                int housesInRow = 0;
+                int gapCadence = 3 + (sideIdx & 1); // courtyard wall gap every 3-4 houses
+                int slotIdx = 0;
+                int prevVariant = -1;
+                int prevStoreys = -1;
+                float wpCursor = 2.0f;
+
+                while (wpCursor < n - 3.0f)
+                {
+                    int i0 = Mathf.FloorToInt(wpCursor) % n;
+                    int i1 = (i0 + 1) % n;
+                    float frac = wpCursor - Mathf.Floor(wpCursor);
+                    Vector3 c = Vector3.Lerp(centers[i0], centers[i1], frac);
+                    Vector3 r = Vector3.Lerp(rights[i0], rights[i1], frac).normalized;
+                    Vector3 outDir = r * sideSign;
+                    Vector3 testWall = c + outDir * (half + 2.5f);
+
+                    // Leave south embankment wide open to the Tigris river & bridge!
+                    if (sideSign > 0 && RiversideLayout.IsEmbankmentZone(testWall.x, testWall.z))
+                    {
+                        wpCursor += 2.0f;
+                        continue;
+                    }
+
+                    Vector3 houseFwd = -outDir;
+                    houseFwd.y = 0f;
+                    houseFwd.Normalize();
+                    Vector3 houseRight = Vector3.Cross(Vector3.up, houseFwd).normalized;
+
+                    // Leave deliberate open market squares near the lanes (pushing houses back +11 m).
+                    bool inSquare = IsOpenSquareZone(i0, sideSign, n);
+                    if (inSquare)
+                    {
+                        for (int sq = 0; sq < squareWps.Length; sq++)
+                        {
+                            if (!squareRecorded[sq] && squareSides[sq] == sideSign && Mathf.Abs(i0 - squareWps[sq]) <= 2)
+                            {
+                                squareRecorded[sq] = true;
+                                Vector3 sqCenter = c + outDir * (half + 6.4f);
+                                if (field.IsClearOfRoad(sqCenter, half + 4.5f) && sqCenter.z > RiversideLayout.NearBankZ(sqCenter.x) + 4f)
+                                {
+                                    openSquares.Add(new OpenSquareSpot
+                                    {
+                                        Center = sqCenter,
+                                        FaceRoad = houseFwd,
+                                        Along = houseRight
+                                    });
+                                }
+                            }
+                        }
+                    }
+
+                    // Every 3-4 houses, place a weathered courtyard brick wall + arched gate with palms behind it!
+                    if (!inSquare && housesInRow >= gapCadence)
+                    {
+                        float gapW = RiversideMeshes.CourtyardGapWidth;
+                        float wallSidewalk = 5.45f;
+                        Vector3 wallPos = c + outDir * (half + 2.0f + wallSidewalk + 1.15f);
+                        bool gapClear = HouseClearsTrackAndRiver(field, wallPos, houseRight, houseFwd,
+                            gapW * 0.48f, 0.9f, roadMargin, allowFarBank: false);
+
+                        if (gapClear && HasSpace(houseFootprints, wallPos.x, wallPos.z, 2.2f))
+                        {
+                            wallPos.y = field.SampleVisualY(wallPos.x, wallPos.z);
+                            Quaternion wRot = Quaternion.LookRotation(houseFwd, Vector3.up);
+                            var gapGo = PlaceSceneryMesh("BaghdadiHouse", shadowTr,
+                                RiversideMeshes.CourtyardWallGap(slotIdx % 3), mat,
+                                wallPos, wRot, Vector3.one, castShadows: true);
+                            AddSimpleBoxCollider(gapGo, new Vector3(0f, 1.45f, 0f), new Vector3(gapW, 2.9f, 0.9f));
+                            houseFootprints.Add(new PlacedFootprint(wallPos.x, wallPos.z, 2.6f));
+                            placedBig.Add(new PlacedFootprint(wallPos.x, wallPos.z, 2.2f));
+
+                            // Plant 1-2 tall date palms right behind the courtyard wall so fronds rise into the street!
+                            Vector3 palmBehindA = wallPos + outDir * 3.4f - houseRight * 1.1f;
+                            Vector3 palmBehindB = wallPos + outDir * 5.8f + houseRight * 1.5f;
+                            courtyardPalmSpots.Add(palmBehindA);
+                            if ((slotIdx & 1) == 0) courtyardPalmSpots.Add(palmBehindB);
+
+                            housesInRow = 0;
+                            gapCadence = 3 + ModHash(worldSeed + slotIdx * 17 + sideIdx * 13, 3); // 3, 4 or 5 houses
+                            slotIdx++;
+                            wpCursor += (gapW + 4.8f) / 3.0f;
+                            continue;
+                        }
+                        housesInRow = 0;
+                    }
+
+                    // Pick varied 1-3 storey house module, ensuring adjacent neighbours differ in height & hue!
+                    int variant = ModHash(worldSeed + sideIdx * 1009 + slotIdx * 43, specs.Length);
+                    if (variant == prevVariant || specs[variant].Storeys == prevStoreys)
+                        variant = (variant + 1 + (slotIdx % 3)) % specs.Length;
+                    if (specs[variant].Storeys == prevStoreys)
+                        variant = (variant + 2) % specs.Length;
+
+                    int nextVariant = (variant + 1 + ((slotIdx + 1) % 3)) % specs.Length;
+                    var spec = specs[variant];
+                    var nextSpec = specs[nextVariant];
+
+                    // Hand-made organic street setback (5.20..5.95 m sidewalk) leaves crisp room for market clusters
+                    // right behind the lane wall, while stepping further back around open squares.
+                    float jitterSetback = (SceneryNoise.Hash(worldSeed + slotIdx, sideIdx, 29) - 0.5f) * 0.72f;
+                    float sidewalk = (inSquare ? 15.8f : 5.45f) + jitterSetback;
+                    float centerDist = half + 2.0f + sidewalk + spec.Depth * 0.5f;
+
+                    Vector3 pos = c + outDir * centerDist;
+                    bool clear = HouseClearsTrackAndRiver(field, pos, houseRight, houseFwd,
+                        spec.Width * 0.5f, spec.Depth * 0.5f, roadMargin, allowFarBank: false);
+
+                    Vector3 cL = pos - houseRight * (spec.Width * 0.26f);
+                    Vector3 cR = pos + houseRight * (spec.Width * 0.26f);
+                    float lobeR = Mathf.Min(spec.Depth * 0.42f, spec.Width * 0.23f);
+
+                    if (clear && HasSpace(houseFootprints, cL.x, cL.z, lobeR) && HasSpace(houseFootprints, cR.x, cR.z, lobeR))
+                    {
+                        pos.y = field.SampleVisualY(pos.x, pos.z);
+                        Quaternion rot = Quaternion.LookRotation(houseFwd, Vector3.up);
+                        var houseGo = PlaceSceneryMesh("BaghdadiHouse", shadowTr, RiversideMeshes.BaghdadiHouse(variant),
+                            mat, pos, rot, Vector3.one, castShadows: true);
+                        AddSimpleBoxCollider(houseGo, new Vector3(0f, spec.Height * 0.5f, 0f),
+                            new Vector3(spec.Width, spec.Height, spec.Depth));
+
+                        houseFootprints.Add(new PlacedFootprint(cL.x, cL.z, lobeR));
+                        houseFootprints.Add(new PlacedFootprint(cR.x, cR.z, lobeR));
+                        placedBig.Add(new PlacedFootprint(cL.x, cL.z, spec.Depth * 0.40f));
+                        placedBig.Add(new PlacedFootprint(cR.x, cR.z, spec.Depth * 0.40f));
+
+                        prevVariant = variant;
+                        prevStoreys = spec.Storeys;
+                        if (!inSquare) housesInRow++;
+                        slotIdx++;
+
+                        float advanceM = spec.Width * 0.5f + nextSpec.Width * 0.5f + 0.28f;
+                        wpCursor += advanceM / 3.0f;
+                    }
+                    else
+                    {
+                        slotIdx++;
+                        wpCursor += 1.8f;
+                    }
+                }
+            }
+
+            // ---- B. Dense Continuous Infield Courtyard-House Quarters (solves "scattered boxes" from air!) ----
+            // Pack multi-wing CourtyardBlock compounds on a tight ~27 m x 24.5 m urban quarter grid inside the
+            // entire infield, leaving 2 lush central palm oasis courtyards and keeping open squares clear.
+            Vector3 mid = field.TrackMid;
+            Vector3 oasisA = mid + new Vector3( -5f, 0f, -6f);
+            Vector3 oasisB = mid + new Vector3(-92f, 0f, 34f);
+
+            for (int gx = -7; gx <= 7; gx++)
+            {
+                for (int gz = -4; gz <= 4; gz++)
+                {
+                    int hSeed = worldSeed + gx * 97 + gz * 311;
+                    float px = mid.x + gx * 28.0f + (SceneryNoise.Hash(hSeed, 1, 5) - 0.5f) * 3.8f;
+                    float pz = mid.z + gz * 25.5f + (SceneryNoise.Hash(hSeed, 2, 11) - 0.5f) * 3.4f;
+                    if (pz < RiversideLayout.NearBankZ(px) + 20f) continue;
+
+                    Vector3 p = new Vector3(px, 0f, pz);
+                    // Preserve 2 central palm oasis courtyards so the aerial town has lush green hearts.
+                    if (Vector2.Distance(new Vector2(px, pz), new Vector2(oasisA.x, oasisA.z)) < 19f) continue;
+                    if (Vector2.Distance(new Vector2(px, pz), new Vector2(oasisB.x, oasisB.z)) < 18f) continue;
+
+                    // Keep clear of the 3 open lane squares!
+                    bool nearSquare = false;
+                    for (int sq = 0; sq < openSquares.Count; sq++)
+                        if (Vector2.Distance(new Vector2(px, pz), new Vector2(openSquares[sq].Center.x, openSquares[sq].Center.z)) < 18f)
+                            nearSquare = true;
+                    if (nearSquare) continue;
+
+                    int bv = ModHash(hSeed + 19, blockSpecs.Length);
+                    var bSpec = blockSpecs[bv];
+                    float yaw = ModHash(hSeed + 7, 4) * 90f + (SceneryNoise.Hash(hSeed, 5, 29) - 0.5f) * 10f;
+                    Quaternion rot = Quaternion.Euler(0f, yaw, 0f);
+                    Vector3 bRight = rot * Vector3.right;
+                    Vector3 bFwd = rot * Vector3.forward;
+
+                    bool clearRoad = HouseClearsTrackAndRiver(field, p, bRight, bFwd,
+                        bSpec.Width * 0.5f, bSpec.Depth * 0.5f, half + 16.5f, allowFarBank: false);
+                    float blockRadius = Mathf.Min(bSpec.Width, bSpec.Depth) * 0.45f;
+
+                    if (clearRoad && HasSpace(blockFootprints, p.x, p.z, blockRadius) && HasSpace(houseFootprints, p.x, p.z, blockRadius * 0.72f))
+                    {
+                        p.y = field.SampleVisualY(p.x, p.z);
+                        var go = PlaceSceneryMesh("BaghdadiHouse", shadowTr, RiversideMeshes.CourtyardBlock(bv),
+                            mat, p, rot, Vector3.one, castShadows: true);
+                        AddSimpleBoxCollider(go, new Vector3(0f, bSpec.MaxHeight * 0.45f, 0f),
+                            new Vector3(bSpec.Width, bSpec.MaxHeight * 0.9f, bSpec.Depth));
+
+                        blockFootprints.Add(new PlacedFootprint(p.x, p.z, blockRadius));
+                        placedBig.Add(new PlacedFootprint(p.x, p.z, blockRadius));
+
+                        // Register the compound's inner courtyard center so palm trees rise straight out of it!
+                        Vector3 innerCourt = p + rot * new Vector3(bSpec.InnerOffsetX, 0f, bSpec.InnerOffsetZ);
+                        courtyardPalmSpots.Add(innerCourt);
+                    }
+                    else if (field.IsClearOfRoad(p, half + 17.5f) && field.IsClearOfShortcut(p, 7f)
+                             && HasSpace(blockFootprints, p.x, p.z, 6.2f) && HasSpace(houseFootprints, p.x, p.z, 5.8f))
+                    {
+                        // Tuck a varied SimpleTownHouse terrace infill where a full CourtyardBlock meets curved street rows.
+                        int sv = ModHash(hSeed + 41, 6);
+                        p.y = field.SampleVisualY(p.x, p.z);
+                        var go = PlaceSceneryMesh("BaghdadiHouse", shadowTr, RiversideMeshes.SimpleTownHouse(sv),
+                            mat, p, rot, Vector3.one, castShadows: true);
+                        AddSimpleBoxCollider(go, new Vector3(0f, 4.5f, 0f), new Vector3(11.5f, 9.0f, 9.0f));
+                        blockFootprints.Add(new PlacedFootprint(p.x, p.z, 6.2f));
+                        placedBig.Add(new PlacedFootprint(p.x, p.z, 6.2f));
+                    }
+                }
+            }
+
+            // ---- C. Dense Outer Old-Town Fabric (courtyard blocks & terrace rows outside north/east/west lanes) ----
+            int outerStep = Mathf.Max(10, n / 34);
+            for (int i = 4; i < n; i += outerStep)
+            {
+                Vector3 c = centers[i];
+                Vector3 fromMid = c - mid;
+                fromMid.y = 0f;
+                if (fromMid.sqrMagnitude < 1f) continue;
+                Vector3 outDir = fromMid.normalized;
+                Vector3 tangent = Vector3.Cross(Vector3.up, outDir).normalized;
+
+                // Two staggered rings outside the street-facing row (28-36 m and 54-66 m out).
+                for (int ring = 0; ring < 2; ring++)
+                {
+                    float dist = ring == 0 ? 31.5f : 58.0f;
+                    Vector3 p = c + outDir * (half + dist) + tangent * ((ring == 1 ? 12f : 0f));
+                    if (p.z < RiversideLayout.NearBankZ(p.x) + 18f) continue;
+
+                    int bv = ModHash(worldSeed + i * 53 + ring * 19, blockSpecs.Length);
+                    var bSpec = blockSpecs[bv];
+                    Quaternion rot = Quaternion.LookRotation(-outDir, Vector3.up) * Quaternion.Euler(0f, (ring * 90f) + ((i % 3) - 1) * 6f, 0f);
+                    Vector3 bRight = rot * Vector3.right;
+                    Vector3 bFwd = rot * Vector3.forward;
+
+                    if (ring == 0)
+                    {
+                        bool clearRoad = HouseClearsTrackAndRiver(field, p, bRight, bFwd,
+                            bSpec.Width * 0.5f, bSpec.Depth * 0.5f, half + 18.0f, allowFarBank: false);
+                        float blockRadius = Mathf.Min(bSpec.Width, bSpec.Depth) * 0.45f;
+
+                        if (clearRoad && HasSpace(blockFootprints, p.x, p.z, blockRadius) && HasSpace(houseFootprints, p.x, p.z, blockRadius * 0.7f))
+                        {
+                            p.y = field.SampleVisualY(p.x, p.z);
+                            var go = PlaceSceneryMesh("BaghdadiHouse", shadowTr, RiversideMeshes.CourtyardBlock(bv),
+                                mat, p, rot, Vector3.one, castShadows: true);
+                            AddSimpleBoxCollider(go, new Vector3(0f, bSpec.MaxHeight * 0.45f, 0f),
+                                new Vector3(bSpec.Width, bSpec.MaxHeight * 0.9f, bSpec.Depth));
+                            blockFootprints.Add(new PlacedFootprint(p.x, p.z, blockRadius));
+                            placedBig.Add(new PlacedFootprint(p.x, p.z, blockRadius));
+                            courtyardPalmSpots.Add(p + rot * new Vector3(bSpec.InnerOffsetX, 0f, bSpec.InnerOffsetZ));
+                        }
+                    }
+                    else if (field.IsClearOfRoad(p, half + 26f) && HasSpace(blockFootprints, p.x, p.z, 8.5f))
+                    {
+                        // Outer backdrop ring uses lean rooftop-detailed SimpleTownHouse blocks for skyline depth.
+                        int sv = ModHash(worldSeed + i * 71, 6);
+                        p.y = field.SampleVisualY(p.x, p.z);
+                        var go = PlaceSceneryMesh("BaghdadiHouse", shadowTr, RiversideMeshes.SimpleTownHouse(sv),
+                            mat, p, rot, Vector3.one * 1.15f, castShadows: false);
+                        AddSimpleBoxCollider(go, new Vector3(0f, 4.5f, 0f), new Vector3(12f, 9f, 9.5f));
+                        blockFootprints.Add(new PlacedFootprint(p.x, p.z, 8.5f));
+                    }
+                }
+            }
+
+            // ---- D. Dense Continuous Far Tigris Riverbank Settlement (courtyard blocks + waterfront terraces) ----
+            int farIdx = 0;
+            for (float fx = -210f; fx <= 310f; fx += 25.5f)
+            {
+                int fSeed = worldSeed + Mathf.RoundToInt(fx) * 19;
+                float farBankZ = RiversideLayout.FarBankZ(fx);
+
+                // Leave only rare narrow palm-grove breaks (~12%) so the far bank reads as continuous old Baghdad!
+                if (SceneryNoise.Hash(fSeed, 7, 13) < 0.12f) { farIdx++; continue; }
+
+                // Row 1: Continuous waterfront row of CourtyardBlocks facing north across the Tigris.
+                int bv = ModHash(fSeed + farIdx * 7, blockSpecs.Length);
+                var bSpec = blockSpecs[bv];
+                float depthBack = 16.5f + SceneryNoise.Hash(fSeed, 8, 17) * 5.5f;
+                Vector3 p = new Vector3(fx, 0f, farBankZ - depthBack);
+                if (HasSpace(blockFootprints, p.x, p.z, 10.2f) && HasSpace(placedBig, p.x, p.z, 9.2f))
+                {
+                    p.y = field.SampleVisualY(p.x, p.z);
+                    Quaternion rot = Quaternion.Euler(0f, (SceneryNoise.Hash(fSeed, 10, 31) - 0.5f) * 10f, 0f);
+                    var go = PlaceSceneryMesh("BaghdadiHouse", shadowTr, RiversideMeshes.CourtyardBlock(bv),
+                        mat, p, rot, Vector3.one, castShadows: true);
+                    AddSimpleBoxCollider(go, new Vector3(0f, bSpec.MaxHeight * 0.45f, 0f),
+                        new Vector3(bSpec.Width, bSpec.MaxHeight * 0.9f, bSpec.Depth));
+                    blockFootprints.Add(new PlacedFootprint(p.x, p.z, 10.8f));
+                    placedBig.Add(new PlacedFootprint(p.x, p.z, 10.5f));
+
+                    // Second continuous staggered row behind the waterfront compounds for rich aerial depth.
+                    Vector3 p2 = new Vector3(fx + 10.5f, 0f, farBankZ - depthBack - 25.0f);
+                    p2.y = field.SampleVisualY(p2.x, p2.z);
+                    int sv = ModHash(fSeed + 23, 6);
+                    var go2 = PlaceSceneryMesh("BaghdadiHouse", shadowTr, RiversideMeshes.SimpleTownHouse(sv),
+                        mat, p2, Quaternion.Euler(0f, (farIdx % 2 == 0 ? 0f : 180f), 0f),
+                        Vector3.one * 1.15f, castShadows: false);
+                    AddSimpleBoxCollider(go2, new Vector3(0f, 4.5f, 0f), new Vector3(12f, 9f, 9.5f));
+                }
+
+                // Waterfront companion SimpleTownHouse tucked slightly forward between courtyard compounds.
+                if ((farIdx % 2) == 0)
+                {
+                    Vector3 pf = new Vector3(fx + 12.8f, 0f, farBankZ - 9.8f);
+                    if (HasSpace(placedBig, pf.x, pf.z, 6.0f))
+                    {
+                        pf.y = field.SampleVisualY(pf.x, pf.z);
+                        var goF = PlaceSceneryMesh("BaghdadiHouse", shadowTr, RiversideMeshes.SimpleTownHouse(ModHash(fSeed + 5, 6)),
+                            mat, pf, Quaternion.identity, Vector3.one * 0.94f, castShadows: true);
+                        AddSimpleBoxCollider(goF, new Vector3(0f, 4.2f, 0f), new Vector3(10.5f, 8.4f, 8.2f));
+                        placedBig.Add(new PlacedFootprint(pf.x, pf.z, 5.8f));
+                    }
+                }
+                farIdx++;
+            }
+        }
+
+        // -----------------------------------------------------------------------------
+        //  6. TIGRIS BOATS: WOVEN-REED GUFAS & SLIM WOODEN BALAM CANOES
+        // -----------------------------------------------------------------------------
+
+        static void PlaceRiverBoats(Transform shadowTr, Material mat,
+                                    out Vector4[] gufaPosRadius, out Vector4[] balamPosYaw)
+        {
+            float waterY = RiversideLayout.RiverWaterY - 0.04f;
+
+            Vector3[] gufas =
+            {
+                new Vector3(-72f, 0.22f, 2f),
+                new Vector3(-24f, 0.34f, 0f),
+                new Vector3( 28f, 0.16f, 3f),
+                new Vector3( 54f, 0.14f, 0f), // prime foreground gufa near embankment (View 1!)
+                new Vector3( 82f, 0.24f, 2f), // seated boatman clearly visible in View 1
+                new Vector3(106f, 0.15f, 1f),
+                new Vector3(124f, 0.44f, 3f), // drifting toward the arched bridge
+                new Vector3(144f, 0.62f, 0f),
+                new Vector3(168f, 0.22f, 2f),
+                new Vector3(212f, 0.38f, 1f),
+                new Vector3(252f, 0.28f, 3f)
+            };
+
+            gufaPosRadius = new Vector4[gufas.Length];
+            for (int i = 0; i < gufas.Length; i++)
+            {
+                float gx = gufas[i].x;
+                float frac = gufas[i].y;
+                int variant = Mathf.RoundToInt(gufas[i].z);
+                float nearZ = RiversideLayout.NearBankZ(gx) - 5.5f;
+                float farZ = RiversideLayout.FarBankZ(gx) + 10.0f;
+                float gz = Mathf.Lerp(nearZ, farZ, frac);
+                float sc = 0.95f + (i % 3) * 0.08f;
+
+                PlaceSceneryMesh("GufaBoat", shadowTr, RiversideMeshes.GufaBoat(variant), mat,
+                    new Vector3(gx, waterY, gz),
+                    Quaternion.Euler(0f, (i * 53f + 22f) % 360f, 0f),
+                    Vector3.one * sc, castShadows: true);
+
+                float baseR = (variant % 2 == 0) ? 1.55f : 1.32f;
+                gufaPosRadius[i] = new Vector4(gx, waterY, gz, baseR * sc);
+            }
+
+            Vector3[] balams =
+            {
+                new Vector3(-42f, 0.42f, 1f),
+                new Vector3( 68f, 0.30f, 1f), // hero balam gliding along foreground river (View 1!)
+                new Vector3(118f, 0.26f, 0f), // heading smoothly toward the arched bridge
+                new Vector3(186f, 0.48f, 0f),
+                new Vector3(238f, 0.40f, 1f)
+            };
+
+            balamPosYaw = new Vector4[balams.Length];
+            for (int i = 0; i < balams.Length; i++)
+            {
+                float bx = balams[i].x;
+                float frac = balams[i].y;
+                int variant = Mathf.RoundToInt(balams[i].z);
+                float nearZ = RiversideLayout.NearBankZ(bx) - 8.0f;
+                float farZ = RiversideLayout.FarBankZ(bx) + 12.0f;
+                float bz = Mathf.Lerp(nearZ, farZ, frac);
+                float yaw = (i % 2 == 0 ? 82f : -96f) + (i - 2) * 5f;
+
+                PlaceSceneryMesh("BalamCanoe", shadowTr, RiversideMeshes.BalamCanoe(variant), mat,
+                    new Vector3(bx, waterY, bz),
+                    Quaternion.Euler(0f, yaw, 0f),
+                    Vector3.one, castShadows: true);
+
+                balamPosYaw[i] = new Vector4(bx, waterY, bz, yaw);
+            }
+        }
+
+        // -----------------------------------------------------------------------------
+        //  7. MARKET & STREET LIFE CLUSTERS RIGHT BEHIND LANE WALLS (clearly visible!)
+        // -----------------------------------------------------------------------------
+
+        static void PlaceMarketAndStreetLife(Transform shadowTr, Transform detailTr, Material mat,
+                                             float half, List<Vector3> centers, List<Vector3> rights,
+                                             TrackField field, List<PlacedFootprint> placedBig,
+                                             List<OpenSquareSpot> openSquares, int worldSeed)
+        {
+            int n = centers.Count;
+            float clearMargin = half + 2.55f;
+
+            // ---- A. Hero bazaar clusters along the ENTIRE north embankment (Views 1 & 2!) ----
+            int[] embankmentClusterWps = { 17, 30, 44, 62, 76 };
+            int clusterCounter = 0;
+            for (int e = 0; e < embankmentClusterWps.Length; e++)
+            {
+                int wp = embankmentClusterWps[e] % n;
+                if (TryPlaceMarketClusterAtWaypoint(shadowTr, detailTr, mat, half, clearMargin,
+                    centers, rights, field, placedBig, wp, sideSign: -1, clusterCounter))
+                {
+                    clusterCounter++;
+                }
+            }
+
+            // ---- B. Guaranteed inland lane market clusters every ~60 m (every 20 waypoints!) ----
+            // Alternates left & right sides, and adds paired accents on the opposite side so every
+            // 60-75 m of inland driving frames striped awnings, fruit piles, samovar tea stalls,
+            // carts, stacked crates, hanging lanterns and potted plants right behind the lane walls!
+            int primarySide = -1;
+            for (int i = 92; i < n - 8; i += 20)
+            {
+                if (RiversideLayout.IsEmbankmentZone(centers[i].x, centers[i].z)) continue;
+
+                // Try exact waypoint, then ±2 waypoints if a tight curve or courtyard gate sits there.
+                bool placed = false;
+                int[] offsets = { 0, 2, -2, 4 };
+                for (int o = 0; o < offsets.Length && !placed; o++)
+                {
+                    int wp = (i + offsets[o] + n) % n;
+                    placed = TryPlaceMarketClusterAtWaypoint(shadowTr, detailTr, mat, half, clearMargin,
+                        centers, rights, field, placedBig, wp, primarySide, clusterCounter);
+                }
+
+                // Also drop a companion stall or cart on the opposite side slightly staggered (+7 wp)
+                // so both sides of View 3 and every inland lane feel genuinely alive!
+                int oppWp = (i + 7) % n;
+                if (!RiversideLayout.IsEmbankmentZone(centers[oppWp].x, centers[oppWp].z))
+                {
+                    TryPlaceSecondaryRoadsideVignette(shadowTr, detailTr, mat, half, clearMargin,
+                        centers, rights, field, placedBig, oppWp, -primarySide, clusterCounter);
+                }
+
+                if (placed) clusterCounter++;
+                primarySide = -primarySide;
+            }
+
+            // ---- C. Open-Square Bazaar Plazas (rich grouped tea stall + fruit stall + cart + plants!) ----
+            for (int sq = 0; sq < openSquares.Count; sq++)
+            {
+                var spot = openSquares[sq];
+                Vector3 p = spot.Center;
+                Quaternion rot = Quaternion.LookRotation(spot.FaceRoad, Vector3.up);
+                if (!field.IsClearOfRoad(p, clearMargin + 1.5f)) continue;
+
+                p.y = field.SampleVisualY(p.x, p.z);
+                if (HasSpace(placedBig, p.x, p.z, 1.8f))
+                {
+                    var teaGo = PlaceSceneryMesh("MarketStall", shadowTr, RiversideMeshes.TeaStall(sq & 1),
+                        mat, p, rot, Vector3.one, castShadows: true);
+                    AddSimpleBoxCollider(teaGo, new Vector3(0f, 1.50f, -0.30f), new Vector3(4.3f, 3.0f, 2.5f));
+                    placedBig.Add(new PlacedFootprint(p.x, p.z, 2.4f));
+                }
+
+                Vector3 stallPos = p + spot.Along * 5.2f - spot.FaceRoad * 1.2f;
+                if (field.IsClearOfRoad(stallPos, clearMargin + 1.2f) && HasSpace(placedBig, stallPos.x, stallPos.z, 1.8f))
+                {
+                    stallPos.y = field.SampleVisualY(stallPos.x, stallPos.z);
+                    var stGo = PlaceSceneryMesh("MarketStall", shadowTr, RiversideMeshes.MarketStall((sq + 1) % 3),
+                        mat, stallPos, rot * Quaternion.Euler(0f, -14f, 0f), Vector3.one, castShadows: true);
+                    AddSimpleBoxCollider(stGo, new Vector3(0f, 1.55f, 0f), new Vector3(4.0f, 3.1f, 2.1f));
+                    placedBig.Add(new PlacedFootprint(stallPos.x, stallPos.z, 2.2f));
+                }
+
+                Vector3 cartPos = p - spot.Along * 4.8f + spot.FaceRoad * 0.6f;
+                if (field.IsClearOfRoad(cartPos, clearMargin + 1.0f) && HasSpace(placedBig, cartPos.x, cartPos.z, 1.5f))
+                {
+                    cartPos.y = field.SampleVisualY(cartPos.x, cartPos.z);
+                    var cartGo = PlaceSceneryMesh("Cart", shadowTr, RiversideMeshes.WoodenCart(sq & 1),
+                        mat, cartPos, rot * Quaternion.Euler(0f, 65f, 0f), Vector3.one, castShadows: true);
+                    AddSimpleBoxCollider(cartGo, new Vector3(0f, 0.78f, 0f), new Vector3(1.8f, 1.56f, 2.4f));
+                    placedBig.Add(new PlacedFootprint(cartPos.x, cartPos.z, 1.7f));
+                }
+
+                Vector3 potPos = p - spot.Along * 2.6f + spot.FaceRoad * 1.6f;
+                if (field.IsClearOfRoad(potPos, clearMargin + 0.6f))
+                {
+                    potPos.y = field.SampleVisualY(potPos.x, potPos.z);
+                    PlaceSceneryMesh("PottedPlants", detailTr, RiversideMeshes.PottedPlantCluster(sq & 1),
+                        mat, potPos, rot, Vector3.one, castShadows: false);
+                }
+            }
+
+            // ---- D. Old wrought-iron street lamps along the embankment & inland lanes ----
+            // Placed after market clusters so lamps tuck gracefully between bazaar vignettes without blocking them.
+            for (int i = 6; i < n; i += 14)
+            {
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    bool embRight = (side > 0) && RiversideLayout.IsEmbankmentZone(centers[i].x, centers[i].z);
+                    if (!embRight && ((i / 14 + (side > 0 ? 1 : 0)) % 2 != 0)) continue;
+
+                    Vector3 outDir = rights[i] * side;
+                    Vector3 p = centers[i] + outDir * (half + 2.88f);
+                    if (!field.IsClearOfRoad(p, half + 2.50f)) continue;
+                    if (!HasSpace(placedBig, p.x, p.z, 1.25f)) continue;
+
+                    p.y = embRight ? -0.06f : field.SampleVisualY(p.x, p.z);
+                    Quaternion rot = Quaternion.LookRotation(-outDir, Vector3.up);
+                    int lampVar = (i / 14) & 1;
+                    var lampGo = PlaceSceneryMesh("Bollard", shadowTr, RiversideMeshes.StreetLamp(lampVar),
+                        mat, p, rot, Vector3.one, castShadows: true);
+                    AddSimpleBoxCollider(lampGo, new Vector3(0f, 2.2f, 0f), new Vector3(0.32f, 4.4f, 0.32f));
+                    placedBig.Add(new PlacedFootprint(p.x, p.z, 0.9f));
+                }
+            }
+
+            // ---- E. High overhead hanging lantern garlands spanning the inland old-town lanes ----
+            for (int i = 96; i < n - 24; i += 32)
+            {
+                Vector3 c = centers[i];
+                if (RiversideLayout.IsEmbankmentZone(c.x, c.z)) continue;
+                Vector3 fwd = centers[(i + 1) % n] - c;
+                fwd.y = 0f;
+                if (fwd.sqrMagnitude < 0.001f) continue;
+                Quaternion rot = Quaternion.LookRotation(fwd.normalized, Vector3.up);
+                PlaceSceneryMesh("LanternGarland", detailTr, RiversideMeshes.HangingLanterns(1),
+                    mat, c, rot, Vector3.one, castShadows: false);
+            }
+        }
+
+        static bool TryPlaceMarketClusterAtWaypoint(Transform shadowTr, Transform detailTr, Material mat,
+                                                    float half, float clearMargin,
+                                                    List<Vector3> centers, List<Vector3> rights,
+                                                    TrackField field, List<PlacedFootprint> placedBig,
+                                                    int wp, int sideSign, int clusterIdx)
+        {
+            Vector3 outDir = rights[wp] * sideSign;
+            Vector3 faceRoad = -outDir;
+            faceRoad.y = 0f;
+            if (faceRoad.sqrMagnitude < 0.001f) faceRoad = Vector3.forward;
+            faceRoad.Normalize();
+            Vector3 along = Vector3.Cross(Vector3.up, faceRoad).normalized;
+            Quaternion rot = Quaternion.LookRotation(faceRoad, Vector3.up);
+
+            // Tuck right behind the low lane wall (half + 3.92 m) so awnings, fruit pyramids & samovar show clearly!
+            bool leadWithTea = (clusterIdx % 3 == 1);
+            float mainSetback = leadWithTea ? 4.08f : 3.90f;
+            Vector3 pMain = centers[wp] + outDir * (half + mainSetback);
+
+            if (!field.IsClearOfRoad(pMain, clearMargin + 1.05f)) return false;
+            if (!field.IsClearOfRoad(pMain - along * 2.0f, clearMargin + 0.85f)) return false;
+            if (!field.IsClearOfRoad(pMain + along * 2.0f, clearMargin + 0.85f)) return false;
+            if (pMain.z < RiversideLayout.NearBankZ(pMain.x) + 2.6f) return false;
+            if (!HasSpace(placedBig, pMain.x, pMain.z, 1.55f)) return false;
+
+            pMain.y = field.SampleVisualY(pMain.x, pMain.z);
+
+            // 1. Primary stall (striped fruit market stall OR tea stall with brass samovar & low stools).
+            if (leadWithTea)
+            {
+                var teaGo = PlaceSceneryMesh("MarketStall", shadowTr, RiversideMeshes.TeaStall(clusterIdx & 1),
+                    mat, pMain, rot, Vector3.one, castShadows: true);
+                AddSimpleBoxCollider(teaGo, new Vector3(0f, 1.50f, -0.30f), new Vector3(4.3f, 3.0f, 2.5f));
+                placedBig.Add(new PlacedFootprint(pMain.x, pMain.z, 2.25f));
+            }
+            else
+            {
+                var stallGo = PlaceSceneryMesh("MarketStall", shadowTr, RiversideMeshes.MarketStall(clusterIdx % 3),
+                    mat, pMain, rot, Vector3.one, castShadows: true);
+                AddSimpleBoxCollider(stallGo, new Vector3(0f, 1.55f, 0f), new Vector3(4.0f, 3.1f, 2.1f));
+                placedBig.Add(new PlacedFootprint(pMain.x, pMain.z, 2.10f));
+            }
+
+            // 2. Companion prop right beside it (+4.6 m along wall): second stall, parked wooden cart, or draped carpet bench!
+            Vector3 pComp = pMain + along * 4.65f;
+            if (field.IsClearOfRoad(pComp, clearMargin + 0.95f)
+                && pComp.z > RiversideLayout.NearBankZ(pComp.x) + 2.6f
+                && HasSpace(placedBig, pComp.x, pComp.z, 1.50f))
+            {
+                pComp.y = field.SampleVisualY(pComp.x, pComp.z);
+                int compKind = clusterIdx % 3;
+                if (leadWithTea || compKind == 0)
+                {
+                    // Paired fruit stall beside tea stall, or parked wooden market cart!
+                    if (leadWithTea)
+                    {
+                        var st2 = PlaceSceneryMesh("MarketStall", shadowTr, RiversideMeshes.MarketStall((clusterIdx + 1) % 3),
+                            mat, pComp, rot, Vector3.one, castShadows: true);
+                        AddSimpleBoxCollider(st2, new Vector3(0f, 1.55f, 0f), new Vector3(4.0f, 3.1f, 2.1f));
+                        placedBig.Add(new PlacedFootprint(pComp.x, pComp.z, 2.05f));
+                    }
+                    else
+                    {
+                        Quaternion cartRot = rot * Quaternion.Euler(0f, (sideSign > 0 ? 78f : -78f), 0f);
+                        var cartGo = PlaceSceneryMesh("Cart", shadowTr, RiversideMeshes.WoodenCart(clusterIdx & 1),
+                            mat, pComp, cartRot, Vector3.one, castShadows: true);
+                        AddSimpleBoxCollider(cartGo, new Vector3(0f, 0.78f, 0f), new Vector3(1.8f, 1.56f, 2.4f));
+                        placedBig.Add(new PlacedFootprint(pComp.x, pComp.z, 1.75f));
+                    }
+                }
+                else if (compKind == 1)
+                {
+                    // Tea stall with samovar paired right beside fruit stall!
+                    var tea2 = PlaceSceneryMesh("MarketStall", shadowTr, RiversideMeshes.TeaStall(clusterIdx & 1),
+                        mat, pComp + outDir * 0.15f, rot, Vector3.one, castShadows: true);
+                    AddSimpleBoxCollider(tea2, new Vector3(0f, 1.50f, -0.30f), new Vector3(4.3f, 3.0f, 2.5f));
+                    placedBig.Add(new PlacedFootprint(pComp.x, pComp.z, 2.20f));
+                }
+                else
+                {
+                    // Low draped bazaar carpet bench (carpets draped down with fringe + rolled rugs).
+                    var rugGo = PlaceSceneryMesh("MarketStall", shadowTr, RiversideMeshes.CarpetRack(clusterIdx & 1),
+                        mat, pComp, rot * Quaternion.Euler(0f, Random.Range(-8f, 8f), 0f), Vector3.one, castShadows: true);
+                    AddSimpleBoxCollider(rugGo, new Vector3(0f, 0.75f, 0f), new Vector3(3.2f, 1.5f, 1.3f));
+                    placedBig.Add(new PlacedFootprint(pComp.x, pComp.z, 1.85f));
+                }
+            }
+
+            // 3. Tall stacked fruit crates, spice sacks, clay jar & potted plant right on the other flank (-3.4 m)!
+            Vector3 pCrate = pMain - along * 3.45f - outDir * 0.18f;
+            if (field.IsClearOfRoad(pCrate, clearMargin + 0.65f) && pCrate.z > RiversideLayout.NearBankZ(pCrate.x) + 2.2f)
+            {
+                pCrate.y = field.SampleVisualY(pCrate.x, pCrate.z);
+                PlaceSceneryMesh("FruitCrates", detailTr, RiversideMeshes.FruitCrateCluster(clusterIdx % 3),
+                    mat, pCrate, rot * Quaternion.Euler(0f, Random.Range(-10f, 10f), 0f), Vector3.one, castShadows: false);
+            }
+
+            // 4. Hanging brass lantern post & potted plants accenting the cluster!
+            Vector3 pLantern = pMain + along * 2.45f - outDir * 0.35f;
+            if (field.IsClearOfRoad(pLantern, clearMargin + 0.55f) && pLantern.z > RiversideLayout.NearBankZ(pLantern.x) + 2.2f)
+            {
+                pLantern.y = field.SampleVisualY(pLantern.x, pLantern.z);
+                PlaceSceneryMesh("HangingLantern", detailTr, RiversideMeshes.HangingLanterns(0),
+                    mat, pLantern, rot, Vector3.one, castShadows: false);
+            }
+
+            return true;
+        }
+
+        static void TryPlaceSecondaryRoadsideVignette(Transform shadowTr, Transform detailTr, Material mat,
+                                                      float half, float clearMargin,
+                                                      List<Vector3> centers, List<Vector3> rights,
+                                                      TrackField field, List<PlacedFootprint> placedBig,
+                                                      int wp, int sideSign, int idx)
+        {
+            Vector3 outDir = rights[wp] * sideSign;
+            Vector3 faceRoad = -outDir;
+            faceRoad.y = 0f;
+            if (faceRoad.sqrMagnitude < 0.001f) faceRoad = Vector3.forward;
+            faceRoad.Normalize();
+            Vector3 along = Vector3.Cross(Vector3.up, faceRoad).normalized;
+            Quaternion rot = Quaternion.LookRotation(faceRoad, Vector3.up);
+
+            Vector3 p = centers[wp] + outDir * (half + 3.85f);
+            if (!field.IsClearOfRoad(p, clearMargin + 0.95f)) return;
+            if (p.z < RiversideLayout.NearBankZ(p.x) + 2.6f) return;
+            if (!HasSpace(placedBig, p.x, p.z, 1.45f)) return;
+
+            p.y = field.SampleVisualY(p.x, p.z);
+            if ((idx & 1) == 0)
+            {
+                Quaternion cartRot = rot * Quaternion.Euler(0f, (sideSign > 0 ? -74f : 74f), 0f);
+                var cartGo = PlaceSceneryMesh("Cart", shadowTr, RiversideMeshes.WoodenCart(idx & 1),
+                    mat, p, cartRot, Vector3.one, castShadows: true);
+                AddSimpleBoxCollider(cartGo, new Vector3(0f, 0.78f, 0f), new Vector3(1.8f, 1.56f, 2.4f));
+                placedBig.Add(new PlacedFootprint(p.x, p.z, 1.75f));
+            }
+            else
+            {
+                var stGo = PlaceSceneryMesh("MarketStall", shadowTr, RiversideMeshes.MarketStall(idx % 3),
+                    mat, p, rot, Vector3.one, castShadows: true);
+                AddSimpleBoxCollider(stGo, new Vector3(0f, 1.55f, 0f), new Vector3(4.0f, 3.1f, 2.1f));
+                placedBig.Add(new PlacedFootprint(p.x, p.z, 2.05f));
+            }
+
+            Vector3 pp = p + along * 2.95f - outDir * 0.25f;
+            if (field.IsClearOfRoad(pp, clearMargin + 0.6f) && pp.z > RiversideLayout.NearBankZ(pp.x) + 2.2f)
+            {
+                pp.y = field.SampleVisualY(pp.x, pp.z);
+                PlaceSceneryMesh("PottedPlants", detailTr, RiversideMeshes.PottedPlantCluster(idx & 1),
+                    mat, pp, rot, Vector3.one, castShadows: false);
+            }
+        }
+
+        // -----------------------------------------------------------------------------
+        //  8. DATE PALM GROVES (embankment, courtyard walls, inner courtyards, oasis & far bank)
+        // -----------------------------------------------------------------------------
+
+        static void PlaceDatePalmGroves(Transform shadowTr, Material mat, float half,
+                                        TrackField field, List<PlacedFootprint> placedBig,
+                                        List<Vector3> courtyardPalmSpots, List<OpenSquareSpot> openSquares,
+                                        int worldSeed)
+        {
+            // ---- A. River embankment date palm groups (2-3 palms each along the quay, framing bridge) ----
+            float[] embGroupXs = { -102f, -66f, -20f, 32f, 70f, 110f, 162f, 206f };
+            for (int g = 0; g < embGroupXs.Length; g++)
+            {
+                float gx = embGroupXs[g];
+                int count = (g == 3 || g == 4 || g == 5) ? 3 : 2;
+                for (int k = 0; k < count; k++)
+                {
+                    float px = gx + (k - (count - 1) * 0.5f) * 5.8f + Random.Range(-0.8f, 0.8f);
+                    float nearZ = RiversideLayout.NearBankZ(px);
+                    float pz = nearZ + 1.05f + (k % 2) * 0.45f;
+                    float py = Mathf.Clamp(field.SampleVisualY(px, pz), -0.35f, -0.06f);
+                    Vector3 p = new Vector3(px, py, pz);
+
+                    if (!field.IsClearOfRoad(p, half + 2.85f)) continue;
+                    if (!HasSpace(placedBig, p.x, p.z, 1.5f)) continue;
+
+                    int variant = (g + k) & 3;
+                    float sc = 0.88f + Random.Range(0f, 0.24f);
+                    var palmGo = PlaceSceneryMesh("Trunk", shadowTr, RiversideMeshes.DatePalm(variant),
+                        mat, p, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f), Vector3.one * sc, castShadows: true);
+                    AddSimpleCapsuleCollider(palmGo, new Vector3(0f, 3.2f, 0f), 0.34f, 6.4f);
+                    placedBig.Add(new PlacedFootprint(p.x, p.z, 1.4f));
+                }
+            }
+
+            // ---- B. Courtyard palms: rising behind every courtyard wall gap AND inside CourtyardBlock courtyards! ----
+            var palmSpotsUsed = new List<PlacedFootprint>(160);
+            int maxCourtPalms = 44;
+            int courtPlaced = 0;
+            for (int s = 0; s < courtyardPalmSpots.Count && courtPlaced < maxCourtPalms; s++)
+            {
+                Vector3 anchor = courtyardPalmSpots[s];
+                // Place 1-2 palms per courtyard spot (note: courtyard spots lie inside CourtyardBlock's
+                // open inner courtyard, so check against road/river & other palms rather than blockFootprint!).
+                int count = (s < 24 || (s % 3 == 0)) ? 2 : 1;
+                for (int k = 0; k < count && courtPlaced < maxCourtPalms; k++)
+                {
+                    Vector2 off = k == 0 ? Vector2.zero : new Vector2(Mathf.Cos(s * 2.1f) * 2.5f, Mathf.Sin(s * 2.1f) * 2.5f);
+                    Vector3 p = anchor + new Vector3(off.x, 0f, off.y);
+                    if (p.z < RiversideLayout.NearBankZ(p.x) + 3.0f) continue;
+                    if (!field.IsClearOfRoad(p, half + 5.8f)) continue;
+                    if (!field.IsClearOfShortcut(p, 5.5f)) continue;
+                    if (!HasSpace(palmSpotsUsed, p.x, p.z, 2.2f)) continue;
+
+                    p.y = field.SampleVisualY(p.x, p.z);
+                    float sc = Random.Range(0.88f, 1.22f);
+                    var palmGo = PlaceSceneryMesh("Trunk", shadowTr, RiversideMeshes.DatePalm((s + k) & 3),
+                        mat, p, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f), Vector3.one * sc, castShadows: true);
+                    AddSimpleCapsuleCollider(palmGo, new Vector3(0f, 3.2f, 0f), 0.34f, 6.4f);
+                    palmSpotsUsed.Add(new PlacedFootprint(p.x, p.z, 2.1f));
+                    courtPlaced++;
+                }
+            }
+
+            // ---- C. Central infield oasis palm groves & open-square shade palms ----
+            Vector3 mid = field.TrackMid;
+            Vector3[] oasisCenters =
+            {
+                mid + new Vector3( -5f, 0f, -6f),
+                mid + new Vector3(-92f, 0f, 34f)
+            };
+            for (int cIdx = 0; cIdx < oasisCenters.Length; cIdx++)
+            {
+                Vector3 anchor = oasisCenters[cIdx];
+                for (int k = 0; k < 5; k++)
+                {
+                    float ang = (k / 5f) * (Mathf.PI * 2f) + cIdx * 0.8f;
+                    float rad = k == 0 ? 1.5f : Random.Range(4.8f, 10.5f);
+                    Vector3 p = anchor + new Vector3(Mathf.Cos(ang) * rad, 0f, Mathf.Sin(ang) * rad);
+                    if (!field.IsClearOfRoad(p, half + 6f) || !HasSpace(palmSpotsUsed, p.x, p.z, 2.2f)) continue;
+
+                    p.y = field.SampleVisualY(p.x, p.z);
+                    float sc = Random.Range(0.95f, 1.26f);
+                    var palmGo = PlaceSceneryMesh("Trunk", shadowTr, RiversideMeshes.DatePalm((cIdx + k) & 3),
+                        mat, p, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f), Vector3.one * sc, castShadows: true);
+                    AddSimpleCapsuleCollider(palmGo, new Vector3(0f, 3.2f, 0f), 0.34f, 6.4f);
+                    palmSpotsUsed.Add(new PlacedFootprint(p.x, p.z, 2.2f));
+                }
+            }
+
+            for (int sq = 0; sq < openSquares.Count; sq++)
+            {
+                var spot = openSquares[sq];
+                for (int k = -1; k <= 1; k += 2)
+                {
+                    Vector3 p = spot.Center + spot.Along * (k * 6.8f) - spot.FaceRoad * 4.2f;
+                    if (!field.IsClearOfRoad(p, half + 5.5f) || !HasSpace(placedBig, p.x, p.z, 2.0f)) continue;
+                    p.y = field.SampleVisualY(p.x, p.z);
+                    var palmGo = PlaceSceneryMesh("Trunk", shadowTr, RiversideMeshes.DatePalm((sq + k + 4) & 3),
+                        mat, p, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f), Vector3.one * 1.08f, castShadows: true);
+                    AddSimpleCapsuleCollider(palmGo, new Vector3(0f, 3.2f, 0f), 0.34f, 6.4f);
+                    placedBig.Add(new PlacedFootprint(p.x, p.z, 1.8f));
+                }
+            }
+
+            // ---- D. Lush far-bank date palm ribbon along the Tigris water's edge ----
+            for (float fx = -190f; fx <= 295f; fx += 38f)
+            {
+                int count = (ModHash(worldSeed + Mathf.RoundToInt(fx), 2) == 0) ? 3 : 2;
+                for (int k = 0; k < count; k++)
+                {
+                    float px = fx + (k - 1) * 4.8f;
+                    float farZ = RiversideLayout.FarBankZ(px);
+                    Vector3 p = new Vector3(px, 0f, farZ - 4.0f - (k % 2) * 3.0f);
+                    if (!HasSpace(placedBig, p.x, p.z, 2.0f)) continue;
+
+                    p.y = field.SampleVisualY(p.x, p.z);
+                    float sc = Random.Range(0.92f, 1.24f);
+                    var palmGo = PlaceSceneryMesh("Trunk", shadowTr, RiversideMeshes.DatePalm((k + Mathf.Abs(Mathf.RoundToInt(fx))) & 3),
+                        mat, p, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f), Vector3.one * sc, castShadows: false);
+                    AddSimpleCapsuleCollider(palmGo, new Vector3(0f, 3.2f, 0f), 0.34f, 6.4f);
+                    placedBig.Add(new PlacedFootprint(p.x, p.z, 1.8f));
+                }
             }
         }
     }

@@ -73,7 +73,10 @@ namespace CartoonRacer
             // ---- Tank division: three lanes wide, live guns --------------------------------
             new LevelDef("Iron Valley",      2, 0.50f, VehicleType.Tank,      TrackDefinition.IronValley),
             new LevelDef("Steel Yard",       3, 0.72f, VehicleType.Tank,      TrackDefinition.SteelYard),
-            new LevelDef("Ash Battalion",    3, 0.90f, VehicleType.Tank,      TrackDefinition.AshBattalion)
+            new LevelDef("Ash Battalion",    3, 0.90f, VehicleType.Tank,      TrackDefinition.AshBattalion),
+
+            // ---- Tigris Riverside: old Baghdad riverbank & town lanes ----------------------
+            new LevelDef("Tigris Riverside", 3, 0.78f, VehicleType.Car,       TrackDefinition.TigrisRiverside)
         };
 
         const string Key = "cr_unlocked";

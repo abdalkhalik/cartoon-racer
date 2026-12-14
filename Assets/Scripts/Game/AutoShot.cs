@@ -39,7 +39,8 @@ namespace CartoonRacer
             TrackTheme.Dunes,
             TrackTheme.Beach,
             TrackTheme.NeonCity,
-            TrackTheme.Mesa
+            TrackTheme.Mesa,
+            TrackTheme.Riverside
         };
 
         /// <summary>True only while an "-autoshot" run is active.</summary>

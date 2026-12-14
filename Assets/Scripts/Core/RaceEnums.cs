@@ -50,7 +50,8 @@ namespace CartoonRacer
         NeonCity,
         Mine,
         Farm,
-        Mesa
+        Mesa,
+        Riverside
     }
 
     /// <summary>What the racers drive on a given level — each has its own physics and visuals.</summary>

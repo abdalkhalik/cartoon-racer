@@ -10,7 +10,7 @@ namespace CartoonRacerEditor
 {
     /// <summary>
     /// Headless AI race audit, run via:
-    /// Unity.exe -batchmode -quit -executeMethod CartoonRacerEditor.AIRaceAudit.Run [-aiLevels 0,16,18,23,21]
+    /// Unity.exe -batchmode -quit -executeMethod CartoonRacerEditor.AIRaceAudit.Run [-aiLevels 0,16,18,23,21,27]
     /// or from the menu "Cartoon Racer/AI Race Audit".
     /// Spawns a full 5-car race grid (with the player slot AI-driven as in AutoShot) on each
     /// requested level under Classic and Tyre handling, simulates 30 s headlessly at 0.02 s steps,
@@ -32,7 +32,7 @@ namespace CartoonRacerEditor
         const float StuckGracePeriod = 3f;
         const float HitCooldownSeconds = 0.4f;
 
-        static readonly int[] DefaultLevels = { 0, 16, 18, 23, 21 };
+        static readonly int[] DefaultLevels = { 0, 16, 18, 23, 21, 27 };
 
         static readonly string[] RivalNames = { "Zippy", "Bruiser", "Cactus Kate", "Wobbles", "Sparkplug" };
         static readonly AIPersonality[] RivalPersonalities =
