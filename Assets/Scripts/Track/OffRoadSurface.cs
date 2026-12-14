@@ -14,5 +14,8 @@ namespace CartoonRacer
 
         [Tooltip("Extra rolling resistance applied on this surface.")]
         public float ExtraDrag = 1.8f;
+
+        [Tooltip("Tyre grip multiplier while a wheel is on this surface.")]
+        public float Grip = 0.8f;
     }
 }

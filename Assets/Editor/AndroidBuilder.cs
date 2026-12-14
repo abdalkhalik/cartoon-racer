@@ -14,6 +14,20 @@ namespace CartoonRacerEditor
     {
         public static void BuildAndroid()
         {
+            BuildAndroidApk("Builds/CartoonRacer.apk", BuildOptions.None);
+        }
+
+        /// <summary>
+        /// Development APK with the same settings and scenes as BuildAndroid(), built with
+        /// BuildOptions.Development so testers see the tyre debug overlay.
+        /// </summary>
+        public static void BuildAndroidDev()
+        {
+            BuildAndroidApk("Builds/CartoonRacer-dev.apk", BuildOptions.Development);
+        }
+
+        private static void BuildAndroidApk(string output, BuildOptions options)
+        {
             // Template materials must exist before the build so their shader variants ship.
             MaterialTemplates.EnsureTemplates();
 
@@ -47,11 +61,10 @@ namespace CartoonRacerEditor
             PlayerSettings.Android.useCustomKeystore = false;
 
             var scenes = new[] { "Assets/Scenes/SampleScene.unity" };
-            const string output = "Builds/CartoonRacer.apk";
 
             System.IO.Directory.CreateDirectory("Builds");
 
-            var report = BuildPipeline.BuildPlayer(scenes, output, BuildTarget.Android, BuildOptions.None);
+            var report = BuildPipeline.BuildPlayer(scenes, output, BuildTarget.Android, options);
             var summary = report.summary;
 
             Debug.Log("[AndroidBuilder] result=" + summary.result

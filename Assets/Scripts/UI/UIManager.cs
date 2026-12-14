@@ -40,6 +40,7 @@ namespace CartoonRacer
         Image[] _levelButtonImages;
         Text[] _carButtonLabels;
         Text _menuPointsLabel, _carPointsLabel, _resultsPointsLabel;
+        Text _handlingButtonLabel;
         Button _nextLevelButton;
         Coroutine _toastRoutine;
         Coroutine _countdownRoutine;
@@ -100,13 +101,17 @@ namespace CartoonRacer
                 new Vector2(-700f, -40f), new Vector2(700f, 40f));
             UIFactory.ShadowLabel("Text", subHolder, "Three laps. Four rivals. Ten power-ups.", 44, Color.white);
 
-            UIFactory.TextButton("Start", _menuPanel, "START RACE", Accent, new Vector2(0f, 40f), new Vector2(520f, 96f),
+            UIFactory.TextButton("Start", _menuPanel, "START RACE", Accent, new Vector2(0f, 80f), new Vector2(520f, 96f),
                 () => { if (OnStartRace != null) OnStartRace(); });
-            UIFactory.TextButton("Car", _menuPanel, "CHOOSE CAR", Accent2, new Vector2(0f, -80f), new Vector2(520f, 88f),
+            UIFactory.TextButton("Car", _menuPanel, "CHOOSE CAR", Accent2, new Vector2(0f, -28f), new Vector2(520f, 88f),
                 ShowCarSelect);
-            UIFactory.TextButton("Levels", _menuPanel, "LEVELS", new Color(0.55f, 0.85f, 0.4f), new Vector2(0f, -190f), new Vector2(520f, 88f),
+            UIFactory.TextButton("Levels", _menuPanel, "LEVELS", new Color(0.55f, 0.85f, 0.4f), new Vector2(0f, -132f), new Vector2(520f, 88f),
                 ShowLevelSelect);
-            UIFactory.TextButton("Quit", _menuPanel, "QUIT", new Color(0.85f, 0.35f, 0.35f), new Vector2(0f, -300f), new Vector2(520f, 76f),
+            var handlingButton = UIFactory.TextButton("Handling", _menuPanel, HandlingLabel(),
+                new Color(0.68f, 0.50f, 0.92f), new Vector2(0f, -236f), new Vector2(520f, 80f),
+                ToggleHandling);
+            _handlingButtonLabel = handlingButton.GetComponentInChildren<Text>();
+            UIFactory.TextButton("Quit", _menuPanel, "QUIT", new Color(0.85f, 0.35f, 0.35f), new Vector2(0f, -332f), new Vector2(520f, 76f),
                 QuitGame);
 
             var pointsHolder = UIFactory.Rect("Points", _menuPanel, new Vector2(1f, 1f), new Vector2(1f, 1f),
@@ -456,6 +461,7 @@ namespace CartoonRacer
         public void ShowMenu()
         {
             RefreshGarage();
+            if (_handlingButtonLabel != null) _handlingButtonLabel.text = HandlingLabel();
             Toggle(_menuPanel, true);
             Toggle(_carPanel, false);
             Toggle(_trackPanel, false);
@@ -581,6 +587,17 @@ namespace CartoonRacer
             }
             if (_carPointsLabel != null) _carPointsLabel.text = "YOUR POINTS: " + Wallet.Points;
             if (_menuPointsLabel != null) _menuPointsLabel.text = "PTS " + Wallet.Points;
+        }
+
+        static string HandlingLabel()
+        {
+            return PhysicsSettings.UseTyreModel ? "HANDLING: NEW" : "HANDLING: CLASSIC";
+        }
+
+        void ToggleHandling()
+        {
+            PhysicsSettings.UseTyreModel = !PhysicsSettings.UseTyreModel;
+            if (_handlingButtonLabel != null) _handlingButtonLabel.text = HandlingLabel();
         }
 
         void QuitGame()
