@@ -44,6 +44,7 @@ namespace CartoonRacer
 
             Color color = Palette.BodyColor(colorIndex);
 
+            CarArchetype archetype = CarArchetypes.ForIndex(colorIndex);
             CarVisual visual;
             switch (vehicle)
             {
@@ -52,7 +53,11 @@ namespace CartoonRacer
                 case VehicleType.Bike: visual = BikeVisualBuilder.Create(go.transform, color); break;
                 case VehicleType.Speedboat: visual = SpeedboatVisualBuilder.Create(go.transform, color); break;
                 case VehicleType.Tank: visual = TankVisualBuilder.Create(go.transform, color); break;
-                default: visual = CarVisualBuilder.Create(go.transform, color); break;
+                default:
+                    visual = LookSettings.Current == LookTier.Classic
+                        ? CarVisualBuilder.Create(go.transform, color)
+                        : CarKitBuilder.Create(go.transform, color, archetype);
+                    break;
             }
 
             // Compound colliders hug the silhouette, so contacts land where the bodywork actually
@@ -97,6 +102,8 @@ namespace CartoonRacer
             var car = go.AddComponent<CarController>();
             car.Visual = visual;
             car.ConfigureVehicle(vehicle);
+            if (vehicle == VehicleType.Car)
+                car.TyreDriveFront = CarArchetypes.TyreDriveFrontFor(archetype);
             car.DisplayName = displayName;
             car.BodyColor = color;
             car.IsPlayer = isPlayer;
@@ -112,7 +119,7 @@ namespace CartoonRacer
             // Tanks carry a main gun that works during the race, not just in the arena.
             if (vehicle == VehicleType.Tank) go.AddComponent<TankGun>();
 
-            if (isPlayer)
+            if (isPlayer && !AutoShot.Active)
             {
                 go.AddComponent<PlayerCarController>();
             }
@@ -120,9 +127,12 @@ namespace CartoonRacer
             {
                 var ai = go.AddComponent<AICarController>();
                 ai.ApplyPersonality(personality);
-                // Small per-car variation so no two rivals drive identically.
-                car.TopSpeed *= Random.Range(0.98f, 1.03f);
-                car.TurnSpeed *= Random.Range(0.97f, 1.04f);
+                if (!isPlayer)
+                {
+                    // Small per-car variation so no two rivals drive identically.
+                    car.TopSpeed *= Random.Range(0.98f, 1.03f);
+                    car.TurnSpeed *= Random.Range(0.97f, 1.04f);
+                }
             }
 
             go.AddComponent<CarStatusFX>();

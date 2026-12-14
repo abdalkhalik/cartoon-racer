@@ -18,6 +18,8 @@ namespace CartoonRacer
         public MeshRenderer[] BodyRenderers = new MeshRenderer[0];
         public MeshRenderer[] TailLights = new MeshRenderer[0];
         public Vector3 BaseScale = Vector3.one;
+        public float PaintSmoothness = 0.45f;
+        public float PaintMetallic = 0f;
 
         // The character at the controls. Kept out of BodyRenderers on purpose: repainting or
         // ghosting the vehicle must never recolour the driver's face.
@@ -103,7 +105,7 @@ namespace CartoonRacer
 
         public void SetBodyColor(Color color)
         {
-            var mat = MatFactory.Solid(color, 0.45f);
+            var mat = MatFactory.Solid(color, PaintSmoothness, PaintMetallic);
             for (int i = 0; i < BodyRenderers.Length; i++)
                 if (BodyRenderers[i] != null) BodyRenderers[i].sharedMaterial = mat;
         }

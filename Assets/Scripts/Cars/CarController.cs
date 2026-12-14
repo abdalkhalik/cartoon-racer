@@ -73,6 +73,9 @@ namespace CartoonRacer
         public float TyreHandbrakeGrip = 0.60f;
         public float TyreHandbrakeLock = 0.30f;
         public float TyreAngularDamping = 0.6f;
+        public float TyreRollPitchDamping = 3.5f;
+        public float TyreAntiRoll = 60f;
+        public float TyreRollAssist = 14f;
         public float TyreLateralStability = 0.5f;
 
         /// <summary>Set at spawn; planes use it to stay near the course.</summary>
@@ -128,6 +131,7 @@ namespace CartoonRacer
         public System.Action OnLanded;
         public System.Action<float> OnCrash;      // argument: impact strength 0..1
         public System.Action OnDriftSparks;
+        public System.Action OnRespawned;
 
         Vector3[] _springPoints;
         Vector3 _groundNormal = Vector3.up;
@@ -157,6 +161,7 @@ namespace CartoonRacer
         readonly Vector3[] _wheelNormal = new Vector3[4];
         readonly float[] _wheelLoadN = new float[4];
         readonly float[] _wheelGrip = new float[4];
+        readonly float[] _wheelCompression = new float[4];
         float _steerDelta;
         float _wheelbase = 2.64f;
         float _classicAngularDamping = 3.5f;
@@ -367,7 +372,7 @@ namespace CartoonRacer
                     gameObject.AddComponent<TyreDebugOverlay>();
             }
 
-            float targetAngularDamping = UseTyreModel ? TyreAngularDamping : _classicAngularDamping;
+            float targetAngularDamping = UseTyreModel ? 0f : _classicAngularDamping;
             if (Body.angularDamping != targetAngularDamping)
                 Body.angularDamping = targetAngularDamping;
 
@@ -390,6 +395,7 @@ namespace CartoonRacer
                 ApplyGripAndDrag(dt);
             }
             ApplySelfLeveling(dt);
+            if (UseTyreModel) ApplyTyreAngularDamping();
             if (Vehicle == VehicleType.Plane) ApplyFlightCentering();
             CheckFlipped(dt);
 
@@ -516,6 +522,7 @@ namespace CartoonRacer
                     _wheelGrounded[i] = false;
                     _wheelLoadN[i] = 0f;
                     _wheelGrip[i] = 1f;
+                    _wheelCompression[i] = 0f;
                 }
 
                 Vector3 world = transform.TransformPoint(_springPoints[i]);
@@ -558,10 +565,13 @@ namespace CartoonRacer
                     _wheelPoint[i] = hit.point;
                     _wheelNormal[i] = hit.normal;
                     _wheelLoadN[i] = force * Body.mass;
+                    _wheelCompression[i] = compression;
                     float offRoadGrip = offRoad != null ? offRoad.Grip : 1f;
                     _wheelGrip[i] = Surface.Grip * SurfaceGripBias() * offRoadGrip;
                 }
             }
+
+            if (useTyre) ApplyAntiRollBars();
 
             // Track the surface slope so drive forces follow hills instead of ploughing into them.
             _groundNormal = grounded > 0
@@ -587,6 +597,33 @@ namespace CartoonRacer
                 _lastAirTime = AirTime;
                 AirTime = 0f;
             }
+        }
+
+        /// <summary>
+        /// Anti-roll bars link the left and right springs of each axle: when one side compresses
+        /// more than the other, an equal and opposite vertical acceleration pushes the more-compressed
+        /// side up and the less-compressed side down, stiffening roll without hardening vertical bumps.
+        /// </summary>
+        void ApplyAntiRollBars()
+        {
+            if (_springPoints == null || _springPoints.Length < 4 || TyreAntiRoll <= 0f) return;
+
+            ApplyAntiRollAxle(0, 1);
+            ApplyAntiRollAxle(2, 3);
+        }
+
+        void ApplyAntiRollAxle(int left, int right)
+        {
+            if (!_wheelGrounded[left] || !_wheelGrounded[right]) return;
+
+            float antiRoll = (_wheelCompression[left] - _wheelCompression[right]) * TyreAntiRoll;
+            if (Mathf.Abs(antiRoll) < 1e-5f) return;
+
+            Vector3 up = transform.up;
+            Vector3 leftWorld = transform.TransformPoint(_springPoints[left]);
+            Vector3 rightWorld = transform.TransformPoint(_springPoints[right]);
+            Body.AddForceAtPosition(up * antiRoll, leftWorld, ForceMode.Acceleration);
+            Body.AddForceAtPosition(-up * antiRoll, rightWorld, ForceMode.Acceleration);
         }
 
         void ApplyDrive(float dt)
@@ -1086,7 +1123,11 @@ namespace CartoonRacer
         /// </summary>
         void ApplySelfLeveling(float dt)
         {
-            if (Vehicle == VehicleType.Car) return;
+            if (Vehicle == VehicleType.Car)
+            {
+                if (UseTyreModel) ApplyTyreRollStabiliser();
+                return;
+            }
 
             // Planes level hard, boats sway; two-wheelers stay firmly upright — their lean
             // is cosmetic (ApplyBank) so the physics body never actually tips over.
@@ -1106,6 +1147,61 @@ namespace CartoonRacer
             av.x = Mathf.Lerp(av.x, 0f, strength * dt);
             av.z = Mathf.Lerp(av.z, 0f, strength * dt);
             Body.angularVelocity = av;
+        }
+
+        /// <summary>
+        /// Replaces Rigidbody.angularDamping under the tyre model so yaw stays loose enough for
+        /// slides while roll and pitch keep Classic's damping against kerb and contact impulses.
+        /// </summary>
+        void ApplyTyreAngularDamping()
+        {
+            Vector3 av = Body.angularVelocity;
+            Vector3 up = transform.up;
+            Vector3 fwd = transform.forward;
+            Vector3 right = transform.right;
+
+            Body.AddTorque(-up * (Vector3.Dot(av, up) * TyreAngularDamping), ForceMode.Acceleration);
+            Body.AddTorque(-fwd * (Vector3.Dot(av, fwd) * TyreRollPitchDamping), ForceMode.Acceleration);
+            Body.AddTorque(-right * (Vector3.Dot(av, right) * TyreRollPitchDamping), ForceMode.Acceleration);
+        }
+
+        /// <summary>
+        /// Arcade roll stabiliser for the tyre model: when at least two wheels are on the ground
+        /// and roll exceeds 18 degrees, adds a righting torque and clamps roll rate so kerbs, bumps
+        /// and rival taps tilt the car without rolling it over. Airborne cars keep today's air levelling.
+        /// </summary>
+        void ApplyTyreRollStabiliser()
+        {
+            if (GroundedWheels < 2) return;
+
+            float assist = Mathf.Clamp01(AssistStrength);
+            if (assist <= 0f) return;
+
+            float upDot = Vector3.Dot(transform.up, Vector3.up);
+            float rightDot = Vector3.Dot(transform.right, Vector3.up);
+            if (upDot * upDot + rightDot * rightDot <= 1e-6f) return;
+
+            float thresholdRad = 18f * Mathf.Deg2Rad;
+            float roll = Mathf.Atan2(rightDot, upDot);
+            float excess = Mathf.Abs(roll) - thresholdRad;
+            if (excess <= 0f) return;
+
+            Vector3 fwd = transform.forward;
+
+            // Cap roll rate around the forward axis so kerb/contact spikes cannot throw the car over.
+            const float maxRollRate = 2.0f;
+            Vector3 av = Body.angularVelocity;
+            float rollRate = Vector3.Dot(av, fwd);
+            float clampedRollRate = Mathf.Clamp(rollRate, -maxRollRate, maxRollRate);
+            float targetRollRate = Mathf.Lerp(rollRate, clampedRollRate, assist);
+            if (targetRollRate != rollRate)
+            {
+                av += fwd * (targetRollRate - rollRate);
+                Body.angularVelocity = av;
+            }
+
+            float rightingAccel = -Mathf.Sign(roll) * excess * TyreRollAssist * assist;
+            Body.AddTorque(fwd * rightingAccel, ForceMode.Acceleration);
         }
 
         /// <summary>
@@ -1224,6 +1320,7 @@ namespace CartoonRacer
             _carContactTimer = 0f;
             _steerDelta = 0f;
             _slipDrifting = false;
+            if (OnRespawned != null) OnRespawned();
         }
 
         /// <summary>

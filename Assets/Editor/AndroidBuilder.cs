@@ -161,5 +161,105 @@ namespace CartoonRacerEditor
             if (summary.result != UnityEditor.Build.Reporting.BuildResult.Succeeded)
                 EditorApplication.Exit(1);
         }
+
+        /// <summary>
+        /// Windows 64-bit standalone build used to take real in-game screenshots with -autoshot.
+        /// Uses Mono for fast iteration and temporarily includes the "Mobile" quality level on
+        /// Standalone so the player can switch to Mobile and match Android rendering, restoring
+        /// both the previous Standalone backend and QualitySettings afterwards.
+        /// </summary>
+        public static void BuildWindowsShots()
+        {
+            MaterialTemplates.EnsureTemplates();
+            LookSetup.EnsureAssets();
+
+            ScriptingImplementation prevBackend = PlayerSettings.GetScriptingBackend(NamedBuildTarget.Standalone);
+            bool removedMobileExclusion = false;
+            var result = UnityEditor.Build.Reporting.BuildResult.Failed;
+
+            try
+            {
+                PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone, ScriptingImplementation.Mono2x);
+                removedMobileExclusion = SetMobileExcludedOnStandalone(false);
+
+                var scenes = new[] { "Assets/Scenes/SampleScene.unity" };
+                const string output = "Builds/Win/CartoonRacer.exe";
+                System.IO.Directory.CreateDirectory("Builds/Win");
+
+                var report = BuildPipeline.BuildPlayer(scenes, output, BuildTarget.StandaloneWindows64, BuildOptions.None);
+                var summary = report.summary;
+                result = summary.result;
+
+                Debug.Log("[AndroidBuilder] WIN result=" + summary.result
+                        + " size=" + (summary.totalSize / (1024 * 1024)) + "MB"
+                        + " errors=" + summary.totalErrors
+                        + " time=" + summary.totalTime.TotalMinutes.ToString("F1") + "min");
+            }
+            finally
+            {
+                PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone, prevBackend);
+                if (removedMobileExclusion)
+                    SetMobileExcludedOnStandalone(true);
+                AssetDatabase.SaveAssets();
+            }
+
+            if (result != UnityEditor.Build.Reporting.BuildResult.Succeeded)
+                EditorApplication.Exit(1);
+        }
+
+        static bool SetMobileExcludedOnStandalone(bool excluded)
+        {
+            var assets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/QualitySettings.asset");
+            if (assets == null || assets.Length == 0 || assets[0] == null) return false;
+
+            var qualityAsset = assets[0];
+            var so = new SerializedObject(qualityAsset);
+            var levelsProp = so.FindProperty("m_QualitySettings");
+            if (levelsProp == null || !levelsProp.isArray) return false;
+
+            for (int i = 0; i < levelsProp.arraySize; i++)
+            {
+                var elem = levelsProp.GetArrayElementAtIndex(i);
+                var nameProp = elem.FindPropertyRelative("name");
+                if (nameProp == null || nameProp.stringValue != "Mobile") continue;
+
+                var exclProp = elem.FindPropertyRelative("excludedTargetPlatforms");
+                if (exclProp == null || !exclProp.isArray) return false;
+
+                int standaloneIdx = -1;
+                for (int j = 0; j < exclProp.arraySize; j++)
+                {
+                    if (exclProp.GetArrayElementAtIndex(j).stringValue == "Standalone")
+                    {
+                        standaloneIdx = j;
+                        break;
+                    }
+                }
+
+                if (!excluded && standaloneIdx >= 0)
+                {
+                    exclProp.DeleteArrayElementAtIndex(standaloneIdx);
+                    so.ApplyModifiedPropertiesWithoutUndo();
+                    EditorUtility.SetDirty(qualityAsset);
+                    AssetDatabase.SaveAssets();
+                    return true;
+                }
+
+                if (excluded && standaloneIdx < 0)
+                {
+                    int idx = exclProp.arraySize;
+                    exclProp.InsertArrayElementAtIndex(idx);
+                    exclProp.GetArrayElementAtIndex(idx).stringValue = "Standalone";
+                    so.ApplyModifiedPropertiesWithoutUndo();
+                    EditorUtility.SetDirty(qualityAsset);
+                    AssetDatabase.SaveAssets();
+                    return true;
+                }
+
+                return false;
+            }
+
+            return false;
+        }
     }
 }

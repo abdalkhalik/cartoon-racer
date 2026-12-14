@@ -257,6 +257,216 @@ namespace CartoonRacerEditor
             Debug.Log("LOOK CAPTURE DONE: " + imageCount + " images");
         }
 
+        [MenuItem("Cartoon Racer/Capture Showroom", false, 13)]
+        public static void RunShowroom()
+        {
+            LookSetup.EnsureAssets();
+
+            string outDir = GetOutputDir();
+            Directory.CreateDirectory(outDir);
+
+            int savedQualityLevel = QualitySettings.GetQualityLevel();
+            bool switchedQuality = false;
+
+            SavedRenderState savedState = SaveRenderState();
+            UnityEngine.Random.State savedRandomState = UnityEngine.Random.state;
+            var disabledLights = DisableExistingDirectionalLights();
+
+            RenderTexture rt = null;
+            Texture2D tex = null;
+            Camera activeCaptureCam = null;
+            GameObject root = null;
+
+            Action<ScriptableRenderContext, Camera> onBeginCamera = (ctx, cam) =>
+            {
+                if (cam != activeCaptureCam) return;
+                if (!VolumeManager.instance.isInitialized) return;
+                VolumeManager.instance.ResetMainStack();
+                var data = cam.GetUniversalAdditionalCameraData();
+                LayerMask mask = data != null ? data.volumeLayerMask : (LayerMask)1;
+                VolumeManager.instance.Update(cam.transform, mask);
+            };
+
+            int imageCount = 0;
+
+            try
+            {
+                int mobileQualityIndex = FindQualityLevelIndex(MobileQualityName);
+                if (mobileQualityIndex >= 0)
+                {
+                    QualitySettings.SetQualityLevel(mobileQualityIndex, true);
+                    switchedQuality = true;
+                }
+                else
+                {
+                    Debug.LogWarning("[LookCapture] Quality level '" + MobileQualityName + "' not found; using current quality level.");
+                }
+
+                var rtDesc = new RenderTextureDescriptor(Width, Height, RenderTextureFormat.ARGB32, 24)
+                {
+                    sRGB = true,
+                    msaaSamples = 1
+                };
+                rt = new RenderTexture(rtDesc);
+                rt.Create();
+
+                tex = new Texture2D(Width, Height, TextureFormat.RGBA32, false, false);
+                RenderPipelineManager.beginCameraRendering += onBeginCamera;
+
+                UnityEngine.Random.InitState(20261);
+
+                root = new GameObject("LookCapture_Showroom");
+
+                // Flat neutral grey floor with top surface at y = 0.
+                Build.Part("ShowroomGround", PrimitiveType.Cube, root.transform,
+                    new Vector3(0f, -0.25f, 0f), new Vector3(140f, 0.5f, 140f),
+                    MatFactory.Solid(new Color(0.52f, 0.54f, 0.57f), 0.18f));
+
+                var sunGo = new GameObject("ShowroomSun");
+                sunGo.transform.SetParent(root.transform, false);
+                var sun = sunGo.AddComponent<Light>();
+                sun.type = LightType.Directional;
+
+                var camGo = new GameObject("ShowroomCamera");
+                camGo.transform.SetParent(root.transform, false);
+                var cam = camGo.AddComponent<Camera>();
+                cam.fieldOfView = 45f;
+                cam.nearClipPlane = 0.2f;
+                cam.farClipPlane = 400f;
+                cam.allowHDR = true;
+                cam.GetUniversalAdditionalCameraData();
+                activeCaptureCam = cam;
+
+                LevelDef sunnyLevel = FindFirstLevelForTheme(TrackTheme.SunnyMeadow);
+                TrackDefinition def = sunnyLevel != null
+                    ? sunnyLevel.MakeDef()
+                    : new TrackDefinition { Theme = TrackTheme.SunnyMeadow, Sky = Palette.Sky, Ground = Palette.Grass };
+
+                // Force Balanced tier before spawning so CarFactory uses CarKitBuilder.
+                LookSettings.Override = LookTier.Balanced;
+
+                var archetypes = (CarArchetype[])Enum.GetValues(typeof(CarArchetype));
+                var cars = new GameObject[archetypes.Length];
+                for (int i = 0; i < archetypes.Length; i++)
+                {
+                    CarArchetype arch = archetypes[i];
+                    int colorIndex = CarArchetypes.FirstIndexFor(arch);
+                    var carGo = CarFactory.Spawn(
+                        colorIndex,
+                        arch.ToString(),
+                        true,
+                        AIPersonality.Speedy,
+                        Pose.identity,
+                        root.transform,
+                        VehicleType.Car);
+
+                    var controller = carGo.GetComponent<CarController>();
+                    if (controller != null)
+                    {
+                        controller.Init();
+                        controller.ConfigureVehicle(VehicleType.Car);
+                    }
+
+                    carGo.SetActive(false);
+                    cars[i] = carGo;
+                }
+
+                Bounds worldBounds = new Bounds(Vector3.zero, new Vector3(120f, 60f, 120f));
+                WorldLook.Apply(def, cam, sun, worldBounds);
+                RefreshVolumeStack(cam);
+
+                // SunnyMeadow sun sits in (-X, +Y, -Z); placing camera at (+3.35, 1.60, -4.35) (~5.5 m)
+                // gives sunlit studio key lighting for both front (car yaw 180°) and rear (car yaw 0°) views.
+                Vector3 soloCamPos = new Vector3(3.35f, 1.60f, -4.35f);
+                Vector3 soloTarget = new Vector3(0f, 0.98f, 0f);
+                Quaternion frontYaw = Quaternion.Euler(0f, 180f, 0f);
+                Quaternion rearYaw = Quaternion.identity;
+
+                // Throwaway warm-up frame so URP shaders, reflection probe and shadows settle cleanly.
+                if (cars.Length > 0 && cars[0] != null)
+                {
+                    FrameHeroCar(cars[0], Vector3.zero, frontYaw, cam, soloCamPos, soloTarget);
+                    RefreshVolumeStack(cam);
+                    var warmup = new UniversalRenderPipeline.SingleCameraRequest { destination = rt };
+                    RenderPipeline.SubmitRenderRequest(cam, warmup);
+                    cars[0].SetActive(false);
+                }
+
+                // Individual three-quarter front and rear renders for each archetype.
+                for (int i = 0; i < archetypes.Length; i++)
+                {
+                    CarArchetype arch = archetypes[i];
+                    GameObject car = cars[i];
+                    if (car == null) continue;
+
+                    FrameHeroCar(car, Vector3.zero, frontYaw, cam, soloCamPos, soloTarget);
+                    CaptureShowroomShot(cam, rt, tex, Path.Combine(outDir, "car-" + arch + "-front.png"));
+                    imageCount++;
+
+                    FrameHeroCar(car, Vector3.zero, rearYaw, cam, soloCamPos, soloTarget);
+                    CaptureShowroomShot(cam, rt, tex, Path.Combine(outDir, "car-" + arch + "-rear.png"));
+                    imageCount++;
+
+                    car.SetActive(false);
+                }
+
+                // Lineup render: all four archetypes side by side from the front three-quarter angle.
+                const float spacing = 2.85f;
+                float startX = -0.5f * (cars.Length - 1) * spacing;
+                for (int i = 0; i < cars.Length; i++)
+                {
+                    if (cars[i] == null) continue;
+                    Vector3 pos = new Vector3(startX + i * spacing, 0f, 0f);
+                    FrameHeroCar(cars[i], pos, frontYaw, cam, new Vector3(4.8f, 2.25f, -9.6f), new Vector3(0f, 0.95f, 0f));
+                }
+                CaptureShowroomShot(cam, rt, tex, Path.Combine(outDir, "car-lineup.png"));
+                imageCount++;
+            }
+            finally
+            {
+                activeCaptureCam = null;
+                RenderPipelineManager.beginCameraRendering -= onBeginCamera;
+                LookSettings.Override = null;
+                WorldLook.Cleanup();
+
+                if (root != null)
+                    UnityEngine.Object.DestroyImmediate(root);
+
+                if (rt != null)
+                {
+                    rt.Release();
+                    UnityEngine.Object.DestroyImmediate(rt);
+                }
+                if (tex != null)
+                    UnityEngine.Object.DestroyImmediate(tex);
+
+                RestoreDirectionalLights(disabledLights);
+                RestoreRenderState(savedState);
+                UnityEngine.Random.state = savedRandomState;
+
+                if (switchedQuality)
+                    QualitySettings.SetQualityLevel(savedQualityLevel, true);
+            }
+
+            Debug.Log("SHOWROOM CAPTURE DONE: " + imageCount + " images");
+        }
+
+        static void CaptureShowroomShot(Camera cam, RenderTexture rt, Texture2D tex, string filePath)
+        {
+            RefreshVolumeStack(cam);
+            var request = new UniversalRenderPipeline.SingleCameraRequest { destination = rt };
+            RenderPipeline.SubmitRenderRequest(cam, request);
+
+            RenderTexture prevActive = RenderTexture.active;
+            RenderTexture.active = rt;
+            tex.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
+            tex.Apply(false, false);
+            RenderTexture.active = prevActive;
+
+            File.WriteAllBytes(filePath, tex.EncodeToPNG());
+            Debug.Log("[LookCapture] Saved " + filePath);
+        }
+
         static void FrameHeroCar(GameObject heroCar, Vector3 carPos, Quaternion carRot,
                                  Camera cam, Vector3 camPos, Vector3 camTarget)
         {

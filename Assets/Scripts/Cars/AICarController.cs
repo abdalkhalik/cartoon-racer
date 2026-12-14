@@ -43,17 +43,38 @@ namespace CartoonRacer
         float _rubberTimer;
 
         float _altSeed;
+        bool _initialized;
+        float _elapsedTime;
+
+        float Clock { get { return Application.isPlaying ? Time.time : _elapsedTime; } }
 
         void Awake()
         {
+            Init();
+        }
+
+        /// <summary>Caches component references and random phase. Safe to call in edit mode.</summary>
+        public void Init()
+        {
+            if (_initialized) return;
+            _initialized = true;
             _car = GetComponent<CarController>();
             _power = GetComponent<PowerUpUser>();
             _progress = GetComponent<RacerProgress>();
             _altSeed = Random.value * 6f;
         }
 
+        /// <summary>Seeds Unity's RNG and refreshes the AI's random phase for deterministic audits.</summary>
+        public void Init(int seed)
+        {
+            Random.InitState(seed);
+            _initialized = false;
+            Init();
+        }
+
         public void ApplyPersonality(AIPersonality personality)
         {
+            if (!_initialized) Init();
             Personality = personality;
             if (_progress != null) _progress.Personality = personality;
 
@@ -91,9 +112,19 @@ namespace CartoonRacer
 
         void Update()
         {
+            Tick(Time.deltaTime);
+        }
+
+        /// <summary>Advances AI decision-making by one step. Exposed for headless editor audits.</summary>
+        public void Tick(float dt)
+        {
+            if (!_initialized) Init();
+            if (_car == null) return;
+            if (!Application.isPlaying) _elapsedTime += dt;
+
             if (BattleMode)
             {
-                BattleUpdate();
+                BattleUpdate(dt);
                 return;
             }
 
@@ -104,7 +135,6 @@ namespace CartoonRacer
                 return;
             }
 
-            float dt = Time.deltaTime;
             _waypoint = Track.NearestIndex(transform.position, _waypoint, 20);
 
             UpdateBias(dt);
@@ -139,7 +169,7 @@ namespace CartoonRacer
             // and never pull the air brake.
             if (_car.Vehicle == VehicleType.Plane)
             {
-                throttle = Mathf.Sin(Time.time * 0.5f + _altSeed) * 0.3f;
+                throttle = Mathf.Sin(Clock * 0.5f + _altSeed) * 0.3f;
                 drift = false;
             }
 
@@ -158,15 +188,13 @@ namespace CartoonRacer
         }
 
         /// <summary>Arena brain: hunt the nearest living enemy and use whatever weapon arrives.</summary>
-        void BattleUpdate()
+        void BattleUpdate(float dt)
         {
             if (!_car.ControlsEnabled)
             {
                 _car.Input.Clear();
                 return;
             }
-
-            float dt = Time.deltaTime;
 
             _retargetTimer -= dt;
             if (_retargetTimer <= 0f || _battleTarget == null || IsDead(_battleTarget))
@@ -296,7 +324,7 @@ namespace CartoonRacer
             if (_mistakeTimer > 0f)
             {
                 _mistakeTimer -= dt;
-                _mistakeSteer = Mathf.Sin(Time.time * 7f) * 0.25f * MistakeChance * 3f;
+                _mistakeSteer = Mathf.Sin(Clock * 7f) * 0.25f * MistakeChance * 3f;
                 if (_mistakeTimer <= 0f) _mistakeSteer = 0f;
                 return;
             }
