@@ -134,6 +134,12 @@ namespace CartoonRacer
         // =============================================================================
         static void Forest(Transform root, TrackDefinition def, List<Vector3> centers, List<Vector3> rights)
         {
+            if (LookSettings.Current != LookTier.Classic)
+            {
+                GreenWorldDecorator.DecorateForest(root, def, centers, rights);
+                return;
+            }
+
             var trunk = MatFactory.Solid(new Color(0.36f, 0.24f, 0.15f), 0.1f);
             var pine = MatFactory.Solid(new Color(0.12f, 0.42f, 0.22f), 0.1f);
             var pineLight = MatFactory.Solid(new Color(0.20f, 0.56f, 0.28f), 0.1f);
@@ -271,6 +277,12 @@ namespace CartoonRacer
         // =============================================================================
         static void Swamp(Transform root, TrackDefinition def, List<Vector3> centers, List<Vector3> rights)
         {
+            if (LookSettings.Current != LookTier.Classic)
+            {
+                GreenWorldDecorator.DecorateSwamp(root, def, centers, rights);
+                return;
+            }
+
             var bark = MatFactory.Solid(new Color(0.30f, 0.26f, 0.20f), 0.1f);
             var canopy = MatFactory.Solid(new Color(0.24f, 0.46f, 0.26f), 0.1f);
             var water = MatFactory.Solid(new Color(0.22f, 0.34f, 0.24f), 0.6f);
@@ -409,6 +421,12 @@ namespace CartoonRacer
         // =============================================================================
         static void Farm(Transform root, TrackDefinition def, List<Vector3> centers, List<Vector3> rights)
         {
+            if (LookSettings.Current != LookTier.Classic)
+            {
+                GreenWorldDecorator.DecorateFarm(root, def, centers, rights);
+                return;
+            }
+
             var wood = MatFactory.Solid(new Color(0.72f, 0.24f, 0.20f), 0.15f);
             var roof = MatFactory.Solid(new Color(0.30f, 0.30f, 0.36f), 0.2f);
             var hay = MatFactory.Solid(new Color(0.90f, 0.76f, 0.32f), 0.1f);

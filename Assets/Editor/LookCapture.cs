@@ -278,75 +278,92 @@ namespace CartoonRacerEditor
                 tex = new Texture2D(Width, Height, TextureFormat.RGBA32, false, false);
                 RenderPipelineManager.beginCameraRendering += onBeginCamera;
 
-                TrackTheme theme = GetSceneryTheme();
-                LevelDef level = FindFirstLevelForTheme(theme);
-                if (level == null)
+                List<TrackTheme> themes = GetSceneryThemes();
+                for (int tIdx = 0; tIdx < themes.Count; tIdx++)
                 {
-                    Debug.LogError("[LookCapture] No non-battle level found for TrackTheme." + theme + ".");
-                    return;
+                    TrackTheme theme = themes[tIdx];
+                    LevelDef level = FindFirstLevelForTheme(theme);
+                    if (level == null)
+                    {
+                        Debug.LogError("[LookCapture] No non-battle level found for TrackTheme." + theme + ".");
+                        continue;
+                    }
+
+                    root = new GameObject("LookCapture_Scenery_" + theme);
+                    try
+                    {
+                        LookSettings.Override = LookTier.Balanced;
+                        UnityEngine.Random.InitState(10007 + (int)theme * 997);
+
+                        TrackDefinition def = level.MakeDef();
+                        BuiltTrack track = TrackBuilder.Generate(def, root.transform);
+                        var obstacles = root.AddComponent<ObstacleManager>();
+                        obstacles.BuildFor(track);
+
+                        GameObject heroCar = SpawnCaptureGrid(track, level, root.transform);
+
+                        var sunGo = new GameObject("ScenerySun");
+                        sunGo.transform.SetParent(root.transform, false);
+                        var sun = sunGo.AddComponent<Light>();
+                        sun.type = LightType.Directional;
+
+                        var camGo = new GameObject("SceneryCamera");
+                        camGo.transform.SetParent(root.transform, false);
+                        var cam = camGo.AddComponent<Camera>();
+                        cam.fieldOfView = 62f;
+                        cam.nearClipPlane = 0.3f;
+                        cam.farClipPlane = 950f;
+                        cam.allowHDR = true;
+                        cam.GetUniversalAdditionalCameraData();
+                        activeCaptureCam = cam;
+
+                        Bounds worldBounds = WorldLook.ComputeWorldBounds(track.Root, track.Waypoints);
+                        WorldLook.Apply(def, cam, sun, worldBounds);
+
+                        // Warm-up render at waypoint 12 before saving views.
+                        Vector3 carPos, camPos, camTarget;
+                        Quaternion carRot;
+                        ComputeChasePose(track, def, SceneryChaseWaypoints[0], out carPos, out carRot, out camPos, out camTarget);
+                        FrameHeroCar(heroCar, carPos, carRot, cam, camPos, camTarget);
+                        RefreshVolumeStack(cam);
+                        RenderPipeline.SubmitRenderRequest(cam, new UniversalRenderPipeline.SingleCameraRequest { destination = rt });
+
+                        // Views 1-3: race chase views spread along the track (waypoints 12, 60, 110).
+                        for (int i = 0; i < SceneryChaseWaypoints.Length; i++)
+                        {
+                            ComputeChasePose(track, def, SceneryChaseWaypoints[i], out carPos, out carRot, out camPos, out camTarget);
+                            FrameHeroCar(heroCar, carPos, carRot, cam, camPos, camTarget);
+                            string filePath = Path.Combine(outDir, string.Format("scenery-{0}-{1}.png", theme, i + 1));
+                            CaptureShowroomShot(cam, rt, tex, filePath);
+                            imageCount++;
+                        }
+
+                        // View 4: high wide overview shot of the whole world.
+                        int wideWp = FindSoutheastWaypoint(track.Waypoints);
+                        Vector3 wideOrigin = theme == TrackTheme.Riverside
+                            ? track.Waypoints.Point(wideWp) + new Vector3(55f, 68f, -155f)
+                            : track.Waypoints.Point(wideWp) + Vector3.up * 60f;
+                        Vector3 wideTarget = theme == TrackTheme.Riverside
+                            ? track.Center + new Vector3(15f, 4f, -45f)
+                            : track.Center + Vector3.up * 6f;
+
+                        ComputeChasePose(track, def, SceneryChaseWaypoints[0], out carPos, out carRot, out camPos, out camTarget);
+                        cam.fieldOfView = 56f;
+                        FrameHeroCar(heroCar, carPos, carRot, cam, wideOrigin, wideTarget);
+                        CaptureShowroomShot(cam, rt, tex, Path.Combine(outDir, string.Format("scenery-{0}-4.png", theme)));
+                        imageCount++;
+                    }
+                    finally
+                    {
+                        activeCaptureCam = null;
+                        WorldLook.Cleanup();
+                        if (root != null)
+                        {
+                            UnityEngine.Object.DestroyImmediate(root);
+                            root = null;
+                        }
+                    }
                 }
-
-                LookSettings.Override = LookTier.Balanced;
-                UnityEngine.Random.InitState(10007 + (int)theme * 997);
-
-                root = new GameObject("LookCapture_Scenery_" + theme);
-                TrackDefinition def = level.MakeDef();
-                BuiltTrack track = TrackBuilder.Generate(def, root.transform);
-                var obstacles = root.AddComponent<ObstacleManager>();
-                obstacles.BuildFor(track);
-
-                GameObject heroCar = SpawnCaptureGrid(track, level, root.transform);
-
-                var sunGo = new GameObject("ScenerySun");
-                sunGo.transform.SetParent(root.transform, false);
-                var sun = sunGo.AddComponent<Light>();
-                sun.type = LightType.Directional;
-
-                var camGo = new GameObject("SceneryCamera");
-                camGo.transform.SetParent(root.transform, false);
-                var cam = camGo.AddComponent<Camera>();
-                cam.fieldOfView = 62f;
-                cam.nearClipPlane = 0.3f;
-                cam.farClipPlane = 950f;
-                cam.allowHDR = true;
-                cam.GetUniversalAdditionalCameraData();
-                activeCaptureCam = cam;
-
-                Bounds worldBounds = WorldLook.ComputeWorldBounds(track.Root, track.Waypoints);
-                WorldLook.Apply(def, cam, sun, worldBounds);
-
-                // Warm-up render at waypoint 12 before saving views.
-                Vector3 carPos, camPos, camTarget;
-                Quaternion carRot;
-                ComputeChasePose(track, def, SceneryChaseWaypoints[0], out carPos, out carRot, out camPos, out camTarget);
-                FrameHeroCar(heroCar, carPos, carRot, cam, camPos, camTarget);
-                RefreshVolumeStack(cam);
-                RenderPipeline.SubmitRenderRequest(cam, new UniversalRenderPipeline.SingleCameraRequest { destination = rt });
-
-                // Views 1-3: race chase views spread along the track (waypoints 12, 60, 110).
-                for (int i = 0; i < SceneryChaseWaypoints.Length; i++)
-                {
-                    ComputeChasePose(track, def, SceneryChaseWaypoints[i], out carPos, out carRot, out camPos, out camTarget);
-                    FrameHeroCar(heroCar, carPos, carRot, cam, camPos, camTarget);
-                    string filePath = Path.Combine(outDir, string.Format("scenery-{0}-{1}.png", theme, i + 1));
-                    CaptureShowroomShot(cam, rt, tex, filePath);
-                    imageCount++;
-                }
-
-                // View 4: high wide overview shot of the whole world.
-                int wideWp = FindSoutheastWaypoint(track.Waypoints);
-                Vector3 wideOrigin = theme == TrackTheme.Riverside
-                    ? track.Waypoints.Point(wideWp) + new Vector3(55f, 68f, -155f)
-                    : track.Waypoints.Point(wideWp) + Vector3.up * 60f;
-                Vector3 wideTarget = theme == TrackTheme.Riverside
-                    ? track.Center + new Vector3(15f, 4f, -45f)
-                    : track.Center + Vector3.up * 6f;
-
-                ComputeChasePose(track, def, SceneryChaseWaypoints[0], out carPos, out carRot, out camPos, out camTarget);
-                cam.fieldOfView = 56f;
-                FrameHeroCar(heroCar, carPos, carRot, cam, wideOrigin, wideTarget);
-                CaptureShowroomShot(cam, rt, tex, Path.Combine(outDir, string.Format("scenery-{0}-4.png", theme)));
-                imageCount++;
             }
             finally
             {
@@ -709,22 +726,37 @@ namespace CartoonRacerEditor
             return null;
         }
 
-        static TrackTheme GetSceneryTheme()
+        static List<TrackTheme> GetSceneryThemes()
         {
+            var result = new List<TrackTheme>();
             string[] args = Environment.GetCommandLineArgs();
             for (int i = 0; i < args.Length - 1; i++)
             {
                 if (string.Equals(args[i], "-sceneryTheme", StringComparison.OrdinalIgnoreCase)
                     && !string.IsNullOrEmpty(args[i + 1]))
                 {
-                    TrackTheme parsed;
-                    if (Enum.TryParse(args[i + 1].Trim(), true, out parsed) && Enum.IsDefined(typeof(TrackTheme), parsed))
-                        return parsed;
-                    Debug.LogWarning("[LookCapture] Unknown -sceneryTheme '" + args[i + 1] + "'; defaulting to Mesa.");
-                    return TrackTheme.Mesa;
+                    string[] tokens = args[i + 1].Split(',');
+                    for (int t = 0; t < tokens.Length; t++)
+                    {
+                        string tok = tokens[t].Trim();
+                        if (string.IsNullOrEmpty(tok)) continue;
+                        TrackTheme parsed;
+                        if (Enum.TryParse(tok, true, out parsed) && Enum.IsDefined(typeof(TrackTheme), parsed))
+                        {
+                            if (!result.Contains(parsed))
+                                result.Add(parsed);
+                        }
+                        else
+                        {
+                            Debug.LogWarning("[LookCapture] Unknown -sceneryTheme entry '" + tok + "'; skipping.");
+                        }
+                    }
+                    break;
                 }
             }
-            return TrackTheme.Mesa;
+            if (result.Count == 0)
+                result.Add(TrackTheme.Mesa);
+            return result;
         }
 
         static string GetOutputDir()

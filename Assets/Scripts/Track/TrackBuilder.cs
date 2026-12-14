@@ -292,10 +292,12 @@ namespace CartoonRacer
                 Wall(lat, centers, rights, -half - 2.0f, def.WallHeight, true), wallMat, true);
             var wallR = Build.MeshObject("Wall_R", walls,
                 Wall(lat, centers, rights, half + 2.0f, def.WallHeight, false), wallMat, true);
-            if (stylizedTerrain && (def.Theme == TrackTheme.Mesa || def.Theme == TrackTheme.Riverside))
+            if (stylizedTerrain && (def.Theme == TrackTheme.Mesa || def.Theme == TrackTheme.Riverside
+                || def.Theme == TrackTheme.SunnyMeadow || def.Theme == TrackTheme.Forest
+                || def.Theme == TrackTheme.Farm || def.Theme == TrackTheme.Swamp))
             {
                 // Keep Wall_L and Wall_R colliders untouched for physics and PhysicsAudit;
-                // EnvironmentDecorator builds restyled walls along the same line.
+                // stylized decorators build restyled visual-only walls along the same line.
                 var wmrL = wallL.GetComponent<MeshRenderer>();
                 var wmrR = wallR.GetComponent<MeshRenderer>();
                 if (wmrL != null) wmrL.enabled = false;
@@ -340,7 +342,7 @@ namespace CartoonRacer
 
             // ---- visual terrain (non-Classic land tracks; slab + shoulder colliders stay intact)
             if (stylizedTerrain)
-                TrackTerrain.Build(surfaces, def, centers, result.ShortcutPoints);
+                TrackTerrain.Build(surfaces, def, centers, result.ShortcutPoints, rights);
 
             // ---- scenery ----------------------------------------------------------------------
             TrackDecorator.Decorate(result, centers, rights);

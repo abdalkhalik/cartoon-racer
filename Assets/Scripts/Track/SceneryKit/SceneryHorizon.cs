@@ -16,6 +16,9 @@ namespace CartoonRacer
             if (field == null) return null;
             if (def.Theme == TrackTheme.Riverside)
                 return BuildRiversideSkyline(sceneryRoot, def, field, sceneryMat);
+            if (def.Theme == TrackTheme.SunnyMeadow || def.Theme == TrackTheme.Forest
+                || def.Theme == TrackTheme.Farm || def.Theme == TrackTheme.Swamp)
+                return BuildGreenWorldHorizon(sceneryRoot, def, field, sceneryMat);
 
             Vector3 mid = field.TrackMid;
             float halfSpanX = (field.TrackMax.x - field.TrackMin.x) * 0.5f;
@@ -63,6 +66,169 @@ namespace CartoonRacer
             if (mr != null)
                 mr.shadowCastingMode = ShadowCastingMode.Off;
             return go;
+        }
+
+        /// <summary>
+        /// Two-layer 3D atmospheric horizon ring tailored for each green world:
+        ///   - SunnyMeadow: soft rolling emerald-sage pastoral hills &amp; hazy blue countryside downs.
+        ///   - Forest: serrated pine-treeline silhouettes backed by misty blue-spruce mountain ridges.
+        ///   - Farm: broad gentle golden-green rolling hills fading into warm late-afternoon haze.
+        ///   - Swamp: low misty cypress-treeline bayou ring melting smoothly into humid swamp fog.
+        /// </summary>
+        static GameObject BuildGreenWorldHorizon(Transform sceneryRoot, TrackDefinition def,
+                                                 TrackField field, Material sceneryMat)
+        {
+            Vector3 mid = field.TrackMid;
+            float halfSpanX = (field.TrackMax.x - field.TrackMin.x) * 0.5f;
+            float halfSpanZ = (field.TrackMax.z - field.TrackMin.z) * 0.5f;
+
+            float innerRx = Mathf.Clamp(halfSpanX + 195f, 345f, 445f);
+            float innerRz = Mathf.Clamp(halfSpanZ + 205f, 335f, 425f);
+            float outerRx = innerRx + 85f;
+            float outerRz = innerRz + 85f;
+
+            int seed = (def.Name != null ? def.Name.GetHashCode() : 53) ^ ((int)def.Theme * 4219);
+            var builder = new SceneryMeshBuilder();
+            float baseY = field.SlabTopY - 10f;
+
+            if (def.Theme == TrackTheme.SunnyMeadow)
+            {
+                Color inLow  = new Color(0.21f, 0.36f, 0.19f);
+                Color inMid  = new Color(0.30f, 0.44f, 0.24f);
+                Color inHigh = new Color(0.40f, 0.52f, 0.30f);
+                Color outLow  = new Color(0.45f, 0.60f, 0.62f);
+                Color outMid  = new Color(0.55f, 0.70f, 0.76f);
+                Color outHigh = new Color(0.65f, 0.79f, 0.87f);
+
+                AddSilhouetteRing(builder, mid, baseY, innerRx, innerRz,
+                    segments: 72, minHeight: 20f, maxHeight: 56f, ridgeDepth: 52f,
+                    mesaPlateauBias: 0.0f, inLow, inMid, inHigh, seed);
+                AddSilhouetteRing(builder, mid, baseY - 6f, outerRx, outerRz,
+                    segments: 64, minHeight: 38f, maxHeight: 88f, ridgeDepth: 68f,
+                    mesaPlateauBias: 0.0f, outLow, outMid, outHigh, seed + 409);
+            }
+            else if (def.Theme == TrackTheme.Forest)
+            {
+                // Dense inner serrated conifer treeline silhouette + outer tall misty pine mountain ridges.
+                Color treeLow  = new Color(0.09f, 0.21f, 0.13f);
+                Color treeMid  = new Color(0.14f, 0.30f, 0.18f);
+                Color treeTop  = new Color(0.21f, 0.39f, 0.25f);
+                Color mtnLow   = new Color(0.24f, 0.40f, 0.40f);
+                Color mtnMid   = new Color(0.37f, 0.54f, 0.55f);
+                Color mtnHigh  = new Color(0.52f, 0.68f, 0.70f);
+
+                AddTreelineRing(builder, mid, baseY + 4f, innerRx - 38f, innerRz - 38f,
+                    segments: 112, baseHeight: 28f, spireAmp: 30f, ridgeDepth: 40f,
+                    treeLow, treeMid, treeTop, seed);
+                AddSilhouetteRing(builder, mid, baseY - 6f, outerRx, outerRz,
+                    segments: 68, minHeight: 48f, maxHeight: 118f, ridgeDepth: 66f,
+                    mesaPlateauBias: 0.05f, mtnLow, mtnMid, mtnHigh, seed + 521);
+            }
+            else if (def.Theme == TrackTheme.Farm)
+            {
+                Color inLow  = new Color(0.32f, 0.44f, 0.22f);
+                Color inMid  = new Color(0.46f, 0.54f, 0.28f);
+                Color inHigh = new Color(0.58f, 0.61f, 0.36f);
+                Color outLow  = new Color(0.56f, 0.62f, 0.52f);
+                Color outMid  = new Color(0.68f, 0.72f, 0.62f);
+                Color outHigh = new Color(0.80f, 0.80f, 0.70f);
+
+                AddSilhouetteRing(builder, mid, baseY, innerRx, innerRz,
+                    segments: 68, minHeight: 16f, maxHeight: 46f, ridgeDepth: 54f,
+                    mesaPlateauBias: 0.0f, inLow, inMid, inHigh, seed);
+                AddSilhouetteRing(builder, mid, baseY - 6f, outerRx, outerRz,
+                    segments: 60, minHeight: 30f, maxHeight: 72f, ridgeDepth: 68f,
+                    mesaPlateauBias: 0.0f, outLow, outMid, outHigh, seed + 613);
+            }
+            else
+            {
+                // Swamp: misty low bayou cypress treeline & foggy marshland outer band.
+                Color treeLow  = new Color(0.14f, 0.23f, 0.14f);
+                Color treeMid  = new Color(0.22f, 0.33f, 0.21f);
+                Color treeTop  = new Color(0.32f, 0.43f, 0.30f);
+                Color fogLow   = new Color(0.45f, 0.53f, 0.44f);
+                Color fogMid   = new Color(0.55f, 0.63f, 0.54f);
+                Color fogHigh  = new Color(0.64f, 0.72f, 0.64f);
+
+                AddTreelineRing(builder, mid, baseY + 5f, innerRx - 64f, innerRz - 64f,
+                    segments: 96, baseHeight: 17f, spireAmp: 22f, ridgeDepth: 32f,
+                    treeLow, treeMid, treeTop, seed);
+                AddSilhouetteRing(builder, mid, baseY - 4f, innerRx + 35f, innerRz + 35f,
+                    segments: 56, minHeight: 22f, maxHeight: 44f, ridgeDepth: 48f,
+                    mesaPlateauBias: 0.10f, fogLow, fogMid, fogHigh, seed + 733);
+            }
+
+            Mesh mesh = builder.ToMesh("HorizonRing_" + def.Theme);
+            var go = CartoonRacer.Build.MeshObject("HorizonRing", sceneryRoot, mesh, sceneryMat, false);
+            go.isStatic = true;
+            var mr = go.GetComponent<MeshRenderer>();
+            if (mr != null)
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+            return go;
+        }
+
+        /// <summary>
+        /// Builds a jagged organic treeline silhouette ring (alternating tree crowns &amp; canopy gaps)
+        /// for Forest pine horizons and Swamp bayou cypress treelines.
+        /// </summary>
+        static void AddTreelineRing(SceneryMeshBuilder builder, Vector3 center, float baseY,
+                                    float rx, float rz, int segments,
+                                    float baseHeight, float spireAmp, float ridgeDepth,
+                                    Color lowCol, Color midCol, Color highCol, int seed)
+        {
+            const int profileCount = 4;
+            var verts = new Vector3[profileCount * segments];
+            var cols = new Color[profileCount * segments];
+
+            for (int j = 0; j < segments; j++)
+            {
+                float a = (j / (float)segments) * (Mathf.PI * 2f);
+                float ca = Mathf.Cos(a);
+                float sa = Mathf.Sin(a);
+
+                float broad = SceneryNoise.Fbm2D(ca * 2.8f + 7.1f, sa * 2.8f - 4.3f, 3, seed);
+                float crown = (j & 1) == 0 ? 1.0f : 0.64f;
+                float treeVar = 0.72f + 0.56f * SceneryNoise.Hash(j, seed, 19);
+                float peakH = baseHeight * (0.70f + 0.55f * broad) + spireAmp * crown * treeVar;
+
+                float rJit = 0.96f + 0.08f * SceneryNoise.Value2D(ca * 4.5f, sa * 4.5f, seed + 83);
+                float radX = rx * rJit;
+                float radZ = rz * rJit;
+                Vector3 dirXZ = new Vector3(ca, 0f, sa);
+
+                float[] rOff = { -ridgeDepth * 0.35f, 0f, ridgeDepth * 0.38f, ridgeDepth * 0.80f };
+                float[] hMul = { 0.00f, 1.00f, 0.88f, 0.05f };
+
+                for (int p = 0; p < profileCount; p++)
+                {
+                    int idx = p * segments + j;
+                    verts[idx] = new Vector3(
+                        center.x + ca * radX + dirXZ.x * rOff[p],
+                        baseY + peakH * hMul[p],
+                        center.z + sa * radZ + dirXZ.z * rOff[p]);
+                    cols[idx] = p == 0 ? lowCol : (p == 1 ? highCol : (p == 2 ? midCol : lowCol));
+                }
+            }
+
+            var tris = new int[(profileCount - 1) * segments * 6];
+            int t = 0;
+            for (int p = 0; p < profileCount - 1; p++)
+            {
+                int row0 = p * segments;
+                int row1 = (p + 1) * segments;
+                for (int j = 0; j < segments; j++)
+                {
+                    int jNext = (j + 1) % segments;
+                    int a00 = row0 + j;
+                    int a01 = row0 + jNext;
+                    int a10 = row1 + j;
+                    int a11 = row1 + jNext;
+                    tris[t++] = a00; tris[t++] = a01; tris[t++] = a11;
+                    tris[t++] = a00; tris[t++] = a11; tris[t++] = a10;
+                }
+            }
+
+            builder.AddSmoothIndexed(verts, cols, tris);
         }
 
         /// <summary>

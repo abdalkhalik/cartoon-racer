@@ -20,16 +20,62 @@ namespace CartoonRacer
         /// <summary>Most recently generated track field so EnvironmentDecorator can ground props cleanly.</summary>
         public static TrackField CurrentField { get; private set; }
 
+        /// <summary>Shared pond sites carved into the current terrain (SunnyMeadow / Swamp).</summary>
+        public static List<GreenWorldLayout.PondSite> CurrentPonds { get; private set; }
+
+        /// <summary>Shared decorative stream channel carved into the current terrain (Forest).</summary>
+        public static GreenWorldLayout.StreamPath CurrentStream { get; private set; }
+
+        /// <summary>Shared winding country lane painted into the current terrain (SunnyMeadow).</summary>
+        public static GreenWorldLayout.MeadowLanePath CurrentMeadowLane { get; private set; }
+
         public static TrackField Build(Transform surfacesRoot, TrackDefinition def,
-                                       List<Vector3> centers, List<Vector3> shortcutPoints = null)
+                                       List<Vector3> centers, List<Vector3> shortcutPoints = null,
+                                       List<Vector3> rights = null)
         {
             if (centers == null || centers.Count < 4) return null;
 
             var field = new TrackField(def, centers, shortcutPoints, FineMargin + OuterSkirt + 20f, 6f);
             CurrentField = field;
+            CurrentPonds = null;
+            CurrentStream = default(GreenWorldLayout.StreamPath);
+            CurrentMeadowLane = default(GreenWorldLayout.MeadowLanePath);
 
-            float[] xs = BuildAxisCoords(field.TrackMin.x, field.TrackMax.x);
-            float[] zs = BuildAxisCoords(field.TrackMin.z, field.TrackMax.z);
+            List<Vector3> trackRights = rights;
+            if (trackRights == null || trackRights.Count != centers.Count)
+            {
+                int cn = centers.Count;
+                trackRights = new List<Vector3>(cn);
+                for (int i = 0; i < cn; i++)
+                {
+                    Vector3 fwd = centers[(i + 1) % cn] - centers[(i - 1 + cn) % cn];
+                    fwd.y = 0f;
+                    if (fwd.sqrMagnitude < 0.0001f) fwd = Vector3.forward;
+                    fwd.Normalize();
+                    trackRights.Add(Vector3.Cross(Vector3.up, fwd).normalized);
+                }
+            }
+
+            int seed = GreenWorldLayout.LayoutSeed(def);
+
+            // Compute shared spatial water/lane features BEFORE sampling terrain heights so basins align 1:1.
+            if (def.Theme == TrackTheme.SunnyMeadow)
+            {
+                CurrentPonds = GreenWorldLayout.ComputeMeadowPonds(field, centers, trackRights);
+                CurrentMeadowLane = GreenWorldLayout.ComputeMeadowCountryLane(field, centers, trackRights, CurrentPonds, seed);
+            }
+            else if (def.Theme == TrackTheme.Swamp)
+            {
+                CurrentPonds = GreenWorldLayout.ComputeSwampPonds(field, centers, trackRights, seed);
+            }
+            else if (def.Theme == TrackTheme.Forest)
+            {
+                CurrentStream = GreenWorldLayout.ComputeForestStream(field, centers, trackRights);
+            }
+
+            float fineStep = (def.Theme == TrackTheme.Farm || def.Theme == TrackTheme.Swamp) ? 4.5f : FineStep;
+            float[] xs = BuildAxisCoords(field.TrackMin.x, field.TrackMax.x, fineStep);
+            float[] zs = BuildAxisCoords(field.TrackMin.z, field.TrackMax.z, fineStep);
             int nx = xs.Length;
             int nz = zs.Length;
             int total = nx * nz;
@@ -38,8 +84,10 @@ namespace CartoonRacer
             var dists = new float[total];
             var hills = new float[total];
 
-            int seed = (def.Name != null ? def.Name.GetHashCode() : 17) ^ ((int)def.Theme * 7919);
             bool isRiverside = def.Theme == TrackTheme.Riverside;
+            bool isSwamp = def.Theme == TrackTheme.Swamp;
+            bool isSunnyMeadow = def.Theme == TrackTheme.SunnyMeadow;
+            bool isForest = def.Theme == TrackTheme.Forest;
             float hillAmp = HillAmplitudeFor(def.Theme);
             float ridgeWeight = RidgeWeightFor(def.Theme);
             float corridor = field.CorridorRadius; // halfWidth + 8 m
@@ -107,12 +155,69 @@ namespace CartoonRacer
                             float dune = SceneryNoise.Fbm2D(x * 0.0175f + 43.1f, z * 0.0175f - 19.7f, 2, seed + 131);
                             float ridge = SceneryNoise.Ridged2D(x * 0.0085f - 21.4f, z * 0.0085f + 37.9f, 3, seed + 277);
 
-                            // Keep some low open sandy flats so the world breathes between hills.
+                            // Keep some low open flats so the world breathes between hills.
                             float broadShaped = Mathf.Pow(Mathf.Clamp01(broad * 1.18f - 0.10f), 1.35f);
-                            float lowSwell = (0.35f + 0.65f * dune) * 2.8f * nearMask;
+                            float lowSwell = (0.35f + 0.65f * dune) * (isSwamp ? 1.1f : 2.8f) * nearMask;
                             float highRelief = Mathf.Lerp(broadShaped, ridge, ridgeWeight) * hillAmp * farMask * rimBoost;
 
                             h = lowSwell + highRelief;
+                        }
+
+                        // Gently settle hills slightly along the SunnyMeadow winding country lane.
+                        if (isSunnyMeadow && CurrentMeadowLane.Points != null && CurrentMeadowLane.Points.Length >= 2 && d > corridor)
+                        {
+                            float laneDist = GreenWorldLayout.QueryLaneDistance(CurrentMeadowLane, x, z);
+                            if (laneDist < 8.5f)
+                            {
+                                float laneFlatten = SceneryNoise.SmoothStep(2.5f, 8.5f, laneDist);
+                                h *= Mathf.Lerp(0.55f, 1.0f, laneFlatten);
+                            }
+                        }
+
+                        // Carve Swamp winding water channels and marsh pools between raised green islands,
+                        // keeping the road corridor flat and tapering off cleanly before the far horizon skirt.
+                        if (isSwamp && d > corridor + 1.5f)
+                        {
+                            float roadSafe = SceneryNoise.SmoothStep(corridor + 1.5f, corridor + 9.0f, d);
+                            float farFade = 1f - SceneryNoise.SmoothStep(145f, 205f, d);
+                            float wet = GreenWorldLayout.SampleSwampWetness(x, z, seed);
+                            float islandMask = 1f - SceneryNoise.SmoothStep(0.24f, 0.50f, wet);
+                            float carveMask = SceneryNoise.SmoothStep(0.32f, 0.58f, wet) * roadSafe * farFade;
+
+                            // Lift dry swamp islands cleanly above water while holding channels below water level.
+                            float islandBump = (0.48f + 0.52f * SceneryNoise.Value2D(x * 0.025f, z * 0.025f, seed + 389)) * 0.72f;
+                            h = h * Mathf.Lerp(0.18f, 0.85f, islandMask) + islandBump * islandMask * roadSafe;
+                            if (carveMask > 0.001f)
+                                h = Mathf.Lerp(h, -0.88f, carveMask);
+                        }
+
+                        // Gently carve shallow pond basins (SunnyMeadow duck ponds / Swamp bayou pools)
+                        // and woodland stream channel (Forest), always strictly outside the road corridor.
+                        if ((isSunnyMeadow || isSwamp) && CurrentPonds != null && d > corridor + 1.5f)
+                        {
+                            float roadSafe = SceneryNoise.SmoothStep(corridor + 1.5f, corridor + 8.5f, d);
+                            for (int pIdx = 0; pIdx < CurrentPonds.Count; pIdx++)
+                            {
+                                var pond = CurrentPonds[pIdx];
+                                float pf = GreenWorldLayout.SamplePondFactor(pond, x, z, rimFeather: 2.2f, seed: seed + pIdx * 97);
+                                if (pf > 0.001f)
+                                {
+                                    float targetRelY = (pond.Center.y - pond.BedDepth) - flatY;
+                                    h = Mathf.Lerp(h, targetRelY, pf * roadSafe);
+                                }
+                            }
+                        }
+                        else if (isForest && CurrentStream.Points != null && CurrentStream.Points.Length >= 2 && d > corridor + 1.5f)
+                        {
+                            float sY;
+                            float sd = GreenWorldLayout.QueryStreamDistance(CurrentStream, x, z, out sY);
+                            if (sd < CurrentStream.HalfWidth + 3.0f)
+                            {
+                                float roadSafe = SceneryNoise.SmoothStep(corridor + 1.5f, corridor + 8.0f, d);
+                                float sf = 1f - SceneryNoise.SmoothStep(CurrentStream.HalfWidth * 0.35f, CurrentStream.HalfWidth + 1.8f, sd);
+                                float targetRelY = (sY - CurrentStream.BedDepth) - flatY;
+                                h = Mathf.Lerp(h, targetRelY, sf * roadSafe);
+                            }
                         }
 
                         y = flatY + h;
@@ -197,11 +302,11 @@ namespace CartoonRacer
             return field;
         }
 
-        static float[] BuildAxisCoords(float minTrack, float maxTrack)
+        static float[] BuildAxisCoords(float minTrack, float maxTrack, float fineStep)
         {
             float fineMin = minTrack - FineMargin;
             float fineMax = maxTrack + FineMargin;
-            int fineSegs = Mathf.Max(8, Mathf.CeilToInt((fineMax - fineMin) / FineStep));
+            int fineSegs = Mathf.Max(8, Mathf.CeilToInt((fineMax - fineMin) / fineStep));
             float step = (fineMax - fineMin) / fineSegs;
 
             int count = SkirtSteps + (fineSegs + 1) + SkirtSteps;
@@ -461,6 +566,27 @@ namespace CartoonRacer
                 return;
             }
 
+            if (def.Theme == TrackTheme.SunnyMeadow)
+            {
+                PaintSunnyMeadowColors(xs, zs, dists, hills, normals, halfWidth, invAmp, seed, outColors);
+                return;
+            }
+            if (def.Theme == TrackTheme.Forest)
+            {
+                PaintForestColors(xs, zs, dists, hills, normals, halfWidth, invAmp, seed, outColors);
+                return;
+            }
+            if (def.Theme == TrackTheme.Farm)
+            {
+                PaintFarmColors(xs, zs, dists, hills, normals, halfWidth, invAmp, seed, outColors);
+                return;
+            }
+            if (def.Theme == TrackTheme.Swamp)
+            {
+                PaintSwampColors(xs, zs, dists, hills, normals, halfWidth, invAmp, seed, outColors);
+                return;
+            }
+
             Color mainCol = def.Ground;
             Color altCol = def.GroundAlt;
             Color sandCrest = Palette.Lighter(def.Ground, 0.16f);
@@ -506,6 +632,364 @@ namespace CartoonRacer
             }
         }
 
+        static void PaintSunnyMeadowColors(float[] xs, float[] zs, float[] dists, float[] hills,
+                                           Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors)
+        {
+            // Natural rich pastoral greens (rendering around #4E8A2E to #7BAA45, never neon!) with
+            // darker cool clover hollows, warm yellow-green sunlit hill crests, subtle paddock shifts,
+            // hedgerow shadow strips, sweeping wildflower meadows, winding country lane and dual duck ponds.
+            Color meadowBase   = new Color(0.270f, 0.425f, 0.190f);
+            Color meadowWarm   = new Color(0.350f, 0.485f, 0.215f);
+            Color meadowDark   = new Color(0.180f, 0.310f, 0.145f);
+            Color meadowCool   = new Color(0.165f, 0.305f, 0.185f);
+            Color sunlitCrest  = new Color(0.450f, 0.550f, 0.240f);
+            Color hedgeShadow  = new Color(0.155f, 0.255f, 0.125f);
+            Color flowerYellow = new Color(0.765f, 0.665f, 0.230f);
+            Color flowerWhite  = new Color(0.805f, 0.805f, 0.680f);
+            Color flowerPurple = new Color(0.615f, 0.470f, 0.635f);
+            Color flowerRose   = new Color(0.755f, 0.485f, 0.555f);
+            Color laneDirt     = new Color(0.625f, 0.535f, 0.380f);
+            Color laneVerge    = new Color(0.465f, 0.425f, 0.280f);
+            Color vergeEarth   = new Color(0.490f, 0.430f, 0.300f);
+            Color wallCrease   = new Color(0.235f, 0.280f, 0.175f);
+            Color pondShore    = new Color(0.370f, 0.350f, 0.240f);
+            Color pondBed      = new Color(0.130f, 0.240f, 0.215f);
+
+            int nx = xs.Length;
+            int nz = zs.Length;
+            bool hasLane = CurrentMeadowLane.Points != null && CurrentMeadowLane.Points.Length >= 2;
+
+            for (int iz = 0; iz < nz; iz++)
+            {
+                float z = zs[iz];
+                int row = iz * nx;
+                for (int ix = 0; ix < nx; ix++)
+                {
+                    float x = xs[ix];
+                    int idx = row + ix;
+                    float d = dists[idx];
+
+                    float patch = SceneryNoise.Fbm2D(x * 0.013f, z * 0.013f, 3, seed + 503);
+                    float fine = SceneryNoise.Value2D(x * 0.055f + 7.3f, z * 0.055f - 11.7f, seed + 613);
+                    Color col = Color.Lerp(meadowBase, meadowWarm, Mathf.Clamp01(patch * 0.72f + fine * 0.28f));
+
+                    // Subtle per-paddock grass tone variation + darker mossy border strip under field hedgerows.
+                    int paddockId;
+                    float paddockEdge;
+                    GreenWorldLayout.SampleMeadowPaddock(x, z, seed, out paddockId, out paddockEdge);
+                    float offRoadPad = SceneryNoise.SmoothStep(halfWidth + 5.5f, halfWidth + 14.0f, d);
+                    if (offRoadPad > 0.01f)
+                    {
+                        int toneKind = paddockId & 3;
+                        if (toneKind == 0)
+                            col = Color.Lerp(col, meadowCool, 0.24f * offRoadPad);
+                        else if (toneKind == 1)
+                            col = Color.Lerp(col, meadowWarm, 0.28f * offRoadPad);
+                        else if (toneKind == 2)
+                            col = Color.Lerp(col, meadowDark, 0.22f * offRoadPad);
+                        else
+                            col = Color.Lerp(col, sunlitCrest, 0.18f * offRoadPad);
+
+                        // Soft dark mossy band along meadow hedgerow lines so dividing hedges feel rooted.
+                        if (paddockEdge < 4.5f)
+                        {
+                            float hBand = (1f - SceneryNoise.SmoothStep(0.8f, 4.5f, paddockEdge)) * offRoadPad;
+                            col = Color.Lerp(col, hedgeShadow, hBand * 0.36f);
+                        }
+                    }
+
+                    // Darker cool clover pockets for tonal depth across rolling meadows.
+                    float darkPatch = SceneryNoise.Fbm2D(x * 0.021f - 19.2f, z * 0.021f + 13.4f, 2, seed + 677);
+                    float darkMask = SceneryNoise.SmoothStep(0.50f, 0.76f, darkPatch);
+                    col = Color.Lerp(col, (fine > 0.45f ? meadowCool : meadowDark), darkMask * 0.62f);
+
+                    // Warm yellow-green sunlit rolling hilltops.
+                    float hNorm = Mathf.Clamp01(hills[idx] * invAmp);
+                    float crestMask = SceneryNoise.SmoothStep(0.24f, 0.82f, hNorm);
+                    col = Color.Lerp(col, sunlitCrest, crestMask * 0.46f);
+
+                    // Sweeping sunlit wildflower meadows (yellow buttercups, soft daisies, lavender & rose clover).
+                    float flZone = GreenWorldLayout.SampleMeadowFlowerPatch(x, z, seed);
+                    if (flZone > 0.04f && d > halfWidth + 4.5f)
+                    {
+                        float flDot = SceneryNoise.Value2D(x * 0.135f, z * 0.135f, seed + 823);
+                        float flBroad = flZone * (0.30f + 0.70f * SceneryNoise.SmoothStep(0.46f, 0.86f, flDot));
+                        float huePick = SceneryNoise.Hash(ix * 13 + 7, iz * 29 + 3, seed + 881);
+                        Color flCol = huePick < 0.42f ? flowerYellow
+                            : (huePick < 0.66f ? flowerPurple : (huePick < 0.84f ? flowerRose : flowerWhite));
+                        col = Color.Lerp(col, flCol, flBroad * 0.50f);
+                    }
+
+                    // Winding dusty-tan country lane meandering across the central meadows.
+                    if (hasLane && d > halfWidth + 5.5f)
+                    {
+                        float laneDist = GreenWorldLayout.QueryLaneDistance(CurrentMeadowLane, x, z);
+                        if (laneDist < CurrentMeadowLane.HalfWidth + 4.5f)
+                        {
+                            float laneRoad = 1f - SceneryNoise.SmoothStep(CurrentMeadowLane.HalfWidth * 0.55f, CurrentMeadowLane.HalfWidth + 1.1f, laneDist);
+                            float laneTrim = 1f - SceneryNoise.SmoothStep(CurrentMeadowLane.HalfWidth * 0.85f, CurrentMeadowLane.HalfWidth + 4.2f, laneDist);
+                            col = Color.Lerp(col, laneVerge, laneTrim * 0.52f);
+                            col = Color.Lerp(col, Color.Lerp(laneVerge, laneDirt, 0.72f + 0.28f * fine), laneRoad * 0.90f);
+                        }
+                    }
+
+                    // Duck-pond muddy shore rim & dark teal-green pond bed.
+                    if (CurrentPonds != null)
+                    {
+                        for (int p = 0; p < CurrentPonds.Count; p++)
+                        {
+                            float pf = GreenWorldLayout.SamplePondFactor(CurrentPonds[p], x, z, rimFeather: 4.5f, seed: seed + p * 97);
+                            if (pf > 0.01f)
+                            {
+                                col = Color.Lerp(col, pondShore, SceneryNoise.SmoothStep(0.05f, 0.45f, pf) * 0.75f);
+                                col = Color.Lerp(col, pondBed, SceneryNoise.SmoothStep(0.42f, 0.85f, pf) * 0.90f);
+                            }
+                        }
+                    }
+
+                    // Organic warm earthy verge strip along the road + dark mossy crease at the stone wall.
+                    float edgeNoise = (fine - 0.5f) * 4.2f;
+                    float vergeBand = 1f - SceneryNoise.SmoothStep(halfWidth + 1.8f, halfWidth + 11.5f + edgeNoise, d);
+                    col = Color.Lerp(col, vergeEarth, vergeBand * 0.48f);
+
+                    float creaseMask = Mathf.Exp(-Mathf.Pow((d - (halfWidth + 2.25f)) * 0.62f, 2f));
+                    col = Color.Lerp(col, wallCrease, creaseMask * 0.34f);
+
+                    outColors[idx] = col;
+                }
+            }
+        }
+
+        static void PaintForestColors(float[] xs, float[] zs, float[] dists, float[] hills,
+                                      Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors)
+        {
+            // Dark shaded woodland moss & rich brown leaf/pine-needle litter under continuous forest canopy,
+            // with brighter mossy green glades ONLY in actual clearings, slate outcrops and pebbly stream banks.
+            Color mossDeep   = new Color(0.105f, 0.215f, 0.095f);
+            Color mossCool   = new Color(0.095f, 0.195f, 0.115f);
+            Color gladeGreen = new Color(0.235f, 0.385f, 0.155f);
+            Color darkHumus  = new Color(0.155f, 0.115f, 0.078f);
+            Color leafLitter = new Color(0.255f, 0.180f, 0.108f);
+            Color dirtPath   = new Color(0.395f, 0.295f, 0.188f);
+            Color slopeSlate = new Color(0.275f, 0.295f, 0.260f);
+            Color streamBank = new Color(0.285f, 0.265f, 0.195f);
+            Color streamBed  = new Color(0.125f, 0.200f, 0.185f);
+
+            int nx = xs.Length;
+            int nz = zs.Length;
+
+            for (int iz = 0; iz < nz; iz++)
+            {
+                float z = zs[iz];
+                int row = iz * nx;
+                for (int ix = 0; ix < nx; ix++)
+                {
+                    float x = xs[ix];
+                    int idx = row + ix;
+                    float d = dists[idx];
+
+                    float patch = SceneryNoise.Fbm2D(x * 0.016f, z * 0.016f, 3, seed + 503);
+                    float fine = SceneryNoise.Value2D(x * 0.068f + 9.1f, z * 0.068f - 6.4f, seed + 613);
+                    float clearingMask = GreenWorldLayout.SampleForestClearing(x, z, seed);
+                    float underCanopy = 1f - clearingMask;
+
+                    // Base shaded forest moss under trees.
+                    Color col = Color.Lerp(mossCool, mossDeep, Mathf.Clamp01(patch * 0.70f + fine * 0.30f));
+
+                    // Heavy dark pine-needle & brown leaf litter floor under continuous tree cover.
+                    float litterN = SceneryNoise.Fbm2D(x * 0.025f - 31.4f, z * 0.025f + 22.8f, 3, seed + 739);
+                    float litterMask = SceneryNoise.SmoothStep(0.34f, 0.68f, litterN) * (0.45f + 0.55f * underCanopy);
+                    col = Color.Lerp(col, Color.Lerp(darkHumus, leafLitter, fine * 0.65f + patch * 0.35f), litterMask * 0.84f);
+
+                    // Sunlit mossy-fern glades strictly inside organic clearings.
+                    if (clearingMask > 0.05f)
+                        col = Color.Lerp(col, gladeGreen, clearingMask * (0.58f + 0.32f * patch));
+
+                    // Subtle winding forest foot-trails weaving through the humus.
+                    float warpX = x * 0.012f + (SceneryNoise.Fbm2D(x * 0.008f, z * 0.008f, 2, seed + 811) - 0.5f) * 2.2f;
+                    float warpZ = z * 0.012f + (SceneryNoise.Fbm2D(x * 0.008f + 19.3f, z * 0.008f - 12.7f, 2, seed + 827) - 0.5f) * 2.2f;
+                    float trailN = SceneryNoise.Fbm2D(warpX, warpZ, 2, seed + 863);
+                    float trailStreak = Mathf.Pow(1f - Mathf.Abs(trailN * 2f - 1f), 6.0f);
+                    col = Color.Lerp(col, dirtPath, trailStreak * 0.58f);
+
+                    // Mossy slate-rock outcrops on steeper valley slopes.
+                    float slope = 1f - Mathf.Clamp01(normals[idx].y);
+                    col = Color.Lerp(col, slopeSlate, SceneryNoise.SmoothStep(0.09f, 0.27f, slope) * 0.56f);
+
+                    // Decorative woodland stream pebbles & bed.
+                    if (CurrentStream.Points != null && CurrentStream.Points.Length >= 2)
+                    {
+                        float sY;
+                        float sd = GreenWorldLayout.QueryStreamDistance(CurrentStream, x, z, out sY);
+                        if (sd < CurrentStream.HalfWidth + 6.5f)
+                        {
+                            float bankF = 1f - SceneryNoise.SmoothStep(CurrentStream.HalfWidth * 0.7f, CurrentStream.HalfWidth + 5.5f, sd);
+                            float bedF = 1f - SceneryNoise.SmoothStep(CurrentStream.HalfWidth * 0.35f, CurrentStream.HalfWidth * 1.15f, sd);
+                            col = Color.Lerp(col, streamBank, bankF * 0.65f);
+                            col = Color.Lerp(col, streamBed, bedF * 0.88f);
+                        }
+                    }
+
+                    // Warm leaf-strewn dirt verge outside the log rail + dark woodland edge crease.
+                    float edgeNoise = (fine - 0.5f) * 4.5f;
+                    float vergeBand = 1f - SceneryNoise.SmoothStep(halfWidth + 1.8f, halfWidth + 12.0f + edgeNoise, d);
+                    col = Color.Lerp(col, Color.Lerp(leafLitter, dirtPath, 0.55f), vergeBand * 0.66f);
+
+                    float creaseMask = Mathf.Exp(-Mathf.Pow((d - (halfWidth + 2.2f)) * 0.60f, 2f));
+                    col = Color.Lerp(col, darkHumus, creaseMask * 0.50f);
+
+                    outColors[idx] = col;
+                }
+            }
+        }
+
+        static void PaintFarmColors(float[] xs, float[] zs, float[] dists, float[] hills,
+                                    Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors)
+        {
+            // Natural earthy pasture greens (NOT neon!) + patchwork striped crop rows
+            // (golden wheat, green vegetable/corn rows, ploughed warm loam, mown hayfields).
+            Color pastureBase  = new Color(0.295f, 0.465f, 0.195f);
+            Color pastureDark  = new Color(0.220f, 0.380f, 0.160f);
+            Color wheatSun     = new Color(0.685f, 0.560f, 0.250f);
+            Color wheatFurrow  = new Color(0.505f, 0.395f, 0.175f);
+            Color cropLeaf     = new Color(0.265f, 0.460f, 0.180f);
+            Color cropSoil     = new Color(0.315f, 0.235f, 0.155f);
+            Color loamLight    = new Color(0.405f, 0.295f, 0.190f);
+            Color loamDark     = new Color(0.265f, 0.185f, 0.125f);
+            Color hayField     = new Color(0.360f, 0.495f, 0.215f);
+            Color hayRow       = new Color(0.475f, 0.565f, 0.260f);
+            Color farmVerge    = new Color(0.515f, 0.430f, 0.295f);
+            Color hedgeCrease  = new Color(0.205f, 0.265f, 0.145f);
+
+            int nx = xs.Length;
+            int nz = zs.Length;
+
+            for (int iz = 0; iz < nz; iz++)
+            {
+                float z = zs[iz];
+                int row = iz * nx;
+                for (int ix = 0; ix < nx; ix++)
+                {
+                    float x = xs[ix];
+                    int idx = row + ix;
+                    float d = dists[idx];
+
+                    float patch = SceneryNoise.Fbm2D(x * 0.014f, z * 0.014f, 3, seed + 503);
+                    float fine = SceneryNoise.Value2D(x * 0.060f + 5.7f, z * 0.060f - 8.3f, seed + 613);
+                    Color baseGrass = Color.Lerp(pastureDark, pastureBase, Mathf.Clamp01(patch * 0.72f + fine * 0.28f));
+
+                    // Striped agricultural crop parcels outside the immediate road verge.
+                    int cropKind;
+                    float stripe, fieldMask;
+                    GreenWorldLayout.SampleFarmField(x, z, seed, out cropKind, out stripe, out fieldMask);
+
+                    Color cropCol;
+                    if (cropKind == 0)      cropCol = Color.Lerp(wheatFurrow, wheatSun, stripe);
+                    else if (cropKind == 1) cropCol = Color.Lerp(cropSoil, cropLeaf, stripe);
+                    else if (cropKind == 2) cropCol = Color.Lerp(loamDark, loamLight, stripe);
+                    else                    cropCol = Color.Lerp(hayField, hayRow, stripe);
+
+                    // Subtle organic modulation so crop rows feel sun-dappled rather than synthetic stripes.
+                    float microVar = 0.92f + 0.16f * fine;
+                    cropCol = new Color(
+                        Mathf.Clamp01(cropCol.r * microVar),
+                        Mathf.Clamp01(cropCol.g * microVar),
+                        Mathf.Clamp01(cropCol.b * microVar), 1f);
+
+                    float offRoad = SceneryNoise.SmoothStep(halfWidth + 7.5f, halfWidth + 16.5f, d);
+                    float gentleSlope = 1f - SceneryNoise.SmoothStep(0.14f, 0.30f, 1f - Mathf.Clamp01(normals[idx].y));
+                    Color col = Color.Lerp(baseGrass, cropCol, fieldMask * offRoad * gentleSlope * 0.92f);
+
+                    // Warm country dirt verge along the fences/hedges.
+                    float edgeNoise = (fine - 0.5f) * 3.8f;
+                    float vergeBand = 1f - SceneryNoise.SmoothStep(halfWidth + 1.8f, halfWidth + 11.0f + edgeNoise, d);
+                    col = Color.Lerp(col, farmVerge, vergeBand * 0.56f);
+
+                    float wallCrease = Mathf.Exp(-Mathf.Pow((d - (halfWidth + 2.25f)) * 0.62f, 2f));
+                    col = Color.Lerp(col, hedgeCrease, wallCrease * 0.34f);
+
+                    outColors[idx] = col;
+                }
+            }
+        }
+
+        static void PaintSwampColors(float[] xs, float[] zs, float[] dists, float[] hills,
+                                     Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors)
+        {
+            // Distinct mossy-green bayou islands surrounded by dark wet peat rims and murky dark water
+            // channel/pool beds so from the air the marsh reads as a labyrinth of green islands & dark water.
+            Color mossOlive  = new Color(0.225f, 0.355f, 0.155f);
+            Color peatMoss   = new Color(0.145f, 0.255f, 0.120f);
+            Color sedgeTop   = new Color(0.305f, 0.415f, 0.180f);
+            Color wetMud     = new Color(0.145f, 0.125f, 0.088f);
+            Color vergeMud   = new Color(0.225f, 0.190f, 0.132f);
+            Color algaeRim   = new Color(0.215f, 0.320f, 0.155f);
+            Color swampWater = new Color(0.075f, 0.155f, 0.118f);
+            Color deepWater  = new Color(0.052f, 0.112f, 0.092f);
+
+            int nx = xs.Length;
+            int nz = zs.Length;
+
+            for (int iz = 0; iz < nz; iz++)
+            {
+                float z = zs[iz];
+                int row = iz * nx;
+                for (int ix = 0; ix < nx; ix++)
+                {
+                    float x = xs[ix];
+                    int idx = row + ix;
+                    float d = dists[idx];
+
+                    float patch = SceneryNoise.Fbm2D(x * 0.017f, z * 0.017f, 3, seed + 503);
+                    float fine = SceneryNoise.Value2D(x * 0.068f + 13.1f, z * 0.068f - 9.4f, seed + 613);
+                    Color col = Color.Lerp(peatMoss, mossOlive, Mathf.Clamp01(patch * 0.70f + fine * 0.30f));
+
+                    // Lush mossy-sedge crown on dry swamp islands so green islands contrast against dark water.
+                    float hNorm = Mathf.Clamp01(hills[idx] * invAmp);
+                    col = Color.Lerp(col, sedgeTop, SceneryNoise.SmoothStep(0.14f, 0.62f, hNorm) * 0.56f);
+
+                    // Dark wet bayou peat pockets.
+                    float mudN = SceneryNoise.Fbm2D(x * 0.025f - 17.2f, z * 0.025f + 21.8f, 2, seed + 719);
+                    col = Color.Lerp(col, wetMud, SceneryNoise.SmoothStep(0.58f, 0.80f, mudN) * 0.55f);
+
+                    // Winding water channels & marsh pool beds aligned 1:1 with the carved water network.
+                    float offRoad = SceneryNoise.SmoothStep(halfWidth + 4.5f, halfWidth + 11.5f, d);
+                    float wet = GreenWorldLayout.SampleSwampWetness(x, z, seed) * offRoad;
+                    if (wet > 0.05f)
+                    {
+                        float rim = SceneryNoise.SmoothStep(0.14f, 0.38f, wet) * (1f - SceneryNoise.SmoothStep(0.46f, 0.72f, wet));
+                        col = Color.Lerp(col, wetMud, rim * 0.68f);
+                        col = Color.Lerp(col, algaeRim, rim * fine * 0.42f);
+                        col = Color.Lerp(col, Color.Lerp(swampWater, deepWater, fine * 0.5f), SceneryNoise.SmoothStep(0.38f, 0.68f, wet) * 0.94f);
+                    }
+
+                    // Dedicated deeper lily-pad pond basins.
+                    if (CurrentPonds != null)
+                    {
+                        for (int p = 0; p < CurrentPonds.Count; p++)
+                        {
+                            float pf = GreenWorldLayout.SamplePondFactor(CurrentPonds[p], x, z, rimFeather: 4.0f, seed: seed + p * 97);
+                            if (pf > 0.01f)
+                            {
+                                col = Color.Lerp(col, wetMud, SceneryNoise.SmoothStep(0.05f, 0.42f, pf) * 0.74f);
+                                col = Color.Lerp(col, deepWater, SceneryNoise.SmoothStep(0.38f, 0.80f, pf) * 0.95f);
+                            }
+                        }
+                    }
+
+                    // Slick muddy ditch verge along the boardwalk rail.
+                    float edgeNoise = (fine - 0.5f) * 3.5f;
+                    float vergeBand = 1f - SceneryNoise.SmoothStep(halfWidth + 1.8f, halfWidth + 9.0f + edgeNoise, d);
+                    col = Color.Lerp(col, vergeMud, vergeBand * 0.64f);
+
+                    float creaseMask = Mathf.Exp(-Mathf.Pow((d - (halfWidth + 2.2f)) * 0.62f, 2f));
+                    col = Color.Lerp(col, wetMud, creaseMask * 0.50f);
+
+                    outColors[idx] = col;
+                }
+            }
+        }
+
         static float HillAmplitudeFor(TrackTheme theme)
         {
             switch (theme)
@@ -516,11 +1000,11 @@ namespace CartoonRacer
                 case TrackTheme.Glacier: return 20f;
                 case TrackTheme.Mine: return 20f;
                 case TrackTheme.CandyCanyon: return 15f;
-                case TrackTheme.Forest: return 14f;
-                case TrackTheme.SunnyMeadow: return 12f;
-                case TrackTheme.Farm: return 10f;
+                case TrackTheme.Forest: return 17.5f;
+                case TrackTheme.SunnyMeadow: return 14.5f;
+                case TrackTheme.Farm: return 9.5f;
                 case TrackTheme.Beach: return 8f;
-                case TrackTheme.Swamp: return 7f;
+                case TrackTheme.Swamp: return 5.5f;
                 case TrackTheme.NeonCity: return 6f;
                 case TrackTheme.RobotFactory: return 9f;
                 case TrackTheme.Riverside: return 4.5f;
@@ -537,6 +1021,10 @@ namespace CartoonRacer
                 case TrackTheme.Glacier: return 0.55f;
                 case TrackTheme.Mine: return 0.65f;
                 case TrackTheme.Dunes: return 0.38f;
+                case TrackTheme.Forest: return 0.25f;
+                case TrackTheme.SunnyMeadow: return 0.06f;
+                case TrackTheme.Farm: return 0.08f;
+                case TrackTheme.Swamp: return 0.06f;
                 default: return 0.15f;
             }
         }
