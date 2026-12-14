@@ -1,0 +1,827 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+
+namespace CartoonRacer
+{
+    /// <summary>
+    /// Applies per-world lighting, skybox, fog, post-processing and sky reflections according to
+    /// <see cref="LookSettings.Current"/>. Callable in both play mode and edit mode (e.g. from
+    /// LookCapture). Reuses or destroys everything it creates so switching tiers or levels never
+    /// leaks GameObjects, materials or VolumeProfiles.
+    /// </summary>
+    public static class WorldLook
+    {
+        const string SkyTemplatePath = "CRMats/CR_Sky";
+        const string ProfileTemplatePath = "CRLook/CR_LookProfile";
+        const string SkyShaderName = "CartoonRacer/GradientSky";
+
+        static readonly int PropTopColor = Shader.PropertyToID("_TopColor");
+        static readonly int PropHorizonColor = Shader.PropertyToID("_HorizonColor");
+        static readonly int PropBottomColor = Shader.PropertyToID("_BottomColor");
+        static readonly int PropHorizonSharpness = Shader.PropertyToID("_HorizonSharpness");
+        static readonly int PropSunDirection = Shader.PropertyToID("_SunDirection");
+        static readonly int PropSunColor = Shader.PropertyToID("_SunColor");
+        static readonly int PropSunSize = Shader.PropertyToID("_SunSize");
+        static readonly int PropCloudColor = Shader.PropertyToID("_CloudColor");
+        static readonly int PropCloudCover = Shader.PropertyToID("_CloudCover");
+        static readonly int PropCloudScale = Shader.PropertyToID("_CloudScale");
+        static readonly int PropCloudSpeed = Shader.PropertyToID("_CloudSpeed");
+
+        struct ClassicSnapshot
+        {
+            public AmbientMode AmbientMode;
+            public Color AmbientSky;
+            public Color AmbientEquator;
+            public Color AmbientGround;
+            public bool Fog;
+            public FogMode FogMode;
+            public Color FogColor;
+            public float FogStart;
+            public float FogEnd;
+        }
+
+        struct WorldMood
+        {
+            public Color SkyTop;
+            public float SkyTopBlend;
+            public Color SkyHorizon;
+            public float SkyHorizonBlend;
+            public Color SkyBottom;
+            public float SkyBottomBlend;
+            public float HorizonSharpness;
+
+            public float SunPitch;
+            public float SunYaw;
+            public Color SunColor;
+            public Color SkySunColor;
+            public float SunIntensity;
+            public float SunSize;
+            public float ShadowStrength;
+
+            public Color CloudColor;
+            public float CloudCover;
+            public float CloudScale;
+            public float CloudSpeed;
+
+            public Color AmbientSky;
+            public Color AmbientEquator;
+            public float AmbientScale;
+            public float FogStart;
+            public float FogEnd;
+
+            public TonemappingMode Tonemapping;
+
+            public float BloomThreshold;
+            public float BloomIntensity;
+            public float BloomScatter;
+            public Color BloomTint;
+
+            public float PostExposure;
+            public float Contrast;
+            public float Saturation;
+            public Color ColorFilter;
+
+            public float Temperature;
+            public float Tint;
+
+            public float VignetteIntensity;
+            public float VignetteSmoothness;
+            public Color VignetteColor;
+        }
+
+        static TrackDefinition _lastDef;
+        static bool _hasClassicSnapshot;
+        static ClassicSnapshot _classicSnapshot;
+
+        static Material _skyMat;
+        static GameObject _volumeGo;
+        static Volume _volume;
+        static VolumeProfile _runtimeProfile;
+        static GameObject _probeGo;
+        static ReflectionProbe _probe;
+
+        /// <summary>
+        /// Computes generous world bounds for the reflection probe from the built track or arena
+        /// renderers, falling back to the track waypoints if no renderers are present.
+        /// </summary>
+        public static Bounds ComputeWorldBounds(Transform root, WaypointTrack waypoints = null)
+        {
+            bool hasBounds = false;
+            Bounds bounds = default(Bounds);
+
+            if (root != null)
+            {
+                var renderers = root.GetComponentsInChildren<Renderer>(true);
+                for (int i = 0; i < renderers.Length; i++)
+                {
+                    var r = renderers[i];
+                    if (r == null) continue;
+                    if (!hasBounds)
+                    {
+                        bounds = r.bounds;
+                        hasBounds = true;
+                    }
+                    else
+                    {
+                        bounds.Encapsulate(r.bounds);
+                    }
+                }
+            }
+
+            if (!hasBounds && waypoints != null && waypoints.Count > 0)
+            {
+                bounds = new Bounds(waypoints.Point(0), Vector3.zero);
+                for (int i = 1; i < waypoints.Count; i++)
+                    bounds.Encapsulate(waypoints.Point(i));
+                bounds.Expand(new Vector3(120f, 60f, 120f));
+                hasBounds = true;
+            }
+
+            if (!hasBounds)
+                bounds = new Bounds(Vector3.zero, new Vector3(400f, 120f, 400f));
+
+            Vector3 size = bounds.size;
+            size.x = Mathf.Max(size.x + 40f, 200f);
+            size.y = Mathf.Max(size.y + 40f, 120f);
+            size.z = Mathf.Max(size.z + 40f, 200f);
+            bounds.size = size;
+            return bounds;
+        }
+
+        public static void Apply(TrackDefinition def, Camera cam, Light sun, Bounds worldBounds)
+        {
+            if (def == null) return;
+
+            // Snapshot the ambient/fog that TrackDecorator or ArenaBuilder just set whenever a new
+            // track or arena is built, so switching back to Classic restores it verbatim.
+            if (!ReferenceEquals(def, _lastDef))
+            {
+                _lastDef = def;
+                _classicSnapshot = CaptureRenderSettings();
+                _hasClassicSnapshot = true;
+            }
+
+            LookTier tier = LookSettings.Current;
+            if (tier == LookTier.Classic)
+            {
+                ApplyClassic(def, cam, sun);
+                return;
+            }
+
+            WorldMood mood = MoodFor(def.Theme);
+
+            // Derive sky colours from the track definition so every world stays on-palette.
+            Color topColor = Color.Lerp(def.Sky, mood.SkyTop, mood.SkyTopBlend);
+            Color horizonColor = Color.Lerp(Palette.Lighter(def.Sky, 0.25f), mood.SkyHorizon, mood.SkyHorizonBlend);
+            Color bottomColor = Color.Lerp(Palette.Darker(def.Ground, 0.25f), mood.SkyBottom, mood.SkyBottomBlend);
+
+            // ---- Sun -----------------------------------------------------------------------
+            Quaternion sunRot = Quaternion.Euler(mood.SunPitch, mood.SunYaw, 0f);
+            Vector3 toSun = -(sunRot * Vector3.forward);
+            if (sun != null)
+            {
+                sun.transform.rotation = sunRot;
+                sun.color = mood.SunColor;
+                sun.intensity = mood.SunIntensity;
+                sun.shadows = LightShadows.Soft;
+                sun.shadowStrength = mood.ShadowStrength;
+                sun.useColorTemperature = false;
+                RenderSettings.sun = sun;
+            }
+
+            // ---- Skybox --------------------------------------------------------------------
+            Material skyMat = EnsureSkyMaterial();
+            if (skyMat != null)
+            {
+                skyMat.SetColor(PropTopColor, topColor);
+                skyMat.SetColor(PropHorizonColor, horizonColor);
+                skyMat.SetColor(PropBottomColor, bottomColor);
+                skyMat.SetFloat(PropHorizonSharpness, mood.HorizonSharpness);
+                skyMat.SetVector(PropSunDirection, new Vector4(toSun.x, toSun.y, toSun.z, 0f));
+                skyMat.SetColor(PropSunColor, mood.SkySunColor);
+                skyMat.SetFloat(PropSunSize, mood.SunSize);
+                skyMat.SetColor(PropCloudColor, mood.CloudColor);
+                skyMat.SetFloat(PropCloudCover, mood.CloudCover);
+                skyMat.SetFloat(PropCloudScale, mood.CloudScale);
+                skyMat.SetFloat(PropCloudSpeed, mood.CloudSpeed);
+                RenderSettings.skybox = skyMat;
+            }
+
+            // ---- Ambient & Fog -------------------------------------------------------------
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = mood.AmbientSky * mood.AmbientScale;
+            RenderSettings.ambientEquatorColor = mood.AmbientEquator * mood.AmbientScale;
+            RenderSettings.ambientGroundColor = Palette.Darker(def.Ground, 0.45f) * mood.AmbientScale;
+
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.Linear;
+            RenderSettings.fogColor = horizonColor;
+            RenderSettings.fogStartDistance = mood.FogStart;
+            RenderSettings.fogEndDistance = mood.FogEnd;
+            RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
+
+            // ---- Post-processing Volume ----------------------------------------------------
+            ApplyVolume(mood, tier);
+
+            // ---- Camera --------------------------------------------------------------------
+            if (cam != null)
+            {
+                cam.clearFlags = skyMat != null ? CameraClearFlags.Skybox : CameraClearFlags.SolidColor;
+                cam.backgroundColor = horizonColor;
+                var camData = cam.GetUniversalAdditionalCameraData();
+                camData.renderPostProcessing = true;
+                camData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
+                camData.SetRenderer(tier == LookTier.Best ? 1 : 0);
+            }
+
+            // ---- Reflection Probe ----------------------------------------------------------
+            // Rendered once after sky, sun and fog are in place so glossy car paint and glass
+            // reflect the world's sky gradient at negligible runtime cost.
+            ApplyReflectionProbe(worldBounds);
+        }
+
+        /// <summary>Destroys all runtime objects owned by WorldLook and clears cached state.</summary>
+        public static void Cleanup()
+        {
+            DestroyRuntimeObjects();
+            RenderSettings.skybox = null;
+            _lastDef = null;
+            _hasClassicSnapshot = false;
+        }
+
+        static void ApplyClassic(TrackDefinition def, Camera cam, Light sun)
+        {
+            DestroyRuntimeObjects();
+            RenderSettings.skybox = null;
+
+            if (_hasClassicSnapshot)
+                RestoreRenderSettings(_classicSnapshot);
+
+            if (sun != null)
+            {
+                sun.transform.rotation = Quaternion.Euler(48f, 35f, 0f);
+                sun.color = new Color(1f, 0.97f, 0.88f);
+                sun.intensity = 1.35f;
+                sun.shadows = LightShadows.Hard;
+                sun.shadowStrength = 1f;
+                sun.useColorTemperature = false;
+                RenderSettings.sun = sun;
+            }
+
+            if (cam != null)
+            {
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = def.Sky;
+                var camData = cam.GetUniversalAdditionalCameraData();
+                camData.renderPostProcessing = false;
+                camData.antialiasing = AntialiasingMode.None;
+                camData.SetRenderer(0);
+            }
+        }
+
+        static Material EnsureSkyMaterial()
+        {
+            if (_skyMat != null) return _skyMat;
+
+            var template = Resources.Load<Material>(SkyTemplatePath);
+            if (template != null)
+            {
+                _skyMat = new Material(template) { name = "CR_Sky_Runtime" };
+                return _skyMat;
+            }
+
+            Shader shader = Shader.Find(SkyShaderName);
+            if (shader != null)
+            {
+                _skyMat = new Material(shader) { name = "CR_Sky_Runtime" };
+                return _skyMat;
+            }
+
+            Debug.LogWarning("[WorldLook] Missing CR_Sky template and GradientSky shader.");
+            return null;
+        }
+
+        static void ApplyVolume(WorldMood mood, LookTier tier)
+        {
+            if (_volumeGo == null || _volume == null)
+            {
+                _volumeGo = new GameObject("CR_WorldLookVolume");
+                _volumeGo.layer = 0;
+                _volume = _volumeGo.AddComponent<Volume>();
+                _volume.isGlobal = true;
+                _volume.weight = 1f;
+                _volume.priority = 10f;
+                // Re-register so priority 10 takes effect immediately even in edit mode without Update().
+                VolumeManager.instance.Unregister(_volume);
+                VolumeManager.instance.Register(_volume);
+            }
+
+            if (_runtimeProfile == null)
+            {
+                var template = Resources.Load<VolumeProfile>(ProfileTemplatePath);
+                if (template != null)
+                {
+                    _runtimeProfile = CloneProfileDeep(template);
+                }
+                else
+                {
+                    _runtimeProfile = ScriptableObject.CreateInstance<VolumeProfile>();
+                    _runtimeProfile.name = "CR_LookProfile_Runtime";
+                }
+            }
+
+            _volume.sharedProfile = _runtimeProfile;
+            _volume.enabled = true;
+
+            bool highQuality = tier == LookTier.Best;
+
+            var tonemapping = GetOrAdd<Tonemapping>(_runtimeProfile);
+            tonemapping.active = true;
+            tonemapping.mode.overrideState = true;
+            tonemapping.mode.value = mood.Tonemapping;
+
+            var bloom = GetOrAdd<Bloom>(_runtimeProfile);
+            bloom.active = true;
+            bloom.threshold.overrideState = true;
+            bloom.threshold.value = mood.BloomThreshold;
+            bloom.intensity.overrideState = true;
+            bloom.intensity.value = mood.BloomIntensity;
+            bloom.scatter.overrideState = true;
+            bloom.scatter.value = mood.BloomScatter;
+            bloom.tint.overrideState = true;
+            bloom.tint.value = mood.BloomTint;
+            bloom.highQualityFiltering.overrideState = true;
+            bloom.highQualityFiltering.value = highQuality;
+            bloom.downscale.overrideState = true;
+            bloom.downscale.value = highQuality ? BloomDownscaleMode.Half : BloomDownscaleMode.Quarter;
+
+            var colorAdj = GetOrAdd<ColorAdjustments>(_runtimeProfile);
+            colorAdj.active = true;
+            colorAdj.postExposure.overrideState = true;
+            colorAdj.postExposure.value = mood.PostExposure;
+            colorAdj.contrast.overrideState = true;
+            colorAdj.contrast.value = mood.Contrast;
+            colorAdj.saturation.overrideState = true;
+            colorAdj.saturation.value = mood.Saturation;
+            colorAdj.colorFilter.overrideState = true;
+            colorAdj.colorFilter.value = mood.ColorFilter;
+
+            var wb = GetOrAdd<WhiteBalance>(_runtimeProfile);
+            wb.active = true;
+            wb.temperature.overrideState = true;
+            wb.temperature.value = mood.Temperature;
+            wb.tint.overrideState = true;
+            wb.tint.value = mood.Tint;
+
+            var vignette = GetOrAdd<Vignette>(_runtimeProfile);
+            vignette.active = true;
+            vignette.color.overrideState = true;
+            vignette.color.value = mood.VignetteColor;
+            vignette.intensity.overrideState = true;
+            vignette.intensity.value = mood.VignetteIntensity;
+            vignette.smoothness.overrideState = true;
+            vignette.smoothness.value = mood.VignetteSmoothness;
+            vignette.rounded.overrideState = true;
+            vignette.rounded.value = false;
+        }
+
+        static void ApplyReflectionProbe(Bounds worldBounds)
+        {
+            if (!QualitySettings.realtimeReflectionProbes)
+            {
+                if (_probeGo != null)
+                {
+                    Build.SafeDestroy(_probeGo);
+                    _probeGo = null;
+                    _probe = null;
+                }
+                return;
+            }
+
+            if (_probeGo == null || _probe == null)
+            {
+                _probeGo = new GameObject("CR_WorldLookProbe");
+                _probe = _probeGo.AddComponent<ReflectionProbe>();
+            }
+
+            Vector3 probePos = new Vector3(
+                worldBounds.center.x,
+                Mathf.Max(worldBounds.center.y, 8f),
+                worldBounds.center.z);
+            _probeGo.transform.position = probePos;
+
+            Vector3 size = worldBounds.size;
+            size.x = Mathf.Max(size.x, 120f);
+            size.y = Mathf.Max(size.y, 80f);
+            size.z = Mathf.Max(size.z, 120f);
+
+            _probe.mode = ReflectionProbeMode.Realtime;
+            _probe.refreshMode = ReflectionProbeRefreshMode.ViaScripting;
+            _probe.timeSlicingMode = ReflectionProbeTimeSlicingMode.AllFacesAtOnce;
+            _probe.resolution = 128;
+            _probe.clearFlags = ReflectionProbeClearFlags.Skybox;
+            _probe.cullingMask = ~0;
+            _probe.boxProjection = false;
+            _probe.center = worldBounds.center - probePos;
+            _probe.size = size;
+            _probe.nearClipPlane = 0.5f;
+            _probe.farClipPlane = 500f;
+            _probe.importance = 10;
+            _probe.intensity = 1f;
+
+            _probe.RenderProbe();
+        }
+
+        static VolumeProfile CloneProfileDeep(VolumeProfile template)
+        {
+            var clone = Object.Instantiate(template);
+            clone.name = "CR_LookProfile_Runtime";
+            // Instantiate() shallow-copies the components list; clone each VolumeComponent so
+            // runtime edits never mutate the template asset on disk.
+            var clonedList = new List<VolumeComponent>(template.components.Count);
+            for (int i = 0; i < template.components.Count; i++)
+            {
+                var item = template.components[i];
+                if (item != null)
+                    clonedList.Add(Object.Instantiate(item));
+            }
+            clone.components = clonedList;
+            return clone;
+        }
+
+        static T GetOrAdd<T>(VolumeProfile profile) where T : VolumeComponent
+        {
+            T comp;
+            if (!profile.TryGet(out comp) || comp == null)
+                comp = profile.Add<T>(true);
+            return comp;
+        }
+
+        static void DestroyRuntimeObjects()
+        {
+            if (_volumeGo != null)
+            {
+                Build.SafeDestroy(_volumeGo);
+                _volumeGo = null;
+                _volume = null;
+            }
+
+            if (_runtimeProfile != null)
+            {
+                if (_runtimeProfile.components != null)
+                {
+                    for (int i = 0; i < _runtimeProfile.components.Count; i++)
+                    {
+                        if (_runtimeProfile.components[i] != null)
+                            Build.SafeDestroy(_runtimeProfile.components[i]);
+                    }
+                    _runtimeProfile.components.Clear();
+                }
+                Build.SafeDestroy(_runtimeProfile);
+                _runtimeProfile = null;
+            }
+
+            if (_probeGo != null)
+            {
+                Build.SafeDestroy(_probeGo);
+                _probeGo = null;
+                _probe = null;
+            }
+
+            if (_skyMat != null)
+            {
+                Build.SafeDestroy(_skyMat);
+                _skyMat = null;
+            }
+        }
+
+        static ClassicSnapshot CaptureRenderSettings()
+        {
+            return new ClassicSnapshot
+            {
+                AmbientMode = RenderSettings.ambientMode,
+                AmbientSky = RenderSettings.ambientSkyColor,
+                AmbientEquator = RenderSettings.ambientEquatorColor,
+                AmbientGround = RenderSettings.ambientGroundColor,
+                Fog = RenderSettings.fog,
+                FogMode = RenderSettings.fogMode,
+                FogColor = RenderSettings.fogColor,
+                FogStart = RenderSettings.fogStartDistance,
+                FogEnd = RenderSettings.fogEndDistance
+            };
+        }
+
+        static void RestoreRenderSettings(ClassicSnapshot s)
+        {
+            RenderSettings.ambientMode = s.AmbientMode;
+            RenderSettings.ambientSkyColor = s.AmbientSky;
+            RenderSettings.ambientEquatorColor = s.AmbientEquator;
+            RenderSettings.ambientGroundColor = s.AmbientGround;
+            RenderSettings.fog = s.Fog;
+            RenderSettings.fogMode = s.FogMode;
+            RenderSettings.fogColor = s.FogColor;
+            RenderSettings.fogStartDistance = s.FogStart;
+            RenderSettings.fogEndDistance = s.FogEnd;
+        }
+
+        // =====================================================================================
+        //  PER-WORLD MOOD TABLE — crisp readability first; haze belongs only in the far distance.
+        // =====================================================================================
+        static WorldMood MoodFor(TrackTheme theme)
+        {
+            switch (theme)
+            {
+                case TrackTheme.SunnyMeadow:
+                    // Crisp bright day, clear blue sky, strong warm sun, blue-tinted shadows.
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.16f, 0.56f, 0.98f), SkyTopBlend = 0.60f,
+                        SkyHorizon = new Color(0.76f, 0.92f, 1.00f), SkyHorizonBlend = 0.55f,
+                        SkyBottom = new Color(0.36f, 0.58f, 0.30f), SkyBottomBlend = 0.45f,
+                        HorizonSharpness = 3.2f,
+                        SunPitch = 46f, SunYaw = 38f,
+                        SunColor = new Color(1.00f, 0.96f, 0.86f),
+                        SkySunColor = new Color(1.00f, 0.96f, 0.82f),
+                        SunIntensity = 1.85f, SunSize = 0.045f, ShadowStrength = 0.90f,
+                        CloudColor = new Color(1.00f, 0.99f, 0.97f), CloudCover = 0.30f, CloudScale = 2.6f, CloudSpeed = 0.025f,
+                        AmbientSky = new Color(0.34f, 0.62f, 1.00f), AmbientEquator = new Color(0.62f, 0.78f, 0.96f),
+                        AmbientScale = 0.65f, FogStart = 190f, FogEnd = 560f,
+                        Tonemapping = TonemappingMode.None,
+                        BloomThreshold = 1.05f, BloomIntensity = 0.18f, BloomScatter = 0.60f, BloomTint = Color.white,
+                        PostExposure = 0.12f, Contrast = 16f, Saturation = 16f, ColorFilter = Color.white,
+                        Temperature = 4f, Tint = 0f,
+                        VignetteIntensity = 0.10f, VignetteSmoothness = 0.48f, VignetteColor = new Color(0.08f, 0.10f, 0.16f)
+                    };
+
+                case TrackTheme.CandyCanyon:
+                    // Punchy pastels, pink-peach sky, crisp shadows, brighter candy bloom.
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.88f, 0.52f, 0.84f), SkyTopBlend = 0.52f,
+                        SkyHorizon = new Color(1.00f, 0.82f, 0.78f), SkyHorizonBlend = 0.58f,
+                        SkyBottom = new Color(0.78f, 0.44f, 0.60f), SkyBottomBlend = 0.45f,
+                        HorizonSharpness = 2.8f,
+                        SunPitch = 42f, SunYaw = 30f,
+                        SunColor = new Color(1.00f, 0.95f, 0.88f),
+                        SkySunColor = new Color(1.00f, 0.92f, 0.84f),
+                        SunIntensity = 1.80f, SunSize = 0.055f, ShadowStrength = 0.90f,
+                        CloudColor = new Color(1.00f, 0.96f, 0.97f), CloudCover = 0.34f, CloudScale = 2.4f, CloudSpeed = 0.022f,
+                        AmbientSky = new Color(0.56f, 0.68f, 0.98f), AmbientEquator = new Color(0.82f, 0.76f, 0.88f),
+                        AmbientScale = 0.65f, FogStart = 180f, FogEnd = 520f,
+                        Tonemapping = TonemappingMode.None,
+                        BloomThreshold = 0.90f, BloomIntensity = 0.42f, BloomScatter = 0.68f, BloomTint = new Color(1.00f, 0.93f, 0.97f),
+                        PostExposure = 0.12f, Contrast = 16f, Saturation = 20f, ColorFilter = Color.white,
+                        Temperature = 5f, Tint = 3f,
+                        VignetteIntensity = 0.10f, VignetteSmoothness = 0.48f, VignetteColor = new Color(0.22f, 0.08f, 0.16f)
+                    };
+
+                case TrackTheme.RobotFactory:
+                    // Crisp industrial daylight under soft overcast clouds, cool steel shadows.
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.30f, 0.42f, 0.58f), SkyTopBlend = 0.60f,
+                        SkyHorizon = new Color(0.66f, 0.74f, 0.84f), SkyHorizonBlend = 0.62f,
+                        SkyBottom = new Color(0.22f, 0.25f, 0.32f), SkyBottomBlend = 0.50f,
+                        HorizonSharpness = 2.6f,
+                        SunPitch = 50f, SunYaw = -40f,
+                        SunColor = new Color(1.00f, 0.96f, 0.90f),
+                        SkySunColor = new Color(0.96f, 0.96f, 1.00f),
+                        SunIntensity = 1.60f, SunSize = 0.060f, ShadowStrength = 0.90f,
+                        CloudColor = new Color(0.84f, 0.88f, 0.94f), CloudCover = 0.58f, CloudScale = 2.8f, CloudSpeed = 0.020f,
+                        AmbientSky = new Color(0.42f, 0.56f, 0.82f), AmbientEquator = new Color(0.56f, 0.64f, 0.76f),
+                        AmbientScale = 0.65f, FogStart = 150f, FogEnd = 480f,
+                        Tonemapping = TonemappingMode.None,
+                        BloomThreshold = 0.95f, BloomIntensity = 0.34f, BloomScatter = 0.64f, BloomTint = new Color(0.94f, 0.98f, 1.00f),
+                        PostExposure = 0.12f, Contrast = 16f, Saturation = 12f, ColorFilter = Color.white,
+                        Temperature = -4f, Tint = 0f,
+                        VignetteIntensity = 0.14f, VignetteSmoothness = 0.46f, VignetteColor = new Color(0.06f, 0.08f, 0.14f)
+                    };
+
+                case TrackTheme.Volcano:
+                    // Dusky orange-red, smoky dark sky, warm low sun, glowing lava edges.
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.18f, 0.09f, 0.14f), SkyTopBlend = 0.65f,
+                        SkyHorizon = new Color(0.86f, 0.34f, 0.16f), SkyHorizonBlend = 0.72f,
+                        SkyBottom = new Color(0.22f, 0.10f, 0.08f), SkyBottomBlend = 0.55f,
+                        HorizonSharpness = 3.6f,
+                        SunPitch = 24f, SunYaw = 55f,
+                        SunColor = new Color(1.00f, 0.74f, 0.46f),
+                        SkySunColor = new Color(1.00f, 0.58f, 0.24f),
+                        SunIntensity = 1.65f, SunSize = 0.070f, ShadowStrength = 0.88f,
+                        CloudColor = new Color(0.54f, 0.32f, 0.28f), CloudCover = 0.50f, CloudScale = 2.8f, CloudSpeed = 0.032f,
+                        AmbientSky = new Color(0.34f, 0.28f, 0.42f), AmbientEquator = new Color(0.72f, 0.36f, 0.22f),
+                        AmbientScale = 0.65f, FogStart = 100f, FogEnd = 340f,
+                        Tonemapping = TonemappingMode.Neutral,
+                        BloomThreshold = 0.82f, BloomIntensity = 0.60f, BloomScatter = 0.72f, BloomTint = new Color(1.00f, 0.84f, 0.70f),
+                        PostExposure = 0.12f, Contrast = 14f, Saturation = 14f, ColorFilter = Color.white,
+                        Temperature = 12f, Tint = 3f,
+                        VignetteIntensity = 0.18f, VignetteSmoothness = 0.44f, VignetteColor = new Color(0.18f, 0.04f, 0.02f)
+                    };
+
+                case TrackTheme.Dunes:
+                    // Golden desert sun, crisp near field, cool sky-blue shadows, warm distant horizon.
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.24f, 0.58f, 0.94f), SkyTopBlend = 0.72f,
+                        SkyHorizon = new Color(1.00f, 0.84f, 0.54f), SkyHorizonBlend = 0.65f,
+                        SkyBottom = new Color(0.76f, 0.58f, 0.34f), SkyBottomBlend = 0.45f,
+                        HorizonSharpness = 3.4f,
+                        SunPitch = 26f, SunYaw = 62f,
+                        SunColor = new Color(1.00f, 0.90f, 0.68f),
+                        SkySunColor = new Color(1.00f, 0.86f, 0.52f),
+                        SunIntensity = 1.90f, SunSize = 0.064f, ShadowStrength = 0.90f,
+                        CloudColor = new Color(1.00f, 0.92f, 0.76f), CloudCover = 0.22f, CloudScale = 2.2f, CloudSpeed = 0.018f,
+                        AmbientSky = new Color(0.40f, 0.64f, 0.96f), AmbientEquator = new Color(0.72f, 0.74f, 0.76f),
+                        AmbientScale = 0.63f, FogStart = 160f, FogEnd = 500f,
+                        Tonemapping = TonemappingMode.None,
+                        BloomThreshold = 1.05f, BloomIntensity = 0.22f, BloomScatter = 0.60f, BloomTint = new Color(1.00f, 0.94f, 0.80f),
+                        PostExposure = 0.12f, Contrast = 18f, Saturation = 16f, ColorFilter = Color.white,
+                        Temperature = 8f, Tint = 0f,
+                        VignetteIntensity = 0.11f, VignetteSmoothness = 0.46f, VignetteColor = new Color(0.20f, 0.12f, 0.04f)
+                    };
+
+                case TrackTheme.Forest:
+                    // Fresh morning pines, warm sunlight, cool blue-tinted forest shadows.
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.26f, 0.62f, 0.90f), SkyTopBlend = 0.55f,
+                        SkyHorizon = new Color(0.80f, 0.92f, 0.86f), SkyHorizonBlend = 0.55f,
+                        SkyBottom = new Color(0.16f, 0.34f, 0.18f), SkyBottomBlend = 0.45f,
+                        HorizonSharpness = 3.0f,
+                        SunPitch = 36f, SunYaw = 45f,
+                        SunColor = new Color(1.00f, 0.96f, 0.84f),
+                        SkySunColor = new Color(1.00f, 0.98f, 0.84f),
+                        SunIntensity = 1.75f, SunSize = 0.050f, ShadowStrength = 0.90f,
+                        CloudColor = new Color(0.97f, 1.00f, 0.96f), CloudCover = 0.30f, CloudScale = 2.6f, CloudSpeed = 0.020f,
+                        AmbientSky = new Color(0.38f, 0.64f, 0.92f), AmbientEquator = new Color(0.58f, 0.72f, 0.74f),
+                        AmbientScale = 0.65f, FogStart = 150f, FogEnd = 480f,
+                        Tonemapping = TonemappingMode.None,
+                        BloomThreshold = 1.05f, BloomIntensity = 0.20f, BloomScatter = 0.60f, BloomTint = Color.white,
+                        PostExposure = 0.10f, Contrast = 16f, Saturation = 14f, ColorFilter = Color.white,
+                        Temperature = 2f, Tint = -3f,
+                        VignetteIntensity = 0.13f, VignetteSmoothness = 0.46f, VignetteColor = new Color(0.05f, 0.12f, 0.06f)
+                    };
+
+                case TrackTheme.Glacier:
+                    // Near-white snow with pale blue shadows and warm pink-gold low sun; only the sky goes pink-to-blue.
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.24f, 0.54f, 0.96f), SkyTopBlend = 0.65f,
+                        SkyHorizon = new Color(1.00f, 0.78f, 0.84f), SkyHorizonBlend = 0.70f,
+                        SkyBottom = new Color(0.72f, 0.84f, 0.96f), SkyBottomBlend = 0.45f,
+                        HorizonSharpness = 3.8f,
+                        SunPitch = 28f, SunYaw = 52f,
+                        SunColor = new Color(1.00f, 0.92f, 0.82f),
+                        SkySunColor = new Color(1.00f, 0.88f, 0.78f),
+                        SunIntensity = 1.80f, SunSize = 0.052f, ShadowStrength = 0.90f,
+                        CloudColor = new Color(1.00f, 0.95f, 0.94f), CloudCover = 0.26f, CloudScale = 2.8f, CloudSpeed = 0.024f,
+                        AmbientSky = new Color(0.46f, 0.70f, 1.00f), AmbientEquator = new Color(0.64f, 0.78f, 0.94f),
+                        AmbientScale = 0.60f, FogStart = 220f, FogEnd = 600f,
+                        Tonemapping = TonemappingMode.None,
+                        BloomThreshold = 1.15f, BloomIntensity = 0.16f, BloomScatter = 0.55f, BloomTint = Color.white,
+                        PostExposure = 0.00f, Contrast = 18f, Saturation = 14f, ColorFilter = Color.white,
+                        Temperature = 0f, Tint = 0f,
+                        VignetteIntensity = 0.10f, VignetteSmoothness = 0.48f, VignetteColor = new Color(0.10f, 0.14f, 0.24f)
+                    };
+
+                case TrackTheme.Beach:
+                    // Bright warm-white sand, saturated turquoise sea, clear azure sky.
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.08f, 0.62f, 0.98f), SkyTopBlend = 0.65f,
+                        SkyHorizon = new Color(0.62f, 0.94f, 0.99f), SkyHorizonBlend = 0.55f,
+                        SkyBottom = new Color(0.16f, 0.68f, 0.82f), SkyBottomBlend = 0.50f,
+                        HorizonSharpness = 3.4f,
+                        SunPitch = 58f, SunYaw = 24f,
+                        SunColor = new Color(1.00f, 0.98f, 0.91f),
+                        SkySunColor = new Color(1.00f, 0.98f, 0.86f),
+                        SunIntensity = 1.95f, SunSize = 0.042f, ShadowStrength = 0.90f,
+                        CloudColor = new Color(1.00f, 1.00f, 1.00f), CloudCover = 0.24f, CloudScale = 2.4f, CloudSpeed = 0.028f,
+                        AmbientSky = new Color(0.36f, 0.66f, 1.00f), AmbientEquator = new Color(0.66f, 0.80f, 0.94f),
+                        AmbientScale = 0.64f, FogStart = 220f, FogEnd = 600f,
+                        Tonemapping = TonemappingMode.None,
+                        BloomThreshold = 1.10f, BloomIntensity = 0.18f, BloomScatter = 0.56f, BloomTint = Color.white,
+                        PostExposure = 0.14f, Contrast = 16f, Saturation = 18f, ColorFilter = Color.white,
+                        Temperature = 4f, Tint = 0f,
+                        VignetteIntensity = 0.09f, VignetteSmoothness = 0.48f, VignetteColor = new Color(0.04f, 0.14f, 0.18f)
+                    };
+
+                case TrackTheme.Swamp:
+                    // Humid green-grey bayou, closer fog, readable shadows.
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.32f, 0.44f, 0.38f), SkyTopBlend = 0.58f,
+                        SkyHorizon = new Color(0.64f, 0.72f, 0.58f), SkyHorizonBlend = 0.58f,
+                        SkyBottom = new Color(0.18f, 0.24f, 0.15f), SkyBottomBlend = 0.50f,
+                        HorizonSharpness = 2.4f,
+                        SunPitch = 36f, SunYaw = -25f,
+                        SunColor = new Color(0.96f, 0.98f, 0.84f),
+                        SkySunColor = new Color(0.94f, 0.97f, 0.80f),
+                        SunIntensity = 1.35f, SunSize = 0.060f, ShadowStrength = 0.88f,
+                        CloudColor = new Color(0.78f, 0.84f, 0.72f), CloudCover = 0.56f, CloudScale = 2.8f, CloudSpeed = 0.015f,
+                        AmbientSky = new Color(0.40f, 0.54f, 0.52f), AmbientEquator = new Color(0.54f, 0.62f, 0.52f),
+                        AmbientScale = 0.62f, FogStart = 70f, FogEnd = 280f,
+                        Tonemapping = TonemappingMode.None,
+                        BloomThreshold = 1.00f, BloomIntensity = 0.20f, BloomScatter = 0.62f, BloomTint = new Color(0.94f, 1.00f, 0.88f),
+                        PostExposure = 0.04f, Contrast = 14f, Saturation = 10f, ColorFilter = Color.white,
+                        Temperature = 2f, Tint = -4f,
+                        VignetteIntensity = 0.18f, VignetteSmoothness = 0.44f, VignetteColor = new Color(0.06f, 0.10f, 0.05f)
+                    };
+
+                case TrackTheme.NeonCity:
+                    // Night: cool-white moon keeps the player car readable, brighter navy ambient, neutral WB for true pink/cyan, strong bloom.
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.04f, 0.07f, 0.18f), SkyTopBlend = 0.68f,
+                        SkyHorizon = new Color(0.14f, 0.17f, 0.34f), SkyHorizonBlend = 0.68f,
+                        SkyBottom = new Color(0.05f, 0.06f, 0.12f), SkyBottomBlend = 0.55f,
+                        HorizonSharpness = 3.2f,
+                        SunPitch = 42f, SunYaw = -45f,
+                        SunColor = new Color(0.90f, 0.94f, 1.00f),
+                        SkySunColor = new Color(0.86f, 0.92f, 1.00f),
+                        SunIntensity = 0.85f, SunSize = 0.036f, ShadowStrength = 0.80f,
+                        CloudColor = new Color(0.22f, 0.26f, 0.44f), CloudCover = 0.26f, CloudScale = 3.0f, CloudSpeed = 0.018f,
+                        AmbientSky = new Color(0.26f, 0.33f, 0.56f), AmbientEquator = new Color(0.20f, 0.24f, 0.38f),
+                        AmbientScale = 1.00f, FogStart = 110f, FogEnd = 400f,
+                        Tonemapping = TonemappingMode.Neutral,
+                        BloomThreshold = 0.80f, BloomIntensity = 0.95f, BloomScatter = 0.76f, BloomTint = Color.white,
+                        PostExposure = 0.20f, Contrast = 14f, Saturation = 16f, ColorFilter = Color.white,
+                        Temperature = 0f, Tint = 0f,
+                        VignetteIntensity = 0.18f, VignetteSmoothness = 0.44f, VignetteColor = new Color(0.02f, 0.02f, 0.08f)
+                    };
+
+                case TrackTheme.Mine:
+                    // Cavern night: cool-white shaft light keeps the car readable, brighter navy ambient, strong crystal bloom.
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.06f, 0.07f, 0.15f), SkyTopBlend = 0.62f,
+                        SkyHorizon = new Color(0.16f, 0.17f, 0.30f), SkyHorizonBlend = 0.62f,
+                        SkyBottom = new Color(0.08f, 0.08f, 0.12f), SkyBottomBlend = 0.55f,
+                        HorizonSharpness = 2.6f,
+                        SunPitch = 54f, SunYaw = 25f,
+                        SunColor = new Color(0.90f, 0.93f, 1.00f),
+                        SkySunColor = new Color(0.76f, 0.82f, 0.96f),
+                        SunIntensity = 0.85f, SunSize = 0.030f, ShadowStrength = 0.80f,
+                        CloudColor = new Color(0.22f, 0.22f, 0.36f), CloudCover = 0.15f, CloudScale = 3.2f, CloudSpeed = 0.012f,
+                        AmbientSky = new Color(0.25f, 0.30f, 0.50f), AmbientEquator = new Color(0.20f, 0.22f, 0.35f),
+                        AmbientScale = 1.00f, FogStart = 110f, FogEnd = 400f,
+                        Tonemapping = TonemappingMode.Neutral,
+                        BloomThreshold = 0.80f, BloomIntensity = 1.00f, BloomScatter = 0.76f, BloomTint = Color.white,
+                        PostExposure = 0.20f, Contrast = 14f, Saturation = 16f, ColorFilter = Color.white,
+                        Temperature = 0f, Tint = 0f,
+                        VignetteIntensity = 0.20f, VignetteSmoothness = 0.42f, VignetteColor = new Color(0.03f, 0.02f, 0.07f)
+                    };
+
+                case TrackTheme.Farm:
+                    // Crisp golden late afternoon, clear air, cool blue shadow side.
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.22f, 0.56f, 0.92f), SkyTopBlend = 0.58f,
+                        SkyHorizon = new Color(1.00f, 0.88f, 0.66f), SkyHorizonBlend = 0.62f,
+                        SkyBottom = new Color(0.34f, 0.52f, 0.22f), SkyBottomBlend = 0.45f,
+                        HorizonSharpness = 3.4f,
+                        SunPitch = 28f, SunYaw = 52f,
+                        SunColor = new Color(1.00f, 0.91f, 0.72f),
+                        SkySunColor = new Color(1.00f, 0.90f, 0.66f),
+                        SunIntensity = 1.85f, SunSize = 0.056f, ShadowStrength = 0.90f,
+                        CloudColor = new Color(1.00f, 0.96f, 0.88f), CloudCover = 0.28f, CloudScale = 2.5f, CloudSpeed = 0.022f,
+                        AmbientSky = new Color(0.38f, 0.62f, 0.96f), AmbientEquator = new Color(0.66f, 0.74f, 0.82f),
+                        AmbientScale = 0.64f, FogStart = 180f, FogEnd = 540f,
+                        Tonemapping = TonemappingMode.None,
+                        BloomThreshold = 1.05f, BloomIntensity = 0.20f, BloomScatter = 0.60f, BloomTint = new Color(1.00f, 0.96f, 0.86f),
+                        PostExposure = 0.10f, Contrast = 18f, Saturation = 16f, ColorFilter = Color.white,
+                        Temperature = 7f, Tint = 1f,
+                        VignetteIntensity = 0.11f, VignetteSmoothness = 0.48f, VignetteColor = new Color(0.14f, 0.10f, 0.04f)
+                    };
+
+                case TrackTheme.Mesa:
+                    // Rich sunset orange over red rock, crisp near field, cool twilight-blue shadows.
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.30f, 0.24f, 0.48f), SkyTopBlend = 0.62f,
+                        SkyHorizon = new Color(1.00f, 0.54f, 0.28f), SkyHorizonBlend = 0.68f,
+                        SkyBottom = new Color(0.54f, 0.26f, 0.16f), SkyBottomBlend = 0.50f,
+                        HorizonSharpness = 3.6f,
+                        SunPitch = 20f, SunYaw = 70f,
+                        SunColor = new Color(1.00f, 0.78f, 0.48f),
+                        SkySunColor = new Color(1.00f, 0.66f, 0.34f),
+                        SunIntensity = 1.95f, SunSize = 0.070f, ShadowStrength = 0.90f,
+                        CloudColor = new Color(1.00f, 0.78f, 0.60f), CloudCover = 0.30f, CloudScale = 2.4f, CloudSpeed = 0.020f,
+                        AmbientSky = new Color(0.42f, 0.50f, 0.82f), AmbientEquator = new Color(0.76f, 0.56f, 0.46f),
+                        AmbientScale = 0.62f, FogStart = 150f, FogEnd = 480f,
+                        Tonemapping = TonemappingMode.None,
+                        BloomThreshold = 0.95f, BloomIntensity = 0.28f, BloomScatter = 0.66f, BloomTint = new Color(1.00f, 0.86f, 0.72f),
+                        PostExposure = 0.08f, Contrast = 18f, Saturation = 16f, ColorFilter = Color.white,
+                        Temperature = 8f, Tint = 2f,
+                        VignetteIntensity = 0.14f, VignetteSmoothness = 0.46f, VignetteColor = new Color(0.18f, 0.06f, 0.04f)
+                    };
+
+                default:
+                    return MoodFor(TrackTheme.SunnyMeadow);
+            }
+        }
+    }
+}

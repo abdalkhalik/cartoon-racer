@@ -30,6 +30,7 @@ namespace CartoonRacerEditor
         {
             // Template materials must exist before the build so their shader variants ship.
             MaterialTemplates.EnsureTemplates();
+            LookSetup.EnsureAssets();
 
             // The app icon is generated in code too — no imported art anywhere in this project.
             IconBuilder.EnsureIcons();
@@ -92,6 +93,7 @@ namespace CartoonRacerEditor
         public static void BuildPlayBundle()
         {
             MaterialTemplates.EnsureTemplates();
+            LookSetup.EnsureAssets();
             IconBuilder.EnsureIcons();
 
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);

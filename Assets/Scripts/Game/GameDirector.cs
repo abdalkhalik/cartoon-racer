@@ -31,6 +31,9 @@ namespace CartoonRacer
         ObstacleManager _obstacles;
         UIManager _ui;
         CameraFollow _camera;
+        Light _sun;
+        TrackDefinition _currentDef;
+        Bounds _worldBounds;
         Transform _carRoot;
         Transform _trackRoot;
 
@@ -80,6 +83,7 @@ namespace CartoonRacer
             _ui.OnCarPicked = index => _playerCarIndex = index;
             _ui.OnLevelPicked = SelectLevel;
             _ui.OnNextLevel = () => { SelectLevel(CurrentLevel + 1); StartRace(); };
+            _ui.OnLookTierChanged = ApplyLook;
 
             _carRoot = Build.Empty("Cars", transform).transform;
             _trackRoot = Build.Empty("TrackRoot", transform).transform;
@@ -96,7 +100,11 @@ namespace CartoonRacer
 
         void OnDestroy()
         {
-            if (Instance == this) Instance = null;
+            if (Instance == this)
+            {
+                WorldLook.Cleanup();
+                Instance = null;
+            }
         }
 
         // ==============================================================================
@@ -135,6 +143,7 @@ namespace CartoonRacer
             sun.color = new Color(1f, 0.97f, 0.88f);
             sun.intensity = 1.35f;
             sun.shadows = LightShadows.Soft;
+            _sun = sun;
         }
 
         // ==============================================================================
@@ -158,13 +167,26 @@ namespace CartoonRacer
             {
                 Arena = ArenaBuilder.Generate(def, _trackRoot);
                 if (_camera != null) _camera.StartOrbit(Arena.Center + Vector3.up * 2f, Arena.Radius * 0.85f, 18f);
+                _worldBounds = WorldLook.ComputeWorldBounds(Arena.Root);
             }
             else
             {
                 def.Laps = Laps;
                 Track = TrackBuilder.Generate(def, _trackRoot);
                 if (_camera != null) _camera.StartOrbit(Track.Waypoints.Point(0) + Vector3.up * 2f, 34f, 16f);
+                _worldBounds = WorldLook.ComputeWorldBounds(Track.Root, Track.Waypoints);
             }
+
+            _currentDef = def;
+            ApplyLook();
+        }
+
+        public void ApplyLook()
+        {
+            if (_currentDef == null) return;
+            var cam = _camera != null ? _camera.GetComponent<Camera>() : null;
+            if (cam == null) cam = Camera.main;
+            WorldLook.Apply(_currentDef, cam, _sun, _worldBounds);
         }
 
         public void SelectLevel(int index)

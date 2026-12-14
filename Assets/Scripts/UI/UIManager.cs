@@ -16,6 +16,7 @@ namespace CartoonRacer
         public Action OnRestart;
         public Action OnBackToMenu;
         public Action OnNextLevel;
+        public Action OnLookTierChanged;
         public Action<int> OnCarPicked;
         public Action<int> OnLevelPicked;
 
@@ -41,6 +42,7 @@ namespace CartoonRacer
         Text[] _carButtonLabels;
         Text _menuPointsLabel, _carPointsLabel, _resultsPointsLabel;
         Text _handlingButtonLabel;
+        Text _lookButtonLabel;
         Button _nextLevelButton;
         Coroutine _toastRoutine;
         Coroutine _countdownRoutine;
@@ -117,6 +119,13 @@ namespace CartoonRacer
             var pointsHolder = UIFactory.Rect("Points", _menuPanel, new Vector2(1f, 1f), new Vector2(1f, 1f),
                 new Vector2(-460f, -110f), new Vector2(-40f, -40f));
             _menuPointsLabel = UIFactory.ShadowLabel("Text", pointsHolder, "", 44, Palette.Gold, TextAnchor.MiddleRight);
+
+            var lookButton = UIFactory.TextButton("LookTier", _menuPanel, LookSettings.Label(LookSettings.Current),
+                new Color(0.28f, 0.56f, 0.72f), Vector2.zero, new Vector2(280f, 60f), CycleLookTier);
+            UIFactory.SetAnchor((RectTransform)lookButton.transform, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(36f, -36f), new Vector2(280f, 60f));
+            _lookButtonLabel = lookButton.GetComponentInChildren<Text>();
+            if (_lookButtonLabel != null) _lookButtonLabel.fontSize = 26;
 
             var help = UIFactory.Rect("Help", _menuPanel, new Vector2(0.5f, 0.06f), new Vector2(0.5f, 0.06f),
                 new Vector2(-800f, -60f), new Vector2(800f, 60f));
@@ -462,6 +471,7 @@ namespace CartoonRacer
         {
             RefreshGarage();
             if (_handlingButtonLabel != null) _handlingButtonLabel.text = HandlingLabel();
+            if (_lookButtonLabel != null) _lookButtonLabel.text = LookSettings.Label(LookSettings.Current);
             Toggle(_menuPanel, true);
             Toggle(_carPanel, false);
             Toggle(_trackPanel, false);
@@ -598,6 +608,13 @@ namespace CartoonRacer
         {
             PhysicsSettings.UseTyreModel = !PhysicsSettings.UseTyreModel;
             if (_handlingButtonLabel != null) _handlingButtonLabel.text = HandlingLabel();
+        }
+
+        void CycleLookTier()
+        {
+            var next = LookSettings.Cycle();
+            if (_lookButtonLabel != null) _lookButtonLabel.text = LookSettings.Label(next);
+            if (OnLookTierChanged != null) OnLookTierChanged();
         }
 
         void QuitGame()
