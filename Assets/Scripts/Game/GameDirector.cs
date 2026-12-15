@@ -299,6 +299,7 @@ namespace CartoonRacer
                 if (_camera != null) _camera.SetTarget(PlayerCar.transform);
             }
 
+            _ui.SetTrack(Track);
             _ui.ShowHud();
             _ui.SetFlightMode(Track.Definition.Vehicle == VehicleType.Plane);
             _ui.SetTankMode(Track.Definition.Vehicle == VehicleType.Tank);
@@ -316,8 +317,8 @@ namespace CartoonRacer
                     return "UP / DOWN to climb and dive - fly through the rings!";
                 case VehicleType.Tank:
                     return TouchControls.ShouldShow
-                        ? "Tap FIRE to shoot - the bar bottom-left is your reload"
-                        : "SPACE fires the main gun - the bar bottom-left is your reload";
+                        ? "Tap FIRE to shoot - the inner dial ring is your reload"
+                        : "SPACE fires the main gun - the inner dial ring is your reload";
                 default:
                     return "Drive through the glowing boxes to grab a power-up";
             }
@@ -396,6 +397,7 @@ namespace CartoonRacer
                 if (_camera != null) _camera.SetTarget(PlayerCar.transform);
             }
 
+            _ui.SetTrack(null);
             _ui.ShowHud();
             _ui.SetFlightMode(level.Vehicle == VehicleType.Plane);
             _ui.SetTankMode(level.Vehicle == VehicleType.Tank);
@@ -469,12 +471,16 @@ namespace CartoonRacer
             _race.OnLapCompleted += racer =>
             {
                 if (!racer.IsPlayer) return;
-                _ui.Toast("LAP " + racer.Lap + " OF " + _race.TotalLaps, new Color(1f, 0.85f, 0.3f));
+                if (racer.Lap >= _race.TotalLaps && _race.TotalLaps > 1)
+                    _ui.ShowFinalLapBanner();
+                else
+                    _ui.Toast("LAP " + racer.Lap + " OF " + _race.TotalLaps, new Color(1f, 0.85f, 0.3f));
                 AudioManager.Play(SfxId.Lap);
             };
             _race.OnRacerFinished += racer =>
             {
                 if (!racer.IsPlayer) return;
+                _ui.ShowFinishBanner(racer.Position);
                 AudioManager.Play(SfxId.Finish);
                 if (Track != null)
                     FX.Confetti(Track.Waypoints.Point(0) + Vector3.up * 2f,

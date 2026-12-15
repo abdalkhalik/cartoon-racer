@@ -60,6 +60,25 @@ namespace CartoonRacer
         /// <summary>Shown automatically on mobile; can be forced on for testing in the editor.</summary>
         public static bool ForceShow = false;
 
+        /// <summary>
+        /// Honours "-touchui" before scene objects run Awake(), so GameDirector/UIManager build
+        /// the phone layout and touch overlay from the very first frame (e.g. during AutoShot).
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        static void ApplyCommandLineSwitch()
+        {
+            string[] args = System.Environment.GetCommandLineArgs();
+            if (args == null) return;
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (string.Equals(args[i], "-touchui", System.StringComparison.OrdinalIgnoreCase))
+                {
+                    ForceShow = true;
+                    break;
+                }
+            }
+        }
+
         public static bool ShouldShow
         {
             get { return Application.isMobilePlatform || ForceShow; }

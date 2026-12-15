@@ -232,6 +232,7 @@ namespace CartoonRacer
             // Crossed the line having visited every gate — that is a lap.
             float lapTime = RaceTime - racer.CurrentLapStartTime;
             racer.CurrentLapStartTime = RaceTime;
+            racer.LastLapTime = lapTime;
             if (lapTime > 1f && lapTime < racer.BestLapTime) racer.BestLapTime = lapTime;
 
             if (racer.Lap >= TotalLaps)

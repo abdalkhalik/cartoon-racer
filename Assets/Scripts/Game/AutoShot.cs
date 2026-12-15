@@ -136,6 +136,20 @@ namespace CartoonRacer
                 yield return StartCoroutine(WaitRealtime(MenuWaitSeconds));
                 yield return StartCoroutine(CaptureShot("00-menu.png"));
 
+                // The car and level screens, so layout changes can be checked on every aspect ratio.
+                var ui = FindFirstObjectByType<UIManager>();
+                if (ui != null)
+                {
+                    ui.ShowCarSelect();
+                    yield return StartCoroutine(WaitRealtime(0.6f));
+                    yield return StartCoroutine(CaptureShot("00-cars.png"));
+                    ui.ShowLevelSelect();
+                    yield return StartCoroutine(WaitRealtime(0.6f));
+                    yield return StartCoroutine(CaptureShot("00-levels.png"));
+                    ui.ShowMenu();
+                    yield return StartCoroutine(WaitRealtime(0.3f));
+                }
+
                 List<int> levelIndices = ResolveLevels(_levelsArg);
                 _safetyDeadline = Mathf.Max(_safetyDeadline, Time.realtimeSinceStartup + 120f + levelIndices.Count * 90f);
                 Debug.Log("[AutoShot] Capturing " + levelIndices.Count + " level(s): " + string.Join(",", levelIndices));

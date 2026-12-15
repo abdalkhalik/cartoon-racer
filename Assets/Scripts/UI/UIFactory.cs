@@ -38,7 +38,11 @@ namespace CartoonRacer
 
             var scaler = go.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1920f, 1080f);
+            // Phones get a smaller reference size, so the HUD, menus and touch pads draw about 20%
+            // larger than on desktop and stay readable on a 6-inch screen.
+            scaler.referenceResolution = TouchControls.ShouldShow
+                ? new Vector2(1600f, 900f)
+                : new Vector2(1920f, 1080f);
             scaler.matchWidthOrHeight = 0.5f;
 
             go.AddComponent<GraphicRaycaster>();
@@ -188,6 +192,69 @@ namespace CartoonRacer
             rt.pivot = pivot;
             rt.sizeDelta = size;
             rt.anchoredPosition = anchoredPos;
+        }
+
+        /// <summary>Bold HUD label with a strong dark outline and drop shadow for all 14 worlds.</summary>
+        public static Text HudText(string name, Transform parent, string text, int size, Color color,
+                                   TextAnchor alignment = TextAnchor.MiddleCenter)
+        {
+            var label = Label(name, parent, text, size, color, alignment);
+            var outline = label.gameObject.AddComponent<Outline>();
+            outline.effectColor = new Color(0.04f, 0.05f, 0.12f, 0.92f);
+            outline.effectDistance = new Vector2(2.2f, -2.2f);
+            var shadow = label.gameObject.AddComponent<Shadow>();
+            shadow.effectColor = new Color(0f, 0f, 0f, 0.72f);
+            shadow.effectDistance = new Vector2(2.5f, -3f);
+            return label;
+        }
+
+        /// <summary>
+        /// Shared cartoon HUD plate: soft drop shadow, dark translucent fill, optional top bright
+        /// accent bar, and a crisp 3-4px light rim with dark outer hairline.
+        /// </summary>
+        public static RectTransform HudPlate(string name, Transform parent, Vector2 anchor, Vector2 pivot,
+                                             Vector2 anchoredPos, Vector2 size, Color fillColor, Color rimColor,
+                                             Color accentColor, out Image fillImage, out Image rimImage)
+        {
+            var plate = Rect(name, parent, anchor, anchor, Vector2.zero, Vector2.zero);
+            plate.pivot = pivot;
+            plate.sizeDelta = size;
+            plate.anchoredPosition = anchoredPos;
+
+            var shadowRt = Rect("Shadow", plate, Vector2.zero, Vector2.one,
+                new Vector2(-8f, -12f), new Vector2(10f, 4f));
+            var shadowImg = shadowRt.gameObject.AddComponent<Image>();
+            shadowImg.sprite = UiSprites.HudSoftShadow();
+            shadowImg.type = Image.Type.Sliced;
+            shadowImg.color = new Color(0.02f, 0.03f, 0.08f, 0.48f);
+            shadowImg.raycastTarget = false;
+
+            var fillRt = Rect("Fill", plate, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            fillImage = fillRt.gameObject.AddComponent<Image>();
+            fillImage.sprite = UiSprites.HudPlateFill();
+            fillImage.type = Image.Type.Sliced;
+            fillImage.color = fillColor;
+            fillImage.raycastTarget = false;
+
+            if (accentColor.a > 0.01f)
+            {
+                var accentRt = Rect("Accent", plate, new Vector2(0.07f, 1f), new Vector2(0.93f, 1f),
+                    new Vector2(0f, -10.5f), new Vector2(0f, -5.5f));
+                var accentImg = accentRt.gameObject.AddComponent<Image>();
+                accentImg.sprite = UiSprites.HudPillFill();
+                accentImg.type = Image.Type.Sliced;
+                accentImg.color = accentColor;
+                accentImg.raycastTarget = false;
+            }
+
+            var rimRt = Rect("Rim", plate, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            rimImage = rimRt.gameObject.AddComponent<Image>();
+            rimImage.sprite = UiSprites.HudPlateRim();
+            rimImage.type = Image.Type.Sliced;
+            rimImage.color = rimColor;
+            rimImage.raycastTarget = false;
+
+            return plate;
         }
     }
 }

@@ -17,6 +17,7 @@ namespace CartoonRacer
         public bool Finished;
         public float FinishTime;
         public float BestLapTime = float.MaxValue;
+        public float LastLapTime;
         public float CurrentLapStartTime;
         public float SortKey;
         public int GridSlot;
@@ -41,6 +42,7 @@ namespace CartoonRacer
             Finished = false;
             FinishTime = 0f;
             BestLapTime = float.MaxValue;
+            LastLapTime = 0f;
             CurrentLapStartTime = 0f;
             SortKey = 0f;
             StalledTime = 0f;
