@@ -93,6 +93,12 @@ namespace CartoonRacer
 
         static TrackDefinition _lastDef;
         static bool _hasClassicSnapshot;
+
+        /// <summary>The active world's theme (defaults to SunnyMeadow before Apply runs).</summary>
+        public static TrackTheme CurrentTheme
+        {
+            get { return _lastDef != null ? _lastDef.Theme : TrackTheme.SunnyMeadow; }
+        }
         static ClassicSnapshot _classicSnapshot;
 
         static Material _skyMat;
@@ -161,11 +167,13 @@ namespace CartoonRacer
                 _lastDef = def;
                 _classicSnapshot = CaptureRenderSettings();
                 _hasClassicSnapshot = true;
+                SkidMarks.Clear();
             }
 
             LookTier tier = LookSettings.Current;
             if (tier == LookTier.Classic)
             {
+                SkidMarks.Clear();
                 ApplyClassic(def, cam, sun);
                 return;
             }
@@ -250,6 +258,7 @@ namespace CartoonRacer
         public static void Cleanup()
         {
             DestroyRuntimeObjects();
+            SkidMarks.Clear();
             RenderSettings.skybox = null;
             _lastDef = null;
             _hasClassicSnapshot = false;

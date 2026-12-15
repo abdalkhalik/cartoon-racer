@@ -16,6 +16,15 @@ namespace CartoonRacer
         AudioSource _engine;
         Vector3 _baseScale = Vector3.one;
         float _shieldPhase;
+        LookTier _builtTier;
+        float _exhaustBaseRate;
+        float _sparksBaseRate;
+        bool _aiFar;
+        float _prevForwardSpeed;
+        float _smoothedAccel;
+        bool _hasPrevSpeed;
+
+        const float AiLodDistSq = 60f * 60f;
 
         static AudioClip _engineClip;
 
@@ -28,17 +37,10 @@ namespace CartoonRacer
         void Start()
         {
             var visualRoot = _car.Visual != null ? _car.Visual.transform : transform;
+            BuildCarParticles(visualRoot);
 
-            _exhaustL = FX.Exhaust(visualRoot, new Vector3(-0.48f, 0.58f, -2.3f));
-            _exhaustR = FX.Exhaust(visualRoot, new Vector3(0.48f, 0.58f, -2.3f));
-
-            _flamesL = FX.Flames(visualRoot, new Vector3(-0.48f, 0.58f, -2.4f), Palette.Boost);
-            _flamesR = FX.Flames(visualRoot, new Vector3(0.48f, 0.58f, -2.4f), Palette.Boost);
-            _flamesL.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
-            _flamesR.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
-
-            _sparksL = FX.Sparks(visualRoot, new Vector3(-0.92f, 0.2f, -1.34f), new Color(1f, 0.8f, 0.3f));
-            _sparksR = FX.Sparks(visualRoot, new Vector3(0.92f, 0.2f, -1.34f), new Color(1f, 0.8f, 0.3f));
+            if (GetComponent<WheelFX>() == null)
+                gameObject.AddComponent<WheelFX>();
 
             // Shield bubble.
             var bubble = Build.Part("ShieldBubble", PrimitiveType.Sphere, visualRoot,
@@ -69,17 +71,102 @@ namespace CartoonRacer
             }
         }
 
+        void BuildCarParticles(Transform visualRoot)
+        {
+            _builtTier = LookSettings.Current;
+            _aiFar = false;
+
+            _exhaustL = FX.Exhaust(visualRoot, new Vector3(-0.48f, 0.58f, -2.3f));
+            _exhaustR = FX.Exhaust(visualRoot, new Vector3(0.48f, 0.58f, -2.3f));
+
+            _flamesL = FX.Flames(visualRoot, new Vector3(-0.48f, 0.58f, -2.4f), Palette.Boost);
+            _flamesR = FX.Flames(visualRoot, new Vector3(0.48f, 0.58f, -2.4f), Palette.Boost);
+            _flamesL.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+            _flamesR.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+
+            _sparksL = FX.Sparks(visualRoot, new Vector3(-0.92f, 0.2f, -1.34f), new Color(1f, 0.8f, 0.3f));
+            _sparksR = FX.Sparks(visualRoot, new Vector3(0.92f, 0.2f, -1.34f), new Color(1f, 0.8f, 0.3f));
+
+            _exhaustBaseRate = _exhaustL != null ? _exhaustL.emission.rateOverTimeMultiplier : 14f;
+            _sparksBaseRate = _sparksL != null ? _sparksL.emission.rateOverTimeMultiplier : 55f;
+        }
+
+        void RebuildCarParticles()
+        {
+            DestroyPS(ref _exhaustL);
+            DestroyPS(ref _exhaustR);
+            DestroyPS(ref _flamesL);
+            DestroyPS(ref _flamesR);
+            DestroyPS(ref _sparksL);
+            DestroyPS(ref _sparksR);
+
+            var visualRoot = _car.Visual != null ? _car.Visual.transform : transform;
+            BuildCarParticles(visualRoot);
+        }
+
+        static void DestroyPS(ref ParticleSystem ps)
+        {
+            if (ps == null) return;
+            Destroy(ps.gameObject);
+            ps = null;
+        }
+
         void Update()
         {
+            if (LookSettings.Current != _builtTier)
+                RebuildCarParticles();
+
             float dt = Time.deltaTime;
             bool boosting = _car.BoostTimer > 0f;
+
+            float fwdSpeed = _car.ForwardSpeed;
+            if (_hasPrevSpeed && dt > 0.0001f)
+            {
+                float instAccel = Mathf.Clamp((fwdSpeed - _prevForwardSpeed) / dt, -25f, 35f);
+                _smoothedAccel = Mathf.Lerp(_smoothedAccel, instAccel, Mathf.Clamp01(dt * 8f));
+            }
+            else
+            {
+                _smoothedAccel = 0f;
+                _hasPrevSpeed = true;
+            }
+            _prevForwardSpeed = fwdSpeed;
+
+            // Reduce AI car emission when more than 60 m from the camera.
+            if (!_car.IsPlayer && _builtTier != LookTier.Classic)
+            {
+                Camera cam = Camera.main;
+                bool farNow = cam != null && (transform.position - cam.transform.position).sqrMagnitude > AiLodDistSq;
+                if (farNow != _aiFar)
+                {
+                    _aiFar = farNow;
+                    float scale = farNow ? 0.30f : 1f;
+                    SetRate(_exhaustL, _exhaustBaseRate * scale);
+                    SetRate(_exhaustR, _exhaustBaseRate * scale);
+                    SetRate(_sparksL, _sparksBaseRate * scale);
+                    SetRate(_sparksR, _sparksBaseRate * scale);
+                }
+            }
+
+            bool exhaustOn;
+            if (_builtTier == LookTier.Classic)
+            {
+                exhaustOn = _car.SpeedFactor > 0.02f;
+            }
+            else
+            {
+                bool lowSpeed = fwdSpeed > 0.4f && fwdSpeed < 9.0f && _car.SpeedFactor < 0.30f;
+                bool hardAccel = _car.ControlsEnabled && _car.Input.Throttle > 0.75f
+                              && _smoothedAccel > 3.5f && fwdSpeed > 0.5f && _car.SpeedFactor < 0.65f;
+                exhaustOn = !boosting && !_car.Frozen && (lowSpeed || hardAccel);
+            }
 
             Toggle(_flamesL, boosting);
             Toggle(_flamesR, boosting);
             Toggle(_sparksL, _car.IsDrifting);
             Toggle(_sparksR, _car.IsDrifting);
-            Toggle(_exhaustL, _car.SpeedFactor > 0.02f);
-            Toggle(_exhaustR, _car.SpeedFactor > 0.02f);
+            Toggle(_exhaustL, exhaustOn);
+            Toggle(_exhaustR, exhaustOn);
 
             if (_shieldBubble != null)
             {
@@ -119,9 +206,36 @@ namespace CartoonRacer
             else if (!on && ps.isEmitting) ps.Stop(true, ParticleSystemStopBehavior.StopEmitting);
         }
 
+        static void SetRate(ParticleSystem ps, float rate)
+        {
+            if (ps == null) return;
+            var em = ps.emission;
+            em.rateOverTimeMultiplier = rate;
+        }
+
         void HandleLanded()
         {
-            FX.Burst(transform.position + Vector3.down * 0.1f, new Color(0.9f, 0.88f, 0.75f), 18, 4f, 0.6f, 0.5f);
+            if (LookSettings.Current == LookTier.Classic)
+            {
+                FX.Burst(transform.position + Vector3.down * 0.1f, new Color(0.9f, 0.88f, 0.75f), 18, 4f, 0.6f, 0.5f);
+            }
+            else if (_car.Vehicle != VehicleType.Plane)
+            {
+                Vector3 groundPos = transform.position + Vector3.down * 0.1f;
+                bool[] grounded = _car.WheelGrounded;
+                Vector3[] points = _car.WheelPoint;
+                Vector3 sum = Vector3.zero;
+                int hits = 0;
+                for (int i = 0; i < 4; i++)
+                {
+                    if (!grounded[i]) continue;
+                    sum += points[i];
+                    hits++;
+                }
+                if (hits > 0) groundPos = sum / hits;
+                FX.LandingRing(groundPos, _car.GroundNormal, WheelFX.GetLandingDustColor(_car));
+            }
+
             AudioManager.Play(SfxId.Land, transform.position, 0.5f);
             if (_car.IsPlayer) ShakeCamera(0.25f);
         }
@@ -129,7 +243,16 @@ namespace CartoonRacer
         void HandleCrash(float strength)
         {
             if (strength < 0.15f) return;
-            FX.Burst(transform.position + Vector3.up * 0.9f, new Color(1f, 0.9f, 0.4f), 16, 5f, 0.5f, 0.4f);
+            if (LookSettings.Current == LookTier.Classic)
+            {
+                FX.Burst(transform.position + Vector3.up * 0.9f, new Color(1f, 0.9f, 0.4f), 16, 5f, 0.5f, 0.4f);
+            }
+            else
+            {
+                Color debris = Color.Lerp(new Color(0.55f, 0.52f, 0.48f, 0.78f), _car.BodyColor, 0.25f);
+                debris.a = 0.78f;
+                FX.Crash(transform.position + Vector3.up * 0.9f, strength, new Color(1f, 0.9f, 0.4f), debris);
+            }
             AudioManager.Play(SfxId.Bump, transform.position, Mathf.Clamp01(strength));
             if (_car.IsPlayer) ShakeCamera(strength * 0.8f);
         }

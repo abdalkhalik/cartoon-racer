@@ -79,9 +79,17 @@ namespace CartoonRacer
     public static class MatFactory
     {
         static readonly Dictionary<string, Material> Cache = new Dictionary<string, Material>();
+        /// <summary>Destroys every cached runtime material while the graphics device is still alive.</summary>
+        internal static void ReleaseCachedMaterials()
+        {
+            foreach (var m in Cache.Values)
+                if (m != null) Object.DestroyImmediate(m);
+            Cache.Clear();
+        }
         static Shader _lit;
         static Shader _unlit;
         static Shader _scenery;
+        static Shader _particle;
 
         static Shader Lit
         {
@@ -116,11 +124,108 @@ namespace CartoonRacer
             }
         }
 
+        static Shader ParticleShader
+        {
+            get
+            {
+                if (_particle == null) _particle = Shader.Find("Universal Render Pipeline/Particles/Unlit");
+                if (_particle == null) _particle = Shader.Find("Particles/Standard Unlit");
+                if (_particle == null) _particle = Unlit;
+                return _particle;
+            }
+        }
+
         static void SetColor(Material m, Color c)
         {
             if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c);
             if (m.HasProperty("_Color")) m.SetColor("_Color", c);
             if (m.HasProperty("_UnlitColor")) m.SetColor("_UnlitColor", c);
+        }
+
+        static void SetTexture(Material m, Texture2D tex)
+        {
+            if (tex == null) return;
+            if (m.HasProperty("_BaseMap"))
+            {
+                m.SetTexture("_BaseMap", tex);
+                m.SetTextureScale("_BaseMap", Vector2.one);
+                m.SetTextureOffset("_BaseMap", Vector2.zero);
+            }
+            if (m.HasProperty("_MainTex"))
+            {
+                m.SetTexture("_MainTex", tex);
+                m.SetTextureScale("_MainTex", Vector2.one);
+                m.SetTextureOffset("_MainTex", Vector2.zero);
+            }
+            m.mainTexture = tex;
+        }
+
+        static void ConfigureParticleMaterial(Material m, Texture2D tex, Color tint, bool additive, bool doubleSided, int queueOffset, bool enableFading)
+        {
+            SetColor(m, tint);
+            SetTexture(m, tex);
+
+            if (m.HasProperty("_Surface")) m.SetFloat("_Surface", 1f);
+            if (m.HasProperty("_Blend")) m.SetFloat("_Blend", additive ? 2f : 0f);
+            if (m.HasProperty("_Mode")) m.SetFloat("_Mode", additive ? 4f : 2f);
+            if (m.HasProperty("_SrcBlend")) m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            if (m.HasProperty("_DstBlend")) m.SetFloat("_DstBlend", (float)(additive
+                ? UnityEngine.Rendering.BlendMode.One
+                : UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha));
+            if (m.HasProperty("_SrcBlendAlpha")) m.SetFloat("_SrcBlendAlpha", (float)UnityEngine.Rendering.BlendMode.One);
+            if (m.HasProperty("_DstBlendAlpha")) m.SetFloat("_DstBlendAlpha", (float)(additive
+                ? UnityEngine.Rendering.BlendMode.One
+                : UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha));
+            if (m.HasProperty("_ZWrite")) m.SetFloat("_ZWrite", 0f);
+            if (doubleSided && m.HasProperty("_Cull")) m.SetFloat("_Cull", (float)UnityEngine.Rendering.CullMode.Off);
+
+            m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            m.DisableKeyword("_ALPHATEST_ON");
+            m.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+            m.DisableKeyword("_ALPHAMODULATE_ON");
+            m.DisableKeyword("_COLOROVERLAY_ON");
+            m.DisableKeyword("_COLORCOLOR_ON");
+            m.DisableKeyword("_COLORADDSUBDIFF_ON");
+            m.DisableKeyword("_DISTORTION_ON");
+
+            if (enableFading)
+            {
+                const float camNear = 1.0f;
+                const float camFar = 3.5f;
+                const float softNear = 0.0f;
+                const float softFar = 0.6f;
+
+                if (m.HasProperty("_CameraFadingEnabled")) m.SetFloat("_CameraFadingEnabled", 1f);
+                if (m.HasProperty("_CameraNearFadeDistance")) m.SetFloat("_CameraNearFadeDistance", camNear);
+                if (m.HasProperty("_CameraFarFadeDistance")) m.SetFloat("_CameraFarFadeDistance", camFar);
+                if (m.HasProperty("_CameraFadeParams"))
+                    m.SetVector("_CameraFadeParams", new Vector4(camNear, 1f / (camFar - camNear), 0f, 0f));
+                m.EnableKeyword("_FADING_ON");
+
+                if (m.HasProperty("_SoftParticlesEnabled"))
+                {
+                    m.SetFloat("_SoftParticlesEnabled", 1f);
+                    if (m.HasProperty("_SoftParticlesNearFadeDistance")) m.SetFloat("_SoftParticlesNearFadeDistance", softNear);
+                    if (m.HasProperty("_SoftParticlesFarFadeDistance")) m.SetFloat("_SoftParticlesFarFadeDistance", softFar);
+                    if (m.HasProperty("_SoftParticleFadeParams"))
+                        m.SetVector("_SoftParticleFadeParams", new Vector4(softNear, 1f / (softFar - softNear), 0f, 0f));
+                    m.EnableKeyword("_SOFTPARTICLES_ON");
+                }
+                else
+                {
+                    m.DisableKeyword("_SOFTPARTICLES_ON");
+                }
+            }
+            else
+            {
+                if (m.HasProperty("_CameraFadingEnabled")) m.SetFloat("_CameraFadingEnabled", 0f);
+                if (m.HasProperty("_SoftParticlesEnabled")) m.SetFloat("_SoftParticlesEnabled", 0f);
+                m.DisableKeyword("_FADING_ON");
+                m.DisableKeyword("_SOFTPARTICLES_ON");
+            }
+
+            m.SetOverrideTag("RenderType", "Transparent");
+            m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent + queueOffset;
         }
 
         /// <summary>
@@ -220,11 +325,7 @@ namespace CartoonRacer
             Material cached;
             if (Cache.TryGetValue(key, out cached) && cached != null) return cached;
 
-            Shader s = Shader.Find("Universal Render Pipeline/Particles/Unlit");
-            if (s == null) s = Shader.Find("Particles/Standard Unlit");
-            if (s == null) s = Unlit;
-
-            var m = FromTemplate("CR_Particle", s);
+            var m = FromTemplate("CR_Particle", ParticleShader);
             m.name = "CR_Particle";
             SetColor(m, c);
             if (m.HasProperty("_Surface")) m.SetFloat("_Surface", 1f);
@@ -235,6 +336,65 @@ namespace CartoonRacer
             m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
             m.SetOverrideTag("RenderType", "Transparent");
             m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            Cache[key] = m;
+            return m;
+        }
+
+        /// <summary>Alpha-blended soft particle material for dust, smoke, powder, mud and flakes.</summary>
+        public static Material ParticleAlpha(Texture2D texture)
+        {
+            return ParticleAlpha(texture, Color.white, 0);
+        }
+
+        /// <summary>Alpha-blended soft particle material with custom tint, queue offset and culling mode.</summary>
+        public static Material ParticleAlpha(Texture2D texture, Color tint, int queueOffset = 0, bool doubleSided = false)
+        {
+            string texId = texture != null ? texture.GetEntityId().ToString() : "0";
+            string key = string.Format("PA|{0}|{1:F3}|{2:F3}|{3:F3}|{4:F3}|{5}|{6}",
+                texId, tint.r, tint.g, tint.b, tint.a, queueOffset, doubleSided ? 1 : 0);
+            Material cached;
+            if (Cache.TryGetValue(key, out cached) && cached != null) return cached;
+
+            var m = FromTemplate("CR_Particle", ParticleShader);
+            m.name = "CR_ParticleAlpha";
+            ConfigureParticleMaterial(m, texture, tint, false, doubleSided, queueOffset, true);
+            Cache[key] = m;
+            return m;
+        }
+
+        /// <summary>Additive textured particle material for sparks, boost flames and sparkles.</summary>
+        public static Material ParticleAdditive(Texture2D texture)
+        {
+            return ParticleAdditive(texture, Color.white, 5);
+        }
+
+        /// <summary>Additive textured particle material with custom tint and queue offset.</summary>
+        public static Material ParticleAdditive(Texture2D texture, Color tint, int queueOffset = 5)
+        {
+            string texId = texture != null ? texture.GetEntityId().ToString() : "0";
+            string key = string.Format("PAdd|{0}|{1:F3}|{2:F3}|{3:F3}|{4:F3}|{5}",
+                texId, tint.r, tint.g, tint.b, tint.a, queueOffset);
+            Material cached;
+            if (Cache.TryGetValue(key, out cached) && cached != null) return cached;
+
+            var m = FromTemplate("CR_Particle", ParticleShader);
+            m.name = "CR_ParticleAdditive";
+            ConfigureParticleMaterial(m, texture, tint, true, false, queueOffset, true);
+            Cache[key] = m;
+            return m;
+        }
+
+        /// <summary>Alpha-blended unlit vertex-coloured material for pooled tyre skid marks.</summary>
+        public static Material SkidMark(Texture2D texture)
+        {
+            string texId = texture != null ? texture.GetEntityId().ToString() : "0";
+            string key = "SKID|" + texId;
+            Material cached;
+            if (Cache.TryGetValue(key, out cached) && cached != null) return cached;
+
+            var m = FromTemplate("CR_Particle", ParticleShader);
+            m.name = "CR_SkidMark";
+            ConfigureParticleMaterial(m, texture, Color.white, false, true, -10, false);
             Cache[key] = m;
             return m;
         }

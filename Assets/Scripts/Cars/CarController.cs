@@ -106,6 +106,11 @@ namespace CartoonRacer
         public float GripUseFront { get; private set; }
         public float GripUseRear { get; private set; }
         public float[] WheelLoadN { get { return _wheelLoadN; } }
+        public bool[] WheelGrounded { get { return _wheelGrounded; } }
+        public Vector3[] WheelPoint { get { return _wheelPoint; } }
+        public Vector3[] WheelNormal { get { return _wheelNormal; } }
+        public bool[] WheelOffRoad { get { return _wheelOffRoad; } }
+        public Vector3 GroundNormal { get { return _groundNormal; } }
         public float AssistStrength { get { return IsPlayer ? PhysicsSettings.PlayerAssist : 1f; } }
         bool UseTyreModel { get { return Vehicle == VehicleType.Car && PhysicsSettings.UseTyreModel; } }
 
@@ -159,6 +164,7 @@ namespace CartoonRacer
         readonly bool[] _wheelGrounded = new bool[4];
         readonly Vector3[] _wheelPoint = new Vector3[4];
         readonly Vector3[] _wheelNormal = new Vector3[4];
+        readonly bool[] _wheelOffRoad = new bool[4];
         readonly float[] _wheelLoadN = new float[4];
         readonly float[] _wheelGrip = new float[4];
         readonly float[] _wheelCompression = new float[4];
@@ -520,6 +526,7 @@ namespace CartoonRacer
                 if (i < 4)
                 {
                     _wheelGrounded[i] = false;
+                    _wheelOffRoad[i] = false;
                     _wheelLoadN[i] = 0f;
                     _wheelGrip[i] = 1f;
                     _wheelCompression[i] = 0f;
@@ -564,6 +571,13 @@ namespace CartoonRacer
                     _wheelGrounded[i] = true;
                     _wheelPoint[i] = hit.point;
                     _wheelNormal[i] = hit.normal;
+                    bool wheelOffRoad = offRoad != null;
+                    if (!wheelOffRoad && grounded > 1 && !useTyre && Vehicle != VehicleType.Plane)
+                    {
+                        OffRoadSurface visualOffRoad;
+                        wheelOffRoad = hit.collider.TryGetComponent(out visualOffRoad);
+                    }
+                    _wheelOffRoad[i] = wheelOffRoad;
                     _wheelLoadN[i] = force * Body.mass;
                     _wheelCompression[i] = compression;
                     float offRoadGrip = offRoad != null ? offRoad.Grip : 1f;
@@ -1450,7 +1464,11 @@ namespace CartoonRacer
             var otherCar = collision.rigidbody != null ? collision.rigidbody.GetComponent<CarController>() : null;
             if (otherCar != null && impact > 3f && collision.contactCount > 0)
             {
-                FX.Burst(collision.GetContact(0).point, new Color(1f, 0.85f, 0.35f), 14, 5f, 0.4f, 0.35f);
+                Vector3 hitPoint = collision.GetContact(0).point;
+                if (LookSettings.Current == LookTier.Classic)
+                    FX.Burst(hitPoint, new Color(1f, 0.85f, 0.35f), 14, 5f, 0.4f, 0.35f);
+                else
+                    FX.Crash(hitPoint, Mathf.Clamp01(impact / 18f), new Color(1f, 0.85f, 0.35f));
                 AudioManager.Play(SfxId.Bump, transform.position, 0.5f);
             }
 
