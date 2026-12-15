@@ -183,6 +183,8 @@ namespace CartoonRacer
             bool water = def.Vehicle.IsWater();
             bool tank = def.Vehicle == VehicleType.Tank;
             bool stylizedTerrain = !sky && !water && LookSettings.Current != LookTier.Classic;
+            bool stylizedWater = water && LookSettings.Current != LookTier.Classic;
+            bool stylizedSky = sky && LookSettings.Current != LookTier.Classic;
 
             // ---- surfaces ----------------------------------------------------------------
             var surfaces = Build.Empty("Surfaces", result.Root).transform;
@@ -206,7 +208,7 @@ namespace CartoonRacer
                     groundMat, Vector3.zero, true);
                 ground.isStatic = true;
                 ground.AddComponent<OffRoadSurface>().SpeedMultiplier = 0.55f;
-                if (stylizedTerrain)
+                if (stylizedTerrain || stylizedWater)
                 {
                     var groundMr = ground.GetComponent<MeshRenderer>();
                     if (groundMr != null) groundMr.enabled = false;
@@ -216,8 +218,15 @@ namespace CartoonRacer
             Material roadMat = sky
                 ? MatFactory.Solid(new Color(0.96f, 0.97f, 1f), 0.08f)
                 : MatFactory.Solid(def.Road, 0.18f);
-            Build.MeshObject("Road", surfaces,
+            var roadGo = Build.MeshObject("Road", surfaces,
                 Ribbon(lat, centers, rights, -half, half, 0.02f, 5f), roadMat, true);
+            if (stylizedWater || stylizedSky)
+            {
+                // Keep Road collider intact for boat/plane physics; stylized water ribbon or cumulus
+                // cloud deck renders visually in its place.
+                var roadMr = roadGo.GetComponent<MeshRenderer>();
+                if (roadMr != null) roadMr.enabled = false;
+            }
 
             // Opaque cloud deck: translucent shoulders under translucent walls flicker-fought on
             // mobile GPUs (transparent sort order is unstable). Boat shoulders are open water.
@@ -234,33 +243,47 @@ namespace CartoonRacer
                 shoulderL.AddComponent<OffRoadSurface>();
                 shoulderR.AddComponent<OffRoadSurface>();
             }
-            if (stylizedTerrain)
+            if (stylizedTerrain || stylizedWater || stylizedSky)
             {
                 // Keep shoulder colliders and OffRoadSurface physics intact, while hiding the
-                // flat monochrome ribbons so the vertex-coloured terrain shoulder bands show cleanly.
+                // flat monochrome ribbons so stylized terrain, water or cloud decks show cleanly.
                 var mrL = shoulderL.GetComponent<MeshRenderer>();
                 var mrR = shoulderR.GetComponent<MeshRenderer>();
                 if (mrL != null) mrL.enabled = false;
                 if (mrR != null) mrR.enabled = false;
             }
 
-            Build.MeshObject("EdgeLine_L", surfaces,
+            var edgeL = Build.MeshObject("EdgeLine_L", surfaces,
                 Ribbon(lat, centers, rights, -half + 0.15f, -half + 0.75f, 0.06f, 4f),
                 MatFactory.Solid(def.EdgeLine, 0.3f), false);
-            Build.MeshObject("EdgeLine_R", surfaces,
+            var edgeR = Build.MeshObject("EdgeLine_R", surfaces,
                 Ribbon(lat, centers, rights, half - 0.75f, half - 0.15f, 0.06f, 4f),
                 MatFactory.Solid(def.EdgeLine, 0.3f), false);
+            if (stylizedWater || stylizedSky)
+            {
+                var emrL = edgeL.GetComponent<MeshRenderer>();
+                var emrR = edgeR.GetComponent<MeshRenderer>();
+                if (emrL != null) emrL.enabled = false;
+                if (emrR != null) emrR.enabled = false;
+            }
 
             if (water || sky || tank)
             {
                 // Boat channels and sky lanes are three lanes wide: two divider lines split them.
                 float lane = half / 3f;
-                Build.MeshObject("LaneDash_L", surfaces,
+                var dashL = Build.MeshObject("LaneDash_L", surfaces,
                     DashedRibbon(lat, centers, rights, -lane - 0.25f, -lane + 0.25f, 0.06f, 4, 3),
                     MatFactory.Solid(def.EdgeLine, 0.3f), false);
-                Build.MeshObject("LaneDash_R", surfaces,
+                var dashR = Build.MeshObject("LaneDash_R", surfaces,
                     DashedRibbon(lat, centers, rights, lane - 0.25f, lane + 0.25f, 0.06f, 4, 3),
                     MatFactory.Solid(def.EdgeLine, 0.3f), false);
+                if (stylizedWater || stylizedSky)
+                {
+                    var dmrL = dashL.GetComponent<MeshRenderer>();
+                    var dmrR = dashR.GetComponent<MeshRenderer>();
+                    if (dmrL != null) dmrL.enabled = false;
+                    if (dmrR != null) dmrR.enabled = false;
+                }
             }
             else
             {
@@ -292,16 +315,16 @@ namespace CartoonRacer
                 Wall(lat, centers, rights, -half - 2.0f, def.WallHeight, true), wallMat, true);
             var wallR = Build.MeshObject("Wall_R", walls,
                 Wall(lat, centers, rights, half + 2.0f, def.WallHeight, false), wallMat, true);
-            if (stylizedTerrain && (def.Theme == TrackTheme.Mesa || def.Theme == TrackTheme.Riverside
+            if (stylizedWater || stylizedSky || (stylizedTerrain && (def.Theme == TrackTheme.Mesa || def.Theme == TrackTheme.Riverside
                 || def.Theme == TrackTheme.SunnyMeadow || def.Theme == TrackTheme.Forest
                 || def.Theme == TrackTheme.Farm || def.Theme == TrackTheme.Swamp
                 || def.Theme == TrackTheme.Dunes || def.Theme == TrackTheme.Beach
                 || def.Theme == TrackTheme.Glacier || def.Theme == TrackTheme.Volcano
                 || def.Theme == TrackTheme.CandyCanyon || def.Theme == TrackTheme.RobotFactory
-                || def.Theme == TrackTheme.NeonCity || def.Theme == TrackTheme.Mine))
+                || def.Theme == TrackTheme.NeonCity || def.Theme == TrackTheme.Mine)))
             {
                 // Keep Wall_L and Wall_R colliders untouched for physics and PhysicsAudit;
-                // stylized decorators build restyled visual-only walls along the same line.
+                // stylized decorators build restyled visual-only walls, shores or cloud wisps along the same line.
                 var wmrL = wallL.GetComponent<MeshRenderer>();
                 var wmrR = wallR.GetComponent<MeshRenderer>();
                 if (wmrL != null) wmrL.enabled = false;

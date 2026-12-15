@@ -80,6 +80,12 @@ namespace CartoonRacer
         // ---------------------------------------------------------------------------------
         static void WaterScatter(Transform root, TrackDefinition def, List<Vector3> centers, List<Vector3> rights)
         {
+            if (LookSettings.Current != LookTier.Classic)
+            {
+                WaterSkyDecorator.DecorateWaterLevel(root, def, centers, rights);
+                return;
+            }
+
             float half = def.Width * 0.5f;
             int n = centers.Count;
             float roadMargin = half + 1.2f;
@@ -140,6 +146,12 @@ namespace CartoonRacer
         // ---------------------------------------------------------------------------------
         static void SkyClouds(Transform root, TrackDefinition def, List<Vector3> centers, List<Vector3> rights)
         {
+            if (LookSettings.Current != LookTier.Classic)
+            {
+                WaterSkyDecorator.DecorateSkyLevel(root, def, centers, rights);
+                return;
+            }
+
             float half = def.Width * 0.5f;
             int n = centers.Count;
             var cloudMat = MatFactory.Solid(new Color(0.97f, 0.98f, 1f), 0.05f);

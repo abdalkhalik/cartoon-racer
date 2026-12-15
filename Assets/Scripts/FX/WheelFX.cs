@@ -54,7 +54,13 @@ namespace CartoonRacer
         readonly float[] _accumPuddleSplash = new float[4];
         readonly float[] _ungroundedTime = new float[4];
         readonly SkidStripState[] _skids = new SkidStripState[4];
+        readonly WakeStripState[] _wakes = new WakeStripState[3]; // 0 = port chine, 1 = starboard chine, 2 = stern wash
+        float _accumBowSprayL;
+        float _accumBowSprayR;
+        float _accumRoosterPuff;
+        float _accumRoosterDrop;
         float _carAirTime;
+        float _airborneDuration;
         float _puddleContactTimer;
         float _wetTrackTimer;
         float _wetTrackDuration = 1.45f;
@@ -109,6 +115,7 @@ namespace CartoonRacer
         void OnEnable()
         {
             SkidMarks.RegisterCar();
+            WaterWakeMarks.RegisterBoat();
             if (_car != null)
                 _car.OnRespawned += HandleRespawned;
         }
@@ -118,6 +125,8 @@ namespace CartoonRacer
             if (_car != null)
                 _car.OnRespawned -= HandleRespawned;
             ResetAllSkids();
+            _airborneDuration = 0f;
+            WaterWakeMarks.UnregisterBoat();
             SkidMarks.UnregisterCar();
         }
 
@@ -133,6 +142,7 @@ namespace CartoonRacer
         void HandleRespawned()
         {
             ResetAllSkids();
+            _airborneDuration = 0f;
         }
 
         /// <summary>Triggers per-wheel puddle splash and short wet tyre tracks on Balanced and Best tiers.</summary>
@@ -166,6 +176,12 @@ namespace CartoonRacer
                 _accumPuddleSplash[i] = 0f;
                 _ungroundedTime[i] = 0f;
             }
+            for (int w = 0; w < 3; w++)
+                _wakes[w].Reset();
+            _accumBowSprayL = 0f;
+            _accumBowSprayR = 0f;
+            _accumRoosterPuff = 0f;
+            _accumRoosterDrop = 0f;
         }
 
         static void EnsureCurves()
@@ -348,12 +364,16 @@ namespace CartoonRacer
             // Nothing is emitted when the car is in the air; allow brief grace so 1-frame seam bumps do not cut ribbons.
             if (!_car.IsGrounded || _car.GroundedWheels <= 0)
             {
-                _carAirTime += Time.deltaTime;
+                float airDt = Mathf.Min(Time.deltaTime, 0.06f);
+                _carAirTime += airDt;
+                _airborneDuration += airDt;
                 if (_carAirTime > GroundLossGrace)
                     ResetAllSkids();
                 return;
             }
+            float landedAfterAir = _airborneDuration;
             _carAirTime = 0f;
+            _airborneDuration = 0f;
 
             float dt = Time.deltaTime;
             if (dt <= 0.0001f) return;
@@ -407,6 +427,15 @@ namespace CartoonRacer
             float fwd = _car.ForwardSpeed;
             float lat = _car.LateralSpeed;
             float groundSpeed = Mathf.Sqrt(fwd * fwd + lat * lat);
+            bool isWaterVehicle = _car.Vehicle.IsWater();
+
+            if (isWaterVehicle)
+            {
+                UpdateWaterVehicleFX(dt, isBest, allowParticles, allowSkids, lodRateScale, liveBudget,
+                    fwd, lat, groundSpeed, landedAfterAir);
+                return;
+            }
+
             if (groundSpeed < 1.5f)
             {
                 EndAllGroundedSkids();
@@ -415,7 +444,6 @@ namespace CartoonRacer
 
             float topSpeed = Mathf.Max(8f, _car.TopSpeed);
             float speedNorm = Mathf.Clamp01((groundSpeed - 1.5f) / (topSpeed * 0.85f));
-            bool isWaterVehicle = _car.Vehicle.IsWater();
             bool brakingHard = _car.ControlsEnabled && !_car.Frozen
                             && _car.Input.Throttle < -0.65f && fwd > BrakeMarkMinSpeed;
             bool handbraking = _car.ControlsEnabled && !_car.Frozen
@@ -555,6 +583,316 @@ namespace CartoonRacer
                     fwd, groundSpeed, speedNorm, slideStrength, lodRateScale, scaleY,
                     liveCount, liveBudget);
             }
+        }
+
+        void UpdateWaterVehicleFX(float dt, bool isBest, bool allowParticles, bool allowWakes,
+                                  float lodRateScale, int liveBudget,
+                                  float fwd, float lat, float groundSpeed, float landedAfterAir)
+        {
+            bool isSpeedboat = _car.Vehicle == VehicleType.Speedboat;
+            float scaleX = Mathf.Max(0.5f, transform.lossyScale.x);
+            float scaleY = Mathf.Max(0.5f, transform.lossyScale.y);
+            float topSpeed = Mathf.Max(10f, _car.TopSpeed);
+            float speedNorm = Mathf.Clamp01((groundSpeed - 1.0f) / (topSpeed * 0.85f));
+
+            Vector3 carForward = transform.forward;
+            Vector3 carRight = transform.right;
+            Vector3 flatFwd = new Vector3(carForward.x, 0f, carForward.z);
+            if (flatFwd.sqrMagnitude < 1e-4f) flatFwd = Vector3.forward;
+            flatFwd.Normalize();
+            Vector3 flatRight = new Vector3(flatFwd.z, 0f, -flatFwd.x);
+
+            // Compute reliable water surface Y from grounded hull contact points.
+            float waterY = transform.position.y - 0.35f * scaleY;
+            bool[] wg = _car.WheelGrounded;
+            Vector3[] wp = _car.WheelPoint;
+            float sumY = 0f;
+            int gCount = 0;
+            for (int wi = 0; wi < 4; wi++)
+            {
+                if (wg[wi])
+                {
+                    sumY += wp[wi].y;
+                    gCount++;
+                }
+            }
+            if (gCount > 0) waterY = sumY / gCount;
+
+            Vector3 hullCenter = new Vector3(transform.position.x, waterY, transform.position.z);
+            float hullHalfW = (isSpeedboat ? 0.82f : 0.72f) * scaleX;
+            float sternBack = (isSpeedboat ? 2.05f : 1.78f) * scaleX;
+            float bowFwd = (isSpeedboat ? 1.85f : 1.60f) * scaleX;
+
+            Vector3 portStern = hullCenter - flatFwd * (sternBack * 0.78f) - flatRight * hullHalfW;
+            Vector3 stbdStern = hullCenter - flatFwd * (sternBack * 0.78f) + flatRight * hullHalfW;
+            Vector3 centerStern = hullCenter - flatFwd * sternBack;
+            Vector3 portBow = hullCenter + flatFwd * bowFwd - flatRight * (hullHalfW * 0.82f);
+            Vector3 stbdBow = hullCenter + flatFwd * bowFwd + flatRight * (hullHalfW * 0.82f);
+
+            float wakeLife = isSpeedboat ? 4.2f : 3.4f;
+            float sideWakeHalfW = (isSpeedboat ? 0.44f : 0.36f) * scaleX;
+            float centerWakeHalfW = (isSpeedboat ? 0.78f : 0.62f) * scaleX;
+            float sideExpand = isSpeedboat ? 0.56f : 0.40f;
+            float centerExpand = isSpeedboat ? 0.32f : 0.24f;
+
+            // ---- 1. Pooled White Foam Wake Ribbons (fading over a few seconds) ----
+            if (allowWakes && groundSpeed > 1.2f)
+            {
+                float wakeGate = Mathf.Clamp01((groundSpeed - 1.2f) / 4.2f);
+                byte sideAlpha = (byte)Mathf.Clamp(Mathf.RoundToInt(Mathf.Lerp(95f, 228f, speedNorm) * wakeGate), 0, 235);
+                byte centerAlpha = (byte)Mathf.Clamp(Mathf.RoundToInt(Mathf.Lerp(70f, 190f, speedNorm) * wakeGate), 0, 210);
+
+                Color32 sideCol = new Color32(244, 250, 255, sideAlpha);
+                Color32 centerCol = new Color32(236, 248, 255, centerAlpha);
+
+                WaterWakeMarks.AddSample(ref _wakes[0], portStern, sideWakeHalfW, sideCol, wakeLife, sideExpand);
+                WaterWakeMarks.AddSample(ref _wakes[1], stbdStern, sideWakeHalfW, sideCol, wakeLife, sideExpand);
+                WaterWakeMarks.AddSample(ref _wakes[2], centerStern, centerWakeHalfW, centerCol, wakeLife * 0.85f, centerExpand);
+            }
+            else
+            {
+                WaterWakeMarks.EndStrip(ref _wakes[0], portStern, sideWakeHalfW, wakeLife, sideExpand);
+                WaterWakeMarks.EndStrip(ref _wakes[1], stbdStern, sideWakeHalfW, wakeLife, sideExpand);
+                WaterWakeMarks.EndStrip(ref _wakes[2], centerStern, centerWakeHalfW, wakeLife * 0.85f, centerExpand);
+            }
+
+            if (!allowParticles) return;
+
+            int liveCount = _puffPS.particleCount + _chunkPS.particleCount
+                          + _flakePS.particleCount + _glintPS.particleCount;
+
+            // ---- 2. Jump Landing Splash Burst ----
+            if (landedAfterAir >= 0.16f)
+            {
+                float impact = Mathf.Clamp01((landedAfterAir - 0.14f) / 0.55f);
+                int burstBudget = Mathf.Max(liveBudget + 18, 48);
+                liveCount = EmitBoatLandingSplash(hullCenter, flatFwd, flatRight, hullHalfW, bowFwd, sternBack,
+                    fwd, impact, isBest, isSpeedboat, scaleY, liveCount, burstBudget);
+            }
+
+            if (groundSpeed < 2.2f || liveCount >= liveBudget) return;
+
+            float tierScale = (isBest ? 1.55f : 1.0f) * lodRateScale;
+            float turnBias = Mathf.Clamp(lat / 8.5f, -1f, 1f);
+
+            // ---- 3. Bow Spray (port & starboard hull bow sheets + droplets) ----
+            float bowIntensity = Mathf.Clamp01((groundSpeed - 2.2f) / (topSpeed * 0.72f)) * (isSpeedboat ? 1.25f : 0.92f);
+            float portBoost = 1f + Mathf.Max(0f, -turnBias) * 0.75f;
+            float stbdBoost = 1f + Mathf.Max(0f,  turnBias) * 0.75f;
+
+            liveCount = EmitBowSpraySide(ref _accumBowSprayL, portBow, flatFwd, -flatRight,
+                fwd, bowIntensity * portBoost, speedNorm, tierScale, isBest, isSpeedboat, scaleY, liveCount, liveBudget);
+            liveCount = EmitBowSpraySide(ref _accumBowSprayR, stbdBow, flatFwd,  flatRight,
+                fwd, bowIntensity * stbdBoost, speedNorm, tierScale, isBest, isSpeedboat, scaleY, liveCount, liveBudget);
+
+            if (liveCount >= liveBudget) return;
+
+            // ---- 4. Stern Rooster Tail (prominent on Speedboats, growing with speed!) ----
+            liveCount = EmitSternRoosterTail(centerStern, flatFwd, flatRight,
+                fwd, speedNorm, tierScale, isBest, isSpeedboat, scaleY, liveCount, liveBudget);
+        }
+
+        int EmitBowSpraySide(ref float accum, Vector3 bowPos, Vector3 flatFwd, Vector3 outDir,
+                             float forwardSpeed, float intensity, float speedNorm, float tierScale,
+                             bool isBest, bool isSpeedboat, float scaleY, int liveCount, int liveBudget)
+        {
+            if (intensity < 0.08f || liveCount >= liveBudget) return liveCount;
+
+            float rate = (isSpeedboat ? 18f : 12f) * intensity * tierScale;
+            accum += rate * Mathf.Min(Time.deltaTime, 0.06f);
+            int toEmit = (int)accum;
+            if (toEmit > 3) toEmit = 3;
+            if (toEmit <= 0) return liveCount;
+            accum -= toEmit;
+
+            Vector3 inherit = flatFwd * (forwardSpeed * 0.24f);
+            for (int k = 0; k < toEmit && liveCount < liveBudget; k++)
+            {
+                // White arching water droplets fanning cleanly outward from the bow chine.
+                var epDrop = new ParticleSystem.EmitParams();
+                epDrop.position = bowPos + (outDir * Random.Range(0.05f, 0.22f) + Vector3.up * 0.14f) * scaleY;
+                epDrop.velocity = inherit
+                                + outDir * (Random.Range(2.4f, 4.6f) + speedNorm * (isSpeedboat ? 2.6f : 1.5f))
+                                + Vector3.up * (Random.Range(1.2f, 2.5f) + speedNorm * (isSpeedboat ? 1.6f : 0.9f))
+                                - flatFwd * Random.Range(0.8f, 2.2f);
+                epDrop.startSize = Random.Range(0.16f, 0.28f) * scaleY;
+                epDrop.startLifetime = Random.Range(0.32f, 0.54f);
+                epDrop.startColor = Vary(new Color(0.92f, 0.98f, 1.00f, 0.90f), 0.03f);
+                epDrop.rotation = Random.Range(0f, 360f);
+                epDrop.angularVelocity = Random.Range(-220f, 220f);
+                _chunkPS.Emit(epDrop, 1);
+                liveCount++;
+
+                // Soft billowy spray mist sheet hugging the bow wave.
+                if (k == 0 && liveCount < liveBudget)
+                {
+                    var epPuff = new ParticleSystem.EmitParams();
+                    epPuff.position = bowPos + (outDir * Random.Range(0.10f, 0.28f) + Vector3.up * 0.16f) * scaleY;
+                    epPuff.velocity = inherit
+                                    + outDir * (Random.Range(1.6f, 3.2f) + speedNorm * 1.4f)
+                                    + Vector3.up * (Random.Range(0.6f, 1.4f) + speedNorm * 0.8f)
+                                    - flatFwd * Random.Range(0.6f, 1.8f);
+                    epPuff.startSize = Random.Range(0.42f, 0.68f) * (0.85f + speedNorm * 0.35f) * scaleY;
+                    epPuff.startLifetime = Random.Range(0.38f, 0.62f);
+                    epPuff.startColor = Vary(new Color(0.93f, 0.98f, 1.00f, Mathf.Lerp(0.40f, 0.72f, speedNorm)), 0.03f);
+                    epPuff.rotation = Random.Range(0f, 360f);
+                    epPuff.angularVelocity = Random.Range(-140f, 140f);
+                    _puffPS.Emit(epPuff, 1);
+                    liveCount++;
+                }
+            }
+
+            return liveCount;
+        }
+
+        int EmitSternRoosterTail(Vector3 sternPos, Vector3 flatFwd, Vector3 flatRight,
+                                 float forwardSpeed, float speedNorm, float tierScale,
+                                 bool isBest, bool isSpeedboat, float scaleY, int liveCount, int liveBudget)
+        {
+            float dt = Mathf.Min(Time.deltaTime, 0.06f);
+            float jetStrength = isSpeedboat
+                ? Mathf.Pow(Mathf.Clamp01((speedNorm - 0.08f) / 0.92f), 1.15f)
+                : Mathf.Clamp01(speedNorm * 0.62f);
+            if (jetStrength < 0.06f) return liveCount;
+
+            float puffRate = (isSpeedboat ? 28f : 11f) * jetStrength * tierScale;
+            float dropRate = (isSpeedboat ? 34f : 13f) * jetStrength * tierScale;
+            Vector3 backDir = -flatFwd;
+            Vector3 inherit = flatFwd * (forwardSpeed * 0.14f);
+
+            // Tall frothy spray plume arching up behind the stern!
+            _accumRoosterPuff += puffRate * dt;
+            int puffCount = (int)_accumRoosterPuff;
+            if (puffCount > 3) puffCount = 3;
+            if (puffCount > 0)
+            {
+                _accumRoosterPuff -= puffCount;
+                for (int p = 0; p < puffCount && liveCount < liveBudget; p++)
+                {
+                    float backSpd = isSpeedboat
+                        ? Mathf.Lerp(2.4f, 8.8f, jetStrength) * Random.Range(0.85f, 1.18f)
+                        : Mathf.Lerp(1.4f, 3.6f, jetStrength) * Random.Range(0.82f, 1.15f);
+                    float upSpd = isSpeedboat
+                        ? Mathf.Lerp(1.4f, 6.2f, jetStrength) * Random.Range(0.84f, 1.16f)
+                        : Mathf.Lerp(0.55f, 1.85f, jetStrength) * Random.Range(0.82f, 1.15f);
+                    float latSpread = isSpeedboat ? 0.55f : 0.85f;
+
+                    var ep = new ParticleSystem.EmitParams();
+                    ep.position = sternPos + (backDir * Random.Range(0.05f, 0.35f)
+                                            + flatRight * Random.Range(-0.18f, 0.18f)
+                                            + Vector3.up * Random.Range(0.14f, 0.34f)) * scaleY;
+                    ep.velocity = inherit + backDir * backSpd + Vector3.up * upSpd + flatRight * Random.Range(-latSpread, latSpread);
+                    ep.startSize = (isSpeedboat ? Mathf.Lerp(0.46f, 0.92f, jetStrength) : Mathf.Lerp(0.38f, 0.62f, jetStrength))
+                                 * Random.Range(0.84f, 1.16f) * scaleY;
+                    ep.startLifetime = (isSpeedboat ? Mathf.Lerp(0.42f, 0.72f, jetStrength) : 0.48f) * Random.Range(0.85f, 1.15f);
+                    ep.startColor = Vary(new Color(0.95f, 0.99f, 1.00f, Mathf.Lerp(0.52f, 0.86f, jetStrength)), 0.03f);
+                    ep.rotation = Random.Range(0f, 360f);
+                    ep.angularVelocity = Random.Range(-150f, 150f);
+                    _puffPS.Emit(ep, 1);
+                    liveCount++;
+                }
+            }
+
+            // Crisp sunlit water droplets & glints soaring at the crest of the rooster tail.
+            _accumRoosterDrop += dropRate * dt;
+            int dropCount = (int)_accumRoosterDrop;
+            if (dropCount > 3) dropCount = 3;
+            if (dropCount > 0)
+            {
+                _accumRoosterDrop -= dropCount;
+                for (int d = 0; d < dropCount && liveCount < liveBudget; d++)
+                {
+                    float backSpd = isSpeedboat
+                        ? Mathf.Lerp(3.2f, 10.2f, jetStrength) * Random.Range(0.85f, 1.20f)
+                        : Mathf.Lerp(1.8f, 4.4f, jetStrength) * Random.Range(0.85f, 1.15f);
+                    float upSpd = isSpeedboat
+                        ? Mathf.Lerp(2.2f, 7.6f, jetStrength) * Random.Range(0.86f, 1.18f)
+                        : Mathf.Lerp(1.1f, 2.8f, jetStrength) * Random.Range(0.85f, 1.15f);
+                    float latSpread = isSpeedboat ? 0.85f : 1.05f;
+
+                    bool sparkle = isSpeedboat && isBest && jetStrength > 0.45f && (d == 0) && Random.value < 0.42f;
+                    ParticleSystem targetPs = sparkle ? _glintPS : _chunkPS;
+
+                    var ep = new ParticleSystem.EmitParams();
+                    ep.position = sternPos + (backDir * Random.Range(0.05f, 0.30f)
+                                            + flatRight * Random.Range(-0.16f, 0.16f)
+                                            + Vector3.up * 0.22f) * scaleY;
+                    ep.velocity = inherit + backDir * backSpd + Vector3.up * upSpd + flatRight * Random.Range(-latSpread, latSpread);
+                    ep.startSize = (sparkle ? Random.Range(0.18f, 0.28f) : Random.Range(0.18f, 0.32f)) * scaleY;
+                    ep.startLifetime = sparkle ? Random.Range(0.28f, 0.46f) : Random.Range(0.40f, 0.68f);
+                    ep.startColor = sparkle
+                        ? new Color(1.00f, 1.00f, 1.00f, 0.92f)
+                        : Vary(new Color(0.90f, 0.97f, 1.00f, 0.92f), 0.03f);
+                    ep.rotation = Random.Range(0f, 360f);
+                    ep.angularVelocity = Random.Range(-280f, 280f);
+                    targetPs.Emit(ep, 1);
+                    liveCount++;
+                }
+            }
+
+            return liveCount;
+        }
+
+        int EmitBoatLandingSplash(Vector3 hullCenter, Vector3 flatFwd, Vector3 flatRight,
+                                  float hullHalfW, float bowFwd, float sternBack,
+                                  float forwardSpeed, float impact, bool isBest, bool isSpeedboat,
+                                  float scaleY, int liveCount, int burstBudget)
+        {
+            int puffTotal = Mathf.RoundToInt(Mathf.Lerp(7f, isBest ? 16f : 11f, impact));
+            int dropTotal = Mathf.RoundToInt(Mathf.Lerp(10f, isBest ? 24f : 16f, impact));
+            Vector3 inherit = flatFwd * (forwardSpeed * 0.20f);
+            float scaleBoost = (isSpeedboat ? 1.20f : 1.00f) * Mathf.Lerp(0.85f, 1.45f, impact);
+
+            // Ring of billowy white foam clouds bursting outward around the entire hull perimeter.
+            for (int p = 0; p < puffTotal && liveCount < burstBudget; p++)
+            {
+                float ang = (p / (float)puffTotal) * (Mathf.PI * 2f) + Random.Range(-0.18f, 0.18f);
+                Vector3 radDir = flatRight * Mathf.Cos(ang) + flatFwd * Mathf.Sin(ang);
+                float rx = Mathf.Cos(ang) * hullHalfW * 1.15f;
+                float rz = Mathf.Sin(ang) * ((bowFwd + sternBack) * 0.42f);
+                Vector3 pos = hullCenter + flatRight * rx + flatFwd * rz + Vector3.up * (0.18f * scaleY);
+
+                var ep = new ParticleSystem.EmitParams();
+                ep.position = pos;
+                ep.velocity = inherit
+                            + radDir * (Random.Range(2.4f, 5.2f) * scaleBoost)
+                            + Vector3.up * (Random.Range(1.8f, 4.2f) * scaleBoost);
+                ep.startSize = Random.Range(0.55f, 0.98f) * scaleBoost * scaleY;
+                ep.startLifetime = Random.Range(0.48f, 0.85f);
+                ep.startColor = Vary(new Color(0.95f, 0.99f, 1.00f, 0.88f), 0.03f);
+                ep.rotation = Random.Range(0f, 360f);
+                ep.angularVelocity = Random.Range(-180f, 180f);
+                _puffPS.Emit(ep, 1);
+                liveCount++;
+            }
+
+            // Crown of high-arcing splash droplets + bright glints bursting skyward on splashdown.
+            for (int d = 0; d < dropTotal && liveCount < burstBudget; d++)
+            {
+                float ang = (d / (float)dropTotal) * (Mathf.PI * 2f) + Random.Range(-0.15f, 0.15f);
+                Vector3 radDir = flatRight * Mathf.Cos(ang) + flatFwd * Mathf.Sin(ang);
+                float rx = Mathf.Cos(ang) * hullHalfW * 1.05f;
+                float rz = Mathf.Sin(ang) * ((bowFwd + sternBack) * 0.40f);
+                Vector3 pos = hullCenter + flatRight * rx + flatFwd * rz + Vector3.up * (0.22f * scaleY);
+
+                bool glint = (d % 4) == 0 && isBest;
+                ParticleSystem targetPs = glint ? _glintPS : _chunkPS;
+
+                var ep = new ParticleSystem.EmitParams();
+                ep.position = pos;
+                ep.velocity = inherit
+                            + radDir * (Random.Range(2.8f, 6.4f) * scaleBoost)
+                            + Vector3.up * (Random.Range(3.2f, 6.8f) * scaleBoost);
+                ep.startSize = Random.Range(0.18f, 0.34f) * scaleY;
+                ep.startLifetime = Random.Range(0.45f, 0.78f);
+                ep.startColor = Vary(new Color(0.92f, 0.98f, 1.00f, 0.94f), 0.03f);
+                ep.rotation = Random.Range(0f, 360f);
+                ep.angularVelocity = Random.Range(-300f, 300f);
+                targetPs.Emit(ep, 1);
+                liveCount++;
+            }
+
+            return liveCount;
         }
 
         void EndAllGroundedSkids()

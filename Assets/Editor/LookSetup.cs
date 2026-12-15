@@ -16,9 +16,11 @@ namespace CartoonRacerEditor
         const string LookDir = "Assets/Resources/CRLook";
         const string SkyMatPath = MatsDir + "/CR_Sky.mat";
         const string SceneryMatPath = MatsDir + "/CR_Scenery.mat";
+        const string WaterMatPath = MatsDir + "/CR_Water.mat";
         const string ProfilePath = LookDir + "/CR_LookProfile.asset";
         const string SkyShaderName = "CartoonRacer/GradientSky";
         const string SceneryShaderName = "CartoonRacer/SceneryLit";
+        const string WaterShaderName = "CartoonRacer/Water";
 
         const string MobileRpPath = "Assets/Settings/Mobile_RPAsset.asset";
         const string MobileRendererPath = "Assets/Settings/Mobile_Renderer.asset";
@@ -36,6 +38,7 @@ namespace CartoonRacerEditor
 
             EnsureSkyMaterial();
             EnsureSceneryMaterial();
+            EnsureWaterMaterial();
             EnsureLookProfile();
             var ssaoRenderer = EnsureMobileSsaoRenderer();
             ConfigureMobilePipelineAsset(ssaoRenderer);
@@ -93,6 +96,31 @@ namespace CartoonRacerEditor
                 if (mat.HasProperty("_NoiseScale")) mat.SetFloat("_NoiseScale", 0.055f);
                 if (mat.HasProperty("_NoiseStrength")) mat.SetFloat("_NoiseStrength", 0f);
                 AssetDatabase.CreateAsset(mat, SceneryMatPath);
+            }
+            else
+            {
+                bool dirty = false;
+                if (mat.shader != shader) { mat.shader = shader; dirty = true; }
+                if (!mat.enableInstancing) { mat.enableInstancing = true; dirty = true; }
+                if (dirty) EditorUtility.SetDirty(mat);
+            }
+        }
+
+        static void EnsureWaterMaterial()
+        {
+            Shader shader = Shader.Find(WaterShaderName);
+            if (shader == null)
+            {
+                Debug.LogWarning("[LookSetup] Shader not found: " + WaterShaderName);
+                return;
+            }
+
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(WaterMatPath);
+            if (mat == null)
+            {
+                mat = new Material(shader) { name = "CR_Water" };
+                mat.enableInstancing = true;
+                AssetDatabase.CreateAsset(mat, WaterMatPath);
             }
             else
             {

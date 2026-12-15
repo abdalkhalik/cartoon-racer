@@ -17,6 +17,8 @@ namespace CartoonRacer
         static Texture2D _leafFlake;
         static Texture2D _softRing;
         static Texture2D _skidMark;
+        static Texture2D _wakeFoam;
+        static Texture2D _waterRippleNormal;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics()
@@ -27,6 +29,8 @@ namespace CartoonRacer
             _leafFlake = null;
             _softRing = null;
             _skidMark = null;
+            _wakeFoam = null;
+            _waterRippleNormal = null;
         }
 
         /// <summary>Destroys the generated textures while the graphics device is still alive.</summary>
@@ -34,6 +38,7 @@ namespace CartoonRacer
         {
             Release(ref _softPuff); Release(ref _sparkStreak); Release(ref _droplet);
             Release(ref _leafFlake); Release(ref _softRing); Release(ref _skidMark);
+            Release(ref _wakeFoam); Release(ref _waterRippleNormal);
         }
 
         static void Release(ref Texture2D tex)
@@ -99,6 +104,26 @@ namespace CartoonRacer
             {
                 if (_skidMark == null) _skidMark = BuildSkidMark();
                 return _skidMark;
+            }
+        }
+
+        /// <summary>Frothy bubbly white foam ribbon texture (clamped across U, seamless repeat along V) for boat wakes.</summary>
+        public static Texture2D WakeFoam
+        {
+            get
+            {
+                if (_wakeFoam == null) _wakeFoam = BuildWakeFoam();
+                return _wakeFoam;
+            }
+        }
+
+        /// <summary>Tileable 128x128 procedural water ripple normal map (linear RGBA32) for CartoonRacer/Water.</summary>
+        public static Texture2D WaterRippleNormal
+        {
+            get
+            {
+                if (_waterRippleNormal == null) _waterRippleNormal = BuildWaterRippleNormal();
+                return _waterRippleNormal;
             }
         }
 
@@ -317,6 +342,105 @@ namespace CartoonRacer
             }
 
             return MakeTexture("FX_Tex_SkidMark", pixels, TextureWrapMode.Clamp, TextureWrapMode.Repeat, 4);
+        }
+
+        static Texture2D BuildWakeFoam()
+        {
+            var pixels = new Color32[Size * Size];
+            float inv = 1f / (Size - 1);
+
+            for (int y = 0; y < Size; y++)
+            {
+                float v = y / (float)Size;
+                float vAng = v * Mathf.PI * 2f;
+                float vc = Mathf.Cos(vAng);
+                float vs = Mathf.Sin(vAng);
+                float vc2 = Mathf.Cos(vAng * 2f);
+                float vs2 = Mathf.Sin(vAng * 2f);
+
+                for (int x = 0; x < Size; x++)
+                {
+                    float u = x * inv;
+                    float distFromCenter = Mathf.Abs(u * 2f - 1f);
+
+                    // Periodic multi-frequency bubbly foam breakup along V so wake strips look frothy and seamless.
+                    float nLow = SmoothNoise(u * 5.2f + 4.1f + vc * 0.9f, vs * 1.4f + vc * 1.4f + 11.3f);
+                    float nMid = SmoothNoise(u * 10.5f + 17.7f + vs2 * 0.8f, vc2 * 1.8f - vs2 * 1.8f + 5.7f);
+                    float froth = nLow * 0.62f + nMid * 0.38f;
+
+                    // Crisp foam core with organic ruffled margins fading strictly to zero at U = 0 and U = 1.
+                    float perturbed = distFromCenter + (froth - 0.5f) * 0.36f;
+                    float body = 1f - SmoothStep(0.18f, 0.92f, perturbed);
+                    float edgeGuard = 1f - SmoothStep(0.84f, 0.99f, distFromCenter);
+                    float lace = 0.70f + 0.30f * SmoothStep(0.28f, 0.72f, froth);
+
+                    float alpha = Mathf.Clamp01(body * edgeGuard * lace);
+                    float shade = Mathf.Lerp(0.92f, 1.00f, froth);
+                    byte rgb = ToByte(shade);
+                    pixels[y * Size + x] = new Color32(rgb, rgb, rgb, ToByte(alpha));
+                }
+            }
+
+            return MakeTexture("FX_Tex_WakeFoam", pixels, TextureWrapMode.Clamp, TextureWrapMode.Repeat, 4);
+        }
+
+        static Texture2D BuildWaterRippleNormal()
+        {
+            const int res = 128;
+            var heights = new float[res * res];
+            float inv = 1f / res;
+            float tau = Mathf.PI * 2f;
+
+            // Tileable multi-directional ripple heightfield (integer harmonic counts guarantee exact periodic wrapping).
+            for (int y = 0; y < res; y++)
+            {
+                float v = y * inv * tau;
+                for (int x = 0; x < res; x++)
+                {
+                    float u = x * inv * tau;
+                    float h = 0f;
+                    h += Mathf.Sin(u * 2f + v * 1f + 0.4f) * 0.30f;
+                    h += Mathf.Sin(u * 1f - v * 3f + 1.9f) * 0.24f;
+                    h += Mathf.Sin(u * 4f + v * 3f + 0.7f) * 0.16f;
+                    h += Mathf.Sin(-u * 3f + v * 5f + 2.6f) * 0.12f;
+                    h += Mathf.Sin(u * 6f - v * 4f + 1.1f) * 0.08f;
+                    h += Mathf.Sin(u * 7f + v * 6f + 3.4f) * 0.06f;
+                    h += Mathf.Cos(u * 5f + v * 8f - 0.8f) * 0.04f;
+                    heights[y * res + x] = h;
+                }
+            }
+
+            var pixels = new Color32[res * res];
+            const float slopeScale = 2.65f;
+            for (int y = 0; y < res; y++)
+            {
+                int ym = (y - 1 + res) % res;
+                int yp = (y + 1) % res;
+                for (int x = 0; x < res; x++)
+                {
+                    int xm = (x - 1 + res) % res;
+                    int xp = (x + 1) % res;
+
+                    float dx = (heights[y * res + xp] - heights[y * res + xm]) * slopeScale;
+                    float dy = (heights[yp * res + x] - heights[ym * res + x]) * slopeScale;
+                    Vector3 n = new Vector3(-dx, -dy, 1f).normalized;
+
+                    byte rx = ToByte(n.x * 0.5f + 0.5f);
+                    byte ry = ToByte(n.y * 0.5f + 0.5f);
+                    byte rz = ToByte(n.z * 0.5f + 0.5f);
+                    // Store X in both R and A so procedural .rg decoding and standard normal tools agree cleanly.
+                    pixels[y * res + x] = new Color32(rx, ry, rz, rx);
+                }
+            }
+
+            var tex = new Texture2D(res, res, TextureFormat.RGBA32, true, true);
+            tex.name = "FX_Tex_WaterRippleNormal";
+            tex.wrapMode = TextureWrapMode.Repeat;
+            tex.filterMode = FilterMode.Bilinear;
+            tex.anisoLevel = 4;
+            tex.SetPixels32(pixels);
+            tex.Apply(true, true);
+            return tex;
         }
 
         static Texture2D MakeTexture(string name, Color32[] pixels, TextureWrapMode wrapU, TextureWrapMode wrapV, int aniso)

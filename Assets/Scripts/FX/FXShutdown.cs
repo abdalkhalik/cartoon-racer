@@ -23,8 +23,10 @@ namespace CartoonRacer
         {
             Quitting = true;
             SkidMarks.ReleaseForQuit();
+            WaterWakeMarks.ReleaseForQuit();
             FX.ReleaseSharedMeshes();
             FXTextures.ReleaseAll();
+            WaterSkyDecorator.ReleaseCachedMaterials();
             MatFactory.ReleaseCachedMaterials();
         }
     }

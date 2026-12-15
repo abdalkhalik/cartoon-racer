@@ -168,17 +168,19 @@ namespace CartoonRacer
                 _classicSnapshot = CaptureRenderSettings();
                 _hasClassicSnapshot = true;
                 SkidMarks.Clear();
+                WaterWakeMarks.Clear();
             }
 
             LookTier tier = LookSettings.Current;
             if (tier == LookTier.Classic)
             {
                 SkidMarks.Clear();
+                WaterWakeMarks.Clear();
                 ApplyClassic(def, cam, sun);
                 return;
             }
 
-            WorldMood mood = MoodFor(def.Theme);
+            WorldMood mood = MoodFor(def);
 
             // Derive sky colours from the track definition so every world stays on-palette.
             Color topColor = Color.Lerp(def.Sky, mood.SkyTop, mood.SkyTopBlend);
@@ -223,8 +225,9 @@ namespace CartoonRacer
             RenderSettings.ambientEquatorColor = mood.AmbientEquator * mood.AmbientScale;
             bool isGreenWorld = def.Theme == TrackTheme.SunnyMeadow || def.Theme == TrackTheme.Forest
                              || def.Theme == TrackTheme.Farm || def.Theme == TrackTheme.Swamp;
-            RenderSettings.ambientGroundColor = (isGreenWorld
-                ? Palette.Darker(mood.SkyBottom, 0.35f)
+            bool useBottomBounce = isGreenWorld || def.Vehicle.IsWater() || def.Vehicle == VehicleType.Plane;
+            RenderSettings.ambientGroundColor = (useBottomBounce
+                ? Palette.Darker(mood.SkyBottom, 0.30f)
                 : Palette.Darker(def.Ground, 0.45f)) * mood.AmbientScale;
 
             RenderSettings.fog = true;
@@ -262,6 +265,7 @@ namespace CartoonRacer
         {
             DestroyRuntimeObjects();
             SkidMarks.Clear();
+            WaterWakeMarks.Clear();
             RenderSettings.skybox = null;
             _lastDef = null;
             _hasClassicSnapshot = false;
@@ -544,8 +548,108 @@ namespace CartoonRacer
         }
 
         // =====================================================================================
-        //  PER-WORLD MOOD TABLE — crisp readability first; haze belongs only in the far distance.
+        //  PER-LEVEL & PER-WORLD MOOD TABLE — crisp readability first; haze belongs in the distance.
         // =====================================================================================
+        static WorldMood MoodFor(TrackDefinition def)
+        {
+            if (def == null) return MoodFor(TrackTheme.SunnyMeadow);
+
+            if (def.Vehicle.IsWater())
+            {
+                if (def.Name == "Thunder Bay" || def.Theme == TrackTheme.SunnyMeadow)
+                {
+                    // Moody northern temperate coast: heavy overcast clouds, cool slate-blue sky,
+                    // misty coastal horizon (no lightning flashes), silver break-in-the-clouds sun.
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.14f, 0.22f, 0.34f), SkyTopBlend = 0.94f,
+                        SkyHorizon = new Color(0.49f, 0.57f, 0.65f), SkyHorizonBlend = 0.92f,
+                        SkyBottom = new Color(0.08f, 0.16f, 0.26f), SkyBottomBlend = 0.92f,
+                        HorizonSharpness = 2.6f,
+                        SunPitch = 28f, SunYaw = 42f,
+                        SunColor = new Color(0.93f, 0.95f, 0.99f),
+                        SkySunColor = new Color(0.84f, 0.89f, 0.96f),
+                        SunIntensity = 1.24f, SunSize = 0.062f, ShadowStrength = 0.74f,
+                        CloudColor = new Color(0.56f, 0.61f, 0.68f), CloudCover = 0.72f, CloudScale = 2.2f, CloudSpeed = 0.032f,
+                        AmbientSky = new Color(0.40f, 0.48f, 0.60f), AmbientEquator = new Color(0.48f, 0.54f, 0.61f),
+                        AmbientScale = 0.76f, FogStart = 135f, FogEnd = 560f,
+                        Tonemapping = TonemappingMode.Neutral,
+                        BloomThreshold = 1.15f, BloomIntensity = 0.24f, BloomScatter = 0.60f, BloomTint = new Color(0.90f, 0.94f, 1.00f),
+                        PostExposure = 0.02f, Contrast = 12f, Saturation = 4f, ColorFilter = Color.white,
+                        Temperature = -5f, Tint = 0f,
+                        VignetteIntensity = 0.14f, VignetteSmoothness = 0.48f, VignetteColor = new Color(0.04f, 0.08f, 0.14f)
+                    };
+                }
+
+                // Candy Bay, Choco Rapids & Sugar Sprint: bright clear coastal azure sky above candy shores,
+                // creamy sunlit sea horizon, wide visibility to distant candy islands & cake headlands.
+                WorldMood candyWater = MoodFor(TrackTheme.CandyCanyon);
+                candyWater.SkyTop = new Color(0.18f, 0.60f, 0.96f);
+                candyWater.SkyTopBlend = 0.92f;
+                candyWater.SkyHorizon = new Color(0.84f, 0.92f, 0.97f);
+                candyWater.SkyHorizonBlend = 0.90f;
+                candyWater.SkyBottom = new Color(0.10f, 0.46f, 0.78f);
+                candyWater.SkyBottomBlend = 0.88f;
+                candyWater.SunPitch = 36f;
+                candyWater.SunYaw = 36f;
+                candyWater.SunIntensity = 1.40f;
+                candyWater.CloudCover = 0.28f;
+                candyWater.FogStart = 230f;
+                candyWater.FogEnd = 820f;
+                candyWater.PostExposure = -0.14f;
+                candyWater.Saturation = 14f;
+                return candyWater;
+            }
+
+            if (def.Vehicle == VehicleType.Plane)
+            {
+                if (def.Name == "Sky Factory" || def.Theme == TrackTheme.RobotFactory)
+                {
+                    // High-altitude industrial skyway: crisp slate-blue sky above smoky steel city haze,
+                    // glowing ring gates, airship beacons and thruster pads popping cleanly.
+                    WorldMood skyFact = MoodFor(TrackTheme.RobotFactory);
+                    skyFact.SkyTop = new Color(0.18f, 0.35f, 0.58f);
+                    skyFact.SkyTopBlend = 0.90f;
+                    skyFact.SkyHorizon = new Color(0.68f, 0.75f, 0.84f);
+                    skyFact.SkyHorizonBlend = 0.88f;
+                    skyFact.SkyBottom = new Color(0.28f, 0.33f, 0.40f);
+                    skyFact.SkyBottomBlend = 0.85f;
+                    skyFact.CloudCover = 0.54f;
+                    skyFact.FogStart = 155f;
+                    skyFact.FogEnd = 640f;
+                    skyFact.BloomThreshold = 0.98f;
+                    skyFact.BloomIntensity = 0.40f;
+                    skyFact.PostExposure = -0.04f;
+                    return skyFact;
+                }
+
+                // Sky Meadow: vivid azure high-altitude day with luminous clouds and atmospheric haze
+                // giving deep aerial perspective down to the patchwork fields, river and tiny villages below.
+                WorldMood skyMeadow = MoodFor(TrackTheme.SunnyMeadow);
+                skyMeadow.SkyTop = new Color(0.13f, 0.48f, 0.92f);
+                skyMeadow.SkyTopBlend = 0.92f;
+                skyMeadow.SkyHorizon = new Color(0.75f, 0.89f, 0.99f);
+                skyMeadow.SkyHorizonBlend = 0.90f;
+                skyMeadow.SkyBottom = new Color(0.56f, 0.74f, 0.86f);
+                skyMeadow.SkyBottomBlend = 0.88f;
+                skyMeadow.SunPitch = 34f;
+                skyMeadow.SunYaw = 42f;
+                skyMeadow.SunIntensity = 1.38f;
+                skyMeadow.CloudCover = 0.34f;
+                skyMeadow.AmbientScale = 0.62f;
+                skyMeadow.FogStart = 170f;
+                skyMeadow.FogEnd = 680f;
+                skyMeadow.Tonemapping = TonemappingMode.Neutral;
+                skyMeadow.BloomThreshold = 1.15f;
+                skyMeadow.BloomIntensity = 0.28f;
+                skyMeadow.PostExposure = -0.12f;
+                skyMeadow.Saturation = 8f;
+                return skyMeadow;
+            }
+
+            return MoodFor(def.Theme);
+        }
+
         static WorldMood MoodFor(TrackTheme theme)
         {
             switch (theme)
