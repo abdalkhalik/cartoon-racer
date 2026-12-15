@@ -26,7 +26,16 @@ namespace CartoonRacerEditor
             BuildAndroidApk("Builds/CartoonRacer-dev.apk", BuildOptions.Development);
         }
 
-        private static void BuildAndroidApk(string output, BuildOptions options)
+        /// <summary>
+        /// 64-bit test APK (IL2CPP, arm64-v8a) signed with Unity's debug key, for devices and
+        /// emulators that cannot run the 32-bit Mono dev build. Never for upload.
+        /// </summary>
+        public static void BuildAndroidArm64Test()
+        {
+            BuildAndroidApk("Builds/CartoonRacer-arm64-test.apk", BuildOptions.None, true);
+        }
+
+        private static void BuildAndroidApk(string output, BuildOptions options, bool arm64Il2cpp = false)
         {
             // Template materials must exist before the build so their shader variants ship.
             MaterialTemplates.EnsureTemplates();
@@ -51,8 +60,16 @@ namespace CartoonRacerEditor
             PlayerSettings.Android.renderOutsideSafeArea = true;
 
             // Mono + ARMv7: fast iteration build, runs fine on the Redmi Note 8 Pro (Helio G90T).
-            PlayerSettings.SetScriptingBackend(BuildTargetGroup.Android, ScriptingImplementation.Mono2x);
-            PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARMv7;
+            if (arm64Il2cpp)
+            {
+                PlayerSettings.SetScriptingBackend(BuildTargetGroup.Android, ScriptingImplementation.IL2CPP);
+                PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
+            }
+            else
+            {
+                PlayerSettings.SetScriptingBackend(BuildTargetGroup.Android, ScriptingImplementation.Mono2x);
+                PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARMv7;
+            }
             // 26 is Unity's floor now — asking for 23 is a hard error, not a warning.
             PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26;
 
