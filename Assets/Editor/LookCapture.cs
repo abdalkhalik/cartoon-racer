@@ -622,6 +622,32 @@ namespace CartoonRacerEditor
                 }
                 CaptureShowroomShot(cam, rt, tex, Path.Combine(outDir, "car-lineup.png"));
                 imageCount++;
+
+                // Every other vehicle type (planes, boats, speedboats, bikes, tanks) from both sides,
+                // framed further out because they are larger than the cars.
+                for (int i = 0; i < cars.Length; i++) if (cars[i] != null) cars[i].SetActive(false);
+                var otherTypes = new[] { VehicleType.Plane, VehicleType.Boat, VehicleType.Speedboat, VehicleType.Bike, VehicleType.Tank };
+                for (int v = 0; v < otherTypes.Length; v++)
+                {
+                    VehicleType vt = otherTypes[v];
+                    var vGo = CarFactory.Spawn(v + 1, vt.ToString(), true, AIPersonality.Speedy, Pose.identity, root.transform, vt);
+                    var vController = vGo.GetComponent<CarController>();
+                    if (vController != null)
+                    {
+                        vController.Init();
+                        vController.ConfigureVehicle(vt);
+                    }
+                    float scale = (vt == VehicleType.Plane || vt == VehicleType.Tank) ? 1.75f : 1.3f;
+                    Vector3 vCamPos = new Vector3(soloCamPos.x * scale, soloCamPos.y * scale * 0.9f, soloCamPos.z * scale);
+                    Vector3 vTarget = new Vector3(0f, vt == VehicleType.Plane ? 1.3f : 1.0f, 0f);
+                    FrameHeroCar(vGo, Vector3.zero, frontYaw, cam, vCamPos, vTarget);
+                    CaptureShowroomShot(cam, rt, tex, Path.Combine(outDir, "vehicle-" + vt + "-front.png"));
+                    imageCount++;
+                    FrameHeroCar(vGo, Vector3.zero, rearYaw, cam, vCamPos, vTarget);
+                    CaptureShowroomShot(cam, rt, tex, Path.Combine(outDir, "vehicle-" + vt + "-rear.png"));
+                    imageCount++;
+                    vGo.SetActive(false);
+                }
             }
             finally
             {
