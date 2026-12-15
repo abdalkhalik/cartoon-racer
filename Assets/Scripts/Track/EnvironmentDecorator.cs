@@ -58,6 +58,12 @@ namespace CartoonRacer
         // =============================================================================
         static void Volcano(Transform root, TrackDefinition def, List<Vector3> centers, List<Vector3> rights)
         {
+            if (LookSettings.Current != LookTier.Classic)
+            {
+                GlacierVolcanoDecorator.DecorateVolcano(root, def, centers, rights);
+                return;
+            }
+
             var rock = MatFactory.Solid(new Color(0.16f, 0.14f, 0.16f), 0.15f);
             var rockLit = MatFactory.Solid(new Color(0.26f, 0.20f, 0.20f), 0.2f);
             var lava = MatFactory.Glow(new Color(1f, 0.42f, 0.08f), 3.2f);
@@ -96,6 +102,12 @@ namespace CartoonRacer
         // =============================================================================
         static void Dunes(Transform root, TrackDefinition def, List<Vector3> centers, List<Vector3> rights)
         {
+            if (LookSettings.Current != LookTier.Classic)
+            {
+                DunesBeachDecorator.DecorateDunes(root, def, centers, rights);
+                return;
+            }
+
             var sand = MatFactory.Solid(new Color(0.92f, 0.80f, 0.52f), 0.08f);
             var sandDark = MatFactory.Solid(new Color(0.78f, 0.63f, 0.38f), 0.08f);
             var cactus = MatFactory.Solid(new Color(0.28f, 0.62f, 0.34f), 0.15f);
@@ -188,6 +200,12 @@ namespace CartoonRacer
         // =============================================================================
         static void Glacier(Transform root, TrackDefinition def, List<Vector3> centers, List<Vector3> rights)
         {
+            if (LookSettings.Current != LookTier.Classic)
+            {
+                GlacierVolcanoDecorator.DecorateGlacier(root, def, centers, rights);
+                return;
+            }
+
             var ice = MatFactory.Glass(new Color(0.72f, 0.90f, 1.00f), 0.55f);
             var iceSolid = MatFactory.Solid(new Color(0.80f, 0.92f, 1.00f), 0.65f);
             var snow = MatFactory.Solid(new Color(0.97f, 0.98f, 1.00f), 0.15f);
@@ -227,6 +245,12 @@ namespace CartoonRacer
         // =============================================================================
         static void Beach(Transform root, TrackDefinition def, List<Vector3> centers, List<Vector3> rights)
         {
+            if (LookSettings.Current != LookTier.Classic)
+            {
+                DunesBeachDecorator.DecorateBeach(root, def, centers, rights);
+                return;
+            }
+
             var trunk = MatFactory.Solid(new Color(0.62f, 0.46f, 0.28f), 0.12f);
             var frond = MatFactory.Solid(new Color(0.24f, 0.68f, 0.36f), 0.12f);
             var sand = MatFactory.Solid(new Color(0.95f, 0.87f, 0.65f), 0.08f);
@@ -1177,9 +1201,11 @@ namespace CartoonRacer
                 p.y = field.SampleVisualY(p.x, p.z) - 1.4f;
                 bool useMesa = (h % 2 == 1);
                 Mesh mesh = useMesa ? SceneryMeshes.Mesa(h % 4) : SceneryMeshes.Butte(h % 4);
+                float xMul = Random.Range(0.84f, 1.12f);
+                float zMul = Random.Range(0.76f, 1.04f);
                 var go = PlaceSceneryMesh("MesaButte", shadowTr, mesh, mat,
                     p, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f),
-                    new Vector3(xzScale, yScale, xzScale), castShadows: true);
+                    new Vector3(xzScale * xMul, yScale, xzScale * zMul), castShadows: true);
                 AddSimpleBoxCollider(go, new Vector3(0f, 0.45f, 0f),
                     useMesa ? new Vector3(1.60f, 0.90f, 1.40f) : new Vector3(1.35f, 0.90f, 1.25f));
                 placedBig.Add(new PlacedFootprint(p.x, p.z, footprintR));
@@ -1210,9 +1236,11 @@ namespace CartoonRacer
                 if (!HasSpace(placedBig, p.x, p.z, footprintR * 0.90f)) continue;
 
                 p.y = field.SampleVisualY(p.x, p.z) - 1.2f;
+                float xMul = Random.Range(0.84f, 1.12f);
+                float zMul = Random.Range(0.74f, 1.04f);
                 var go = PlaceSceneryMesh("MesaButte", shadowTr, SceneryMeshes.Butte(Random.Range(0, 4)), mat,
                     p, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f),
-                    new Vector3(xzScale, yScale, xzScale), castShadows: true);
+                    new Vector3(xzScale * xMul, yScale, xzScale * zMul), castShadows: true);
                 AddSimpleBoxCollider(go, new Vector3(0f, 0.45f, 0f), new Vector3(1.35f, 0.90f, 1.25f));
                 placedBig.Add(new PlacedFootprint(p.x, p.z, footprintR));
             }
@@ -1272,8 +1300,10 @@ namespace CartoonRacer
                     Mesh mesh = (m == 2 && Random.value < 0.5f)
                         ? SceneryMeshes.Butte(variant)
                         : SceneryMeshes.Mesa(variant);
+                    float xMul = Random.Range(0.85f, 1.18f);
+                    float zMul = Random.Range(0.72f, 1.06f);
                     var mesaGo = PlaceSceneryMesh("MesaButte", shadowTr, mesh, mat,
-                        p, rot, new Vector3(xzScale, yScale, xzScale), castShadows: true);
+                        p, rot, new Vector3(xzScale * xMul, yScale, xzScale * zMul), castShadows: true);
                     AddSimpleBoxCollider(mesaGo, new Vector3(0f, 0.45f, 0f), new Vector3(1.60f, 0.90f, 1.40f));
                     placedBig.Add(new PlacedFootprint(p.x, p.z, footprintR));
                 }
@@ -1324,9 +1354,11 @@ namespace CartoonRacer
                         Mesh mesh = (bigLeader && Random.value < 0.42f)
                             ? SceneryMeshes.Mesa(Random.Range(0, 4))
                             : SceneryMeshes.Butte(Random.Range(0, 4));
+                        float xMul = Random.Range(0.84f, 1.14f);
+                        float zMul = Random.Range(0.74f, 1.04f);
                         var go = PlaceSceneryMesh("MesaButte", shadowTr, mesh, mat,
                             p, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f),
-                            new Vector3(xzScale, yScale, xzScale), castShadows: true);
+                            new Vector3(xzScale * xMul, yScale, xzScale * zMul), castShadows: true);
                         AddSimpleBoxCollider(go, new Vector3(0f, 0.45f, 0f), new Vector3(1.38f, 0.90f, 1.28f));
                         placedBig.Add(new PlacedFootprint(p.x, p.z, footprintR));
                         spawned++;
@@ -1381,9 +1413,11 @@ namespace CartoonRacer
 
                     p.y = field.SampleVisualY(p.x, p.z) - 1.8f;
                     Mesh mesh = isMesa ? SceneryMeshes.Mesa((k + m) % 4) : SceneryMeshes.Butte((k + m) % 4);
+                    float xMul = Random.Range(0.84f, 1.14f);
+                    float zMul = Random.Range(0.74f, 1.04f);
                     var go = PlaceSceneryMesh("MesaButte", shadowTr, mesh, mat,
                         p, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f),
-                        new Vector3(xzScale, yScale, xzScale), castShadows: true);
+                        new Vector3(xzScale * xMul, yScale, xzScale * zMul), castShadows: true);
                     AddSimpleBoxCollider(go, new Vector3(0f, 0.45f, 0f),
                         isMesa ? new Vector3(1.60f, 0.90f, 1.40f) : new Vector3(1.35f, 0.90f, 1.25f));
                     placedBig.Add(new PlacedFootprint(p.x, p.z, footprintR));

@@ -294,7 +294,9 @@ namespace CartoonRacer
                 Wall(lat, centers, rights, half + 2.0f, def.WallHeight, false), wallMat, true);
             if (stylizedTerrain && (def.Theme == TrackTheme.Mesa || def.Theme == TrackTheme.Riverside
                 || def.Theme == TrackTheme.SunnyMeadow || def.Theme == TrackTheme.Forest
-                || def.Theme == TrackTheme.Farm || def.Theme == TrackTheme.Swamp))
+                || def.Theme == TrackTheme.Farm || def.Theme == TrackTheme.Swamp
+                || def.Theme == TrackTheme.Dunes || def.Theme == TrackTheme.Beach
+                || def.Theme == TrackTheme.Glacier || def.Theme == TrackTheme.Volcano))
             {
                 // Keep Wall_L and Wall_R colliders untouched for physics and PhysicsAudit;
                 // stylized decorators build restyled visual-only walls along the same line.

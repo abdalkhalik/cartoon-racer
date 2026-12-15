@@ -163,7 +163,7 @@ namespace CartoonRacer
 
         static readonly Color RockDeepA     = new Color(0.604f, 0.255f, 0.165f); // #9A412A deep red-brown
         static readonly Color RockDeepB     = new Color(0.494f, 0.200f, 0.135f); // #7E3322 darker red-brown
-        static readonly Color RockCreamBand = new Color(0.914f, 0.824f, 0.651f); // #E9D2A6 crisp cream band
+        static readonly Color RockCreamBand = new Color(0.847f, 0.745f, 0.565f); // #D8BE90 warm tan strata band
         static readonly Color RockOrangeBnd = new Color(0.784f, 0.404f, 0.227f); // #C8673A warm orange strata
         static readonly Color RockDarkSeam  = new Color(0.306f, 0.118f, 0.082f); // #4E1E15 thin bedding seam
         static readonly Color RockTalusToe  = new Color(0.792f, 0.616f, 0.431f); // #CA9D6E sandy scree apron
@@ -449,6 +449,152 @@ namespace CartoonRacer
             }
         }
 
+        static Vector2[] BuildAngularMesaPolygon(int variant, bool isSmallButte, System.Random rng,
+                                                 out float heightScale, out Vector2 capShift)
+        {
+            // Irregular angular control polygons (promontory spurs, squared-off cliff walls and deep
+            // re-entrant canyon notches) in counter-clockwise order so mesas never read as round layer cakes.
+            Vector2[] corners;
+            if (isSmallButte)
+            {
+                if (variant == 0)
+                {
+                    // Tall angular mitten / pinnacle butte with a protruding thumb spur.
+                    heightScale = 1.24f;
+                    capShift = new Vector2(0.14f, -0.10f);
+                    corners = new[]
+                    {
+                        new Vector2( 1.26f, -0.18f), new Vector2( 0.94f,  0.64f),
+                        new Vector2( 0.34f,  0.52f), new Vector2( 0.08f,  1.28f),
+                        new Vector2(-0.74f,  0.96f), new Vector2(-0.98f,  0.14f),
+                        new Vector2(-0.84f, -0.78f), new Vector2(-0.10f, -0.62f),
+                        new Vector2( 0.64f, -1.04f)
+                    };
+                }
+                else if (variant == 1)
+                {
+                    // Squat chunky 2-tier blocky anvil outcrop with squared angular corners.
+                    heightScale = 0.76f;
+                    capShift = new Vector2(-0.18f, 0.14f);
+                    corners = new[]
+                    {
+                        new Vector2( 1.22f, -0.44f), new Vector2( 1.12f,  0.48f),
+                        new Vector2( 0.44f,  1.06f), new Vector2(-0.46f,  1.16f),
+                        new Vector2(-1.26f,  0.56f), new Vector2(-1.14f, -0.34f),
+                        new Vector2(-0.56f, -0.58f), new Vector2(-0.34f, -1.12f),
+                        new Vector2( 0.56f, -0.96f)
+                    };
+                }
+                else if (variant == 2)
+                {
+                    // Elongated swept shark-fin / angular headland butte with pinched waist.
+                    heightScale = 1.02f;
+                    capShift = new Vector2(0.22f, 0.06f);
+                    corners = new[]
+                    {
+                        new Vector2( 1.54f, -0.12f), new Vector2( 0.96f,  0.58f),
+                        new Vector2( 0.14f,  0.42f), new Vector2(-0.32f,  0.92f),
+                        new Vector2(-1.28f,  0.66f), new Vector2(-1.42f, -0.22f),
+                        new Vector2(-0.62f, -0.78f), new Vector2( 0.18f, -0.48f),
+                        new Vector2( 0.94f, -0.76f)
+                    };
+                }
+                else
+                {
+                    // 3-tier stepped craggy triangular turret butte with sharp buttresses.
+                    heightScale = 1.16f;
+                    capShift = new Vector2(0.12f, 0.16f);
+                    corners = new[]
+                    {
+                        new Vector2( 1.32f, -0.34f), new Vector2( 0.62f,  0.34f),
+                        new Vector2( 0.54f,  1.22f), new Vector2(-0.34f,  1.14f),
+                        new Vector2(-0.66f,  0.44f), new Vector2(-1.32f, -0.26f),
+                        new Vector2(-0.78f, -0.98f), new Vector2( 0.12f, -0.56f),
+                        new Vector2( 0.84f, -1.04f)
+                    };
+                }
+            }
+            else if (variant == 0)
+            {
+                // Low wide single-tier jagged tabletop mesa with deep canyon embayment on north flank.
+                heightScale = 0.78f;
+                capShift = new Vector2(-0.16f, -0.14f);
+                corners = new[]
+                {
+                    new Vector2( 1.56f, -0.38f), new Vector2( 1.44f,  0.46f),
+                    new Vector2( 0.68f,  0.76f), new Vector2( 0.16f,  0.34f),
+                    new Vector2(-0.42f,  0.96f), new Vector2(-1.34f,  0.84f),
+                    new Vector2(-1.62f,  0.04f), new Vector2(-1.18f, -0.82f),
+                    new Vector2(-0.22f, -0.96f), new Vector2( 0.62f, -0.68f),
+                    new Vector2( 1.14f, -0.92f)
+                };
+            }
+            else if (variant == 1)
+            {
+                // Tall asymmetric L-shaped 2-tier cathedral mesa with deep elbow cove.
+                heightScale = 1.18f;
+                capShift = new Vector2(0.24f, -0.18f);
+                corners = new[]
+                {
+                    new Vector2( 1.54f, -0.54f), new Vector2( 1.46f,  0.34f),
+                    new Vector2( 0.58f,  0.26f), new Vector2( 0.42f,  1.24f),
+                    new Vector2(-0.46f,  1.32f), new Vector2(-0.92f,  0.64f),
+                    new Vector2(-1.42f,  0.16f), new Vector2(-1.26f, -0.68f),
+                    new Vector2(-0.44f, -1.02f), new Vector2( 0.36f, -0.84f),
+                    new Vector2( 1.06f, -1.06f)
+                };
+            }
+            else if (variant == 2)
+            {
+                // Elongated rugged ridge-mesa with 3 angular buttress spurs along its flanks.
+                heightScale = 0.94f;
+                capShift = new Vector2(-0.22f, 0.08f);
+                corners = new[]
+                {
+                    new Vector2( 1.94f, -0.22f), new Vector2( 1.56f,  0.54f),
+                    new Vector2( 0.72f,  0.42f), new Vector2( 0.24f,  0.92f),
+                    new Vector2(-0.54f,  0.54f), new Vector2(-1.34f,  0.84f),
+                    new Vector2(-1.88f,  0.14f), new Vector2(-1.48f, -0.62f),
+                    new Vector2(-0.62f, -0.44f), new Vector2( 0.04f, -0.88f),
+                    new Vector2( 0.96f, -0.58f), new Vector2( 1.54f, -0.72f)
+                };
+            }
+            else
+            {
+                // Massive 3-tier tri-lobed fortress mesa with 3 sharp headland spurs & deep gullies.
+                heightScale = 1.28f;
+                capShift = new Vector2(0.18f, 0.14f);
+                corners = new[]
+                {
+                    new Vector2( 1.58f, -0.16f), new Vector2( 1.28f,  0.68f),
+                    new Vector2( 0.48f,  0.52f), new Vector2( 0.12f,  1.34f),
+                    new Vector2(-0.74f,  1.16f), new Vector2(-0.66f,  0.42f),
+                    new Vector2(-1.48f,  0.04f), new Vector2(-1.28f, -0.78f),
+                    new Vector2(-0.38f, -0.54f), new Vector2( 0.14f, -1.28f),
+                    new Vector2( 0.96f, -0.96f)
+                };
+            }
+
+            // Subdivide each angular polygon edge with one slightly fractured midpoint so cliff faces
+            // stay crisp and faceted while keeping corner headlands & canyon notches sharp.
+            int cCount = corners.Length;
+            var poly = new Vector2[cCount * 2];
+            for (int k = 0; k < cCount; k++)
+            {
+                Vector2 a = corners[k];
+                Vector2 bPt = corners[(k + 1) % cCount];
+                poly[k * 2] = a;
+
+                Vector2 mid = (a + bPt) * 0.5f;
+                Vector2 edge = bPt - a;
+                Vector2 outPerp = new Vector2(edge.y, -edge.x);
+                if (outPerp.sqrMagnitude > 1e-5f) outPerp.Normalize();
+                float jog = SceneryNoise.Range(rng, -0.055f, 0.055f);
+                poly[k * 2 + 1] = mid + outPerp * jog;
+            }
+            return poly;
+        }
+
         static Mesh BuildMesa(int variant, bool isSmallButte)
         {
             var b = new SceneryMeshBuilder();
@@ -456,153 +602,229 @@ namespace CartoonRacer
             var rng = new System.Random(seed);
             float varShift = (variant - 1.5f) * 0.65f;
 
+            float heightScale;
+            Vector2 capShift;
+            Vector2[] poly = BuildAngularMesaPolygon(variant, isSmallButte, rng, out heightScale, out capShift);
+            int segs = poly.Length;
+
             float baseH = -0.10f;
             float baseR;
             StrataStripDef[] strips;
+            float[] shiftWeights;
 
             if (isSmallButte)
             {
-                // 11 crisp strips: sweeping talus, lower red cliff, thin dark seam, cream band,
-                // stepped ledge, upper red cliff, seam, warm orange band, overhang undercut, caprock lip, bevel.
-                baseR = 1.56f;
-                float ledgeH = variant % 2 == 0 ? 0.48f : 0.43f;
-                Color upperBand = variant == 1 || variant == 3 ? RockCreamBand : RockOrangeBnd;
+                if (variant == 0)
+                {
+                    // Single-tier towering sheer pinnacle / mitten butte (no mid-height terrace!).
+                    baseR = 1.44f;
+                    strips = new[]
+                    {
+                        new StrataStripDef(0.00f,  1.32f, RockTalusToe,  RockTalusToe,  0.80f),
+                        new StrataStripDef(0.11f,  1.06f, RockTalusToe,  RockTalusMid,  0.90f),
+                        new StrataStripDef(0.22f,  0.84f, RockTalusMid,  RockDeepA,     0.94f),
+                        new StrataStripDef(0.42f,  0.80f, RockDeepA,     RockDeepA,     1.00f),
+                        new StrataStripDef(0.442f, 0.802f, RockDarkSeam, RockDarkSeam,  0.92f),
+                        new StrataStripDef(0.55f,  0.785f, RockCreamBand, RockCreamBand, 1.00f),
+                        new StrataStripDef(0.572f, 0.787f, RockDarkSeam, RockDarkSeam,  0.92f),
+                        new StrataStripDef(0.76f,  0.755f, RockDeepB,    RockDeepA,     1.00f),
+                        new StrataStripDef(0.86f,  0.742f, RockOrangeBnd, RockOrangeBnd, 1.00f),
+                        new StrataStripDef(0.892f, 0.805f, RockDarkSeam, RockCapRim,    0.72f),
+                        new StrataStripDef(0.975f, 0.785f, RockCapRim,   RockDeepA,     1.00f),
+                        new StrataStripDef(1.00f,  0.66f,  RockDeepA,    RockCapTop,    1.04f)
+                    };
+                    shiftWeights = new[] { 0f, 0f, 0.1f, 0.2f, 0.35f, 0.4f, 0.5f, 0.55f, 0.7f, 0.85f, 0.95f, 1.0f, 1.0f };
+                }
+                else if (variant == 1)
+                {
+                    // Squat 2-tier blocky anvil outcrop with broad lower bench & off-center angular cap.
+                    baseR = 1.56f;
+                    strips = new[]
+                    {
+                        new StrataStripDef(0.00f,  1.44f, RockTalusToe,  RockTalusToe,  0.80f),
+                        new StrataStripDef(0.14f,  1.18f, RockTalusToe,  RockTalusMid,  0.90f),
+                        new StrataStripDef(0.28f,  0.98f, RockTalusMid,  RockDeepB,     0.94f),
+                        new StrataStripDef(0.46f,  0.95f, RockDeepB,     RockDeepA,     1.00f),
+                        new StrataStripDef(0.485f, 0.952f, RockDarkSeam, RockDarkSeam,  0.92f),
+                        new StrataStripDef(0.56f,  0.935f, RockOrangeBnd, RockOrangeBnd, 1.00f),
+                        new StrataStripDef(0.60f,  0.66f,  RockDeepA,    RockTalusToe,  1.05f), // wide asymmetric bench
+                        new StrataStripDef(0.79f,  0.64f,  RockDeepA,    RockDeepA,     1.00f),
+                        new StrataStripDef(0.87f,  0.625f, RockCreamBand, RockCreamBand, 1.00f),
+                        new StrataStripDef(0.902f, 0.688f, RockDarkSeam, RockCapRim,    0.72f),
+                        new StrataStripDef(0.978f, 0.672f, RockCapRim,   RockDeepA,     1.00f),
+                        new StrataStripDef(1.00f,  0.56f,  RockDeepA,    RockCapTop,    1.04f)
+                    };
+                    shiftWeights = new[] { 0f, 0f, 0f, 0.1f, 0.15f, 0.2f, 0.25f, 0.85f, 0.92f, 0.96f, 1.0f, 1.0f, 1.0f };
+                }
+                else if (variant == 2)
+                {
+                    // Swept angular 2-tier shark-fin butte with crisp tan band & dramatic overhang.
+                    baseR = 1.50f;
+                    strips = new[]
+                    {
+                        new StrataStripDef(0.00f,  1.38f, RockTalusToe,  RockTalusToe,  0.80f),
+                        new StrataStripDef(0.11f,  1.12f, RockTalusToe,  RockTalusMid,  0.90f),
+                        new StrataStripDef(0.22f,  0.90f, RockTalusMid,  RockDeepA,     0.94f),
+                        new StrataStripDef(0.36f,  0.87f, RockDeepA,     RockDeepA,     1.00f),
+                        new StrataStripDef(0.382f, 0.872f, RockDarkSeam, RockDarkSeam,  0.92f),
+                        new StrataStripDef(0.46f,  0.860f, RockCreamBand, RockCreamBand, 1.00f),
+                        new StrataStripDef(0.495f, 0.70f,  RockOrangeBnd, RockTalusToe,  1.05f),
+                        new StrataStripDef(0.69f,  0.68f,  RockDeepB,    RockDeepA,     1.00f),
+                        new StrataStripDef(0.712f, 0.682f, RockDarkSeam, RockDarkSeam,  0.92f),
+                        new StrataStripDef(0.845f, 0.665f, RockOrangeBnd, RockOrangeBnd, 1.00f),
+                        new StrataStripDef(0.880f, 0.725f, RockDarkSeam, RockCapRim,    0.72f),
+                        new StrataStripDef(0.975f, 0.710f, RockCapRim,   RockDeepA,     1.00f),
+                        new StrataStripDef(1.00f,  0.58f,  RockDeepA,    RockCapTop,    1.04f)
+                    };
+                    shiftWeights = new[] { 0f, 0f, 0.05f, 0.1f, 0.15f, 0.18f, 0.22f, 0.75f, 0.85f, 0.9f, 0.95f, 1.0f, 1.0f, 1.0f };
+                }
+                else
+                {
+                    // 3-tier stepped craggy turret butte narrowing sharply to a rugged summit cap.
+                    baseR = 1.54f;
+                    strips = new[]
+                    {
+                        new StrataStripDef(0.00f,  1.42f, RockTalusToe,  RockTalusToe,  0.80f),
+                        new StrataStripDef(0.11f,  1.16f, RockTalusToe,  RockTalusMid,  0.90f),
+                        new StrataStripDef(0.21f,  0.96f, RockTalusMid,  RockDeepA,     0.94f),
+                        new StrataStripDef(0.35f,  0.93f, RockDeepA,     RockDeepA,     1.00f),
+                        new StrataStripDef(0.385f, 0.78f, RockOrangeBnd, RockTalusToe,  1.05f), // tier 1 ledge
+                        new StrataStripDef(0.55f,  0.76f, RockDeepB,     RockDeepB,     1.00f),
+                        new StrataStripDef(0.572f, 0.762f, RockDarkSeam, RockDarkSeam,  0.92f),
+                        new StrataStripDef(0.655f, 0.748f, RockCreamBand, RockCreamBand, 1.00f),
+                        new StrataStripDef(0.688f, 0.58f,  RockDeepA,    RockTalusToe,  1.05f), // tier 2 ledge
+                        new StrataStripDef(0.855f, 0.56f,  RockDeepA,    RockDeepA,     1.00f),
+                        new StrataStripDef(0.888f, 0.625f, RockDarkSeam, RockCapRim,    0.72f),
+                        new StrataStripDef(0.975f, 0.610f, RockCapRim,   RockDeepA,     1.00f),
+                        new StrataStripDef(1.00f,  0.48f,  RockDeepA,    RockCapTop,    1.04f)
+                    };
+                    shiftWeights = new[] { 0f, 0f, 0f, 0.08f, 0.12f, 0.45f, 0.50f, 0.54f, 0.58f, 0.92f, 0.96f, 1.0f, 1.0f, 1.0f };
+                }
+            }
+            else if (variant == 0)
+            {
+                // Low wide single-tier sheer tabletop mesa (NO concentric middle ledge!).
+                baseR = 1.62f;
                 strips = new[]
                 {
-                    new StrataStripDef(0.00f,  1.42f, RockTalusToe,  RockTalusToe,  0.80f), // buried skirt
-                    new StrataStripDef(0.11f,  1.16f, RockTalusToe,  RockTalusMid,  0.90f), // lower talus scree
-                    new StrataStripDef(0.22f,  0.92f, RockTalusMid,  RockDeepA,     0.94f), // upper talus -> cliff base
-                    new StrataStripDef(0.35f,  0.89f, RockDeepA,     RockDeepA,     1.00f), // lower sheer red cliff
-                    new StrataStripDef(0.368f, 0.892f, RockDarkSeam, RockDarkSeam,  0.92f), // thin dark bedding line
-                    new StrataStripDef(ledgeH - 0.025f, 0.880f, RockCreamBand, RockCreamBand, 1.00f), // crisp cream band
-                    new StrataStripDef(ledgeH, 0.70f, RockOrangeBnd, RockTalusToe,  1.05f), // stepped ledge bench
-                    new StrataStripDef(0.67f,  0.68f, RockDeepB,     RockDeepA,     1.00f), // mid-upper sheer cliff
-                    new StrataStripDef(0.688f, 0.682f, RockDarkSeam, RockDarkSeam,  0.92f), // thin dark line
-                    new StrataStripDef(0.84f,  0.665f, upperBand,    upperBand,     1.00f), // orange or cream strata band
-                    new StrataStripDef(0.875f, 0.735f, RockDarkSeam, RockCapRim,    0.72f), // overhanging cap undercut!
-                    new StrataStripDef(0.975f, 0.715f, RockCapRim,   RockDeepA,     1.00f), // overhanging caprock wall
-                    new StrataStripDef(1.00f,  0.58f, RockDeepA,     RockCapTop,    1.04f)  // cap top bevel
+                    new StrataStripDef(0.00f,  1.48f, RockTalusToe,  RockTalusToe,  0.80f),
+                    new StrataStripDef(0.13f,  1.22f, RockTalusToe,  RockTalusMid,  0.90f),
+                    new StrataStripDef(0.25f,  0.98f, RockTalusMid,  RockDeepA,     0.94f),
+                    new StrataStripDef(0.44f,  0.95f, RockDeepA,     RockDeepA,     1.00f),
+                    new StrataStripDef(0.462f, 0.952f, RockDarkSeam, RockDarkSeam,  0.92f),
+                    new StrataStripDef(0.58f,  0.935f, RockCreamBand, RockCreamBand, 1.00f),
+                    new StrataStripDef(0.602f, 0.937f, RockDarkSeam, RockDarkSeam,  0.92f),
+                    new StrataStripDef(0.74f,  0.915f, RockDeepB,    RockDeepA,     1.00f),
+                    new StrataStripDef(0.86f,  0.900f, RockOrangeBnd, RockOrangeBnd, 1.00f),
+                    new StrataStripDef(0.895f, 0.962f, RockDarkSeam, RockCapRim,    0.72f),
+                    new StrataStripDef(0.975f, 0.945f, RockCapRim,   RockDeepA,     1.00f),
+                    new StrataStripDef(1.00f,  0.84f,  RockDeepA,    RockCapTop,    1.04f)
                 };
+                shiftWeights = new[] { 0f, 0f, 0.08f, 0.16f, 0.30f, 0.34f, 0.45f, 0.50f, 0.68f, 0.86f, 0.96f, 1.0f, 1.0f };
             }
             else if (variant == 1)
             {
-                // Twin-stepped cathedral mesa with two ledges, 5 crisp strata bands and bold overhang cap.
-                baseR = 1.72f;
+                // Tall asymmetric L-shaped 2-tier cathedral mesa with broad off-center mid terrace.
+                baseR = 1.66f;
                 strips = new[]
                 {
-                    new StrataStripDef(0.00f,  1.58f, RockTalusToe,  RockTalusToe,  0.80f),
-                    new StrataStripDef(0.11f,  1.30f, RockTalusToe,  RockTalusMid,  0.90f),
-                    new StrataStripDef(0.22f,  1.04f, RockTalusMid,  RockDeepA,     0.94f),
-                    new StrataStripDef(0.34f,  1.01f, RockDeepA,     RockDeepA,     1.00f),
-                    new StrataStripDef(0.358f, 1.012f, RockDarkSeam, RockDarkSeam,  0.92f),
-                    new StrataStripDef(0.435f, 0.998f, RockCreamBand, RockCreamBand, 1.00f),
-                    new StrataStripDef(0.468f, 0.84f, RockOrangeBnd, RockTalusToe,  1.05f), // lower stepped ledge
-                    new StrataStripDef(0.61f,  0.82f, RockDeepB,     RockDeepB,     1.00f),
-                    new StrataStripDef(0.628f, 0.822f, RockDarkSeam, RockDarkSeam,  0.92f),
-                    new StrataStripDef(0.715f, 0.805f, RockOrangeBnd, RockOrangeBnd, 1.00f),
-                    new StrataStripDef(0.745f, 0.69f, RockDeepA,     RockTalusToe,  1.05f), // upper bench ledge
-                    new StrataStripDef(0.865f, 0.675f, RockDeepA,    RockDeepA,     1.00f),
-                    new StrataStripDef(0.892f, 0.745f, RockDarkSeam, RockCapRim,    0.72f), // overhang lip underside
-                    new StrataStripDef(0.975f, 0.730f, RockCapRim,   RockDeepA,     1.00f), // overhanging caprock
-                    new StrataStripDef(1.00f,  0.63f, RockDeepA,     RockCapTop,    1.04f)
+                    new StrataStripDef(0.00f,  1.52f, RockTalusToe,  RockTalusToe,  0.80f),
+                    new StrataStripDef(0.11f,  1.26f, RockTalusToe,  RockTalusMid,  0.90f),
+                    new StrataStripDef(0.22f,  1.02f, RockTalusMid,  RockDeepA,     0.94f),
+                    new StrataStripDef(0.35f,  0.99f, RockDeepA,     RockDeepA,     1.00f),
+                    new StrataStripDef(0.368f, 0.992f, RockDarkSeam, RockDarkSeam,  0.92f),
+                    new StrataStripDef(0.455f, 0.975f, RockCreamBand, RockCreamBand, 1.00f),
+                    new StrataStripDef(0.495f, 0.76f,  RockOrangeBnd, RockTalusToe,  1.05f), // dramatic off-center terrace
+                    new StrataStripDef(0.67f,  0.74f,  RockDeepB,    RockDeepB,     1.00f),
+                    new StrataStripDef(0.690f, 0.742f, RockDarkSeam, RockDarkSeam,  0.92f),
+                    new StrataStripDef(0.79f,  0.728f, RockOrangeBnd, RockOrangeBnd, 1.00f),
+                    new StrataStripDef(0.868f, 0.715f, RockDeepA,    RockDeepA,     1.00f),
+                    new StrataStripDef(0.896f, 0.778f, RockDarkSeam, RockCapRim,    0.72f),
+                    new StrataStripDef(0.975f, 0.762f, RockCapRim,   RockDeepA,     1.00f),
+                    new StrataStripDef(1.00f,  0.67f,  RockDeepA,    RockCapTop,    1.04f)
                 };
+                shiftWeights = new[] { 0f, 0f, 0f, 0.08f, 0.12f, 0.16f, 0.20f, 0.86f, 0.92f, 0.94f, 0.96f, 0.98f, 1.0f, 1.0f, 1.0f };
             }
             else if (variant == 2)
             {
-                // Broad elongated canyon plateau with dramatic wide cream + orange mid-bands.
-                baseR = 1.76f;
+                // Elongated rugged ridge-mesa with 1 crisp mid-terrace and warm orange + tan bands.
+                baseR = 1.62f;
                 strips = new[]
                 {
-                    new StrataStripDef(0.00f,  1.62f, RockTalusToe,  RockTalusToe,  0.80f),
-                    new StrataStripDef(0.11f,  1.34f, RockTalusToe,  RockTalusMid,  0.90f),
-                    new StrataStripDef(0.22f,  1.08f, RockTalusMid,  RockDeepB,     0.94f),
-                    new StrataStripDef(0.35f,  1.05f, RockDeepB,     RockDeepA,     1.00f),
-                    new StrataStripDef(0.368f, 1.052f, RockDarkSeam, RockDarkSeam,  0.92f),
-                    new StrataStripDef(0.455f, 1.038f, RockOrangeBnd, RockOrangeBnd, 1.00f),
-                    new StrataStripDef(0.490f, 0.89f, RockDeepA,     RockTalusToe,  1.05f), // broad stepped terrace
-                    new StrataStripDef(0.635f, 0.87f, RockDeepA,     RockDeepA,     1.00f),
-                    new StrataStripDef(0.653f, 0.872f, RockDarkSeam, RockDarkSeam,  0.92f),
-                    new StrataStripDef(0.750f, 0.858f, RockCreamBand, RockCreamBand, 1.00f),
-                    new StrataStripDef(0.768f, 0.860f, RockDarkSeam, RockDarkSeam,  0.92f),
-                    new StrataStripDef(0.865f, 0.848f, RockDeepB,    RockDeepA,     1.00f),
-                    new StrataStripDef(0.892f, 0.915f, RockDarkSeam, RockCapRim,    0.72f), // overhanging cap lip
-                    new StrataStripDef(0.975f, 0.900f, RockCapRim,   RockDeepA,     1.00f),
-                    new StrataStripDef(1.00f,  0.79f, RockDeepA,     RockCapTop,    1.04f)
+                    new StrataStripDef(0.00f,  1.48f, RockTalusToe,  RockTalusToe,  0.80f),
+                    new StrataStripDef(0.11f,  1.22f, RockTalusToe,  RockTalusMid,  0.90f),
+                    new StrataStripDef(0.22f,  1.00f, RockTalusMid,  RockDeepB,     0.94f),
+                    new StrataStripDef(0.36f,  0.97f, RockDeepB,     RockDeepA,     1.00f),
+                    new StrataStripDef(0.380f, 0.972f, RockDarkSeam, RockDarkSeam,  0.92f),
+                    new StrataStripDef(0.475f, 0.958f, RockOrangeBnd, RockOrangeBnd, 1.00f),
+                    new StrataStripDef(0.512f, 0.82f,  RockDeepA,    RockTalusToe,  1.05f),
+                    new StrataStripDef(0.665f, 0.80f,  RockDeepA,    RockDeepA,     1.00f),
+                    new StrataStripDef(0.685f, 0.802f, RockDarkSeam, RockDarkSeam,  0.92f),
+                    new StrataStripDef(0.785f, 0.786f, RockCreamBand, RockCreamBand, 1.00f),
+                    new StrataStripDef(0.868f, 0.775f, RockDeepB,    RockDeepA,     1.00f),
+                    new StrataStripDef(0.896f, 0.835f, RockDarkSeam, RockCapRim,    0.72f),
+                    new StrataStripDef(0.975f, 0.820f, RockCapRim,   RockDeepA,     1.00f),
+                    new StrataStripDef(1.00f,  0.72f,  RockDeepA,    RockCapTop,    1.04f)
                 };
+                shiftWeights = new[] { 0f, 0f, 0f, 0.08f, 0.14f, 0.18f, 0.22f, 0.76f, 0.84f, 0.88f, 0.92f, 0.96f, 1.0f, 1.0f, 1.0f };
             }
             else
             {
-                // Classic Monument Valley layered mesa: deep red-brown cliffs, crisp cream + orange bands,
-                // thin dark seams, crisp mid-ledge, overhanging caprock lip, wide sweeping talus apron.
-                baseR = 1.72f;
+                // Massive 3-tier stepped tri-lobed fortress mesa with staggered asymmetrical benches.
+                baseR = 1.68f;
                 strips = new[]
                 {
-                    new StrataStripDef(0.00f,  1.58f, RockTalusToe,  RockTalusToe,  0.80f),
-                    new StrataStripDef(0.11f,  1.30f, RockTalusToe,  RockTalusMid,  0.90f),
-                    new StrataStripDef(0.22f,  1.04f, RockTalusMid,  RockDeepA,     0.94f),
-                    new StrataStripDef(0.35f,  1.01f, RockDeepA,     RockDeepA,     1.00f),
-                    new StrataStripDef(0.368f, 1.012f, RockDarkSeam, RockDarkSeam,  0.92f),
-                    new StrataStripDef(0.458f, 0.998f, RockCreamBand, RockCreamBand, 1.00f),
-                    new StrataStripDef(0.492f, 0.83f, RockOrangeBnd, RockTalusToe,  1.05f), // stepped ledge
-                    new StrataStripDef(0.640f, 0.81f, RockDeepB,     RockDeepA,     1.00f),
-                    new StrataStripDef(0.658f, 0.812f, RockDarkSeam, RockDarkSeam,  0.92f),
-                    new StrataStripDef(0.752f, 0.798f, RockOrangeBnd, RockOrangeBnd, 1.00f),
-                    new StrataStripDef(0.770f, 0.800f, RockDarkSeam, RockDarkSeam,  0.92f),
-                    new StrataStripDef(0.865f, 0.785f, variant == 3 ? RockCreamBand : RockDeepA,
-                                                       variant == 3 ? RockCreamBand : RockDeepA, 1.00f),
-                    new StrataStripDef(0.892f, 0.855f, RockDarkSeam, RockCapRim,    0.72f), // overhanging cap lip
-                    new StrataStripDef(0.975f, 0.840f, RockCapRim,   RockDeepA,     1.00f),
-                    new StrataStripDef(1.00f,  0.73f, RockDeepA,     RockCapTop,    1.04f)
+                    new StrataStripDef(0.00f,  1.54f, RockTalusToe,  RockTalusToe,  0.80f),
+                    new StrataStripDef(0.10f,  1.28f, RockTalusToe,  RockTalusMid,  0.90f),
+                    new StrataStripDef(0.20f,  1.04f, RockTalusMid,  RockDeepA,     0.94f),
+                    new StrataStripDef(0.34f,  1.01f, RockDeepA,     RockDeepA,     1.00f),
+                    new StrataStripDef(0.375f, 0.86f, RockOrangeBnd, RockTalusToe,  1.05f), // lower terrace
+                    new StrataStripDef(0.51f,  0.84f, RockDeepB,     RockDeepA,     1.00f),
+                    new StrataStripDef(0.530f, 0.842f, RockDarkSeam, RockDarkSeam,  0.92f),
+                    new StrataStripDef(0.615f, 0.828f, RockCreamBand, RockCreamBand, 1.00f),
+                    new StrataStripDef(0.652f, 0.68f, RockDeepA,     RockTalusToe,  1.05f), // upper terrace
+                    new StrataStripDef(0.775f, 0.665f, RockOrangeBnd, RockOrangeBnd, 1.00f),
+                    new StrataStripDef(0.795f, 0.667f, RockDarkSeam, RockDarkSeam,  0.92f),
+                    new StrataStripDef(0.870f, 0.655f, RockDeepA,    RockDeepA,     1.00f),
+                    new StrataStripDef(0.898f, 0.715f, RockDarkSeam, RockCapRim,    0.72f),
+                    new StrataStripDef(0.975f, 0.700f, RockCapRim,   RockDeepA,     1.00f),
+                    new StrataStripDef(1.00f,  0.59f,  RockDeepA,    RockCapTop,    1.04f)
                 };
+                shiftWeights = new[] { 0f, 0f, 0f, 0.06f, 0.10f, 0.42f, 0.46f, 0.48f, 0.52f, 0.88f, 0.92f, 0.94f, 0.96f, 1.0f, 1.0f, 1.0f };
             }
 
-            int segs = isSmallButte ? 14 : 18;
             int stripCount = strips.Length;
             int rings = stripCount + 1;
+            float domeLift = (variant % 2 == 0) ? 0.012f : 0.024f;
 
-            float aspectX = isSmallButte
-                ? SceneryNoise.Range(rng, 0.85f, 1.32f)
-                : (variant == 2 ? 1.60f : SceneryNoise.Range(rng, 1.08f, 1.44f));
-            float aspectZ = isSmallButte
-                ? SceneryNoise.Range(rng, 0.80f, 1.18f)
-                : (variant == 2 ? 0.76f : SceneryNoise.Range(rng, 0.78f, 1.04f));
-
-            float p2 = SceneryNoise.Range(rng, 0f, 6.28f);
-            float p3 = SceneryNoise.Range(rng, 0f, 6.28f);
-            float p5 = SceneryNoise.Range(rng, 0f, 6.28f);
-            float p7 = SceneryNoise.Range(rng, 0f, 6.28f);
-            float domeLift = (variant % 2 == 0) ? 0.015f : 0.032f;
-
-            // Smooth footprint lobes + subtle consistent vertical cliff flutes ONLY on silhouette/footprint,
-            // NEVER random per-ring 3D noise on cliff face normals (completely eliminates checker blotches).
-            var angleLobe = new float[segs];
-            var angleFlute = new float[segs];
+            // Subtle consistent vertical cliff buttressing aligned with angular corners (no blotchy 3D noise).
+            var cornerShade = new float[segs];
             for (int j = 0; j < segs; j++)
             {
-                float a = (j / (float)segs) * (Mathf.PI * 2f);
-                angleLobe[j] = 1.0f
-                    + 0.20f * Mathf.Cos(2f * a + p2)
-                    + 0.13f * Mathf.Cos(3f * a + p3)
-                    + 0.07f * Mathf.Cos(5f * a + p5);
-                angleFlute[j] = 0.055f * Mathf.Cos(7f * a + p7) + 0.025f * Mathf.Sin(10f * a + p2);
+                int jPrev = (j + segs - 1) % segs;
+                int jNext = (j + 1) % segs;
+                Vector2 ePrev = (poly[j] - poly[jPrev]).normalized;
+                Vector2 eNext = (poly[jNext] - poly[j]).normalized;
+                // Negative cross indicates a concave canyon notch -> bake subtle canyon crevice AO!
+                float turnCross = ePrev.x * eNext.y - ePrev.y * eNext.x;
+                cornerShade[j] = Mathf.Clamp(turnCross * 0.16f, -0.15f, 0.06f);
             }
 
             var ringVerts = new Vector3[rings * segs];
             for (int r = 0; r < rings; r++)
             {
-                float h = r == 0 ? baseH : strips[r - 1].TopH;
+                float hNorm = r == 0 ? baseH : strips[r - 1].TopH;
+                float h = hNorm * heightScale;
                 float radBase = r == 0 ? baseR : strips[r - 1].TopR;
-                // Gentle vertical buttress presence on cliffs, softened out on the talus apron and cap top.
-                float cliffFactor = SceneryNoise.SmoothStep(0.16f, 0.30f, h) * (1f - SceneryNoise.SmoothStep(0.95f, 1.0f, h));
+                float sw = r < shiftWeights.Length ? shiftWeights[r] : 1f;
+                // Offset upper tiers toward capShift so one cliff drops sheer while the opposite forms a wide bench.
+                float shiftAmt = sw * Mathf.Max(0f, 1.05f - radBase);
 
                 for (int j = 0; j < segs; j++)
                 {
-                    float a = (j / (float)segs) * (Mathf.PI * 2f);
-                    float rad = radBase * angleLobe[j] * (1f + angleFlute[j] * cliffFactor);
-                    ringVerts[r * segs + j] = new Vector3(
-                        Mathf.Cos(a) * rad * aspectX,
-                        h,
-                        Mathf.Sin(a) * rad * aspectZ);
+                    float vx = poly[j].x * radBase + capShift.x * shiftAmt;
+                    float vz = poly[j].y * radBase + capShift.y * shiftAmt;
+                    ringVerts[r * segs + j] = new Vector3(vx, h, vz);
                 }
             }
 
@@ -618,37 +840,38 @@ namespace CartoonRacer
 
                 for (int j = 0; j < segs; j++)
                 {
-                    // Gentle vertical fissure AO inside concave flutes without perturbing face normals.
-                    float fissureAO = 1f + Mathf.Clamp(angleFlute[j] * 1.6f, -0.15f, 0.05f) * cliffFactor;
-                    float m = Mathf.Clamp(shade * fissureAO, 0.50f, 1.12f);
+                    float notchAO = 1f + cornerShade[j] * cliffFactor;
+                    float m = Mathf.Clamp(shade * notchAO, 0.52f, 1.12f);
                     stripBotCols[s * segs + j] = ScaleColor(bc, m);
                     stripTopCols[s * segs + j] = ScaleColor(tc, m);
                 }
             }
 
             Color capEdge = TintVariant(RockCapTop, varShift);
-            Color capCenter = ScaleColor(capEdge, 1.06f);
+            Color capCenter = ScaleColor(Color.Lerp(capEdge, RockTalusMid, 0.18f), 1.04f);
+            float topRad = strips[stripCount - 1].TopR;
+            float topShiftAmt = Mathf.Max(0f, 1.05f - topRad);
+            Vector3 capCenterPos = new Vector3(capShift.x * topShiftAmt, (1.0f + domeLift) * heightScale, capShift.y * topShiftAmt);
             b.AddStratifiedLoft(ringVerts, rings, segs, stripBotCols, stripTopCols,
-                capTop: true, capCenter: new Vector3(0f, 1.0f + domeLift, 0f),
+                capTop: true, capCenter: capCenterPos,
                 capCenterCol: capCenter, capEdgeCol: capEdge, creaseCos: 0.78f);
 
-            // Baked scree & talus boulders nestled along the sloped talus apron at varied heights.
+            // Baked scree & talus boulders nestled along the irregular angular talus apron.
             int talusCount = isSmallButte ? 4 : 6;
             Color screeColA = TintVariant(RockDeepA, varShift);
             Color screeColB = TintVariant(RockTalusMid, varShift);
             Color screeDark = Palette.Darker(screeColA, 0.45f);
             for (int k = 0; k < talusCount; k++)
             {
-                float a = (k / (float)talusCount) * (Mathf.PI * 2f) + SceneryNoise.Range(rng, -0.32f, 0.32f);
-                int jIdx = Mod(Mathf.RoundToInt((a / (Mathf.PI * 2f)) * segs), segs);
-                float slopeU = SceneryNoise.Range(rng, 0.0f, 0.55f); // 0 = toe, 0.55 = halfway up apron
-                float rad = Mathf.Lerp(1.42f, 1.06f, slopeU) * angleLobe[jIdx] * SceneryNoise.Range(rng, 0.92f, 1.08f);
+                int jIdx = Mod((k * segs) / talusCount + (variant * 2), segs);
+                float slopeU = SceneryNoise.Range(rng, 0.0f, 0.55f);
+                float rad = Mathf.Lerp(1.38f, 1.02f, slopeU) * SceneryNoise.Range(rng, 0.92f, 1.08f);
                 Vector3 pos = new Vector3(
-                    Mathf.Cos(a) * rad * aspectX,
-                    Mathf.Lerp(-0.02f, 0.12f, slopeU),
-                    Mathf.Sin(a) * rad * aspectZ);
+                    poly[jIdx].x * rad,
+                    Mathf.Lerp(-0.02f, 0.12f, slopeU) * heightScale,
+                    poly[jIdx].y * rad);
 
-                float bs = isSmallButte ? SceneryNoise.Range(rng, 0.13f, 0.22f) : SceneryNoise.Range(rng, 0.13f, 0.21f);
+                float bs = SceneryNoise.Range(rng, 0.13f, 0.21f);
                 Vector3 bScale = new Vector3(bs * 1.35f, bs * (isSmallButte ? 0.50f : 0.40f), bs * 1.25f);
                 Quaternion bRot = Quaternion.Euler(
                     SceneryNoise.Range(rng, -15f, 15f),

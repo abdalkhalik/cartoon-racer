@@ -29,6 +29,24 @@ namespace CartoonRacer
         /// <summary>Shared winding country lane painted into the current terrain (SunnyMeadow).</summary>
         public static GreenWorldLayout.MeadowLanePath CurrentMeadowLane { get; private set; }
 
+        /// <summary>Shared Dunes oasis &amp; caravan camp layout.</summary>
+        public static BiomeWorldLayout.DunesLayoutData CurrentDunes { get; private set; }
+
+        /// <summary>Shared Beach coastline, lagoon &amp; pier layout.</summary>
+        public static BiomeWorldLayout.BeachLayoutData CurrentBeach { get; private set; }
+
+        /// <summary>Shared Glacier frozen alpine lake layout.</summary>
+        public static BiomeWorldLayout.GlacierLayoutData CurrentGlacier { get; private set; }
+
+        /// <summary>Shared Volcano lava rivers, pools &amp; tropical jungle edge layout.</summary>
+        public static BiomeWorldLayout.VolcanoLayoutData CurrentVolcano { get; private set; }
+
+        /// <summary>Samples visual terrain elevation at world (x, z) for clean prop grounding.</summary>
+        public static float SampleHeight(float x, float z)
+        {
+            return CurrentField != null ? CurrentField.SampleVisualY(x, z) : -0.10f;
+        }
+
         public static TrackField Build(Transform surfacesRoot, TrackDefinition def,
                                        List<Vector3> centers, List<Vector3> shortcutPoints = null,
                                        List<Vector3> rights = null)
@@ -40,6 +58,10 @@ namespace CartoonRacer
             CurrentPonds = null;
             CurrentStream = default(GreenWorldLayout.StreamPath);
             CurrentMeadowLane = default(GreenWorldLayout.MeadowLanePath);
+            CurrentDunes = default(BiomeWorldLayout.DunesLayoutData);
+            CurrentBeach = default(BiomeWorldLayout.BeachLayoutData);
+            CurrentGlacier = default(BiomeWorldLayout.GlacierLayoutData);
+            CurrentVolcano = default(BiomeWorldLayout.VolcanoLayoutData);
 
             List<Vector3> trackRights = rights;
             if (trackRights == null || trackRights.Count != centers.Count)
@@ -57,8 +79,9 @@ namespace CartoonRacer
             }
 
             int seed = GreenWorldLayout.LayoutSeed(def);
+            int biomeSeed = BiomeWorldLayout.LayoutSeed(def);
 
-            // Compute shared spatial water/lane features BEFORE sampling terrain heights so basins align 1:1.
+            // Compute shared spatial water/lane/biome features BEFORE sampling terrain heights so basins align 1:1.
             if (def.Theme == TrackTheme.SunnyMeadow)
             {
                 CurrentPonds = GreenWorldLayout.ComputeMeadowPonds(field, centers, trackRights);
@@ -72,8 +95,26 @@ namespace CartoonRacer
             {
                 CurrentStream = GreenWorldLayout.ComputeForestStream(field, centers, trackRights);
             }
+            else if (def.Theme == TrackTheme.Dunes)
+            {
+                CurrentDunes = BiomeWorldLayout.ComputeDunesLayout(field, centers, trackRights, biomeSeed);
+            }
+            else if (def.Theme == TrackTheme.Beach)
+            {
+                CurrentBeach = BiomeWorldLayout.ComputeBeachLayout(field, centers, trackRights, biomeSeed);
+            }
+            else if (def.Theme == TrackTheme.Glacier)
+            {
+                CurrentGlacier = BiomeWorldLayout.ComputeGlacierLayout(field, centers, trackRights, biomeSeed);
+            }
+            else if (def.Theme == TrackTheme.Volcano)
+            {
+                CurrentVolcano = BiomeWorldLayout.ComputeVolcanoLayout(field, centers, trackRights, biomeSeed);
+            }
 
-            float fineStep = (def.Theme == TrackTheme.Farm || def.Theme == TrackTheme.Swamp) ? 4.5f : FineStep;
+            float fineStep = (def.Theme == TrackTheme.Farm || def.Theme == TrackTheme.Swamp
+                || def.Theme == TrackTheme.Dunes || def.Theme == TrackTheme.Beach
+                || def.Theme == TrackTheme.Glacier || def.Theme == TrackTheme.Volcano) ? 4.5f : FineStep;
             float[] xs = BuildAxisCoords(field.TrackMin.x, field.TrackMax.x, fineStep);
             float[] zs = BuildAxisCoords(field.TrackMin.z, field.TrackMax.z, fineStep);
             int nx = xs.Length;
@@ -88,6 +129,10 @@ namespace CartoonRacer
             bool isSwamp = def.Theme == TrackTheme.Swamp;
             bool isSunnyMeadow = def.Theme == TrackTheme.SunnyMeadow;
             bool isForest = def.Theme == TrackTheme.Forest;
+            bool isDunes = def.Theme == TrackTheme.Dunes;
+            bool isBeach = def.Theme == TrackTheme.Beach;
+            bool isGlacier = def.Theme == TrackTheme.Glacier;
+            bool isVolcano = def.Theme == TrackTheme.Volcano;
             float hillAmp = HillAmplitudeFor(def.Theme);
             float ridgeWeight = RidgeWeightFor(def.Theme);
             float corridor = field.CorridorRadius; // halfWidth + 8 m
@@ -217,6 +262,131 @@ namespace CartoonRacer
                                 float sf = 1f - SceneryNoise.SmoothStep(CurrentStream.HalfWidth * 0.35f, CurrentStream.HalfWidth + 1.8f, sd);
                                 float targetRelY = (sY - CurrentStream.BedDepth) - flatY;
                                 h = Mathf.Lerp(h, targetRelY, sf * roadSafe);
+                            }
+                        }
+                        else if (isDunes && d > corridor)
+                        {
+                            // Sweeping asymmetric wind-sculpted Sahara erg dunes + carved palm oasis + flat camp hollow!
+                            float nearErg = SceneryNoise.SmootherStep(corridor, corridor + 24f, d);
+                            float farErg  = SceneryNoise.SmootherStep(corridor + 8f, corridor + 75f, d);
+                            float ergBoost = 1f + 0.45f * SceneryNoise.SmoothStep(115f, 265f, d);
+                            float sunDummy, ripDummy;
+                            float ergWave = BiomeWorldLayout.SampleDuneErg(x, z, biomeSeed, out sunDummy, out ripDummy);
+                            h = (ergWave * 3.4f * nearErg) + (ergWave * hillAmp * farErg * ergBoost);
+
+                            float roadSafe = SceneryNoise.SmoothStep(corridor + 1.5f, corridor + 8.5f, d);
+                            if (CurrentDunes.HasOasis)
+                            {
+                                float of = BiomeWorldLayout.SampleBasinFactor(CurrentDunes.Oasis, x, z, rimFeather: 4.5f, seed: biomeSeed + 311);
+                                if (of > 0.001f)
+                                {
+                                    float targetRelY = (CurrentDunes.Oasis.Center.y - CurrentDunes.Oasis.BedDepth) - flatY;
+                                    h = Mathf.Lerp(h, targetRelY, of * roadSafe);
+                                }
+                            }
+                            if (CurrentDunes.Camp.Valid)
+                            {
+                                float dc = Vector2.Distance(new Vector2(x, z), new Vector2(CurrentDunes.Camp.Center.x, CurrentDunes.Camp.Center.z));
+                                float campFlat = 1f - SceneryNoise.SmoothStep(CurrentDunes.Camp.Radius * 0.65f, CurrentDunes.Camp.Radius * 1.45f, dc);
+                                h *= (1f - campFlat * 0.85f);
+                            }
+                        }
+                        else if (isBeach && d > corridor)
+                        {
+                            // Smooth tropical coastline sloping cleanly below SeaY right at seaD = 0
+                            // (so shallow turquoise bands & surf foam sit cleanly above the seabed),
+                            // plus gentle sculpted inland coastal dunes for aerial island richness.
+                            float seaD = BiomeWorldLayout.SampleBeachSeaDepthMeters(CurrentBeach, field, x, z, d, wp);
+                            float roadSafe = SceneryNoise.SmootherStep(corridor, corridor + 6.0f, d);
+                            float inlandSwell = SceneryNoise.Fbm2D(x * 0.015f, z * 0.015f, 2, biomeSeed + 71);
+                            float inlandRipple = SceneryNoise.Value2D(x * 0.042f + 9f, z * 0.042f - 6f, biomeSeed + 109);
+                            float inlandH = (0.35f + 3.6f * inlandSwell + 0.65f * inlandRipple) * roadSafe;
+
+                            if (seaD > -10.0f)
+                            {
+                                float targetY;
+                                if (seaD <= 0f)
+                                {
+                                    // Smooth sandy beach slope from flatY (-10 m inland) down to SeaY - 0.08 m at waterline.
+                                    float beachT = SceneryNoise.SmootherStep(-10.0f, 0.0f, seaD);
+                                    targetY = Mathf.Lerp(flatY + inlandH * 0.45f, CurrentBeach.SeaY - 0.08f, beachT);
+                                }
+                                else
+                                {
+                                    // Gentle shallow turquoise shelf sloping from -0.08 m down to -2.40 m offshore.
+                                    float shelfT = SceneryNoise.SmoothStep(0.0f, 16.0f, seaD);
+                                    targetY = Mathf.Lerp(CurrentBeach.SeaY - 0.08f, CurrentBeach.SeaY - 2.40f, shelfT);
+                                }
+                                float coastBlend = SceneryNoise.SmoothStep(-10.0f, -2.5f, seaD);
+                                h = Mathf.Lerp(inlandH, targetY - flatY, coastBlend * roadSafe);
+                            }
+                            else
+                            {
+                                h = inlandH;
+                            }
+                        }
+                        else if (isGlacier && d > corridor)
+                        {
+                            // Add subtle directional wind-sculpted snow-drift ridges across the pass,
+                            // then carve smooth frozen alpine lake basins outside the road corridor.
+                            float nearDrift = SceneryNoise.SmootherStep(corridor, corridor + 18f, d);
+                            float driftSunDummy, driftLineDummy;
+                            float driftH = BiomeWorldLayout.SampleGlacierDrift(x, z, biomeSeed, out driftSunDummy, out driftLineDummy);
+                            h += (driftH - 0.35f) * 2.4f * nearDrift;
+
+                            if (CurrentGlacier.FrozenLakes != null && d > corridor + 1.5f)
+                            {
+                                float roadSafe = SceneryNoise.SmoothStep(corridor + 1.5f, corridor + 8.5f, d);
+                                for (int lIdx = 0; lIdx < CurrentGlacier.FrozenLakes.Count; lIdx++)
+                                {
+                                    var lake = CurrentGlacier.FrozenLakes[lIdx];
+                                    float lf = BiomeWorldLayout.SampleBasinFactor(lake, x, z, rimFeather: 3.5f, seed: biomeSeed + 601 + lIdx * 37);
+                                    if (lf > 0.001f)
+                                    {
+                                        float targetRelY = (lake.Center.y - lake.BedDepth) - flatY;
+                                        h = Mathf.Lerp(h, targetRelY, lf * roadSafe);
+                                    }
+                                }
+                            }
+                        }
+                        else if (isVolcano && d > corridor + 1.5f)
+                        {
+                            float roadSafe = SceneryNoise.SmoothStep(corridor + 1.5f, corridor + 8.5f, d);
+                            // Carve sunken glowing lava river channels & magma pool basins!
+                            if (CurrentVolcano.MainRiver.Points != null && CurrentVolcano.MainRiver.Points.Length >= 2)
+                            {
+                                float rY;
+                                float rd = BiomeWorldLayout.QueryLavaRiverDistance(CurrentVolcano.MainRiver, x, z, out rY);
+                                if (rd < CurrentVolcano.MainRiver.HalfWidth + 4.5f)
+                                {
+                                    float rf = 1f - SceneryNoise.SmoothStep(CurrentVolcano.MainRiver.HalfWidth * 0.45f, CurrentVolcano.MainRiver.HalfWidth + 3.2f, rd);
+                                    float targetRelY = (rY - CurrentVolcano.MainRiver.BedDepth) - flatY;
+                                    h = Mathf.Lerp(h, targetRelY, rf * roadSafe);
+                                }
+                            }
+                            if (CurrentVolcano.SecondRiver.Points != null && CurrentVolcano.SecondRiver.Points.Length >= 2)
+                            {
+                                float rY2;
+                                float rd2 = BiomeWorldLayout.QueryLavaRiverDistance(CurrentVolcano.SecondRiver, x, z, out rY2);
+                                if (rd2 < CurrentVolcano.SecondRiver.HalfWidth + 4.5f)
+                                {
+                                    float rf2 = 1f - SceneryNoise.SmoothStep(CurrentVolcano.SecondRiver.HalfWidth * 0.45f, CurrentVolcano.SecondRiver.HalfWidth + 3.2f, rd2);
+                                    float targetRelY2 = (rY2 - CurrentVolcano.SecondRiver.BedDepth) - flatY;
+                                    h = Mathf.Lerp(h, targetRelY2, rf2 * roadSafe);
+                                }
+                            }
+                            if (CurrentVolcano.LavaPools != null)
+                            {
+                                for (int vp = 0; vp < CurrentVolcano.LavaPools.Count; vp++)
+                                {
+                                    var pool = CurrentVolcano.LavaPools[vp];
+                                    float pf = BiomeWorldLayout.SampleBasinFactor(pool, x, z, rimFeather: 3.0f, seed: biomeSeed + 501 + vp * 41);
+                                    if (pf > 0.001f)
+                                    {
+                                        float targetRelY = (pool.Center.y - pool.BedDepth) - flatY;
+                                        h = Mathf.Lerp(h, targetRelY, pf * roadSafe);
+                                    }
+                                }
                             }
                         }
 
@@ -584,6 +754,26 @@ namespace CartoonRacer
             if (def.Theme == TrackTheme.Swamp)
             {
                 PaintSwampColors(xs, zs, dists, hills, normals, halfWidth, invAmp, seed, outColors);
+                return;
+            }
+            if (def.Theme == TrackTheme.Dunes)
+            {
+                PaintDunesColors(xs, zs, dists, hills, normals, halfWidth, invAmp, BiomeWorldLayout.LayoutSeed(def), outColors);
+                return;
+            }
+            if (def.Theme == TrackTheme.Beach)
+            {
+                PaintBeachColors(xs, zs, dists, hills, normals, halfWidth, BiomeWorldLayout.LayoutSeed(def), outColors);
+                return;
+            }
+            if (def.Theme == TrackTheme.Glacier)
+            {
+                PaintGlacierColors(xs, zs, dists, hills, normals, halfWidth, invAmp, BiomeWorldLayout.LayoutSeed(def), outColors);
+                return;
+            }
+            if (def.Theme == TrackTheme.Volcano)
+            {
+                PaintVolcanoColors(xs, zs, dists, hills, normals, halfWidth, invAmp, BiomeWorldLayout.LayoutSeed(def), outColors);
                 return;
             }
 
@@ -984,6 +1174,340 @@ namespace CartoonRacer
 
                     float creaseMask = Mathf.Exp(-Mathf.Pow((d - (halfWidth + 2.2f)) * 0.62f, 2f));
                     col = Color.Lerp(col, wetMud, creaseMask * 0.50f);
+
+                    outColors[idx] = col;
+                }
+            }
+        }
+
+        static void PaintDunesColors(float[] xs, float[] zs, float[] dists, float[] hills,
+                                     Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors)
+        {
+            // Golden Sahara erg sand (pale sunlit gold + warm amber-ochre shadow slip-faces + crisp ripple bands,
+            // lush oasis shore ring — completely distinct from Mesa's terracotta red!).
+            Color sandCrest  = new Color(0.985f, 0.905f, 0.635f); // #FBE7A2 bright sunlit dune crest
+            Color sandSun    = new Color(0.945f, 0.820f, 0.505f); // #F1D181 sunlit windward gold
+            Color sandRipple = new Color(0.865f, 0.715f, 0.415f); // #DDB66A crisp wind-ripple trough
+            Color sandShadow = new Color(0.705f, 0.515f, 0.265f); // #B48344 warm shadow slip-face
+            Color ochreRock  = new Color(0.755f, 0.610f, 0.375f); // #C19C60 pale ochre outcrop base
+            Color oasisGrass = new Color(0.285f, 0.495f, 0.215f); // lush palm oasis greenery!
+            Color oasisSilt  = new Color(0.235f, 0.340f, 0.255f);
+            Color campSand   = new Color(0.895f, 0.775f, 0.525f);
+            Color vergeSand  = new Color(0.925f, 0.825f, 0.565f);
+            Color wallCrease = new Color(0.680f, 0.525f, 0.310f);
+
+            int nx = xs.Length;
+            int nz = zs.Length;
+
+            for (int iz = 0; iz < nz; iz++)
+            {
+                float z = zs[iz];
+                int row = iz * nx;
+                for (int ix = 0; ix < nx; ix++)
+                {
+                    float x = xs[ix];
+                    int idx = row + ix;
+                    float d = dists[idx];
+
+                    float sunlitFace, rippleBand;
+                    float ergH = BiomeWorldLayout.SampleDuneErg(x, z, seed, out sunlitFace, out rippleBand);
+                    float fine = SceneryNoise.Value2D(x * 0.065f + 7.1f, z * 0.065f - 11.3f, seed + 613);
+
+                    // Bake windward sunlit gold vs leeward amber-ochre shadow slip-face + crisp ripple bands!
+                    float sunT = Mathf.Clamp01(sunlitFace * 0.5f + 0.5f);
+                    Color baseSand = Color.Lerp(sandShadow, sandSun, sunT);
+                    Color col = Color.Lerp(sandRipple, baseSand, 0.52f + 0.48f * rippleBand);
+
+                    // Bright golden highlight along wind-swept knife-edge crests!
+                    float crestMask = SceneryNoise.SmoothStep(0.54f, 0.94f, ergH) * SceneryNoise.SmoothStep(0.15f, 0.70f, sunT);
+                    col = Color.Lerp(col, sandCrest, crestMask * 0.68f);
+
+                    // Pale ochre exposed rock pockets on steeper slopes (never red!).
+                    float slope = 1f - Mathf.Clamp01(normals[idx].y);
+                    col = Color.Lerp(col, ochreRock, SceneryNoise.SmoothStep(0.14f, 0.32f, slope) * 0.35f);
+
+                    // Lush green oasis rim & damp spring bed.
+                    if (CurrentDunes.HasOasis)
+                    {
+                        float of = BiomeWorldLayout.SampleBasinFactor(CurrentDunes.Oasis, x, z, rimFeather: 11.0f, seed: seed + 311);
+                        if (of > 0.01f)
+                        {
+                            float grassRing = SceneryNoise.SmoothStep(0.06f, 0.48f, of) * (1f - SceneryNoise.SmoothStep(0.62f, 0.88f, of));
+                            col = Color.Lerp(col, oasisGrass, grassRing * 0.82f);
+                            col = Color.Lerp(col, oasisSilt, SceneryNoise.SmoothStep(0.55f, 0.88f, of) * 0.86f);
+                        }
+                    }
+
+                    // Warm trampled sand inside the caravan camp hollow.
+                    if (CurrentDunes.Camp.Valid)
+                    {
+                        float dc = Vector2.Distance(new Vector2(x, z), new Vector2(CurrentDunes.Camp.Center.x, CurrentDunes.Camp.Center.z));
+                        float campM = 1f - SceneryNoise.SmoothStep(CurrentDunes.Camp.Radius * 0.55f, CurrentDunes.Camp.Radius * 1.15f, dc);
+                        col = Color.Lerp(col, campSand, campM * 0.55f);
+                    }
+
+                    // Soft wind-blown sand verge along the ochre sandstone walls.
+                    float edgeNoise = (fine - 0.5f) * 4.2f;
+                    float vergeBand = 1f - SceneryNoise.SmoothStep(halfWidth + 1.8f, halfWidth + 13.5f + edgeNoise, d);
+                    col = Color.Lerp(col, vergeSand, vergeBand * 0.58f);
+
+                    float crease = Mathf.Exp(-Mathf.Pow((d - (halfWidth + 2.3f)) * 0.62f, 2f));
+                    col = Color.Lerp(col, wallCrease, crease * 0.28f);
+
+                    outColors[idx] = col;
+                }
+            }
+        }
+
+        static void PaintBeachColors(float[] xs, float[] zs, float[] dists, float[] hills,
+                                     Vector3[] normals, float halfWidth, int seed, Color32[] outColors)
+        {
+            // Warm golden tropical sand (#E9CF98 to #D9B77A), richer wet shoreline sand (#C9A26A),
+            // lush coastal dune-grass islands in the interior, and glowing shallow turquoise seabed!
+            Color goldenSandLit = new Color(0.914f, 0.812f, 0.596f); // #E9CF98 sunlit warm golden sand
+            Color goldenSandMid = new Color(0.851f, 0.718f, 0.478f); // #D9B77A rich warm golden sand
+            Color goldenRipple  = new Color(0.792f, 0.635f, 0.396f); // #CAA265 wind-ripple sand hollow
+            Color wetShoreSand  = new Color(0.745f, 0.584f, 0.365f); // #BE955D wet darker sand near water (~#C9A26A lit)
+            Color shallowBed    = new Color(0.320f, 0.845f, 0.835f); // #52D7D5 bright lighter turquoise shelf bed
+            Color deepSeaBed    = new Color(0.065f, 0.455f, 0.620f); // #11749E deeper sea bed
+            Color duneGrassLit  = new Color(0.515f, 0.620f, 0.315f); // sunlit coastal dune-grass patch
+            Color duneGrassDeep = new Color(0.345f, 0.485f, 0.245f); // rich palm-grove undergrowth green
+            Color vergeSand     = new Color(0.875f, 0.753f, 0.518f); // #DFC084 warm golden verge sand
+            Color fenceCrease   = new Color(0.700f, 0.560f, 0.355f);
+
+            int nx = xs.Length;
+            int nz = zs.Length;
+            var field = CurrentField;
+
+            for (int iz = 0; iz < nz; iz++)
+            {
+                float z = zs[iz];
+                int row = iz * nx;
+                for (int ix = 0; ix < nx; ix++)
+                {
+                    float x = xs[ix];
+                    int idx = row + ix;
+                    float d = dists[idx];
+
+                    float patch = SceneryNoise.Fbm2D(x * 0.017f, z * 0.017f, 3, seed + 503);
+                    float fine = SceneryNoise.Value2D(x * 0.068f + 9.2f, z * 0.068f - 6.1f, seed + 613);
+                    float ripWave = 0.5f + 0.5f * Mathf.Sin((x * 0.14f + z * 0.09f) + patch * 4.5f);
+
+                    // Base warm golden sand (#E9CF98 <-> #D9B77A) with gentle wind-ripple depth.
+                    Color col = Color.Lerp(goldenSandMid, goldenSandLit, Mathf.Clamp01(patch * 0.68f + fine * 0.32f));
+                    col = Color.Lerp(goldenRipple, col, 0.70f + 0.30f * ripWave);
+
+                    float seaD = -40f;
+                    if (field != null && CurrentBeach.Centers != null)
+                    {
+                        float td, ty;
+                        int nearWp;
+                        field.QueryTrack(x, z, out td, out ty, out nearWp);
+                        seaD = BiomeWorldLayout.SampleBeachSeaDepthMeters(CurrentBeach, field, x, z, td, nearWp);
+                    }
+
+                    // Lush grassy coastal dune islands across the dry interior (breaks up sand from the air!).
+                    if (seaD < -4.5f && d > halfWidth + 6.5f)
+                    {
+                        float grassNoise = SceneryNoise.Fbm2D(x * 0.019f + 17.3f, z * 0.019f - 13.7f, 3, seed + 709);
+                        float grassMask = SceneryNoise.SmoothStep(0.45f, 0.72f, grassNoise)
+                                        * SceneryNoise.SmoothStep(-4.5f, -12.5f, seaD)
+                                        * SceneryNoise.SmoothStep(halfWidth + 6.5f, halfWidth + 16.0f, d);
+                        Color gCol = Color.Lerp(duneGrassLit, duneGrassDeep, SceneryNoise.SmoothStep(0.58f, 0.84f, grassNoise));
+                        col = Color.Lerp(col, gCol, grassMask * 0.72f);
+                    }
+
+                    // Distinct darker wet sand tidal band hugging both the ocean coast & infield turquoise lagoon!
+                    if (seaD > -8.5f)
+                    {
+                        float wetBand = SceneryNoise.SmoothStep(-8.2f, -1.0f, seaD) * (1f - SceneryNoise.SmoothStep(0.6f, 4.0f, seaD));
+                        col = Color.Lerp(col, wetShoreSand, wetBand * 0.84f);
+                        float subT = SceneryNoise.SmoothStep(-0.3f, 3.2f, seaD);
+                        float deepT = SceneryNoise.SmoothStep(8.0f, 30.0f, seaD);
+                        col = Color.Lerp(col, Color.Lerp(shallowBed, deepSeaBed, deepT), subT * 0.94f);
+                    }
+
+                    // Warm golden sand verge along the beach fences + subtle contact shadow line.
+                    float vergeBand = 1f - SceneryNoise.SmoothStep(halfWidth + 1.5f, halfWidth + 9.5f, d);
+                    col = Color.Lerp(col, vergeSand, vergeBand * 0.56f);
+
+                    float crease = Mathf.Exp(-Mathf.Pow((d - (halfWidth + 2.2f)) * 0.65f, 2f));
+                    col = Color.Lerp(col, fenceCrease, crease * 0.28f);
+
+                    outColors[idx] = col;
+                }
+            }
+        }
+
+        static void PaintGlacierColors(float[] xs, float[] zs, float[] dists, float[] hills,
+                                       Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors)
+        {
+            // Shaded alpine snow: near-white on sunlit tops (#F2F6FA), soft powder-blue in shadow
+            // and hollows (#BFD3E6), plus crisp directional wind ridges & sastrugi drift lines!
+            Color snowSunTop   = new Color(0.949f, 0.965f, 0.980f); // #F2F6FA crisp sunlit snow top
+            Color snowMidCool  = new Color(0.855f, 0.906f, 0.953f); // #DAE7F3 clean shaded mid snow
+            Color snowHollowBl = new Color(0.749f, 0.827f, 0.902f); // #BFD3E6 soft blue shadow & hollow
+            Color snowDeepShd  = new Color(0.635f, 0.755f, 0.880f); // #A2C1E0 deeper blue wind-drift trough
+            Color iceGlint     = new Color(0.395f, 0.745f, 0.925f); // #65BEEC crisp blue glacial ice shelf
+            Color alpineSlate  = new Color(0.245f, 0.315f, 0.420f); // #3F506B rocky grey-blue granite
+            Color lakeIceBed   = new Color(0.340f, 0.695f, 0.895f); // #57B1E4 frozen alpine lake bed
+            Color vergeSnow    = new Color(0.890f, 0.930f, 0.968f);
+            Color fenceShadow  = new Color(0.660f, 0.775f, 0.895f);
+
+            // Key sun direction matching Glacier WorldLook (SunPitch 30, SunYaw 48).
+            Vector3 sunDir = new Vector3(0.64f, 0.50f, 0.58f).normalized;
+
+            int nx = xs.Length;
+            int nz = zs.Length;
+
+            for (int iz = 0; iz < nz; iz++)
+            {
+                float z = zs[iz];
+                int row = iz * nx;
+                for (int ix = 0; ix < nx; ix++)
+                {
+                    float x = xs[ix];
+                    int idx = row + ix;
+                    float d = dists[idx];
+
+                    float driftSun, driftLine;
+                    float driftH = BiomeWorldLayout.SampleGlacierDrift(x, z, seed, out driftSun, out driftLine);
+                    float broadHollow = SceneryNoise.Fbm2D(x * 0.012f, z * 0.012f, 3, seed + 503);
+                    float fine = SceneryNoise.Value2D(x * 0.068f + 11f, z * 0.068f - 8f, seed + 613);
+
+                    // Slope-based sunlit near-white (#F2F6FA) vs soft blue shadow & hollows (#BFD3E6)!
+                    float sunFace = Mathf.Clamp01(Vector3.Dot(normals[idx], sunDir) * 0.95f + 0.22f);
+                    float driftFace = driftSun * 0.5f + 0.5f;
+                    float shadeMix = Mathf.Clamp01(sunFace * 0.58f + driftFace * 0.42f);
+
+                    Color col = Color.Lerp(snowHollowBl, snowSunTop, SceneryNoise.SmoothStep(0.22f, 0.84f, shadeMix));
+
+                    // Soft blue pockets in terrain hollows & wind-scoured snow troughs.
+                    float hNorm = Mathf.Clamp01(hills[idx] * invAmp);
+                    float hollowMask = (1f - SceneryNoise.SmoothStep(0.04f, 0.42f, hNorm)) * (1f - broadHollow * 0.45f);
+                    col = Color.Lerp(col, snowHollowBl, hollowMask * 0.55f);
+
+                    // Crisp directional wind ridges & sastrugi drift lines across both flats and slopes!
+                    float offRoad = SceneryNoise.SmoothStep(halfWidth + 3.5f, halfWidth + 12.5f, d);
+                    float troughMask = (1f - driftLine) * (0.45f + 0.55f * (1f - driftH));
+                    col = Color.Lerp(col, snowDeepShd, troughMask * offRoad * 0.46f);
+                    float ridgeCrest = SceneryNoise.SmoothStep(0.58f, 0.94f, driftH) * SceneryNoise.SmoothStep(0.42f, 0.85f, driftLine);
+                    col = Color.Lerp(col, snowSunTop, ridgeCrest * offRoad * 0.65f);
+
+                    // Sunlit hilltop crests stay bright #F2F6FA.
+                    col = Color.Lerp(col, snowSunTop, SceneryNoise.SmoothStep(0.48f, 0.90f, hNorm) * 0.42f);
+                    col = Color.Lerp(col, snowMidCool, (1f - fine) * 0.14f);
+
+                    // Blue ice veins & exposed grey-blue alpine rock on steep valley slopes.
+                    float slope = 1f - Mathf.Clamp01(normals[idx].y);
+                    float icePatch = SceneryNoise.SmoothStep(0.48f, 0.76f, SceneryNoise.Fbm2D(x * 0.022f - 19f, z * 0.022f + 23f, 2, seed + 709));
+                    col = Color.Lerp(col, iceGlint, SceneryNoise.SmoothStep(0.07f, 0.22f, slope) * icePatch * 0.68f);
+                    col = Color.Lerp(col, alpineSlate, SceneryNoise.SmoothStep(0.16f, 0.34f, slope) * 0.80f);
+
+                    // Frozen alpine lake beds.
+                    if (CurrentGlacier.FrozenLakes != null)
+                    {
+                        for (int lIdx = 0; lIdx < CurrentGlacier.FrozenLakes.Count; lIdx++)
+                        {
+                            float lf = BiomeWorldLayout.SampleBasinFactor(CurrentGlacier.FrozenLakes[lIdx], x, z, rimFeather: 4.5f, seed: seed + 601 + lIdx * 37);
+                            if (lf > 0.01f)
+                                col = Color.Lerp(col, lakeIceBed, SceneryNoise.SmoothStep(0.25f, 0.78f, lf) * 0.92f);
+                        }
+                    }
+
+                    // Shaded snow verge + soft blue shadow crease tucked beside the wooden ski fence!
+                    float vergeBand = 1f - SceneryNoise.SmoothStep(halfWidth + 1.5f, halfWidth + 10.5f + (fine - 0.5f) * 3f, d);
+                    col = Color.Lerp(col, vergeSnow, vergeBand * 0.44f);
+
+                    float crease = Mathf.Exp(-Mathf.Pow((d - (halfWidth + 2.25f)) * 0.65f, 2f));
+                    col = Color.Lerp(col, fenceShadow, crease * 0.48f);
+
+                    outColors[idx] = col;
+                }
+            }
+        }
+
+        static void PaintVolcanoColors(float[] xs, float[] zs, float[] dists, float[] hills,
+                                       Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors)
+        {
+            // High-contrast volcanic basalt & ash flats, lighter volcanic ash verge so dark obsidian
+            // verge rocks pop sharply, glowing-ember scorched lava banks, and vibrant outer jungle patches!
+            Color basaltDark   = new Color(0.095f, 0.095f, 0.120f); // #18181F deep dark volcanic basalt
+            Color basaltMid    = new Color(0.165f, 0.162f, 0.195f); // #2A2932 readable dark volcanic rock
+            Color ashHighlight = new Color(0.285f, 0.270f, 0.295f); // #49454B lighter ash ridge contrast
+            Color emberScorch  = new Color(0.595f, 0.225f, 0.085f); // #983916 warm ember bank glow
+            Color lavaHotEdge  = new Color(0.895f, 0.335f, 0.075f); // #E45513 molten shore glow
+            Color jungleLoam   = new Color(0.145f, 0.345f, 0.135f); // #255822 lush volcanic island jungle soil!
+            Color jungleMoss   = new Color(0.245f, 0.475f, 0.165f); // #3F792A sunlit fern-floor green!
+            Color vergeAsh     = new Color(0.255f, 0.238f, 0.258f); // lighter dusty volcanic ash verge for near-field contrast!
+            Color wallCrease   = new Color(0.075f, 0.070f, 0.092f);
+
+            int nx = xs.Length;
+            int nz = zs.Length;
+
+            for (int iz = 0; iz < nz; iz++)
+            {
+                float z = zs[iz];
+                int row = iz * nx;
+                for (int ix = 0; ix < nx; ix++)
+                {
+                    float x = xs[ix];
+                    int idx = row + ix;
+                    float d = dists[idx];
+
+                    float patch = SceneryNoise.Fbm2D(x * 0.017f, z * 0.017f, 3, seed + 503);
+                    float fine = SceneryNoise.Value2D(x * 0.068f + 13f, z * 0.068f - 9f, seed + 613);
+                    Color col = Color.Lerp(basaltDark, basaltMid, Mathf.Clamp01(patch * 0.68f + fine * 0.32f));
+
+                    // Cool ash sheen along ridges so volcanic relief stays super readable from the air.
+                    float hNorm = Mathf.Clamp01(hills[idx] * invAmp);
+                    float slope = 1f - Mathf.Clamp01(normals[idx].y);
+                    col = Color.Lerp(col, ashHighlight, Mathf.Clamp01(SceneryNoise.SmoothStep(0.32f, 0.85f, hNorm) * 0.54f + SceneryNoise.SmoothStep(0.13f, 0.32f, slope) * 0.42f));
+
+                    // Lush vibrant tropical island jungle floor patches at the outer edges!
+                    float jf = BiomeWorldLayout.SampleJunglePatchFactor(CurrentVolcano.JunglePatches, x, z, seed);
+                    if (jf > 0.02f)
+                    {
+                        Color jCol = Color.Lerp(jungleLoam, jungleMoss, Mathf.Clamp01(patch * 0.6f + fine * 0.4f));
+                        col = Color.Lerp(col, jCol, jf * 0.90f);
+                    }
+
+                    // Warm glowing-ember scorched margins hugging both lava rivers & all magma pools!
+                    float lavaHeat = 0f;
+                    if (CurrentVolcano.MainRiver.Points != null && CurrentVolcano.MainRiver.Points.Length >= 2)
+                    {
+                        float rY;
+                        float rd = BiomeWorldLayout.QueryLavaRiverDistance(CurrentVolcano.MainRiver, x, z, out rY);
+                        if (rd < CurrentVolcano.MainRiver.HalfWidth + 8.5f)
+                            lavaHeat = Mathf.Max(lavaHeat, 1f - SceneryNoise.SmoothStep(CurrentVolcano.MainRiver.HalfWidth * 0.6f, CurrentVolcano.MainRiver.HalfWidth + 7.5f, rd));
+                    }
+                    if (CurrentVolcano.SecondRiver.Points != null && CurrentVolcano.SecondRiver.Points.Length >= 2)
+                    {
+                        float rY2;
+                        float rd2 = BiomeWorldLayout.QueryLavaRiverDistance(CurrentVolcano.SecondRiver, x, z, out rY2);
+                        if (rd2 < CurrentVolcano.SecondRiver.HalfWidth + 8.5f)
+                            lavaHeat = Mathf.Max(lavaHeat, 1f - SceneryNoise.SmoothStep(CurrentVolcano.SecondRiver.HalfWidth * 0.6f, CurrentVolcano.SecondRiver.HalfWidth + 7.5f, rd2));
+                    }
+                    if (CurrentVolcano.LavaPools != null)
+                    {
+                        for (int vp = 0; vp < CurrentVolcano.LavaPools.Count; vp++)
+                        {
+                            float pf = BiomeWorldLayout.SampleBasinFactor(CurrentVolcano.LavaPools[vp], x, z, rimFeather: 7.5f, seed: seed + 501 + vp * 41);
+                            if (pf > lavaHeat) lavaHeat = pf;
+                        }
+                    }
+                    if (lavaHeat > 0.02f)
+                    {
+                        Color heatCol = Color.Lerp(emberScorch, lavaHotEdge, SceneryNoise.SmoothStep(0.35f, 0.85f, lavaHeat));
+                        col = Color.Lerp(col, heatCol, SceneryNoise.SmoothStep(0.04f, 0.72f, lavaHeat) * 0.90f);
+                    }
+
+                    // Lighter crushed volcanic ash shoulder outside the basalt walls so dark obsidian rocks pop!
+                    float vergeBand = 1f - SceneryNoise.SmoothStep(halfWidth + 2.0f, halfWidth + 14.0f, d);
+                    col = Color.Lerp(col, vergeAsh, vergeBand * (0.48f + 0.16f * fine));
+
+                    float wallC = Mathf.Exp(-Mathf.Pow((d - (halfWidth + 2.25f)) * 0.62f, 2f));
+                    col = Color.Lerp(col, wallCrease, wallC * 0.45f);
 
                     outColors[idx] = col;
                 }
