@@ -129,6 +129,14 @@ namespace CartoonRacer
         public float Duration = 1.2f;
         public bool Slippery = true;
 
+        // Visual-only puddle feedback (Balanced and Best tiers; unused on Classic and non-puddle zones).
+        public bool IsPuddle;
+        public Color PuddleSplashColor = new Color(0.76f, 0.92f, 1.00f, 0.88f);
+        public Color32 PuddleTrackColor = new Color32(20, 28, 38, 175);
+        public bool PuddleIsIce;
+
+        readonly Dictionary<CarController, WheelFX> _wheelFxCache = new Dictionary<CarController, WheelFX>();
+
         void OnTriggerStay(Collider other)
         {
             var rb = other.attachedRigidbody;
@@ -140,6 +148,18 @@ namespace CartoonRacer
             // Low grip, never a spin: re-applying a spin every frame while the car sits inside the
             // trigger would lock it into a pirouette it can never drive out of.
             if (Slippery) car.ApplySlippery(0.4f);
+
+            if (IsPuddle && LookSettings.Current != LookTier.Classic)
+            {
+                WheelFX wfx;
+                if (!_wheelFxCache.TryGetValue(car, out wfx))
+                {
+                    wfx = car.GetComponent<WheelFX>();
+                    _wheelFxCache[car] = wfx;
+                }
+                if (wfx != null)
+                    wfx.NotifyPuddleContact(PuddleSplashColor, PuddleTrackColor, PuddleIsIce);
+            }
         }
     }
 
@@ -181,6 +201,9 @@ namespace CartoonRacer
     public class BreakableBarrier : MonoBehaviour
     {
         public Color ChunkColor = new Color(0.9f, 0.6f, 0.3f);
+        public Color AccentColor = new Color(0.9f, 0.25f, 0.2f);
+        public float BarrierWidth = 4f;
+        public bool UseCraftedFX;
         public float MinimumSpeed = 7f;
         public float SlowOnBreak = 0.7f;
 
@@ -212,9 +235,23 @@ namespace CartoonRacer
             // Giant mode smashes through without losing any speed at all.
             if (car.GiantTimer <= 0f) car.ApplySlow(0.5f, SlowOnBreak);
 
-            FX.Burst(point, ChunkColor, 30, 8f, 0.5f, 0.7f, 1.4f);
             AudioManager.Play(SfxId.Break, point);
-            SpawnChunks();
+
+            if (UseCraftedFX && LookSettings.Current != LookTier.Classic)
+            {
+                Color dustCol = Color.Lerp(ChunkColor, new Color(0.84f, 0.79f, 0.70f), 0.55f);
+                dustCol.a = 0.72f;
+                FX.Burst(point + Vector3.up * 0.25f, dustCol, 14, 4.6f, 0.62f, 0.64f, 0.35f);
+                HazardDebrisPool.SpawnBarrierDebris(
+                    transform.position, transform.rotation, BarrierWidth,
+                    ChunkColor, AccentColor, transform.position.y - 0.96f);
+            }
+            else
+            {
+                FX.Burst(point, ChunkColor, 30, 8f, 0.5f, 0.7f, 1.4f);
+                SpawnChunks();
+            }
+
             Destroy(gameObject);
         }
 
@@ -239,6 +276,8 @@ namespace CartoonRacer
         public float Interval = 5f;
         public float DropHeight = 14f;
         public float FallSpeed = 22f;
+        public Color WoodColor = new Color(0.75f, 0.55f, 0.30f);
+        public bool UseCraftedFX;
 
         Vector3 _top;
         float _timer;
@@ -267,7 +306,16 @@ namespace CartoonRacer
             transform.position += Vector3.down * (FallSpeed * dt);
             if (transform.position.y <= _top.y - DropHeight)
             {
-                FX.Burst(transform.position, new Color(0.85f, 0.8f, 0.7f), 26, 7f, 0.7f, 0.6f);
+                if (UseCraftedFX && LookSettings.Current != LookTier.Classic)
+                {
+                    Vector3 groundPos = new Vector3(transform.position.x, _top.y - DropHeight - 1.38f, transform.position.z);
+                    FX.LandingRing(groundPos, Vector3.up, new Color(0.84f, 0.78f, 0.68f, 0.82f));
+                    HazardDebrisPool.SpawnCrateSplinters(groundPos, WoodColor);
+                }
+                else
+                {
+                    FX.Burst(transform.position, new Color(0.85f, 0.8f, 0.7f), 26, 7f, 0.7f, 0.6f);
+                }
                 AudioManager.Play(SfxId.Land, transform.position, 0.7f);
                 _falling = false;
                 _timer = Interval;

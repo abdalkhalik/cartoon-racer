@@ -252,6 +252,9 @@ namespace CartoonRacer
             // Rendered once after sky, sun and fog are in place so glossy car paint and glass
             // reflect the world's sky gradient at negligible runtime cost.
             ApplyReflectionProbe(worldBounds);
+
+            // ---- Ambient World Particles ---------------------------------------------------
+            AmbientWorldFX.Apply(def.Theme, cam, tier);
         }
 
         /// <summary>Destroys all runtime objects owned by WorldLook and clears cached state.</summary>
@@ -474,6 +477,7 @@ namespace CartoonRacer
 
         static void DestroyRuntimeObjects()
         {
+            AmbientWorldFX.Cleanup();
             if (_volumeGo != null)
             {
                 Build.SafeDestroy(_volumeGo);

@@ -51,9 +51,16 @@ namespace CartoonRacer
 
         readonly float[] _accumPuff = new float[4];
         readonly float[] _accumDetail = new float[4];
+        readonly float[] _accumPuddleSplash = new float[4];
         readonly float[] _ungroundedTime = new float[4];
         readonly SkidStripState[] _skids = new SkidStripState[4];
         float _carAirTime;
+        float _puddleContactTimer;
+        float _wetTrackTimer;
+        float _wetTrackDuration = 1.45f;
+        Color _puddleSplashColor = new Color(0.76f, 0.92f, 1f, 0.85f);
+        Color32 _puddleTrackColor = new Color32(20, 28, 36, 175);
+        bool _puddleIsIce;
 
         static AnimationCurve _puffSizeCurve;
         static AnimationCurve _chunkSizeCurve;
@@ -128,14 +135,35 @@ namespace CartoonRacer
             ResetAllSkids();
         }
 
+        /// <summary>Triggers per-wheel puddle splash and short wet tyre tracks on Balanced and Best tiers.</summary>
+        public void NotifyPuddleContact(Color splashColor, Color32 trackColor, bool isIce)
+        {
+            if (LookSettings.Current == LookTier.Classic) return;
+            bool freshEntry = _puddleContactTimer <= 0.001f;
+            _puddleContactTimer = 0.14f;
+            _wetTrackDuration = isIce ? 0.95f : 1.45f;
+            _wetTrackTimer = _wetTrackDuration;
+            _puddleSplashColor = splashColor;
+            _puddleTrackColor = trackColor;
+            _puddleIsIce = isIce;
+            if (freshEntry)
+            {
+                for (int w = 0; w < 4; w++)
+                    _accumPuddleSplash[w] = 1.6f;
+            }
+        }
+
         void ResetAllSkids()
         {
             _carAirTime = 0f;
+            _puddleContactTimer = 0f;
+            _wetTrackTimer = 0f;
             for (int i = 0; i < 4; i++)
             {
                 _skids[i].Reset();
                 _accumPuff[i] = 0f;
                 _accumDetail[i] = 0f;
+                _accumPuddleSplash[i] = 0f;
                 _ungroundedTime[i] = 0f;
             }
         }
@@ -331,6 +359,13 @@ namespace CartoonRacer
             if (dt <= 0.0001f) return;
             if (dt > 0.06f) dt = 0.06f;
 
+            bool inPuddle = _puddleContactTimer > 0f;
+            float wetFade = _wetTrackTimer > 0f && _wetTrackDuration > 0.01f
+                ? Mathf.Clamp01(_wetTrackTimer / _wetTrackDuration)
+                : 0f;
+            if (_puddleContactTimer > 0f) _puddleContactTimer = Mathf.Max(0f, _puddleContactTimer - dt);
+            if (_wetTrackTimer > 0f) _wetTrackTimer = Mathf.Max(0f, _wetTrackTimer - dt);
+
             bool isBest = tier == LookTier.Best;
 
             // AI distance LOD (> 60 m reduces emission; very distant AI pauses particles/skids).
@@ -467,12 +502,14 @@ namespace CartoonRacer
                     Mathf.Max(Mathf.Max(fromBrake, fromHandbrake), fromLaunch));
 
                 // ---- 1. Pooled Tyre Marks ------------------------------------------------------
+                bool wetActive = wetFade > 0.02f;
                 bool skidEligible = allowSkids && !isWaterVehicle
                                  && roadSurface != SurfaceType.Water
                                  && roadSurface != SurfaceType.Cloud
-                                 && (!isFront || brakingHard || (lateralSlide && slipDeg > 13.0f));
+                                 && (!isFront || brakingHard || wetActive || (lateralSlide && slipDeg > 13.0f));
 
                 float skidAlpha = 0f;
+                float wetAlpha = 0f;
                 if (skidEligible && groundSpeed > 1.8f)
                 {
                     float speedGate = Mathf.Clamp01((groundSpeed - 1.8f) / 3.2f);
@@ -482,9 +519,17 @@ namespace CartoonRacer
                     // On loose surfaces (sand, dirt, snow, mud) leave a subtle continuous rut (~0.25) whenever rolling.
                     float rutAlpha = (isLoose && !isFront) ? (0.25f * speedGate) : 0f;
                     skidAlpha = Mathf.Max(rutAlpha, slideAlpha);
+                    if (wetActive)
+                        wetAlpha = (_puddleIsIce ? 0.34f : 0.62f) * wetFade * speedGate;
                 }
 
-                if (skidAlpha > 0.04f)
+                if (wetAlpha > skidAlpha && wetAlpha > 0.04f)
+                {
+                    byte wetByte = (byte)Mathf.Clamp(Mathf.RoundToInt(wetAlpha * _puddleTrackColor.a), 0, 210);
+                    Color32 wetMark = new Color32(_puddleTrackColor.r, _puddleTrackColor.g, _puddleTrackColor.b, wetByte);
+                    SkidMarks.AddSample(ref _skids[i], contactPos, normal, skidHalfWidth, wetMark);
+                }
+                else if (skidAlpha > 0.04f)
                 {
                     Color32 markColor = GetSkidColor(matKind, theme, skidAlpha);
                     SkidMarks.AddSample(ref _skids[i], contactPos, normal, skidHalfWidth, markColor);
@@ -498,6 +543,13 @@ namespace CartoonRacer
                 if (!allowParticles || liveCount >= liveBudget) continue;
 
                 float sideSign = WheelSideSign(_car.Vehicle, i);
+                if (inPuddle)
+                {
+                    liveCount = EmitPuddleSplash(i, isBest, dt, contactPos, normal, carForward, carRight, sideSign,
+                        fwd, groundSpeed, speedNorm, lodRateScale, scaleY, liveCount, liveBudget);
+                    if (liveCount >= liveBudget) continue;
+                }
+
                 liveCount = EmitWheelSpray(i, matKind, theme, isFront, isBest, dt,
                     contactPos, normal, carForward, carRight, sideSign,
                     fwd, groundSpeed, speedNorm, slideStrength, lodRateScale, scaleY,
@@ -579,6 +631,76 @@ namespace CartoonRacer
         {
             if (vehicle == VehicleType.Bike) return Random.value > 0.5f ? 1f : -1f;
             return (index & 1) == 0 ? -1f : 1f;
+        }
+
+        int EmitPuddleSplash(int wheelIndex, bool isBest, float dt,
+                             Vector3 contactPos, Vector3 normal,
+                             Vector3 carForward, Vector3 carRight, float sideSign,
+                             float forwardSpeed, float groundSpeed, float speedNorm,
+                             float lodScale, float scaleY, int liveCount, int liveBudget)
+        {
+            if (groundSpeed < 2.0f) return liveCount;
+
+            float speedFactor = Mathf.Clamp01((groundSpeed - 1.5f) / 14f);
+            float rate = (isBest ? 24f : 15f) * (0.45f + speedFactor * 0.85f) * lodScale;
+            _accumPuddleSplash[wheelIndex] += rate * dt;
+            int toEmit = (int)_accumPuddleSplash[wheelIndex];
+            if (toEmit > 3) toEmit = 3;
+            if (toEmit <= 0) return liveCount;
+            _accumPuddleSplash[wheelIndex] -= toEmit;
+
+            Vector3 backDir = Vector3.ProjectOnPlane(-carForward, normal);
+            if (backDir.sqrMagnitude < 1e-4f) backDir = -carForward;
+            backDir.Normalize();
+            Vector3 outDir = Vector3.ProjectOnPlane(carRight * sideSign, normal);
+            if (outDir.sqrMagnitude < 1e-4f) outDir = carRight * sideSign;
+            outDir.Normalize();
+            Vector3 inheritVel = carForward * (forwardSpeed * 0.14f);
+
+            for (int k = 0; k < toEmit && liveCount < liveBudget; k++)
+            {
+                // 1. Arcing liquid droplets (or ice shards/glints on Glacier)
+                ParticleSystem dropPs = _puddleIsIce && (k & 1) == 1 ? _glintPS : _chunkPS;
+                Color dropCol = Vary(_puddleSplashColor, 0.06f);
+                dropCol.a = Mathf.Clamp(_puddleSplashColor.a, 0.55f, 0.96f);
+
+                var epDrop = new ParticleSystem.EmitParams();
+                epDrop.position = contactPos + (outDir * Random.Range(0.05f, 0.22f) + normal * 0.08f) * scaleY;
+                epDrop.velocity = inheritVel
+                                + outDir * Random.Range(1.8f, 3.8f)
+                                + normal * (Random.Range(1.5f, 3.0f) + speedNorm * 1.1f)
+                                + backDir * Random.Range(0.7f, 2.2f);
+                epDrop.startSize = Random.Range(0.14f, 0.25f) * scaleY;
+                epDrop.startLifetime = Random.Range(0.30f, 0.52f);
+                epDrop.startColor = dropCol;
+                epDrop.rotation = Random.Range(0f, 360f);
+                epDrop.angularVelocity = Random.Range(-260f, 260f);
+                dropPs.Emit(epDrop, 1);
+                liveCount++;
+
+                // 2. Low spray mist hugging the wheel arch
+                if (k == 0 && liveCount < liveBudget)
+                {
+                    Color sprayCol = Palette.Lighter(_puddleSplashColor, 0.18f);
+                    sprayCol.a = Mathf.Clamp(_puddleSplashColor.a * 0.62f, 0.28f, 0.65f);
+
+                    var epSpray = new ParticleSystem.EmitParams();
+                    epSpray.position = contactPos + (outDir * Random.Range(0.04f, 0.18f) + backDir * 0.12f + normal * 0.09f) * scaleY;
+                    epSpray.velocity = inheritVel
+                                     + outDir * Random.Range(1.0f, 2.4f)
+                                     + normal * Random.Range(0.45f, 0.95f)
+                                     + backDir * Random.Range(0.9f, 2.1f);
+                    epSpray.startSize = Random.Range(0.36f, 0.58f) * scaleY;
+                    epSpray.startLifetime = Random.Range(0.36f, 0.56f);
+                    epSpray.startColor = sprayCol;
+                    epSpray.rotation = Random.Range(0f, 360f);
+                    epSpray.angularVelocity = Random.Range(-140f, 140f);
+                    _puffPS.Emit(epSpray, 1);
+                    liveCount++;
+                }
+            }
+
+            return liveCount;
         }
 
         int EmitWheelSpray(int wheelIndex, WheelMaterialKind kind, TrackTheme theme,
