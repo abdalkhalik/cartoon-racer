@@ -388,7 +388,7 @@ namespace CartoonRacer
             if (_car.SpeedKmh < 5f) _stuckTimer += dt;
             else { _stuckTimer = 0f; _stuckAttempts = 0; }
 
-            if (_stuckTimer > 1.4f)
+            if (_stuckTimer > 1.0f)
             {
                 _stuckTimer = 0f;
                 _stuckAttempts++;
@@ -398,9 +398,9 @@ namespace CartoonRacer
                                Probe(transform.position + Vector3.up * 0.8f, -transform.right, 6f) ? 1f : -1f;
                 _reverseTimer = 1.2f;
 
-                // Three failed attempts in a row means something is really wedged: pop back
+                // Two failed attempts in a row means something is really wedged: pop back
                 // to the last checkpoint rather than sit there for the rest of the race.
-                if (_stuckAttempts >= 3)
+                if (_stuckAttempts >= 2)
                 {
                     _stuckAttempts = 0;
                     _reverseTimer = 0f;
