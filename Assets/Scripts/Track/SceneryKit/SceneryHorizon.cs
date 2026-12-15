@@ -22,6 +22,9 @@ namespace CartoonRacer
             if (def.Theme == TrackTheme.Dunes || def.Theme == TrackTheme.Beach
                 || def.Theme == TrackTheme.Glacier || def.Theme == TrackTheme.Volcano)
                 return BuildBiomeHorizon(sceneryRoot, def, field, sceneryMat);
+            if (def.Theme == TrackTheme.CandyCanyon || def.Theme == TrackTheme.RobotFactory
+                || def.Theme == TrackTheme.NeonCity || def.Theme == TrackTheme.Mine)
+                return BuildFantasyHorizon(sceneryRoot, def, field, sceneryMat);
 
             Vector3 mid = field.TrackMid;
             float halfSpanX = (field.TrackMax.x - field.TrackMin.x) * 0.5f;
@@ -1263,6 +1266,289 @@ namespace CartoonRacer
                 else
                     glowBuilder.AddFlatQuad(v0, v3, v2, v1, Color.white, Color.white, Color.white, Color.white);
             }
+        }
+
+        // =====================================================================================
+        //  FANTASY HORIZONS: CANDYCANYON, ROBOTFACTORY, NEONCITY & MINE
+        // =====================================================================================
+
+        static GameObject BuildFantasyHorizon(Transform sceneryRoot, TrackDefinition def,
+                                              TrackField field, Material sceneryMat)
+        {
+            Vector3 mid = field.TrackMid;
+            float halfSpanX = (field.TrackMax.x - field.TrackMin.x) * 0.5f;
+            float halfSpanZ = (field.TrackMax.z - field.TrackMin.z) * 0.5f;
+
+            float innerRx = Mathf.Clamp(halfSpanX + 200f, 350f, 445f);
+            float innerRz = Mathf.Clamp(halfSpanZ + 205f, 340f, 435f);
+            float outerRx = innerRx + 85f;
+            float outerRz = innerRz + 85f;
+
+            int seed = (def.Name != null ? def.Name.GetHashCode() : 83) ^ ((int)def.Theme * 6133);
+            var builder = new SceneryMeshBuilder();
+            float baseY = field.SlabTopY - 12f;
+
+            SceneryMeshBuilder glowABuilder = null;
+            SceneryMeshBuilder glowBBuilder = null;
+            SceneryMeshBuilder glowCBuilder = null;
+            Color glowACol = Color.white;
+            Color glowBCol = Color.white;
+            Color glowCCol = Color.white;
+            float glowInt = 2.5f;
+
+            if (def.Theme == TrackTheme.CandyCanyon)
+            {
+                // Double-layer cotton-candy cloud horizon: fluffy pastel cloud domes & meringue banks
+                // in clearly separated blush-pink, peach-cream, sky-mint and soft lavender-lilac!
+                Color baseCream = new Color(0.99f, 0.91f, 0.84f);
+                Color basePink  = new Color(0.98f, 0.72f, 0.82f);
+                Color baseMint  = new Color(0.76f, 0.95f, 0.90f);
+                Color baseLav   = new Color(0.84f, 0.78f, 0.96f);
+                Color topWhite  = new Color(1.00f, 0.98f, 0.96f);
+
+                // Soft pastel meringue horizon base ring sealing the ground line cleanly.
+                AddSilhouetteRing(builder, mid, baseY, innerRx + 28f, innerRz + 28f,
+                    segments: 60, minHeight: 16f, maxHeight: 42f, ridgeDepth: 56f,
+                    mesaPlateauBias: 0.0f, baseLav, basePink, baseCream, seed + 17);
+
+                // Billowing 3D cotton-candy cloud puffs all around the 360-degree skyline!
+                const int cloudBanks = 38;
+                for (int i = 0; i < cloudBanks; i++)
+                {
+                    float a = (i / (float)cloudBanks) * (Mathf.PI * 2f) + (SceneryNoise.Hash(i, seed, 5) - 0.5f) * 0.08f;
+                    float ca = Mathf.Cos(a);
+                    float sa = Mathf.Sin(a);
+                    bool outerLayer = (i & 1) == 1;
+                    float rx = outerLayer ? (outerRx - 10f) : (innerRx + 8f);
+                    float rz = outerLayer ? (outerRz - 10f) : (innerRz + 8f);
+                    float cy = baseY + (outerLayer ? 42f : 22f) + SceneryNoise.Hash(i, seed, 13) * 28f;
+                    Vector3 pos = new Vector3(mid.x + ca * rx, cy, mid.z + sa * rz);
+
+                    float rH = Mathf.Lerp(34f, 64f, SceneryNoise.Hash(i, seed, 19));
+                    float rV = Mathf.Lerp(22f, 44f, SceneryNoise.Hash(i, seed, 29));
+                    Color cBot = (i % 4 == 0) ? basePink : ((i % 4 == 1) ? baseMint : ((i % 4 == 2) ? baseLav : baseCream));
+                    Color cMid = Color.Lerp(cBot, topWhite, 0.45f);
+                    Color cTop = Color.Lerp(cBot, topWhite, 0.84f);
+
+                    FoliageMeshes.AddOrganicCanopyLobe(builder, pos, new Vector3(rH, rV, rH * 0.88f),
+                        segs: 7, rings: 3, noiseAmp: 0.16f, seed: seed + 200 + i * 31,
+                        minY: pos.y - rV, maxY: pos.y + rV, cBot, cMid, cTop);
+
+                    // Companion shoulder puff for fluffy cotton-candy silhouette.
+                    Vector3 tang = new Vector3(-sa, 0f, ca);
+                    Vector3 p2 = pos + tang * (rH * 0.62f) + Vector3.down * (rV * 0.22f);
+                    FoliageMeshes.AddOrganicCanopyLobe(builder, p2, new Vector3(rH * 0.72f, rV * 0.76f, rH * 0.70f),
+                        segs: 6, rings: 2, noiseAmp: 0.14f, seed: seed + 500 + i * 37,
+                        minY: p2.y - rV * 0.76f, maxY: p2.y + rV * 0.76f, cBot, cMid, cTop);
+                }
+            }
+            else if (def.Theme == TrackTheme.RobotFactory)
+            {
+                // Hazy steel-grey industrial skyline: saw-tooth factory roof blocks, tall smokestacks
+                // with pale steam plumes & distant steel cranes fading softly into industrial mist!
+                Color steelLow  = new Color(0.36f, 0.41f, 0.49f);
+                Color steelMid  = new Color(0.49f, 0.55f, 0.63f);
+                Color steelTop  = new Color(0.62f, 0.68f, 0.76f);
+                Color accentTeal = new Color(0.36f, 0.56f, 0.62f);
+                Color steamBot  = new Color(0.76f, 0.81f, 0.86f);
+                Color steamTop  = new Color(0.92f, 0.95f, 0.98f);
+
+                // Outer misty industrial ridge sealing the horizon line.
+                AddSilhouetteRing(builder, mid, baseY - 4f, outerRx, outerRz,
+                    segments: 56, minHeight: 16f, maxHeight: 38f, ridgeDepth: 52f,
+                    mesaPlateauBias: 0.75f, steelMid, steelTop, steelTop, seed + 101);
+
+                const int blocks = 48;
+                for (int i = 0; i < blocks; i++)
+                {
+                    float a = (i / (float)blocks) * (Mathf.PI * 2f);
+                    float ca = Mathf.Cos(a);
+                    float sa = Mathf.Sin(a);
+                    float rJit = 0.94f + 0.12f * SceneryNoise.Hash(i, 7, seed);
+                    Vector3 pos = new Vector3(mid.x + ca * innerRx * rJit, baseY + 4f, mid.z + sa * innerRz * rJit);
+                    Vector3 inward = new Vector3(-ca, 0f, -sa).normalized;
+                    Vector3 tangent = Vector3.Cross(Vector3.up, inward).normalized;
+
+                    float bw = Mathf.Lerp(26f, 52f, SceneryNoise.Hash(i, 13, seed));
+                    float bd = Mathf.Lerp(16f, 26f, SceneryNoise.Hash(i, 19, seed));
+                    float bh = Mathf.Lerp(18f, 36f, SceneryNoise.Hash(i, 23, seed));
+
+                    Color wallC = (i % 5 == 0) ? accentTeal : ((i & 1) == 0 ? steelLow : steelMid);
+                    AddFlatHorizonBlock(builder, pos, tangent, inward, bw, bh, bd, wallC, steelTop);
+
+                    // Distant saw-tooth roof bays perched on top of select factory silhouettes!
+                    if (i % 2 == 0)
+                    {
+                        int teeth = 3;
+                        float tw = bw / teeth;
+                        for (int th = 0; th < teeth; th++)
+                        {
+                            float tx = -bw * 0.5f + (th + 0.5f) * tw;
+                            Vector3 tp = pos + tangent * tx + Vector3.up * bh;
+                            AddFlatHorizonBlock(builder, tp, tangent, inward, tw * 0.52f, 9f, bd * 0.78f, steelMid, steelTop);
+                        }
+                    }
+
+                    // Tall industrial smokestacks with billowing pale steam clouds!
+                    if (i % 3 == 0)
+                    {
+                        float stackH = Mathf.Lerp(46f, 78f, SceneryNoise.Hash(i, 37, seed));
+                        Vector3 sp = pos + tangent * (bw * 0.34f) + inward * 4f;
+                        FoliageMeshes.AddCylinder(builder, sp, sp + Vector3.up * stackH, 3.8f, 2.2f, 6, steelLow, steelMid, true, false);
+                        Vector3 puffPos = sp + Vector3.up * (stackH + 9f) + tangent * 8f;
+                        FoliageMeshes.AddOrganicCanopyLobe(builder, puffPos, new Vector3(14f, 9f, 11f),
+                            segs: 6, rings: 2, noiseAmp: 0.16f, seed: seed + 700 + i * 29,
+                            minY: puffPos.y - 9f, maxY: puffPos.y + 9f, steamBot, steamTop, steamTop);
+                    }
+                }
+            }
+            else if (def.Theme == TrackTheme.NeonCity)
+            {
+                // 360-degree midnight glowing skyscraper skyline: dense varied stepped towers with
+                // glowing cyan & hot-pink distant window grids and rooftop spire beacons!
+                glowABuilder = new SceneryMeshBuilder();
+                glowBBuilder = new SceneryMeshBuilder();
+                glowACol = NeonMineDecorator.NeonCyanCol;
+                glowBCol = NeonMineDecorator.NeonPinkCol;
+                glowInt  = 2.35f;
+
+                Color towerLow  = new Color(0.07f, 0.09f, 0.17f);
+                Color towerMid  = new Color(0.11f, 0.13f, 0.24f);
+                Color towerTop  = new Color(0.17f, 0.20f, 0.34f);
+
+                const int towers = 76;
+                for (int i = 0; i < towers; i++)
+                {
+                    float a = (i / (float)towers) * (Mathf.PI * 2f);
+                    float ca = Mathf.Cos(a);
+                    float sa = Mathf.Sin(a);
+                    bool backRow = (i & 1) == 1;
+                    float rBaseX = backRow ? (outerRx - 12f) : (innerRx - 14f);
+                    float rBaseZ = backRow ? (outerRz - 12f) : (innerRz - 14f);
+                    float rJit = 0.94f + 0.12f * SceneryNoise.Hash(i, 5, seed);
+
+                    Vector3 pos = new Vector3(mid.x + ca * rBaseX * rJit, baseY + 2f, mid.z + sa * rBaseZ * rJit);
+                    Vector3 inward = new Vector3(-ca, 0f, -sa).normalized;
+                    Vector3 tangent = Vector3.Cross(Vector3.up, inward).normalized;
+
+                    float bw = Mathf.Lerp(18f, 38f, SceneryNoise.Hash(i, 11, seed));
+                    float bd = Mathf.Lerp(16f, 28f, SceneryNoise.Hash(i, 17, seed));
+                    float bh = Mathf.Lerp(backRow ? 68f : 42f, backRow ? 142f : 108f, SceneryNoise.Hash(i, 23, seed));
+
+                    AddFlatHorizonBlock(builder, pos, tangent, inward, bw, bh, bd, backRow ? towerLow : towerMid, towerTop);
+
+                    // Upper architectural setback crown on taller horizon towers.
+                    float topH = bh;
+                    if (SceneryNoise.Hash(i, 31, seed) > 0.32f)
+                    {
+                        float h2 = Mathf.Lerp(14f, 32f, SceneryNoise.Hash(i, 37, seed));
+                        AddFlatHorizonBlock(builder, pos + Vector3.up * bh, tangent, inward, bw * 0.66f, h2, bd * 0.68f, towerMid, towerTop);
+                        topH += h2;
+                    }
+
+                    // Glowing horizontal rooftop trim & irregular glowing window blocks facing inward toward track!
+                    SceneryMeshBuilder gb = (i % 2 == 0) ? glowABuilder : glowBBuilder;
+                    Vector3 faceCenter = pos + inward * (bd * 0.5f + 0.8f);
+                    // Rooftop neon bar!
+                    Vector3 barA = faceCenter - tangent * (bw * 0.34f) + Vector3.up * (bh - 2.2f);
+                    Vector3 barB = faceCenter + tangent * (bw * 0.34f) + Vector3.up * (bh - 2.2f);
+                    GreenWorldMeshes.AddOrientedBeam(gb, barA, barB, 0.65f, 0.85f, Color.white, Color.white, Vector3.up);
+
+                    // 2-4 irregular glowing distant window strips on the inward facade.
+                    int winRows = 2 + (i % 3);
+                    for (int wr = 0; wr < winRows; wr++)
+                    {
+                        float wy = Mathf.Lerp(bh * 0.25f, bh * 0.84f, (wr + 0.3f) / winRows);
+                        float xShift = (SceneryNoise.Hash(i, wr + 51, seed) - 0.5f) * (bw * 0.36f);
+                        float wSpan = bw * Mathf.Lerp(0.18f, 0.36f, SceneryNoise.Hash(i, wr + 67, seed));
+                        Vector3 wa = faceCenter + tangent * (xShift - wSpan * 0.5f) + Vector3.up * wy;
+                        Vector3 wb = faceCenter + tangent * (xShift + wSpan * 0.5f) + Vector3.up * wy;
+                        GreenWorldMeshes.AddOrientedBeam(gb, wa, wb, 0.60f, 1.05f, Color.white, Color.white, Vector3.up);
+                    }
+
+                    // Occasional tall horizon spire beacon.
+                    if (i % 5 == 0)
+                    {
+                        Vector3 spBase = pos + Vector3.up * topH;
+                        FoliageMeshes.AddCylinder(builder, spBase, spBase + Vector3.up * 22f, 1.1f, 0.25f, 4, towerMid, towerTop, true, false);
+                        FoliageMeshes.AddDiamondPuff(gb, spBase + Vector3.up * 22.5f, new Vector3(1.6f, 1.8f, 1.6f), Color.white, Color.white, Color.white);
+                    }
+                }
+            }
+            else if (def.Theme == TrackTheme.Mine)
+            {
+                // Towering jagged dark stratified subterranean cavern rim + glowing distant crystal veins!
+                glowABuilder = new SceneryMeshBuilder();
+                glowBBuilder = new SceneryMeshBuilder();
+                glowCBuilder = new SceneryMeshBuilder();
+                glowACol = NeonMineDecorator.MineCyanCol;
+                glowBCol = NeonMineDecorator.MinePurpleCol;
+                glowCCol = NeonMineDecorator.MineAmberCol;
+                glowInt  = 2.60f;
+
+                Color inLow  = new Color(0.11f, 0.12f, 0.19f);
+                Color inMid  = new Color(0.21f, 0.22f, 0.31f);
+                Color inHigh = new Color(0.32f, 0.27f, 0.34f);
+
+                Color outLow  = new Color(0.08f, 0.09f, 0.16f);
+                Color outMid  = new Color(0.15f, 0.16f, 0.26f);
+                Color outHigh = new Color(0.22f, 0.23f, 0.34f);
+
+                AddSilhouetteRing(builder, mid, baseY - 2f, innerRx - 22f, innerRz - 22f,
+                    segments: 76, minHeight: 46f, maxHeight: 112f, ridgeDepth: 64f,
+                    mesaPlateauBias: 0.12f, inLow, inMid, inHigh, seed + 17);
+                AddSilhouetteRing(builder, mid, baseY - 8f, outerRx + 10f, outerRz + 10f,
+                    segments: 64, minHeight: 78f, maxHeight: 158f, ridgeDepth: 84f,
+                    mesaPlateauBias: 0.08f, outLow, outMid, outHigh, seed + 257);
+
+                // Giant glowing crystal spires & crystalline veins erupting along the cavern rock horizon!
+                SceneryMeshBuilder[] gBld = { glowABuilder, glowBBuilder, glowCBuilder };
+                const int crystalSites = 30;
+                for (int i = 0; i < crystalSites; i++)
+                {
+                    float a = (i / (float)crystalSites) * (Mathf.PI * 2f) + (SceneryNoise.Hash(i, seed, 11) - 0.5f) * 0.12f;
+                    float ca = Mathf.Cos(a);
+                    float sa = Mathf.Sin(a);
+                    float rScale = 0.88f + 0.08f * SceneryNoise.Hash(i, seed, 23);
+                    Vector3 cp = new Vector3(mid.x + ca * (innerRx - 34f) * rScale,
+                        baseY + 14f + SceneryNoise.Hash(i, seed, 31) * 32f,
+                        mid.z + sa * (innerRz - 34f) * rScale);
+                    Vector3 inward = new Vector3(-ca, 0f, -sa).normalized;
+                    SceneryMeshBuilder gb = gBld[i % 3];
+
+                    float spireH = Mathf.Lerp(18f, 38f, SceneryNoise.Hash(i, seed, 43));
+                    float spireR = spireH * 0.15f;
+                    Vector3 dirA = (Vector3.up * 0.88f + inward * 0.42f).normalized;
+                    Vector3 dirB = (Vector3.up * 0.78f + inward * 0.55f + Vector3.Cross(Vector3.up, inward) * 0.30f).normalized;
+                    NeonMineMeshes.AddHexCrystalSpire(gb, cp, dirA, spireH, spireR);
+                    NeonMineMeshes.AddHexCrystalSpire(gb, cp + Vector3.Cross(Vector3.up, inward) * (spireR * 1.4f), dirB, spireH * 0.68f, spireR * 0.76f);
+                }
+            }
+
+            Mesh mesh = builder.ToMesh("HorizonRing_" + def.Theme);
+            var go = CartoonRacer.Build.MeshObject("HorizonRing", sceneryRoot, mesh, sceneryMat, false);
+            go.isStatic = true;
+            var mr = go.GetComponent<MeshRenderer>();
+            if (mr != null)
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+
+            EmitHorizonGlowChild(go.transform, "HorizonGlowA_" + def.Theme, glowABuilder, glowACol, glowInt);
+            EmitHorizonGlowChild(go.transform, "HorizonGlowB_" + def.Theme, glowBBuilder, glowBCol, glowInt);
+            EmitHorizonGlowChild(go.transform, "HorizonGlowC_" + def.Theme, glowCBuilder, glowCCol, glowInt);
+
+            return go;
+        }
+
+        static void EmitHorizonGlowChild(Transform parent, string name, SceneryMeshBuilder builder, Color col, float intensity)
+        {
+            if (builder == null || builder.TriangleCount <= 0) return;
+            Material mat = MatFactory.Glow(col, intensity);
+            Mesh m = builder.ToMesh(name);
+            var child = CartoonRacer.Build.MeshObject(name, parent, m, mat, false);
+            child.isStatic = true;
+            var mr = child.GetComponent<MeshRenderer>();
+            if (mr != null)
+                mr.shadowCastingMode = ShadowCastingMode.Off;
         }
     }
 }

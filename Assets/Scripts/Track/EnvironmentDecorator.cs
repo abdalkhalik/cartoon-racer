@@ -360,6 +360,12 @@ namespace CartoonRacer
         // =============================================================================
         static void NeonCity(Transform root, TrackDefinition def, List<Vector3> centers, List<Vector3> rights)
         {
+            if (LookSettings.Current != LookTier.Classic)
+            {
+                NeonMineDecorator.DecorateNeonCity(root, def, centers, rights);
+                return;
+            }
+
             var concrete = MatFactory.Solid(new Color(0.16f, 0.17f, 0.24f), 0.3f);
             var glassLit = MatFactory.Glow(new Color(0.35f, 0.70f, 1.00f), 1.6f);
             var neonA = MatFactory.Glow(def.DecorA, 3f);
@@ -397,6 +403,12 @@ namespace CartoonRacer
         // =============================================================================
         static void Mine(Transform root, TrackDefinition def, List<Vector3> centers, List<Vector3> rights)
         {
+            if (LookSettings.Current != LookTier.Classic)
+            {
+                NeonMineDecorator.DecorateMine(root, def, centers, rights);
+                return;
+            }
+
             var stone = MatFactory.Solid(new Color(0.26f, 0.24f, 0.28f), 0.2f);
             var timber = MatFactory.Solid(new Color(0.44f, 0.31f, 0.19f), 0.1f);
             var crystalA = MatFactory.Glow(new Color(0.45f, 0.85f, 1.00f), 2.6f);

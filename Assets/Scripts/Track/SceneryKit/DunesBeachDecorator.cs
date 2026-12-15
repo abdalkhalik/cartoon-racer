@@ -353,26 +353,26 @@ namespace CartoonRacer
 
                 pos.y = TrackTerrain.SampleHeight(pos.x, pos.z) - 0.18f;
                 float yaw = SceneryNoise.Hash(k, seed, 13) * 360f;
-                float sc = 1.05f + 0.35f * SceneryNoise.Hash(k, seed, 19);
+                float sc = 1.20f + 0.34f * SceneryNoise.Hash(k, seed, 19);
 
-                // Half-buried ancient columns (strictly secular broken fluted pillars & fallen drums).
+                // Half-buried ancient warm ochre sandstone colonnade (fluted pillars, large sculpted capitals & podium).
                 var cols = BiomePlaceUtil.PlaceSceneryMesh("ChocolateRock", shadowRoot,
                     DunesBeachMeshes.AncientRuinedColumns(k % 3), mat, pos,
                     Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, castShadows: true);
-                BiomePlaceUtil.AddSimpleBoxCollider(cols, new Vector3(0f, 2.2f, 0f), new Vector3(5.6f, 4.4f, 3.0f));
-                placed.Add(new BiomeFootprint(pos.x, pos.z, 5.5f));
+                BiomePlaceUtil.AddSimpleBoxCollider(cols, new Vector3(0f, 2.6f, 0f), new Vector3(7.6f, 5.2f, 4.2f));
+                placed.Add(new BiomeFootprint(pos.x, pos.z, 6.8f));
 
-                // Companion crumbling mud-brick wall half-swallowed by golden sand right beside the columns!
+                // Companion broken warm sandstone wall stubs half-buried in golden sand beside the colonnade!
                 float wallAng = (yaw + 68f) * Mathf.Deg2Rad;
-                Vector3 wallPos = pos + new Vector3(Mathf.Sin(wallAng), 0f, Mathf.Cos(wallAng)) * (6.2f * sc);
-                if (field.IsClearOfRoad(wallPos, half + 9.0f) && !IsInsideDunesExclusion(layout, wallPos.x, wallPos.z, 4f))
+                Vector3 wallPos = pos + new Vector3(Mathf.Sin(wallAng), 0f, Mathf.Cos(wallAng)) * (8.2f * sc);
+                if (field.IsClearOfRoad(wallPos, half + 9.5f) && !IsInsideDunesExclusion(layout, wallPos.x, wallPos.z, 4f))
                 {
                     wallPos.y = TrackTerrain.SampleHeight(wallPos.x, wallPos.z) - 0.16f;
                     var wall = BiomePlaceUtil.PlaceSceneryMesh("ChocolateRock", shadowRoot,
                         DunesBeachMeshes.RuinedMudBrickWall(k % 3), mat, wallPos,
                         Quaternion.Euler(0f, yaw + 82f, 0f), Vector3.one * (sc * 0.96f), castShadows: true);
-                    BiomePlaceUtil.AddSimpleBoxCollider(wall, new Vector3(0f, 1.4f, 0f), new Vector3(6.8f, 2.8f, 1.4f));
-                    placed.Add(new BiomeFootprint(wallPos.x, wallPos.z, 4.2f));
+                    BiomePlaceUtil.AddSimpleBoxCollider(wall, new Vector3(0f, 1.5f, 0f), new Vector3(7.6f, 3.0f, 2.2f));
+                    placed.Add(new BiomeFootprint(wallPos.x, wallPos.z, 5.0f));
                 }
 
                 // A few clay pot fragments & desert shrubs tucked into the wind shadow of the ruin!
@@ -412,14 +412,14 @@ namespace CartoonRacer
                 if (!BiomePlaceUtil.HasSpace(placed, pos.x, pos.z, 9.5f)) continue;
 
                 pos.y = TrackTerrain.SampleHeight(pos.x, pos.z) - 0.25f;
-                float sx = 10.5f + SceneryNoise.Hash(k, seed, 11) * 11.5f;
-                float sy = 2.6f  + SceneryNoise.Hash(k, seed, 17) * 4.4f;
-                float sz = 7.5f  + SceneryNoise.Hash(k, seed, 23) * 8.0f;
+                float sx = 11.5f + SceneryNoise.Hash(k, seed, 11) * 11.5f;
+                float sy = 2.0f  + SceneryNoise.Hash(k, seed, 17) * 3.0f;
+                float sz = 8.5f  + SceneryNoise.Hash(k, seed, 23) * 8.0f;
                 float yaw = duneBaseYaw + (SceneryNoise.Hash(k, seed, 29) - 0.5f) * 26f;
 
-                BiomePlaceUtil.PlaceSceneryMesh("DuneRidge", shadowRoot,
+                BiomePlaceUtil.PlaceSceneryMesh("DuneRidge", detailRoot,
                     DunesBeachMeshes.SculptedDuneRidge(k % 3), mat, pos,
-                    Quaternion.Euler(0f, yaw, 0f), new Vector3(sx, sy, sz), castShadows: true);
+                    Quaternion.Euler(0f, yaw, 0f), new Vector3(sx, sy, sz), castShadows: false);
                 placed.Add(new BiomeFootprint(pos.x, pos.z, sx * 0.55f));
             }
 
@@ -554,22 +554,22 @@ namespace CartoonRacer
                     float py = TrackTerrain.SampleHeight(px, pz) - 0.45f;
                     if ((k % 5) == 0 && ring < 4)
                     {
-                        float sc = 1.75f + SceneryNoise.Hash(ring * 37 + k, seed, 29) * 1.65f;
+                        float sc = 1.65f + SceneryNoise.Hash(ring * 37 + k, seed, 29) * 1.45f;
                         baker.Add(DunesBeachMeshes.DunesOchreOutcrop((k + ring) % 4),
                             new Vector3(px, py, pz),
                             Quaternion.Euler(0f, SceneryNoise.Hash(k, seed, 31) * 360f, 0f),
-                            new Vector3(sc * 1.18f, sc * 0.72f, sc * 1.12f), normalUpBias: 0.14f);
+                            new Vector3(sc * 1.24f, sc * 0.55f, sc * 1.18f), normalUpBias: 0.28f);
                     }
                     else
                     {
-                        float sx = 19f + SceneryNoise.Hash(ring * 53 + k, seed, 41) * 20f;
-                        float sy = 5.0f + SceneryNoise.Hash(ring * 53 + k, seed, 47) * 7.5f;
-                        float sz = 13f + SceneryNoise.Hash(ring * 53 + k, seed, 53) * 14f;
+                        float sx = 20f + SceneryNoise.Hash(ring * 53 + k, seed, 41) * 20f;
+                        float sy = 3.4f + SceneryNoise.Hash(ring * 53 + k, seed, 47) * 4.2f;
+                        float sz = 14f + SceneryNoise.Hash(ring * 53 + k, seed, 53) * 14f;
                         float yaw = duneBaseYaw + (SceneryNoise.Hash(ring * 53 + k, seed, 59) - 0.5f) * 22f;
                         baker.Add(DunesBeachMeshes.SculptedDuneRidge((k + ring) % 3),
                             new Vector3(px, py, pz),
                             Quaternion.Euler(0f, yaw, 0f),
-                            new Vector3(sx, sy, sz), normalUpBias: 0.14f);
+                            new Vector3(sx, sy, sz), normalUpBias: 0.26f);
                     }
                 }
             }

@@ -41,6 +41,18 @@ namespace CartoonRacer
         /// <summary>Shared Volcano lava rivers, pools &amp; tropical jungle edge layout.</summary>
         public static BiomeWorldLayout.VolcanoLayoutData CurrentVolcano { get; private set; }
 
+        /// <summary>Shared CandyCanyon chocolate rivers &amp; pools layout.</summary>
+        public static FantasyWorldLayout.CandyLayoutData CurrentCandy { get; private set; }
+
+        /// <summary>Shared RobotFactory yard gantries &amp; oil puddle layout.</summary>
+        public static FantasyWorldLayout.FactoryLayoutData CurrentFactory { get; private set; }
+
+        /// <summary>Shared NeonCity puddles, overpasses &amp; monorail layout.</summary>
+        public static FantasyWorldLayout.NeonLayoutData CurrentNeon { get; private set; }
+
+        /// <summary>Shared Mine glowing waterfall pool, crystal pools &amp; tunnel arches layout.</summary>
+        public static FantasyWorldLayout.MineLayoutData CurrentMine { get; private set; }
+
         /// <summary>Samples visual terrain elevation at world (x, z) for clean prop grounding.</summary>
         public static float SampleHeight(float x, float z)
         {
@@ -62,6 +74,10 @@ namespace CartoonRacer
             CurrentBeach = default(BiomeWorldLayout.BeachLayoutData);
             CurrentGlacier = default(BiomeWorldLayout.GlacierLayoutData);
             CurrentVolcano = default(BiomeWorldLayout.VolcanoLayoutData);
+            CurrentCandy = default(FantasyWorldLayout.CandyLayoutData);
+            CurrentFactory = default(FantasyWorldLayout.FactoryLayoutData);
+            CurrentNeon = default(FantasyWorldLayout.NeonLayoutData);
+            CurrentMine = default(FantasyWorldLayout.MineLayoutData);
 
             List<Vector3> trackRights = rights;
             if (trackRights == null || trackRights.Count != centers.Count)
@@ -80,6 +96,7 @@ namespace CartoonRacer
 
             int seed = GreenWorldLayout.LayoutSeed(def);
             int biomeSeed = BiomeWorldLayout.LayoutSeed(def);
+            int fantasySeed = FantasyWorldLayout.LayoutSeed(def);
 
             // Compute shared spatial water/lane/biome features BEFORE sampling terrain heights so basins align 1:1.
             if (def.Theme == TrackTheme.SunnyMeadow)
@@ -111,10 +128,28 @@ namespace CartoonRacer
             {
                 CurrentVolcano = BiomeWorldLayout.ComputeVolcanoLayout(field, centers, trackRights, biomeSeed);
             }
+            else if (def.Theme == TrackTheme.CandyCanyon)
+            {
+                CurrentCandy = FantasyWorldLayout.ComputeCandyLayout(field, centers, trackRights, fantasySeed);
+            }
+            else if (def.Theme == TrackTheme.RobotFactory)
+            {
+                CurrentFactory = FantasyWorldLayout.ComputeFactoryLayout(field, centers, trackRights, fantasySeed);
+            }
+            else if (def.Theme == TrackTheme.NeonCity)
+            {
+                CurrentNeon = FantasyWorldLayout.ComputeNeonLayout(field, centers, trackRights, fantasySeed);
+            }
+            else if (def.Theme == TrackTheme.Mine)
+            {
+                CurrentMine = FantasyWorldLayout.ComputeMineLayout(field, centers, trackRights, fantasySeed);
+            }
 
             float fineStep = (def.Theme == TrackTheme.Farm || def.Theme == TrackTheme.Swamp
                 || def.Theme == TrackTheme.Dunes || def.Theme == TrackTheme.Beach
-                || def.Theme == TrackTheme.Glacier || def.Theme == TrackTheme.Volcano) ? 4.5f : FineStep;
+                || def.Theme == TrackTheme.Glacier || def.Theme == TrackTheme.Volcano
+                || def.Theme == TrackTheme.CandyCanyon || def.Theme == TrackTheme.RobotFactory
+                || def.Theme == TrackTheme.NeonCity || def.Theme == TrackTheme.Mine) ? 4.5f : FineStep;
             float[] xs = BuildAxisCoords(field.TrackMin.x, field.TrackMax.x, fineStep);
             float[] zs = BuildAxisCoords(field.TrackMin.z, field.TrackMax.z, fineStep);
             int nx = xs.Length;
@@ -133,6 +168,10 @@ namespace CartoonRacer
             bool isBeach = def.Theme == TrackTheme.Beach;
             bool isGlacier = def.Theme == TrackTheme.Glacier;
             bool isVolcano = def.Theme == TrackTheme.Volcano;
+            bool isCandy = def.Theme == TrackTheme.CandyCanyon;
+            bool isFactory = def.Theme == TrackTheme.RobotFactory;
+            bool isNeon = def.Theme == TrackTheme.NeonCity;
+            bool isMine = def.Theme == TrackTheme.Mine;
             float hillAmp = HillAmplitudeFor(def.Theme);
             float ridgeWeight = RidgeWeightFor(def.Theme);
             float corridor = field.CorridorRadius; // halfWidth + 8 m
@@ -385,6 +424,80 @@ namespace CartoonRacer
                                     {
                                         float targetRelY = (pool.Center.y - pool.BedDepth) - flatY;
                                         h = Mathf.Lerp(h, targetRelY, pf * roadSafe);
+                                    }
+                                }
+                            }
+                        }
+                        else if (isCandy && d > corridor + 1.5f)
+                        {
+                            // Carve glossy chocolate river channels and chocolate pools cleanly outside the track corridor.
+                            float roadSafe = SceneryNoise.SmoothStep(corridor + 1.5f, corridor + 8.5f, d);
+                            if (CurrentCandy.MainChocoRiver.Points != null && CurrentCandy.MainChocoRiver.Points.Length >= 2)
+                            {
+                                float cY;
+                                float cd = BiomeWorldLayout.QueryLavaRiverDistance(CurrentCandy.MainChocoRiver, x, z, out cY);
+                                if (cd < CurrentCandy.MainChocoRiver.HalfWidth + 4.5f)
+                                {
+                                    float cf = 1f - SceneryNoise.SmoothStep(CurrentCandy.MainChocoRiver.HalfWidth * 0.45f, CurrentCandy.MainChocoRiver.HalfWidth + 3.0f, cd);
+                                    float targetRelY = (cY - CurrentCandy.MainChocoRiver.BedDepth) - flatY;
+                                    h = Mathf.Lerp(h, targetRelY, cf * roadSafe);
+                                }
+                            }
+                            if (CurrentCandy.SecondChocoRiver.Points != null && CurrentCandy.SecondChocoRiver.Points.Length >= 2)
+                            {
+                                float cY2;
+                                float cd2 = BiomeWorldLayout.QueryLavaRiverDistance(CurrentCandy.SecondChocoRiver, x, z, out cY2);
+                                if (cd2 < CurrentCandy.SecondChocoRiver.HalfWidth + 4.5f)
+                                {
+                                    float cf2 = 1f - SceneryNoise.SmoothStep(CurrentCandy.SecondChocoRiver.HalfWidth * 0.45f, CurrentCandy.SecondChocoRiver.HalfWidth + 3.0f, cd2);
+                                    float targetRelY2 = (cY2 - CurrentCandy.SecondChocoRiver.BedDepth) - flatY;
+                                    h = Mathf.Lerp(h, targetRelY2, cf2 * roadSafe);
+                                }
+                            }
+                            if (CurrentCandy.ChocoPools != null)
+                            {
+                                for (int cpIdx = 0; cpIdx < CurrentCandy.ChocoPools.Count; cpIdx++)
+                                {
+                                    var cPool = CurrentCandy.ChocoPools[cpIdx];
+                                    float cpf = BiomeWorldLayout.SampleBasinFactor(cPool, x, z, rimFeather: 3.2f, seed: fantasySeed + 503 + cpIdx * 43);
+                                    if (cpf > 0.001f)
+                                    {
+                                        float targetRelY = (cPool.Center.y - cPool.BedDepth) - flatY;
+                                        h = Mathf.Lerp(h, targetRelY, cpf * roadSafe);
+                                    }
+                                }
+                            }
+                        }
+                        else if (isFactory || isNeon)
+                        {
+                            // Keep industrial yard / downtown city grid level across the entire play & midground zone;
+                            // allow only a very subtle outer grade far beyond the skyline/yard perimeter.
+                            float outerRise = SceneryNoise.SmootherStep(105f, 225f, d);
+                            h *= outerRise;
+                        }
+                        else if (isMine && d > corridor + 1.5f)
+                        {
+                            // Carve subterranean glowing waterfall pool & secondary cavern pools cleanly outside the road.
+                            float roadSafe = SceneryNoise.SmoothStep(corridor + 1.5f, corridor + 8.5f, d);
+                            if (CurrentMine.HasWaterfallPool)
+                            {
+                                float wfFactor = BiomeWorldLayout.SampleBasinFactor(CurrentMine.WaterfallPool, x, z, rimFeather: 3.6f, seed: fantasySeed + 211);
+                                if (wfFactor > 0.001f)
+                                {
+                                    float targetRelY = (CurrentMine.WaterfallPool.Center.y - CurrentMine.WaterfallPool.BedDepth) - flatY;
+                                    h = Mathf.Lerp(h, targetRelY, wfFactor * roadSafe);
+                                }
+                            }
+                            if (CurrentMine.GlowPools != null)
+                            {
+                                for (int mpIdx = 0; mpIdx < CurrentMine.GlowPools.Count; mpIdx++)
+                                {
+                                    var mPool = CurrentMine.GlowPools[mpIdx];
+                                    float mpf = BiomeWorldLayout.SampleBasinFactor(mPool, x, z, rimFeather: 3.0f, seed: fantasySeed + 409 + mpIdx * 53);
+                                    if (mpf > 0.001f)
+                                    {
+                                        float targetRelY = (mPool.Center.y - mPool.BedDepth) - flatY;
+                                        h = Mathf.Lerp(h, targetRelY, mpf * roadSafe);
                                     }
                                 }
                             }
@@ -774,6 +887,26 @@ namespace CartoonRacer
             if (def.Theme == TrackTheme.Volcano)
             {
                 PaintVolcanoColors(xs, zs, dists, hills, normals, halfWidth, invAmp, BiomeWorldLayout.LayoutSeed(def), outColors);
+                return;
+            }
+            if (def.Theme == TrackTheme.CandyCanyon)
+            {
+                PaintCandyCanyonColors(xs, zs, dists, hills, normals, halfWidth, invAmp, FantasyWorldLayout.LayoutSeed(def), outColors);
+                return;
+            }
+            if (def.Theme == TrackTheme.RobotFactory)
+            {
+                PaintRobotFactoryColors(xs, zs, dists, hills, normals, halfWidth, FantasyWorldLayout.LayoutSeed(def), outColors);
+                return;
+            }
+            if (def.Theme == TrackTheme.NeonCity)
+            {
+                PaintNeonCityColors(xs, zs, dists, hills, normals, halfWidth, FantasyWorldLayout.LayoutSeed(def), outColors);
+                return;
+            }
+            if (def.Theme == TrackTheme.Mine)
+            {
+                PaintMineColors(xs, zs, dists, hills, normals, halfWidth, invAmp, FantasyWorldLayout.LayoutSeed(def), outColors);
                 return;
             }
 
@@ -1514,6 +1647,312 @@ namespace CartoonRacer
             }
         }
 
+        static void PaintCandyCanyonColors(float[] xs, float[] zs, float[] dists, float[] hills,
+                                           Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors)
+        {
+            // Broad (>= 20 m), soft pastel confectionery ground patches:
+            // strawberry pink (#F2A7C3), mint (#A8E6CF), vanilla cream (#F6E7C1), light caramel (#E2B98A),
+            // plus warm chocolate-brown soil along the chocolate rivers & pools (sprinkles are real meshes!).
+            Color strawberryPink = new Color(0.949f, 0.655f, 0.765f); // #F2A7C3 soft saturated strawberry
+            Color mintPastel     = new Color(0.659f, 0.902f, 0.812f); // #A8E6CF soft saturated mint
+            Color vanillaCream   = new Color(0.965f, 0.906f, 0.757f); // #F6E7C1 warm vanilla cream
+            Color lightCaramel   = new Color(0.886f, 0.725f, 0.541f); // #E2B98A soft light caramel
+            Color chocoSoilRim   = new Color(0.490f, 0.295f, 0.165f); // #7D4B2A milk-chocolate earth near rivers
+            Color chocoSoilDeep  = new Color(0.265f, 0.130f, 0.065f); // #442110 rich dark cocoa soil & riverbed
+            Color waferShadow    = new Color(0.675f, 0.490f, 0.325f);
+
+            int nx = xs.Length;
+            int nz = zs.Length;
+
+            for (int iz = 0; iz < nz; iz++)
+            {
+                float z = zs[iz];
+                int row = iz * nx;
+                for (int ix = 0; ix < nx; ix++)
+                {
+                    float x = xs[ix];
+                    int idx = row + ix;
+                    float d = dists[idx];
+
+                    // Strictly broad low-frequency noise (2 octaves, >= 40 m smallest feature) for smooth pastel patches.
+                    float patchA = SceneryNoise.Fbm2D(x * 0.0085f, z * 0.0085f, 2, seed + 503);
+                    float patchB = SceneryNoise.Fbm2D(x * 0.0095f - 27.3f, z * 0.0095f + 19.7f, 2, seed + 613);
+                    float patchC = SceneryNoise.Fbm2D(x * 0.0115f + 14.2f, z * 0.0115f - 11.8f, 2, seed + 709);
+
+                    float tA = SceneryNoise.SmoothStep(0.34f, 0.66f, patchA);
+                    float tB = SceneryNoise.SmoothStep(0.34f, 0.66f, patchB);
+                    Color coolPair = Color.Lerp(strawberryPink, mintPastel, tA);
+                    Color warmPair = Color.Lerp(vanillaCream, lightCaramel, tA);
+                    Color col = Color.Lerp(coolPair, warmPair, tB);
+
+                    // Gentle frosting lift on rolling hill crests & soft caramel biscuit tint on steeper hill flanks.
+                    float hNorm = Mathf.Clamp01(hills[idx] * invAmp);
+                    Color crestTint = patchC > 0.50f ? vanillaCream : strawberryPink;
+                    col = Color.Lerp(col, crestTint, SceneryNoise.SmoothStep(0.38f, 0.88f, hNorm) * 0.24f);
+
+                    float slope = 1f - Mathf.Clamp01(normals[idx].y);
+                    col = Color.Lerp(col, lightCaramel, SceneryNoise.SmoothStep(0.11f, 0.30f, slope) * 0.44f);
+
+                    // Rich chocolate-brown soil banks framing both chocolate rivers & all chocolate pools.
+                    float chocoFactor = 0f;
+                    if (CurrentCandy.MainChocoRiver.Points != null && CurrentCandy.MainChocoRiver.Points.Length >= 2)
+                    {
+                        float rY;
+                        float rd = BiomeWorldLayout.QueryLavaRiverDistance(CurrentCandy.MainChocoRiver, x, z, out rY);
+                        if (rd < CurrentCandy.MainChocoRiver.HalfWidth + 10.5f)
+                            chocoFactor = Mathf.Max(chocoFactor, 1f - SceneryNoise.SmoothStep(CurrentCandy.MainChocoRiver.HalfWidth * 0.5f, CurrentCandy.MainChocoRiver.HalfWidth + 9.5f, rd));
+                    }
+                    if (CurrentCandy.SecondChocoRiver.Points != null && CurrentCandy.SecondChocoRiver.Points.Length >= 2)
+                    {
+                        float rY2;
+                        float rd2 = BiomeWorldLayout.QueryLavaRiverDistance(CurrentCandy.SecondChocoRiver, x, z, out rY2);
+                        if (rd2 < CurrentCandy.SecondChocoRiver.HalfWidth + 10.5f)
+                            chocoFactor = Mathf.Max(chocoFactor, 1f - SceneryNoise.SmoothStep(CurrentCandy.SecondChocoRiver.HalfWidth * 0.5f, CurrentCandy.SecondChocoRiver.HalfWidth + 9.5f, rd2));
+                    }
+                    if (CurrentCandy.ChocoPools != null)
+                    {
+                        for (int cp = 0; cp < CurrentCandy.ChocoPools.Count; cp++)
+                        {
+                            float pf = BiomeWorldLayout.SampleBasinFactor(CurrentCandy.ChocoPools[cp], x, z, rimFeather: 8.5f, seed: seed + 503 + cp * 43);
+                            if (pf > chocoFactor) chocoFactor = pf;
+                        }
+                    }
+                    if (chocoFactor > 0.02f)
+                    {
+                        col = Color.Lerp(col, chocoSoilRim, SceneryNoise.SmoothStep(0.04f, 0.48f, chocoFactor) * 0.85f);
+                        col = Color.Lerp(col, chocoSoilDeep, SceneryNoise.SmoothStep(0.45f, 0.85f, chocoFactor) * 0.94f);
+                    }
+
+                    // Soft light-caramel roadside shoulder + gentle shadow crease along wafer/candy walls.
+                    float vergeBand = 1f - SceneryNoise.SmoothStep(halfWidth + 2.0f, halfWidth + 14.0f + (patchC - 0.5f) * 5.0f, d);
+                    col = Color.Lerp(col, lightCaramel, vergeBand * 0.48f);
+
+                    float crease = Mathf.Exp(-Mathf.Pow((d - (halfWidth + 2.25f)) * 0.62f, 2f));
+                    col = Color.Lerp(col, waferShadow, crease * 0.28f);
+
+                    outColors[idx] = col;
+                }
+            }
+        }
+
+        static void PaintRobotFactoryColors(float[] xs, float[] zs, float[] dists, float[] hills,
+                                            Vector3[] normals, float halfWidth, int seed, Color32[] outColors)
+        {
+            // Broad (>= 20 m), soft concrete greys and dark asphalt patches with gentle weathered oil stains
+            // (crisp yellow-black hazard bands and painted bay lines are real flat mesh quads!).
+            Color concreteLight = new Color(0.455f, 0.475f, 0.500f); // #747980 sunlit yard concrete
+            Color concreteMid   = new Color(0.375f, 0.395f, 0.422f); // #60656C weathered concrete slab
+            Color concreteCool  = new Color(0.315f, 0.340f, 0.375f); // #505760 shaded cool concrete
+            Color asphaltMid    = new Color(0.225f, 0.240f, 0.265f); // #393D44 broad industrial asphalt apron
+            Color asphaltDark   = new Color(0.175f, 0.190f, 0.212f); // #2D3036 worn dark tarmac patch
+            Color oilStainSoft  = new Color(0.145f, 0.155f, 0.172f); // #25272C broad soft oil-stained zone
+            Color oilPuddleSoil = new Color(0.105f, 0.115f, 0.135f); // #1B1D22 darker oil soak under puddles
+            Color vergeConcrete = new Color(0.430f, 0.450f, 0.478f); // #6E737A clean concrete roadside curb
+            Color wallCrease    = new Color(0.195f, 0.212f, 0.238f); // #32363D subtle barrier contact crease
+
+            int nx = xs.Length;
+            int nz = zs.Length;
+
+            for (int iz = 0; iz < nz; iz++)
+            {
+                float z = zs[iz];
+                int row = iz * nx;
+                for (int ix = 0; ix < nx; ix++)
+                {
+                    float x = xs[ix];
+                    int idx = row + ix;
+                    float d = dists[idx];
+
+                    // Strictly broad low-frequency variation (>= 30 m patches, gentle value transitions).
+                    float concPatch = SceneryNoise.Fbm2D(x * 0.0085f, z * 0.0085f, 2, seed + 503);
+                    float asphaltN  = SceneryNoise.Fbm2D(x * 0.0110f - 21.7f, z * 0.0110f + 16.3f, 2, seed + 613);
+                    float oilN      = SceneryNoise.Fbm2D(x * 0.0145f + 13.4f, z * 0.0145f - 19.2f, 2, seed + 733);
+
+                    float concT = SceneryNoise.SmoothStep(0.26f, 0.74f, concPatch);
+                    Color col = Color.Lerp(concreteCool, concreteLight, concT);
+                    col = Color.Lerp(col, concreteMid, 0.22f);
+
+                    // Broad asphalt patches across off-road factory yards and truck aprons.
+                    float offRoad = SceneryNoise.SmoothStep(halfWidth + 4.5f, halfWidth + 15.0f, d);
+                    float asphaltMask = SceneryNoise.SmoothStep(0.48f, 0.72f, asphaltN) * offRoad;
+                    Color aspCol = Color.Lerp(asphaltMid, asphaltDark, SceneryNoise.SmoothStep(0.56f, 0.80f, asphaltN));
+                    col = Color.Lerp(col, aspCol, asphaltMask * 0.78f);
+
+                    // Broad, soft oil stains weathered across industrial yards.
+                    float stainMask = SceneryNoise.SmoothStep(0.56f, 0.80f, oilN) * offRoad;
+                    col = Color.Lerp(col, oilStainSoft, stainMask * 0.50f);
+
+                    // Soft dark oil soak beneath glossy oil puddles.
+                    if (CurrentFactory.OilPuddles != null)
+                    {
+                        for (int op = 0; op < CurrentFactory.OilPuddles.Count; op++)
+                        {
+                            float pf = BiomeWorldLayout.SampleBasinFactor(CurrentFactory.OilPuddles[op], x, z, rimFeather: 5.5f, seed: seed + 131 + op * 31);
+                            if (pf > 0.02f)
+                                col = Color.Lerp(col, oilPuddleSoil, pf * 0.74f);
+                        }
+                    }
+
+                    // Clean concrete roadside strip + subtle wall contact crease.
+                    float vergeBand = 1f - SceneryNoise.SmoothStep(halfWidth + 1.8f, halfWidth + 8.5f, d);
+                    col = Color.Lerp(col, vergeConcrete, vergeBand * 0.42f);
+
+                    float crease = Mathf.Exp(-Mathf.Pow((d - (halfWidth + 2.2f)) * 0.65f, 2f));
+                    col = Color.Lerp(col, wallCrease, crease * 0.36f);
+
+                    outColors[idx] = col;
+                }
+            }
+        }
+
+        static void PaintNeonCityColors(float[] xs, float[] zs, float[] dists, float[] hills,
+                                        Vector3[] normals, float halfWidth, int seed, Color32[] outColors)
+        {
+            // Dark night metropolis asphalt & slate-blue sidewalk plazas with subtle wet sheen variation
+            // and faint ambient cyan/pink city-light bounce across downtown blocks!
+            Color asphaltDark  = new Color(0.095f, 0.105f, 0.165f); // #181B2A night urban avenue
+            Color asphaltMid   = new Color(0.145f, 0.160f, 0.240f); // #25293D wet city tarmac
+            Color sidewalkCol  = new Color(0.205f, 0.225f, 0.330f); // #343954 raised city block plaza
+            Color curbLine     = new Color(0.120f, 0.130f, 0.205f);
+            Color cyanBounce   = new Color(0.120f, 0.365f, 0.465f); // subtle reflected neon cyan pavement tint
+            Color pinkBounce   = new Color(0.415f, 0.125f, 0.335f); // subtle reflected neon pink pavement tint
+            Color puddleBase   = new Color(0.055f, 0.068f, 0.125f);
+
+            int nx = xs.Length;
+            int nz = zs.Length;
+
+            const float cosA = 0.9925f;
+            const float sinA = 0.1219f;
+
+            for (int iz = 0; iz < nz; iz++)
+            {
+                float z = zs[iz];
+                int row = iz * nx;
+                for (int ix = 0; ix < nx; ix++)
+                {
+                    float x = xs[ix];
+                    int idx = row + ix;
+                    float d = dists[idx];
+
+                    float patch = SceneryNoise.Fbm2D(x * 0.018f, z * 0.018f, 3, seed + 503);
+                    float fine = SceneryNoise.Value2D(x * 0.075f + 9.2f, z * 0.075f - 6.8f, seed + 613);
+                    Color col = Color.Lerp(asphaltDark, asphaltMid, Mathf.Clamp01(patch * 0.70f + fine * 0.30f));
+
+                    // Urban downtown city-block grid (36 m avenues separating raised sidewalk/tower blocks).
+                    float gx = x * cosA - z * sinA;
+                    float gz = x * sinA + z * cosA;
+                    int bx = Mathf.FloorToInt(gx / 36f);
+                    int bz = Mathf.FloorToInt(gz / 36f);
+                    float fx = (gx / 36f) - bx;
+                    float fz = (gz / 36f) - bz;
+                    float blockEdge = Mathf.Min(Mathf.Min(fx, 1f - fx), Mathf.Min(fz, 1f - fz));
+                    float inBlock = SceneryNoise.SmoothStep(0.13f, 0.18f, blockEdge);
+                    float offRoad = SceneryNoise.SmoothStep(halfWidth + 4.0f, halfWidth + 11.0f, d);
+
+                    col = Color.Lerp(col, sidewalkCol, inBlock * offRoad * 0.72f);
+
+                    // Subtle reflected neon cyan & hot-pink ambient tint pooling across wet downtown blocks!
+                    float bouncePick = SceneryNoise.Hash(bx * 7 + 3, bz * 11 + 5, seed + 709);
+                    float wetGlow = SceneryNoise.SmoothStep(0.46f, 0.80f, patch) * offRoad * (1f - SceneryNoise.SmoothStep(140f, 240f, d));
+                    col = Color.Lerp(col, bouncePick > 0.5f ? cyanBounce : pinkBounce, wetGlow * 0.30f);
+
+                    // Darker wet sheen underneath glossy reflective puddle patches.
+                    if (CurrentNeon.Puddles != null)
+                    {
+                        for (int np = 0; np < CurrentNeon.Puddles.Count; np++)
+                        {
+                            float pf = BiomeWorldLayout.SampleBasinFactor(CurrentNeon.Puddles[np], x, z, rimFeather: 2.2f, seed: seed + 191 + np * 37);
+                            if (pf > 0.02f)
+                                col = Color.Lerp(col, puddleBase, pf * 0.85f);
+                        }
+                    }
+
+                    // Crisp slate sidewalk curb right along the concrete neon barrier.
+                    float vergeBand = 1f - SceneryNoise.SmoothStep(halfWidth + 1.8f, halfWidth + 9.0f, d);
+                    col = Color.Lerp(col, sidewalkCol, vergeBand * 0.54f);
+
+                    float crease = Mathf.Exp(-Mathf.Pow((d - (halfWidth + 2.2f)) * 0.65f, 2f));
+                    col = Color.Lerp(col, curbLine, crease * 0.45f);
+
+                    outColors[idx] = col;
+                }
+            }
+        }
+
+        static void PaintMineColors(float[] xs, float[] zs, float[] dists, float[] hills,
+                                    Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors)
+        {
+            // Dim-but-readable subterranean cavern stone: cool slate-charcoal floor, stratified rock slopes
+            // with warm copper-ochre mineral bands, crushed gravel verge & faint glowing crystal pool bounce!
+            Color slateDeep    = new Color(0.135f, 0.145f, 0.205f); // #222534 deep cavern slate
+            Color slateMid     = new Color(0.220f, 0.230f, 0.305f); // #383B4E readable cavern rock
+            Color strataLight  = new Color(0.325f, 0.325f, 0.405f); // #535367 pale quartz-shale band
+            Color strataCopper = new Color(0.385f, 0.275f, 0.225f); // #624639 warm iron/copper ore seam
+            Color gravelVerge  = new Color(0.275f, 0.260f, 0.315f); // crushed mine gravel shoulder
+            Color poolGlowRim  = new Color(0.145f, 0.495f, 0.585f); // cyan-aqua mineral bounce around crystal pools
+            Color poolDeepBed  = new Color(0.085f, 0.345f, 0.465f);
+            Color wallCrease   = new Color(0.095f, 0.095f, 0.145f);
+
+            int nx = xs.Length;
+            int nz = zs.Length;
+
+            for (int iz = 0; iz < nz; iz++)
+            {
+                float z = zs[iz];
+                int row = iz * nx;
+                for (int ix = 0; ix < nx; ix++)
+                {
+                    float x = xs[ix];
+                    int idx = row + ix;
+                    float d = dists[idx];
+
+                    float patch = SceneryNoise.Fbm2D(x * 0.017f, z * 0.017f, 3, seed + 503);
+                    float fine = SceneryNoise.Value2D(x * 0.072f + 11.4f, z * 0.072f - 7.3f, seed + 613);
+                    Color col = Color.Lerp(slateDeep, slateMid, Mathf.Clamp01(patch * 0.68f + fine * 0.32f));
+
+                    // Stratified geological horizontal bands across cavern walls & hills!
+                    float h = hills[idx];
+                    float hNorm = Mathf.Clamp01(h * invAmp);
+                    float strataWave = Mathf.Sin(h * 1.15f + patch * 2.2f);
+                    float slope = 1f - Mathf.Clamp01(normals[idx].y);
+                    float wallMask = Mathf.Clamp01(SceneryNoise.SmoothStep(0.08f, 0.26f, slope) + SceneryNoise.SmoothStep(0.28f, 0.82f, hNorm) * 0.55f);
+
+                    Color bandCol = strataWave > 0.35f ? strataLight : (strataWave < -0.35f ? strataCopper : slateMid);
+                    col = Color.Lerp(col, bandCol, wallMask * 0.65f);
+
+                    // Faint turquoise-cyan mineral glow ringing the waterfall pool & secondary crystal pools.
+                    float poolInfluence = 0f;
+                    if (CurrentMine.HasWaterfallPool)
+                    {
+                        float wfF = BiomeWorldLayout.SampleBasinFactor(CurrentMine.WaterfallPool, x, z, rimFeather: 8.5f, seed: seed + 211);
+                        if (wfF > poolInfluence) poolInfluence = wfF;
+                    }
+                    if (CurrentMine.GlowPools != null)
+                    {
+                        for (int mp = 0; mp < CurrentMine.GlowPools.Count; mp++)
+                        {
+                            float pf = BiomeWorldLayout.SampleBasinFactor(CurrentMine.GlowPools[mp], x, z, rimFeather: 6.5f, seed: seed + 409 + mp * 53);
+                            if (pf > poolInfluence) poolInfluence = pf;
+                        }
+                    }
+                    if (poolInfluence > 0.02f)
+                    {
+                        col = Color.Lerp(col, poolGlowRim, SceneryNoise.SmoothStep(0.04f, 0.52f, poolInfluence) * 0.72f);
+                        col = Color.Lerp(col, poolDeepBed, SceneryNoise.SmoothStep(0.45f, 0.88f, poolInfluence) * 0.85f);
+                    }
+
+                    // Crushed mine-track gravel shoulder along the timber-and-rock barrier.
+                    float vergeBand = 1f - SceneryNoise.SmoothStep(halfWidth + 1.8f, halfWidth + 13.0f + (fine - 0.5f) * 3.5f, d);
+                    col = Color.Lerp(col, gravelVerge, vergeBand * 0.58f);
+
+                    float crease = Mathf.Exp(-Mathf.Pow((d - (halfWidth + 2.25f)) * 0.62f, 2f));
+                    col = Color.Lerp(col, wallCrease, crease * 0.48f);
+
+                    outColors[idx] = col;
+                }
+            }
+        }
+
         static float HillAmplitudeFor(TrackTheme theme)
         {
             switch (theme)
@@ -1522,15 +1961,15 @@ namespace CartoonRacer
                 case TrackTheme.Dunes: return 19f;
                 case TrackTheme.Volcano: return 22f;
                 case TrackTheme.Glacier: return 20f;
-                case TrackTheme.Mine: return 20f;
-                case TrackTheme.CandyCanyon: return 15f;
+                case TrackTheme.Mine: return 21f;
+                case TrackTheme.CandyCanyon: return 13.5f;
                 case TrackTheme.Forest: return 17.5f;
                 case TrackTheme.SunnyMeadow: return 14.5f;
                 case TrackTheme.Farm: return 9.5f;
                 case TrackTheme.Beach: return 8f;
                 case TrackTheme.Swamp: return 5.5f;
-                case TrackTheme.NeonCity: return 6f;
-                case TrackTheme.RobotFactory: return 9f;
+                case TrackTheme.NeonCity: return 2.5f;
+                case TrackTheme.RobotFactory: return 4.5f;
                 case TrackTheme.Riverside: return 4.5f;
                 default: return 14f;
             }

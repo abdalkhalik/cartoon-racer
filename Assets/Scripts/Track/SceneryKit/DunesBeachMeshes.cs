@@ -84,23 +84,23 @@ namespace CartoonRacer
             var b = new SceneryMeshBuilder();
             int seed = 61100 + variant * 421;
 
-            // Sunlit golden sand windward face vs warm amber-ochre leeward slip-face + ripple bands.
-            Color sandCrest  = new Color(0.99f, 0.90f, 0.63f); // #FDE6A1 bright sunlit knife crest
-            Color sandSunA   = new Color(0.95f, 0.82f, 0.50f); // #F2D180 warm sunlit windward gold
-            Color sandSunB   = new Color(0.88f, 0.72f, 0.41f); // #E0B869 subtle ripple trough on windward face
-            Color sandFoot   = new Color(0.85f, 0.69f, 0.40f); // #D9B066 base blending cleanly into erg floor
-            Color slipTop    = new Color(0.76f, 0.55f, 0.27f); // #C28C45 crisp shadow slip-face top
-            Color slipMid    = new Color(0.66f, 0.46f, 0.22f); // #A87538 rich shadow slip-face mid
-            Color slipFoot   = new Color(0.75f, 0.57f, 0.32f); // #BF9152 soft shadow toe
+            // Sunlit golden sand windward face vs soft warm amber-ochre leeward slip-face (never dark wedges!).
+            Color sandCrest  = new Color(0.99f, 0.91f, 0.65f); // #FDE8A6 bright sunlit dune crest
+            Color sandSunA   = new Color(0.95f, 0.83f, 0.52f); // #F2D485 warm sunlit windward gold
+            Color sandSunB   = new Color(0.89f, 0.74f, 0.44f); // #E3BD70 subtle ripple trough on windward face
+            Color sandFoot   = new Color(0.86f, 0.71f, 0.43f); // #DBB56E base blending cleanly into erg floor
+            Color slipTop    = new Color(0.85f, 0.69f, 0.42f); // #D9B06B warm sunlit-bounce slip-face top
+            Color slipMid    = new Color(0.79f, 0.62f, 0.36f); // #C99E5C gentle warm ochre slip-face mid
+            Color slipFoot   = new Color(0.85f, 0.70f, 0.43f); // #D9B36E soft shadow toe
 
             const int lenSegs = 8; // 9 stations along X (-1..+1)
             const int profSegs = 6; // 7 cross-section stations from windward toe -> crest -> slip-face toe
             int cols = lenSegs + 1;
             int rows = profSegs + 1;
 
-            // Profile Z positions (-Z = broad windward slope with ripple steps, 0 = sharp crest, +Z = steep slip-face).
-            float[] profZ = { -1.18f, -0.82f, -0.48f, -0.18f, 0.00f, 0.26f, 0.56f };
-            float[] profH = { -0.14f,  0.22f,  0.54f,  0.84f, 1.00f, 0.44f, -0.14f };
+            // Profile Z positions (-Z = broad windward slope with ripple steps, 0 = smooth crest, +Z = gentle slip-face).
+            float[] profZ = { -1.24f, -0.84f, -0.48f, -0.18f, 0.00f, 0.36f, 0.78f };
+            float[] profH = { -0.14f,  0.22f,  0.54f,  0.84f, 1.00f, 0.48f, -0.14f };
 
             float crescentCurve = variant == 0 ? 0.34f : (variant == 1 ? -0.28f : 0.22f);
             float sWave = variant == 2 ? 0.16f : 0.08f;
@@ -154,7 +154,7 @@ namespace CartoonRacer
                     int dPt = (ix + 1) * rows + iz;
                     // Check winding: bPt-a = +Z, cPt-a = +X+Z => Cross(+Z, +X+Z) = +Y (OUTWARD UP!).
                     b.AddFlatQuad(verts[a], verts[bPt], verts[cPt], verts[dPt],
-                        vCols[a], vCols[bPt], vCols[cPt], vCols[dPt], normalUpBias: iz < 4 ? 0.18f : 0.0f);
+                        vCols[a], vCols[bPt], vCols[cPt], vCols[dPt], normalUpBias: iz < 4 ? 0.22f : 0.28f);
                 }
             }
 
@@ -167,25 +167,25 @@ namespace CartoonRacer
             int seed = 62100 + variant * 359;
             var rng = new System.Random(seed);
 
-            // Warm sunlit golden-ochre sandstone benches (broad wind-worn ledges, NEVER dark shark-fin wedges!).
-            Color ochreBase = new Color(0.82f, 0.68f, 0.44f); // #D1AD70 warm ochre sandstone
-            Color ochreMid  = new Color(0.75f, 0.60f, 0.37f); // #BF995E warm sandstone strata
-            Color ochreSun  = new Color(0.90f, 0.79f, 0.56f); // #E6C98F bright sandstone cap
-            Color ochreShd  = new Color(0.62f, 0.48f, 0.28f); // #9E7A47 soft warm shadow
-            Color sandToe   = new Color(0.91f, 0.79f, 0.51f); // golden sand banked at base
+            // Warm sunlit golden-ochre sandstone benches (broad low wind-worn ledges, NEVER dark shark-fin wedges!).
+            Color ochreBase = new Color(0.89f, 0.77f, 0.53f); // #E3C487 warm ochre sandstone
+            Color ochreMid  = new Color(0.83f, 0.70f, 0.46f); // #D4B375 warm sandstone strata
+            Color ochreSun  = new Color(0.95f, 0.86f, 0.64f); // #F2DBA3 bright sandstone cap
+            Color ochreShd  = new Color(0.75f, 0.62f, 0.39f); // #BF9E63 soft warm shadow (never dark!)
+            Color sandToe   = new Color(0.92f, 0.81f, 0.54f); // golden sand banked at base
 
             // 2-3 broad low stepped sandstone benches resting naturally in the dunes.
             int slabs = 2 + (variant & 1);
             for (int k = 0; k < slabs; k++)
             {
                 bool main = k == 0;
-                float rx = main ? SceneryNoise.Range(rng, 2.6f, 3.8f) : SceneryNoise.Range(rng, 1.5f, 2.4f);
-                float rz = main ? SceneryNoise.Range(rng, 2.1f, 3.0f) : SceneryNoise.Range(rng, 1.2f, 1.9f);
-                float h  = main ? SceneryNoise.Range(rng, 2.1f, 3.4f) : SceneryNoise.Range(rng, 1.2f, 2.1f);
+                float rx = main ? SceneryNoise.Range(rng, 2.8f, 3.9f) : SceneryNoise.Range(rng, 1.6f, 2.5f);
+                float rz = main ? SceneryNoise.Range(rng, 2.4f, 3.3f) : SceneryNoise.Range(rng, 1.4f, 2.1f);
+                float h  = main ? SceneryNoise.Range(rng, 1.55f, 2.35f) : SceneryNoise.Range(rng, 0.90f, 1.45f);
                 Vector3 basePos = main
                     ? new Vector3(0f, -0.45f, 0f)
                     : new Vector3((k == 1 ? -1f : 1f) * SceneryNoise.Range(rng, 1.8f, 2.8f), -0.45f, SceneryNoise.Range(rng, -1.2f, 1.2f));
-                Vector3 lean = new Vector3(SceneryNoise.Range(rng, 0.05f, 0.16f), 0f, SceneryNoise.Range(rng, -0.10f, 0.10f));
+                Vector3 lean = new Vector3(SceneryNoise.Range(rng, -0.04f, 0.04f), 0f, SceneryNoise.Range(rng, -0.04f, 0.04f));
 
                 AddWindCarvedOchreBlock(b, basePos, lean, rx, h, rz, sandToe, ochreShd, ochreMid, ochreBase, ochreSun, seed + k * 71);
             }
@@ -497,71 +497,112 @@ namespace CartoonRacer
         static Mesh BuildAncientRuinedColumns(int variant)
         {
             var b = new SceneryMeshBuilder();
-            // Strictly secular half-buried ancient warm ochre sandstone columns with carved capitals & fallen drums.
-            Color colSun   = new Color(0.93f, 0.83f, 0.60f); // #EDD499 sunlit carved sandstone
-            Color colBase  = new Color(0.86f, 0.73f, 0.48f); // #DBBA7A warm ochre sandstone shaft
-            Color colFlute = new Color(0.75f, 0.61f, 0.38f); // #BF9C61 fluted groove warm ochre
-            Color colShd   = new Color(0.65f, 0.51f, 0.31f); // #A6824F soft sandstone shadow (never dark!)
-            Color sandFoot = new Color(0.86f, 0.72f, 0.44f);
-            Color sandBank = new Color(0.92f, 0.80f, 0.52f);
-            Color sandTop  = new Color(0.96f, 0.86f, 0.58f);
+            // Strictly secular half-buried ancient warm ochre sandstone colonnade ruins:
+            // stepped rectangular sandstone flagstone stylobate, sturdy fluted columns with large
+            // sculpted capitals (abacus + flared echinus + volute rolls), carved lintels & fallen drums.
+            Color colSun   = new Color(0.96f, 0.88f, 0.66f); // #F5E0A8 sunlit warm sandstone
+            Color colBase  = new Color(0.90f, 0.78f, 0.54f); // #E6C78A warm ochre sandstone shaft
+            Color colFlute = new Color(0.82f, 0.69f, 0.45f); // #D1B073 fluted groove warm ochre
+            Color colShd   = new Color(0.75f, 0.62f, 0.39f); // #BF9E63 warm bounced shadow (never dark!)
+            Color paverTop = new Color(0.93f, 0.83f, 0.60f); // sunlit sandstone paving blocks
+            Color paverEdg = new Color(0.80f, 0.67f, 0.44f);
+            Color sandFoot = new Color(0.88f, 0.75f, 0.48f);
+            Color sandBank = new Color(0.93f, 0.82f, 0.55f);
+            Color sandTop  = new Color(0.97f, 0.88f, 0.62f);
 
-            // Soft golden sand mound banking naturally around the half-buried sandstone plinths.
-            FoliageMeshes.AddOrganicCanopyLobe(b, new Vector3(0f, 0.06f, 0f), new Vector3(3.4f, 0.75f, 2.7f),
-                segs: 7, rings: 2, noiseAmp: 0.10f, seed: 65100 + variant * 73, minY: -0.4f, maxY: 0.9f,
+            // Broad stepped rectangular warm sandstone architectural podium / flagstone floor
+            // emerging cleanly out of the golden sand so aerial views immediately read architecture!
+            AddWarmSandstoneBox(b, -3.95f, 3.95f, -0.55f, 0.42f, -2.35f, 2.35f, colShd, paverEdg, paverTop);
+            AddWarmSandstoneBox(b, -3.55f, 3.55f,  0.38f, 0.76f, -1.95f, 1.95f, colShd, colBase, colSun);
+
+            // Soft golden sand drift encroaching over one corner of the stepped sandstone podium.
+            FoliageMeshes.AddOrganicCanopyLobe(b, new Vector3(2.15f, 0.32f, 1.35f), new Vector3(2.45f, 0.62f, 1.85f),
+                segs: 7, rings: 2, noiseAmp: 0.08f, seed: 65100 + variant * 73, minY: -0.3f, maxY: 0.95f,
                 sandFoot, sandBank, sandTop);
 
             if (variant == 0)
             {
-                // Pair of sturdy upright warm sandstone fluted columns with capitals + carved fallen drum.
-                AddFlutedColumn(b, new Vector3(-1.45f, -0.45f, 0.12f), 4.65f, 0.56f, 0.48f, colShd, colFlute, colBase, colSun, withCap: true);
-                AddFlutedColumn(b, new Vector3( 1.45f, -0.45f, -0.18f), 3.40f, 0.54f, 0.48f, colShd, colFlute, colBase, colSun, withCap: true);
-                // Carved cylindrical column drum resting in the golden sand.
-                AddCarvedDrum(b, new Vector3(-0.05f, 0.52f, 1.55f), new Vector3(1.15f, 0.46f, 1.85f), 0.48f, colShd, colBase, colSun);
+                // Three rhythmic upright warm sandstone fluted columns with bold capitals + fallen drums.
+                AddFlutedColumn(b, new Vector3(-2.55f, 0.70f, -0.20f), 5.35f, 0.64f, 0.55f, colShd, colFlute, colBase, colSun, withCap: true);
+                AddFlutedColumn(b, new Vector3( 0.00f, 0.70f, -0.20f), 4.65f, 0.62f, 0.54f, colShd, colFlute, colBase, colSun, withCap: true);
+                AddFlutedColumn(b, new Vector3( 2.55f, 0.70f, -0.20f), 2.85f, 0.62f, 0.57f, colShd, colFlute, colBase, colSun, withCap: false);
+                // Partial carved sandstone lintel beam spanning the first two capitals.
+                AddWarmSandstoneBox(b, -3.45f, 0.85f, 5.30f, 5.88f, -0.92f, 0.52f, colShd, colBase, colSun);
+                AddWarmSandstoneBox(b, -3.58f, 0.96f, 5.84f, 6.10f, -1.04f, 0.64f, colFlute, colSun, colSun);
+                // Fallen cylindrical column drum resting on the front flagstones.
+                AddCarvedDrum(b, new Vector3(0.75f, 1.14f, 1.35f), new Vector3(2.05f, 1.08f, 1.75f), 0.54f, colShd, colBase, colSun);
             }
             else if (variant == 1)
             {
-                // Two upright sandstone fluted columns with capitals carrying a carved sandstone architrave beam.
-                AddFlutedColumn(b, new Vector3(-1.70f, -0.45f, 0f), 4.10f, 0.54f, 0.46f, colShd, colFlute, colBase, colSun, withCap: true);
-                AddFlutedColumn(b, new Vector3( 1.70f, -0.45f, 0f), 4.02f, 0.54f, 0.46f, colShd, colFlute, colBase, colSun, withCap: true);
-                // Weathered carved warm sandstone lintel beam + stepped cornice resting squarely atop both capitals.
-                GreenWorldMeshes.AddAxisBox(b, -2.55f, 2.55f, 4.10f, 4.62f, -0.58f, 0.58f, colShd, colBase, colSun);
-                GreenWorldMeshes.AddAxisBox(b, -2.68f, 2.68f, 4.58f, 4.82f, -0.68f, 0.68f, colFlute, colSun, colSun);
+                // Grand twin-bay sandstone colonnade with full sculpted capitals & heavy carved architrave!
+                AddFlutedColumn(b, new Vector3(-2.45f, 0.70f, 0f), 4.85f, 0.64f, 0.55f, colShd, colFlute, colBase, colSun, withCap: true);
+                AddFlutedColumn(b, new Vector3( 0.00f, 0.70f, 0f), 4.85f, 0.64f, 0.55f, colShd, colFlute, colBase, colSun, withCap: true);
+                AddFlutedColumn(b, new Vector3( 2.45f, 0.70f, 0f), 4.85f, 0.64f, 0.55f, colShd, colFlute, colBase, colSun, withCap: true);
+                // Weathered carved warm sandstone lintel beam + stepped cornice resting squarely atop all three capitals.
+                AddWarmSandstoneBox(b, -3.35f, 3.35f, 4.82f, 5.42f, -0.72f, 0.72f, colShd, colBase, colSun);
+                AddWarmSandstoneBox(b, -3.50f, 3.50f, 5.38f, 5.66f, -0.86f, 0.86f, colFlute, colSun, colSun);
+                // Low broken rectangular dwarf-wall stub connecting the rear base.
+                AddWarmSandstoneBox(b, -3.25f, -0.65f, 0.72f, 1.95f, -1.75f, -1.05f, colShd, colBase, colSun);
             }
             else
             {
-                // Tall hero sandstone column with full capital + shorter snapped shaft + two fallen sandstone drums.
-                AddFlutedColumn(b, new Vector3(-0.75f, -0.45f, -0.10f), 5.05f, 0.58f, 0.49f, colShd, colFlute, colBase, colSun, withCap: true);
-                AddFlutedColumn(b, new Vector3( 1.55f, -0.45f,  0.15f), 2.35f, 0.54f, 0.50f, colShd, colFlute, colBase, colSun, withCap: false);
-                AddCarvedDrum(b, new Vector3(0.95f, 0.48f, 1.35f), new Vector3(1.90f, 0.42f, 1.75f), 0.48f, colShd, colBase, colSun);
-                AddCarvedDrum(b, new Vector3(-1.75f, 0.42f, 1.05f), new Vector3(-0.85f, 0.48f, 1.55f), 0.46f, colShd, colBase, colSun);
+                // Tall hero sandstone column with full capital + two snapped drum shafts + broken L-wall stub.
+                AddFlutedColumn(b, new Vector3(-2.15f, 0.70f, -0.25f), 5.65f, 0.66f, 0.56f, colShd, colFlute, colBase, colSun, withCap: true);
+                AddFlutedColumn(b, new Vector3( 0.35f, 0.70f, -0.25f), 4.25f, 0.62f, 0.55f, colShd, colFlute, colBase, colSun, withCap: true);
+                AddFlutedColumn(b, new Vector3( 2.55f, 0.70f,  0.15f), 2.35f, 0.62f, 0.58f, colShd, colFlute, colBase, colSun, withCap: false);
+                AddWarmSandstoneBox(b, -3.35f, -2.45f, 0.70f, 2.55f, -1.65f, 1.45f, colShd, colBase, colSun);
+                AddCarvedDrum(b, new Vector3(0.95f, 1.12f, 1.30f), new Vector3(2.15f, 1.06f, 1.70f), 0.54f, colShd, colBase, colSun);
+                AddCarvedDrum(b, new Vector3(-1.35f, 1.08f, 1.15f), new Vector3(-0.15f, 1.12f, 1.50f), 0.52f, colShd, colBase, colSun);
             }
 
             return b.ToMesh("AncientColumns_" + variant);
         }
 
+        static void AddWarmSandstoneBox(SceneryMeshBuilder b,
+                                        float minX, float maxX, float minY, float maxY, float minZ, float maxZ,
+                                        Color sideBot, Color sideTop, Color topCol)
+        {
+            // Uses upward normal bias on vertical sandstone faces so warm desert sand bounce keeps
+            // architectural ruin walls bright ochre on ALL sides instead of turning into dark wedges!
+            Vector3 p000 = new Vector3(minX, minY, minZ);
+            Vector3 p100 = new Vector3(maxX, minY, minZ);
+            Vector3 p101 = new Vector3(maxX, minY, maxZ);
+            Vector3 p001 = new Vector3(minX, minY, maxZ);
+
+            Vector3 p010 = new Vector3(minX, maxY, minZ);
+            Vector3 p110 = new Vector3(maxX, maxY, minZ);
+            Vector3 p111 = new Vector3(maxX, maxY, maxZ);
+            Vector3 p011 = new Vector3(minX, maxY, maxZ);
+
+            b.AddFlatQuad(p010, p011, p111, p110, topCol, topCol, topCol, topCol, normalUpBias: 0.15f);
+            b.AddFlatQuad(p100, p110, p111, p101, sideBot, sideTop, sideTop, sideBot, normalUpBias: 0.34f);
+            b.AddFlatQuad(p001, p011, p010, p000, sideBot, sideTop, sideTop, sideBot, normalUpBias: 0.34f);
+            b.AddFlatQuad(p101, p111, p011, p001, sideBot, sideTop, sideTop, sideBot, normalUpBias: 0.34f);
+            b.AddFlatQuad(p000, p010, p110, p100, sideBot, sideTop, sideTop, sideBot, normalUpBias: 0.34f);
+        }
+
         static void AddFlutedColumn(SceneryMeshBuilder b, Vector3 basePos, float topY, float rBot, float rTop,
                                     Color colShd, Color colFlute, Color colMain, Color colSun, bool withCap)
         {
-            // 1. Broad carved square sandstone plinth & rounded torus base emerging from the sand.
-            float plinthW = rBot * 1.55f;
-            float plinthTop = Mathf.Min(0.72f, topY * 0.22f);
-            GreenWorldMeshes.AddAxisBox(b,
+            // 1. Broad carved square sandstone plinth & rounded torus base emerging from the stylobate.
+            float plinthW = rBot * 1.62f;
+            float plinthTop = basePos.y + Mathf.Min(0.68f, (topY - basePos.y) * 0.22f);
+            AddWarmSandstoneBox(b,
                 basePos.x - plinthW, basePos.x + plinthW,
-                basePos.y, plinthTop,
+                basePos.y - 0.12f, plinthTop,
                 basePos.z - plinthW, basePos.z + plinthW,
                 colShd, colMain, colSun);
             FoliageMeshes.AddCylinder(b,
                 new Vector3(basePos.x, plinthTop - 0.04f, basePos.z),
-                new Vector3(basePos.x, plinthTop + 0.26f, basePos.z),
-                rBot * 1.24f, rBot * 1.06f, 10, colFlute, colSun, capTop: true, capBot: false);
+                new Vector3(basePos.x, plinthTop + 0.28f, basePos.z),
+                rBot * 1.26f, rBot * 1.06f, 10, colFlute, colSun, capTop: true, capBot: false);
 
             // 2. Real 12-sided fluted sandstone shaft (alternating raised ridges & recessed flutes) in 3 drum courses!
-            float shaftStart = plinthTop + 0.22f;
-            float capBaseY = withCap ? (topY - 0.72f) : topY;
+            float shaftStart = plinthTop + 0.24f;
+            float capBaseY = withCap ? (topY - 0.92f) : topY;
             const int drums = 3;
             const int segs = 12; // 6 raised ridges alternating with 6 recessed flutes
-            float drumSpan = Mathf.Max(0.4f, (capBaseY - shaftStart) / drums);
+            float drumSpan = Mathf.Max(0.35f, (capBaseY - shaftStart) / drums);
 
             for (int dIdx = 0; dIdx < drums; dIdx++)
             {
@@ -590,7 +631,7 @@ namespace CartoonRacer
                     Color faceBot = (j & 1) == 0 ? colMain : colFlute;
                     Color faceTop = (j & 1) == 0 ? colSun : colMain;
                     b.AddFlatQuad(botRing[j], topRing[j], topRing[jNext], botRing[jNext],
-                        faceBot, faceTop, faceTop, faceBot);
+                        faceBot, faceTop, faceTop, faceBot, normalUpBias: 0.30f);
                 }
 
                 // Subtle drum-joint stone collar & broken-top cap on final drum.
@@ -599,7 +640,7 @@ namespace CartoonRacer
                     FoliageMeshes.AddCylinder(b,
                         new Vector3(basePos.x, y1 - 0.02f, basePos.z),
                         new Vector3(basePos.x, y1 + 0.05f, basePos.z),
-                        rad1 * 0.92f, rad1 * 0.92f, 8, colShd, colFlute, capTop: false, capBot: false);
+                        rad1 * 0.94f, rad1 * 0.94f, 8, colShd, colFlute, capTop: false, capBot: false);
                 }
                 else
                 {
@@ -612,36 +653,37 @@ namespace CartoonRacer
                 }
             }
 
-            // 3. Readable sculpted sandstone architectural capital (astragal ring + flared echinus + stepped abacus + volute scrolls)!
+            // 3. Bold sculpted sandstone architectural capital (astragal ring + wide flared echinus + large square abacus + volute scrolls)
+            //    proportioned to read clearly as classical capitals from BOTH chase views and 60 m aerial views!
             if (withCap)
             {
                 // Necking collar ring.
                 FoliageMeshes.AddCylinder(b,
                     new Vector3(basePos.x, capBaseY - 0.04f, basePos.z),
-                    new Vector3(basePos.x, capBaseY + 0.14f, basePos.z),
-                    rTop * 1.12f, rTop * 1.12f, 10, colFlute, colSun, capTop: true, capBot: false);
+                    new Vector3(basePos.x, capBaseY + 0.16f, basePos.z),
+                    rTop * 1.18f, rTop * 1.18f, 10, colFlute, colSun, capTop: true, capBot: false);
 
-                // Flared bell echinus widening boldly outward under the abacus.
+                // Bold flared bell echinus widening prominently outward under the abacus.
                 FoliageMeshes.AddCylinder(b,
-                    new Vector3(basePos.x, capBaseY + 0.12f, basePos.z),
-                    new Vector3(basePos.x, capBaseY + 0.46f, basePos.z),
-                    rTop * 1.04f, rTop * 1.50f, 10, colShd, colSun, capTop: true, capBot: false);
+                    new Vector3(basePos.x, capBaseY + 0.14f, basePos.z),
+                    new Vector3(basePos.x, capBaseY + 0.56f, basePos.z),
+                    rTop * 1.08f, rTop * 1.72f, 10, colFlute, colSun, capTop: true, capBot: false);
 
-                // Wide square sandstone abacus slab + decorative carved side bolster rolls (classic capital silhouette!).
-                float abW = rTop * 1.62f;
-                GreenWorldMeshes.AddAxisBox(b,
+                // Large square sandstone abacus slab + carved side volute bolster rolls!
+                float abW = rTop * 1.98f;
+                AddWarmSandstoneBox(b,
                     basePos.x - abW, basePos.x + abW,
-                    capBaseY + 0.42f, topY + 0.04f,
+                    capBaseY + 0.52f, topY + 0.04f,
                     basePos.z - abW, basePos.z + abW,
                     colFlute, colMain, colSun);
 
                 for (int sideX = -1; sideX <= 1; sideX += 2)
                 {
-                    float vx = basePos.x + sideX * (abW * 0.92f);
+                    float vx = basePos.x + sideX * (abW * 0.90f);
                     FoliageMeshes.AddCylinder(b,
-                        new Vector3(vx, capBaseY + 0.34f, basePos.z - abW * 0.85f),
-                        new Vector3(vx, capBaseY + 0.34f, basePos.z + abW * 0.85f),
-                        rTop * 0.34f, rTop * 0.34f, 6, colFlute, colSun, capTop: true, capBot: true);
+                        new Vector3(vx, capBaseY + 0.42f, basePos.z - abW * 0.88f),
+                        new Vector3(vx, capBaseY + 0.42f, basePos.z + abW * 0.88f),
+                        rTop * 0.38f, rTop * 0.38f, 6, colFlute, colSun, capTop: true, capBot: true);
                 }
             }
         }
@@ -658,51 +700,58 @@ namespace CartoonRacer
         static Mesh BuildRuinedMudBrickWall(int variant)
         {
             var b = new SceneryMeshBuilder();
-            // Warm sunlit ochre sandstone ruin masonry (NEVER dark wedges or spikes!).
-            Color stoneMain = variant == 1 ? new Color(0.84f, 0.70f, 0.46f) : new Color(0.87f, 0.74f, 0.50f);
-            Color stoneShd  = new Color(0.66f, 0.52f, 0.32f);
-            Color stoneSun  = new Color(0.93f, 0.83f, 0.60f);
-            Color sandFoot  = new Color(0.87f, 0.74f, 0.46f);
-            Color sandBank  = new Color(0.92f, 0.80f, 0.52f);
-            Color sandTop   = new Color(0.96f, 0.86f, 0.58f);
+            // Bright warm sunlit ochre sandstone architectural broken wall stubs (thick rectangular ashlar
+            // masonry + flat coping + flagstone floor apron — ZERO tapering wedges or dark silhouettes!).
+            Color stoneMain = variant == 1 ? new Color(0.89f, 0.77f, 0.53f) : new Color(0.91f, 0.80f, 0.56f);
+            Color stoneShd  = new Color(0.76f, 0.63f, 0.40f);
+            Color stoneSun  = new Color(0.96f, 0.88f, 0.66f);
+            Color jointCol  = new Color(0.72f, 0.59f, 0.37f);
+            Color sandFoot  = new Color(0.89f, 0.76f, 0.49f);
+            Color sandBank  = new Color(0.93f, 0.82f, 0.55f);
+            Color sandTop   = new Color(0.97f, 0.88f, 0.62f);
 
-            // Weathered warm sandstone colonnade / courtyard wall with flat horizontal courses & carved coping stones
-            // (rectangular architectural blocks, zero triangular wedge silhouettes, strictly secular).
+            // Warm sandstone floor slab peeking beneath the broken wall stubs so aerial views read courtyard masonry!
+            AddWarmSandstoneBox(b, -4.1f, 4.1f, -0.55f, 0.28f, -1.65f, 1.95f, stoneShd, stoneMain, stoneSun);
+
             if (variant == 0)
             {
-                // Left intact pier + lintelled rectangular opening + right broken masonry wall.
-                GreenWorldMeshes.AddAxisBox(b, -3.6f, -1.6f, -0.50f, 2.85f, -0.46f, 0.46f, stoneShd, stoneMain, stoneSun);
-                GreenWorldMeshes.AddAxisBox(b, -3.72f, -1.48f, 2.80f, 3.06f, -0.56f, 0.56f, stoneMain, stoneSun, stoneSun);
-                GreenWorldMeshes.AddAxisBox(b, -1.6f,  0.6f, -0.50f, 1.05f, -0.44f, 0.44f, stoneShd, stoneMain, stoneSun);
-                GreenWorldMeshes.AddAxisBox(b,  0.6f,  2.5f, -0.50f, 2.75f, -0.46f, 0.46f, stoneShd, stoneMain, stoneSun);
-                GreenWorldMeshes.AddAxisBox(b, -1.85f, 2.62f, 2.65f, 3.10f, -0.54f, 0.54f, stoneShd, stoneSun, stoneSun);
-                GreenWorldMeshes.AddAxisBox(b,  2.5f,  3.9f, -0.50f, 1.55f, -0.44f, 0.44f, stoneShd, stoneMain, stoneSun);
+                // Chunky broken stone gateway: two thick rectangular sandstone piers + flat lintel + low broken stub.
+                AddWarmSandstoneBox(b, -3.7f, -1.6f, 0.22f, 2.75f, -0.64f, 0.64f, stoneShd, stoneMain, stoneSun);
+                AddWarmSandstoneBox(b, -3.86f, -1.44f, 2.70f, 3.04f, -0.78f, 0.78f, jointCol, stoneSun, stoneSun);
+                AddWarmSandstoneBox(b, -1.6f,  0.8f, 0.22f, 0.92f, -0.58f, 0.58f, stoneShd, stoneMain, stoneSun);
+                AddWarmSandstoneBox(b,  0.8f,  2.8f, 0.22f, 2.65f, -0.64f, 0.64f, stoneShd, stoneMain, stoneSun);
+                AddWarmSandstoneBox(b, -1.85f, 2.95f, 2.60f, 3.12f, -0.74f, 0.74f, jointCol, stoneSun, stoneSun);
+                // Short rectangular broken stub continuing on the right.
+                AddWarmSandstoneBox(b,  2.8f,  3.85f, 0.22f, 1.38f, -0.58f, 0.58f, stoneShd, stoneMain, stoneSun);
             }
             else if (variant == 1)
             {
-                // Stepped rectangular L-corner sandstone ruin wall with flat cornice blocks.
-                GreenWorldMeshes.AddAxisBox(b, -3.8f, -0.8f, -0.50f, 2.70f, -0.46f, 0.46f, stoneShd, stoneMain, stoneSun);
-                GreenWorldMeshes.AddAxisBox(b, -3.92f, -0.72f, 2.64f, 2.92f, -0.56f, 0.56f, stoneMain, stoneSun, stoneSun);
-                GreenWorldMeshes.AddAxisBox(b, -0.8f,  1.8f, -0.50f, 1.85f, -0.44f, 0.44f, stoneShd, stoneMain, stoneSun);
-                GreenWorldMeshes.AddAxisBox(b,  1.8f,  3.5f, -0.50f, 1.15f, -0.44f, 0.44f, stoneShd, stoneMain, stoneSun);
-                // Perpendicular sandstone return wall wing.
-                GreenWorldMeshes.AddAxisBox(b, -3.82f, -2.92f, -0.50f, 2.35f, 0.42f, 2.95f, stoneShd, stoneMain, stoneSun);
-                GreenWorldMeshes.AddAxisBox(b, -3.92f, -2.82f, 2.28f, 2.54f, 0.36f, 3.05f, stoneMain, stoneSun, stoneSun);
+                // Chunky L-shaped broken sandstone courtyard corner with flat rectangular coping & square corner pier.
+                AddWarmSandstoneBox(b, -3.85f, -2.55f, 0.22f, 2.85f, -0.72f, 0.72f, stoneShd, stoneMain, stoneSun);
+                AddWarmSandstoneBox(b, -3.98f, -2.42f, 2.80f, 3.10f, -0.86f, 0.86f, jointCol, stoneSun, stoneSun);
+                AddWarmSandstoneBox(b, -2.55f,  0.65f, 0.22f, 2.05f, -0.60f, 0.60f, stoneShd, stoneMain, stoneSun);
+                AddWarmSandstoneBox(b, -2.62f,  0.72f, 2.00f, 2.26f, -0.68f, 0.68f, jointCol, stoneSun, stoneSun);
+                AddWarmSandstoneBox(b,  0.65f,  3.45f, 0.22f, 1.25f, -0.58f, 0.58f, stoneShd, stoneMain, stoneSun);
+                // Thick perpendicular courtyard return wall stub.
+                AddWarmSandstoneBox(b, -3.85f, -2.65f, 0.22f, 2.25f, 0.68f, 3.25f, stoneShd, stoneMain, stoneSun);
+                AddWarmSandstoneBox(b, -3.96f, -2.54f, 2.20f, 2.48f, 0.62f, 3.36f, jointCol, stoneSun, stoneSun);
             }
             else
             {
-                // Horizontal coursed sandstone terrace wall with two short engaged pilasters.
-                GreenWorldMeshes.AddAxisBox(b, -3.6f,  3.2f, -0.50f, 1.65f, -0.46f, 0.46f, stoneShd, stoneMain, stoneSun);
-                GreenWorldMeshes.AddAxisBox(b, -2.6f,  1.6f,  1.60f, 2.55f, -0.44f, 0.44f, stoneShd, stoneMain, stoneSun);
-                GreenWorldMeshes.AddAxisBox(b, -2.72f, 1.72f, 2.50f, 2.76f, -0.56f, 0.56f, stoneMain, stoneSun, stoneSun);
-                // Engaged square pilasters giving unmistakable architectural scale.
-                GreenWorldMeshes.AddAxisBox(b, -3.55f, -2.75f, -0.50f, 2.95f, -0.58f, 0.58f, stoneShd, stoneMain, stoneSun);
-                GreenWorldMeshes.AddAxisBox(b,  1.65f,  2.45f, -0.50f, 2.45f, -0.58f, 0.58f, stoneShd, stoneMain, stoneSun);
+                // Coursed sandstone colonnade wall stub with two prominent square pilasters & a short attached fluted half-column!
+                AddWarmSandstoneBox(b, -3.65f,  3.45f, 0.22f, 1.55f, -0.62f, 0.62f, stoneShd, stoneMain, stoneSun);
+                AddWarmSandstoneBox(b, -2.45f,  1.65f, 1.52f, 2.35f, -0.58f, 0.58f, stoneShd, stoneMain, stoneSun);
+                AddWarmSandstoneBox(b, -2.58f,  1.78f, 2.30f, 2.60f, -0.72f, 0.72f, jointCol, stoneSun, stoneSun);
+                // Broad engaged square architectural pilasters.
+                AddWarmSandstoneBox(b, -3.65f, -2.55f, 0.22f, 2.85f, -0.76f, 0.76f, stoneShd, stoneMain, stoneSun);
+                AddWarmSandstoneBox(b,  1.65f,  2.75f, 0.22f, 2.45f, -0.76f, 0.76f, stoneShd, stoneMain, stoneSun);
+                // Companion snapped column drum resting flat on the sandstone apron.
+                AddCarvedDrum(b, new Vector3(-0.95f, 0.74f, 1.45f), new Vector3(0.45f, 0.74f, 1.62f), 0.48f, stoneShd, stoneMain, stoneSun);
             }
 
-            // Golden wind-blown sand drift banked gently against the sandstone wall base.
-            FoliageMeshes.AddOrganicCanopyLobe(b, new Vector3(0.45f, 0.24f, 0.92f), new Vector3(3.4f, 0.88f, 1.55f),
-                segs: 6, rings: 2, noiseAmp: 0.10f, seed: 66300 + variant * 47, minY: -0.3f, maxY: 1.1f,
+            // Gentle golden sand bank against one flank (kept low so the crisp masonry stays unmistakable).
+            FoliageMeshes.AddOrganicCanopyLobe(b, new Vector3(1.15f, 0.16f, 1.10f), new Vector3(2.85f, 0.65f, 1.35f),
+                segs: 6, rings: 2, noiseAmp: 0.08f, seed: 66300 + variant * 47, minY: -0.3f, maxY: 0.9f,
                 sandFoot, sandBank, sandTop);
 
             return b.ToMesh("RuinedWall_" + variant);

@@ -254,6 +254,12 @@ namespace CartoonRacer
         // ---------------------------------------------------------------------------------
         static void CandyCanyon(Transform root, TrackDefinition def, List<Vector3> centers, List<Vector3> rights)
         {
+            if (LookSettings.Current != LookTier.Classic)
+            {
+                CandyFactoryDecorator.DecorateCandyCanyon(root, def, centers, rights);
+                return;
+            }
+
             float half = def.Width * 0.5f;
             int n = centers.Count;
 
@@ -319,6 +325,12 @@ namespace CartoonRacer
         // ---------------------------------------------------------------------------------
         static void RobotFactory(Transform root, TrackDefinition def, List<Vector3> centers, List<Vector3> rights)
         {
+            if (LookSettings.Current != LookTier.Classic)
+            {
+                CandyFactoryDecorator.DecorateRobotFactory(root, def, centers, rights);
+                return;
+            }
+
             float half = def.Width * 0.5f;
             int n = centers.Count;
 
