@@ -152,7 +152,9 @@ namespace CartoonRacer
         {
             if (on)
             {
-                var mat = MatFactory.Glass(new Color(bodyColor.r, bodyColor.g, bodyColor.b, 1f), 0.4f);
+                var mat = LookSettings.Current == LookTier.Classic
+                    ? MatFactory.Glass(new Color(bodyColor.r, bodyColor.g, bodyColor.b, 1f), 0.4f)
+                    : MatFactory.GhostBody(bodyColor);
                 for (int i = 0; i < BodyRenderers.Length; i++)
                     if (BodyRenderers[i] != null) BodyRenderers[i].sharedMaterial = mat;
             }

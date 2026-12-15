@@ -1172,7 +1172,7 @@ namespace CartoonRacer
             return ps;
         }
 
-        static Mesh QuadMesh()
+        internal static Mesh QuadMesh()
         {
             if (_quad != null) return _quad;
             _quad = new Mesh { name = "FX_Quad" };
@@ -1187,7 +1187,7 @@ namespace CartoonRacer
             return _quad;
         }
 
-        static Mesh HorizontalQuadMesh()
+        internal static Mesh HorizontalQuadMesh()
         {
             if (_horizontalQuad != null) return _horizontalQuad;
             _horizontalQuad = new Mesh { name = "FX_HorizontalQuad" };

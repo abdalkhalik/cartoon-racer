@@ -7,8 +7,14 @@ namespace CartoonRacer
     {
         public static void SpawnBoostFlames(CarController car)
         {
-            FX.Burst(car.transform.position - car.transform.forward * 2.2f + Vector3.up * 0.7f,
-                     Palette.Boost, 26, 7f, 0.8f, 0.5f);
+            if (car == null) return;
+            if (LookSettings.Current == LookTier.Classic)
+            {
+                FX.Burst(car.transform.position - car.transform.forward * 2.2f + Vector3.up * 0.7f,
+                         Palette.Boost, 26, 7f, 0.8f, 0.5f);
+                return;
+            }
+            PowerUpVFX.TurboBurst(car);
         }
 
         public static void FireRocket(CarController owner, CarController target,
@@ -18,15 +24,54 @@ namespace CartoonRacer
             go.transform.position = owner.transform.position + owner.transform.forward * 3.2f + Vector3.up * 1.1f;
             go.transform.rotation = owner.transform.rotation;
 
-            Build.Part("Hull", PrimitiveType.Capsule, go.transform, Vector3.zero,
-                new Vector3(0.42f, 0.55f, 0.42f), MatFactory.Solid(new Color(1f, 0.35f, 0.25f), 0.6f),
-                new Vector3(90f, 0f, 0f));
-            Build.Part("Nose", PrimitiveType.Sphere, go.transform, new Vector3(0f, 0f, 0.55f),
-                new Vector3(0.4f, 0.4f, 0.4f), MatFactory.Glow(Palette.Gold, 2f));
-            Build.Part("Fin_L", PrimitiveType.Cube, go.transform, new Vector3(-0.3f, 0f, -0.45f),
-                new Vector3(0.06f, 0.34f, 0.34f), MatFactory.Solid(Color.white, 0.4f));
-            Build.Part("Fin_R", PrimitiveType.Cube, go.transform, new Vector3(0.3f, 0f, -0.45f),
-                new Vector3(0.06f, 0.34f, 0.34f), MatFactory.Solid(Color.white, 0.4f));
+            Transform spinVisual = null;
+            if (LookSettings.Current == LookTier.Classic)
+            {
+                Build.Part("Hull", PrimitiveType.Capsule, go.transform, Vector3.zero,
+                    new Vector3(0.42f, 0.55f, 0.42f), MatFactory.Solid(new Color(1f, 0.35f, 0.25f), 0.6f),
+                    new Vector3(90f, 0f, 0f));
+                Build.Part("Nose", PrimitiveType.Sphere, go.transform, new Vector3(0f, 0f, 0.55f),
+                    new Vector3(0.4f, 0.4f, 0.4f), MatFactory.Glow(Palette.Gold, 2f));
+                Build.Part("Fin_L", PrimitiveType.Cube, go.transform, new Vector3(-0.3f, 0f, -0.45f),
+                    new Vector3(0.06f, 0.34f, 0.34f), MatFactory.Solid(Color.white, 0.4f));
+                Build.Part("Fin_R", PrimitiveType.Cube, go.transform, new Vector3(0.3f, 0f, -0.45f),
+                    new Vector3(0.06f, 0.34f, 0.34f), MatFactory.Solid(Color.white, 0.4f));
+            }
+            else
+            {
+                spinVisual = Build.Empty("Visual", go.transform).transform;
+
+                // Lofted cartoon rocket body + white racing stripe band.
+                Build.MeshObject("Hull", spinVisual, PowerUpMeshes.RocketBody(),
+                    MatFactory.Solid(new Color(0.96f, 0.24f, 0.20f), 0.72f, 0.10f), false);
+                var band = Build.MeshObject("Band", spinVisual, PowerUpMeshes.RocketBand(),
+                    MatFactory.Solid(new Color(0.96f, 0.97f, 0.98f), 0.65f), false);
+                Build.NoShadowRecursive(band);
+
+                // Lathed ogive nose cone aimed along +Z.
+                var nose = Build.MeshObject("Nose", spinVisual, PowerUpMeshes.RocketNose(),
+                    MatFactory.Glow(Palette.Gold, 1.35f), false);
+                nose.transform.localPosition = new Vector3(0f, 0f, 0.35f);
+                nose.transform.localRotation = Quaternion.Euler(0f, -90f, 0f);
+                Build.NoShadowRecursive(nose);
+
+                // Four swept airfoil fins around the tail.
+                Material finMat = MatFactory.Solid(new Color(0.95f, 0.96f, 0.98f), 0.55f);
+                Mesh finMesh = PowerUpMeshes.RocketFin();
+                for (int fi = 0; fi < 4; fi++)
+                {
+                    var fin = Build.MeshObject("Fin" + fi, spinVisual, finMesh, finMat, false);
+                    fin.transform.localRotation = Quaternion.Euler(0f, 0f, 45f + fi * 90f);
+                    Build.NoShadowRecursive(fin);
+                }
+
+                // Exhaust nozzle bell aimed backward along -Z.
+                var nozzle = Build.MeshObject("Nozzle", spinVisual, PowerUpMeshes.RocketNozzle(),
+                    MatFactory.Solid(new Color(0.22f, 0.24f, 0.28f), 0.72f, 0.65f), false);
+                nozzle.transform.localPosition = new Vector3(0f, 0f, -0.70f);
+                nozzle.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
+                Build.NoShadowRecursive(nozzle);
+            }
 
             var col = go.AddComponent<SphereCollider>();
             col.radius = 0.55f;
@@ -36,9 +81,16 @@ namespace CartoonRacer
             rb.isKinematic = true;
             rb.useGravity = false;
 
-            var trail = FX.Flames(go.transform, new Vector3(0f, 0f, -0.7f), new Color(1f, 0.6f, 0.2f));
+            float flameZ = LookSettings.Current == LookTier.Classic ? -0.7f : -0.76f;
+            var trail = FX.Flames(go.transform, new Vector3(0f, 0f, flameZ), new Color(1f, 0.6f, 0.2f));
             trail.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
             trail.Play();
+
+            if (LookSettings.Current != LookTier.Classic)
+            {
+                var smoke = PowerUpVFX.CreateRocketSmoke(go.transform, new Vector3(0f, 0f, -0.92f));
+                smoke.Play();
+            }
 
             var rocket = go.AddComponent<RocketProjectile>();
             rocket.Owner = owner;
@@ -46,6 +98,7 @@ namespace CartoonRacer
             rocket.Damage = damage;
             rocket.TurnRate = turnRate;
             rocket.Speed = speed;
+            rocket.SpinVisual = spinVisual;
         }
 
         public static void DropTrap(CarController owner, PowerUpType type)
@@ -55,24 +108,87 @@ namespace CartoonRacer
             var go = new GameObject(type == PowerUpType.Banana ? "BananaPeel" : "OilSlick");
             go.transform.position = pos;
 
-            if (type == PowerUpType.Banana)
+            Transform oilSheen = null;
+            MeshRenderer oilSheenRend = null;
+
+            if (LookSettings.Current == LookTier.Classic)
             {
-                var body = Build.Part("Peel", PrimitiveType.Capsule, go.transform, Vector3.zero,
-                    new Vector3(0.5f, 0.34f, 0.5f), MatFactory.Solid(new Color(1f, 0.87f, 0.2f), 0.55f),
-                    new Vector3(0f, 0f, 90f));
-                body.transform.localPosition = new Vector3(0f, 0.18f, 0f);
-                Build.Part("Tip", PrimitiveType.Sphere, go.transform, new Vector3(0.32f, 0.30f, 0f),
-                    new Vector3(0.22f, 0.22f, 0.22f), MatFactory.Solid(new Color(0.45f, 0.30f, 0.12f), 0.3f));
+                if (type == PowerUpType.Banana)
+                {
+                    var body = Build.Part("Peel", PrimitiveType.Capsule, go.transform, Vector3.zero,
+                        new Vector3(0.5f, 0.34f, 0.5f), MatFactory.Solid(new Color(1f, 0.87f, 0.2f), 0.55f),
+                        new Vector3(0f, 0f, 90f));
+                    body.transform.localPosition = new Vector3(0f, 0.18f, 0f);
+                    Build.Part("Tip", PrimitiveType.Sphere, go.transform, new Vector3(0.32f, 0.30f, 0f),
+                        new Vector3(0.22f, 0.22f, 0.22f), MatFactory.Solid(new Color(0.45f, 0.30f, 0.12f), 0.3f));
+                }
+                else
+                {
+                    // Opaque near-black with a purple sheen: reads as oil, not road paint, on device.
+                    Build.Part("Slick", PrimitiveType.Cylinder, go.transform, Vector3.zero,
+                        new Vector3(4.2f, 0.03f, 3.5f), MatFactory.Solid(new Color(0.09f, 0.08f, 0.12f), 0.9f));
+                    Build.Part("Blob1", PrimitiveType.Cylinder, go.transform, new Vector3(1.9f, 0.0f, 0.9f),
+                        new Vector3(1.3f, 0.028f, 1.1f), MatFactory.Solid(new Color(0.09f, 0.08f, 0.12f), 0.9f));
+                    Build.Part("Sheen", PrimitiveType.Cylinder, go.transform, new Vector3(0.5f, 0.025f, 0.4f),
+                        new Vector3(1.6f, 0.03f, 1.2f), MatFactory.Solid(new Color(0.4f, 0.32f, 0.55f), 0.95f));
+                }
+            }
+            else if (type == PowerUpType.Banana)
+            {
+                var peelRoot = Build.Empty("PeelVisual", go.transform).transform;
+                RaycastHit groundHit;
+                if (Physics.Raycast(pos + Vector3.up * 1.2f, Vector3.down, out groundHit, 4f, ~0, QueryTriggerInteraction.Ignore))
+                {
+                    float offsetY = Mathf.Clamp(groundHit.point.y - pos.y, -0.45f, 0.15f);
+                    peelRoot.localPosition = new Vector3(0f, offsetY, 0f);
+                }
+
+                Build.MeshObject("OuterPeel", peelRoot, PowerUpMeshes.BananaOuter(),
+                    MatFactory.Solid(new Color(1.00f, 0.86f, 0.14f), 0.62f), false);
+                var inner = Build.MeshObject("InnerPeel", peelRoot, PowerUpMeshes.BananaInner(),
+                    MatFactory.Solid(new Color(1.00f, 0.96f, 0.74f), 0.42f), false);
+                Build.NoShadowRecursive(inner);
+                var stem = Build.MeshObject("Stem", peelRoot, PowerUpMeshes.BananaStem(),
+                    MatFactory.Solid(new Color(0.38f, 0.23f, 0.09f), 0.30f), false);
+                Build.NoShadowRecursive(stem);
             }
             else
             {
-                // Opaque near-black with a purple sheen: reads as oil, not road paint, on device.
-                Build.Part("Slick", PrimitiveType.Cylinder, go.transform, Vector3.zero,
-                    new Vector3(4.2f, 0.03f, 3.5f), MatFactory.Solid(new Color(0.09f, 0.08f, 0.12f), 0.9f));
-                Build.Part("Blob1", PrimitiveType.Cylinder, go.transform, new Vector3(1.9f, 0.0f, 0.9f),
-                    new Vector3(1.3f, 0.028f, 1.1f), MatFactory.Solid(new Color(0.09f, 0.08f, 0.12f), 0.9f));
-                Build.Part("Sheen", PrimitiveType.Cylinder, go.transform, new Vector3(0.5f, 0.025f, 0.4f),
-                    new Vector3(1.6f, 0.03f, 1.2f), MatFactory.Solid(new Color(0.4f, 0.32f, 0.55f), 0.95f));
+                var oilRoot = Build.Empty("OilVisual", go.transform).transform;
+                RaycastHit groundHit;
+                if (Physics.Raycast(pos + Vector3.up * 1.5f, Vector3.down, out groundHit, 4.5f, ~0, QueryTriggerInteraction.Ignore))
+                {
+                    oilRoot.position = groundHit.point + groundHit.normal * 0.045f;
+                    oilRoot.rotation = Quaternion.FromToRotation(Vector3.up, groundHit.normal)
+                                     * Quaternion.Euler(0f, Random.value * 360f, 0f);
+                }
+                else
+                {
+                    oilRoot.localPosition = new Vector3(0f, -0.18f, 0f);
+                }
+
+                // Soft-edged glossy dark puddle with rainbow interference bands baked in.
+                var slickGo = Build.MeshObject("SlickBase", oilRoot, FX.HorizontalQuadMesh(),
+                    MatFactory.TransparentSurface(FXTextures.OilSlick, Color.white, false, true, -8, 0.6f, 2.0f), false);
+                slickGo.transform.localScale = new Vector3(5.0f, 1f, 4.4f);
+                Build.NoShadowRecursive(slickGo);
+
+                // Inner specular highlight core catching real sunlight glints inside the dark puddle.
+                var glossGo = Build.MeshObject("GlossCore", oilRoot, PowerUpMeshes.OilCoreDisc(),
+                    MatFactory.Glass(new Color(0.08f, 0.07f, 0.12f), 0.42f), false);
+                glossGo.transform.localPosition = new Vector3(0f, 0.008f, 0f);
+                glossGo.transform.localScale = new Vector3(2.40f, 1f, 2.10f);
+                Build.NoShadowRecursive(glossGo);
+
+                // Subtle animated iridescent rainbow shimmer ring inside the puddle.
+                var sheenGo = Build.MeshObject("RainbowSheen", oilRoot, FX.HorizontalQuadMesh(),
+                    MatFactory.TransparentSurface(FXTextures.SoftRing, Color.white, true, true, -7, 1.0f, 2.4f), false);
+                sheenGo.transform.localPosition = new Vector3(0.18f, 0.014f, 0.12f);
+                sheenGo.transform.localScale = new Vector3(3.05f, 1f, 2.65f);
+                Build.NoShadowRecursive(sheenGo);
+                oilSheen = sheenGo.transform;
+                oilSheenRend = sheenGo.GetComponent<MeshRenderer>();
+                PowerUpVFX.SetRendererColor(oilSheenRend, new Color(0.55f, 0.85f, 1.00f, 0.16f));
             }
 
             var col = go.AddComponent<SphereCollider>();
@@ -82,19 +198,28 @@ namespace CartoonRacer
             var trap = go.AddComponent<TrapObject>();
             trap.Type = type;
             trap.Owner = owner;
+            trap.OilSheen = oilSheen;
+            trap.OilSheenRend = oilSheenRend;
         }
 
         public static void Shockwave(CarController owner, float radius, float force)
         {
-            var go = new GameObject("Shockwave");
-            go.transform.position = owner.transform.position + Vector3.up * 0.6f;
-            var ring = Build.Part("Ring", PrimitiveType.Sphere, go.transform, Vector3.zero,
-                Vector3.one, MatFactory.Glass(new Color(0.75f, 0.45f, 1f), 0.5f));
-            var expander = go.AddComponent<ShockwaveVisual>();
-            expander.Ring = ring.transform;
-            expander.MaxRadius = radius;
+            if (LookSettings.Current == LookTier.Classic)
+            {
+                var go = new GameObject("Shockwave");
+                go.transform.position = owner.transform.position + Vector3.up * 0.6f;
+                var ring = Build.Part("Ring", PrimitiveType.Sphere, go.transform, Vector3.zero,
+                    Vector3.one, MatFactory.Glass(new Color(0.75f, 0.45f, 1f), 0.5f));
+                var expander = go.AddComponent<ShockwaveVisual>();
+                expander.Ring = ring.transform;
+                expander.MaxRadius = radius;
 
-            FX.Burst(go.transform.position, new Color(0.75f, 0.45f, 1f), 40, 12f, 0.7f, 0.6f);
+                FX.Burst(go.transform.position, new Color(0.75f, 0.45f, 1f), 40, 12f, 0.7f, 0.6f);
+            }
+            else
+            {
+                PowerUpVFX.Shockwave(owner.transform.position, owner.GroundNormal, radius);
+            }
 
             var racers = PowerUpUser.ActiveRacers();
             for (int i = 0; i < racers.Count; i++)
@@ -121,18 +246,77 @@ namespace CartoonRacer
             var go = new GameObject("Mine");
             go.transform.position = pos;
 
-            // Spiky black ball with a blinking fuse light — unmistakably a cartoon bomb.
-            Build.Part("Ball", PrimitiveType.Sphere, go.transform, Vector3.zero,
-                new Vector3(0.9f, 0.9f, 0.9f), MatFactory.Solid(new Color(0.16f, 0.15f, 0.20f), 0.5f));
-            var spikeMat = MatFactory.Solid(new Color(0.35f, 0.34f, 0.42f), 0.6f);
-            for (int i = 0; i < 6; i++)
+            MeshRenderer lampRend;
+            Transform lampHalo = null;
+            MeshRenderer lampHaloRend = null;
+
+            if (LookSettings.Current == LookTier.Classic)
             {
-                Vector3 dir = Quaternion.Euler(0f, i * 60f, 0f) * Vector3.forward;
-                Build.Part("Spike" + i, PrimitiveType.Cube, go.transform, dir * 0.5f,
-                    new Vector3(0.16f, 0.16f, 0.34f), spikeMat, Quaternion.LookRotation(dir).eulerAngles);
+                // Spiky black ball with a blinking fuse light — unmistakably a cartoon bomb.
+                Build.Part("Ball", PrimitiveType.Sphere, go.transform, Vector3.zero,
+                    new Vector3(0.9f, 0.9f, 0.9f), MatFactory.Solid(new Color(0.16f, 0.15f, 0.20f), 0.5f));
+                var spikeMat = MatFactory.Solid(new Color(0.35f, 0.34f, 0.42f), 0.6f);
+                for (int i = 0; i < 6; i++)
+                {
+                    Vector3 dir = Quaternion.Euler(0f, i * 60f, 0f) * Vector3.forward;
+                    Build.Part("Spike" + i, PrimitiveType.Cube, go.transform, dir * 0.5f,
+                        new Vector3(0.16f, 0.16f, 0.34f), spikeMat, Quaternion.LookRotation(dir).eulerAngles);
+                }
+                var lamp = Build.Part("Lamp", PrimitiveType.Sphere, go.transform, new Vector3(0f, 0.52f, 0f),
+                    new Vector3(0.24f, 0.24f, 0.24f), MatFactory.Glow(new Color(1f, 0.25f, 0.2f), 3f));
+                lampRend = lamp.GetComponent<MeshRenderer>();
             }
-            var lamp = Build.Part("Lamp", PrimitiveType.Sphere, go.transform, new Vector3(0f, 0.52f, 0f),
-                new Vector3(0.24f, 0.24f, 0.24f), MatFactory.Glow(new Color(1f, 0.25f, 0.2f), 3f));
+            else
+            {
+                var mineRoot = Build.Empty("MineVisual", go.transform).transform;
+                RaycastHit groundHit;
+                if (Physics.Raycast(pos + Vector3.up * 1.4f, Vector3.down, out groundHit, 4.5f, ~0, QueryTriggerInteraction.Ignore))
+                {
+                    mineRoot.position = groundHit.point + groundHit.normal * 0.52f;
+                    mineRoot.rotation = Quaternion.FromToRotation(Vector3.up, groundHit.normal);
+                }
+                else
+                {
+                    mineRoot.localPosition = new Vector3(0f, 0.16f, 0f);
+                }
+
+                // Crafted round cast-iron mine body with equatorial flange.
+                var bodyGo = Build.MeshObject("Body", mineRoot, PowerUpMeshes.MineBody(),
+                    MatFactory.Solid(new Color(0.18f, 0.19f, 0.24f), 0.55f, 0.48f), false);
+                bodyGo.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+
+                // Hazard orange-red accent band on upper shoulder.
+                var stripeGo = Build.MeshObject("HazardBand", mineRoot, PowerUpMeshes.MineStripe(),
+                    MatFactory.Solid(new Color(0.96f, 0.30f, 0.14f), 0.60f), false);
+                stripeGo.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+                Build.NoShadowRecursive(stripeGo);
+
+                // Six rounded contact horns around the upper dome.
+                var hornsGo = Build.MeshObject("Horns", mineRoot, PowerUpMeshes.MineHorns(),
+                    MatFactory.Solid(new Color(0.42f, 0.44f, 0.50f), 0.68f, 0.55f), false);
+                Build.NoShadowRecursive(hornsGo);
+
+                // Four little chunky splayed feet planted on the ground.
+                Build.MeshObject("Feet", mineRoot, PowerUpMeshes.MineFeet(),
+                    MatFactory.Solid(new Color(0.24f, 0.25f, 0.30f), 0.45f, 0.35f), false);
+
+                // Blinking domed beacon light on top + soft glowing halo flare.
+                var lampGo = Build.MeshObject("Lamp", mineRoot, PowerUpMeshes.MineLampDome(),
+                    MatFactory.Glow(new Color(1f, 0.24f, 0.18f), 3f), false);
+                lampGo.transform.localPosition = new Vector3(0f, 0.46f, 0f);
+                lampGo.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+                Build.NoShadowRecursive(lampGo);
+                lampRend = lampGo.GetComponent<MeshRenderer>();
+
+                var haloGo = Build.MeshObject("LampHalo", mineRoot, FX.QuadMesh(),
+                    MatFactory.TransparentSurface(FXTextures.SoftPuff, Color.white, true, true, 5, 1.4f, 3.0f), false);
+                haloGo.transform.localPosition = new Vector3(0f, 0.56f, 0f);
+                haloGo.transform.localScale = Vector3.one * 0.68f;
+                Build.NoShadowRecursive(haloGo);
+                lampHalo = haloGo.transform;
+                lampHaloRend = haloGo.GetComponent<MeshRenderer>();
+                PowerUpVFX.SetRendererColor(lampHaloRend, new Color(1f, 0.28f, 0.18f, 0.52f));
+            }
 
             var col = go.AddComponent<SphereCollider>();
             col.isTrigger = true;
@@ -140,7 +324,9 @@ namespace CartoonRacer
 
             var mine = go.AddComponent<MineObject>();
             mine.Owner = owner;
-            mine.Lamp = lamp.GetComponent<MeshRenderer>();
+            mine.Lamp = lampRend;
+            mine.LampHalo = lampHalo;
+            mine.LampHaloRend = lampHaloRend;
         }
 
         public static void FireTornado(CarController owner)
@@ -150,15 +336,66 @@ namespace CartoonRacer
             go.transform.rotation = Quaternion.LookRotation(
                 Vector3.ProjectOnPlane(owner.transform.forward, Vector3.up).normalized, Vector3.up);
 
-            // Stacked, widening discs that spin — a cartoon twister.
             var spin = Build.Empty("Funnel", go.transform).transform;
-            var mat = MatFactory.Glass(new Color(0.75f, 0.82f, 0.92f), 0.55f);
-            for (int i = 0; i < 5; i++)
+            Transform[] rings = null;
+            float[] ringBaseY = null;
+            float[] ringSpeeds = null;
+
+            if (LookSettings.Current == LookTier.Classic)
             {
-                float h = 0.5f + i * 0.85f;
-                float w = 0.9f + i * 0.75f;
-                Build.Part("Disc" + i, PrimitiveType.Cylinder, spin, new Vector3((i % 2) * 0.18f, h, 0f),
-                    new Vector3(w, 0.34f, w), mat);
+                // Stacked, widening discs that spin — a cartoon twister.
+                var mat = MatFactory.Glass(new Color(0.75f, 0.82f, 0.92f), 0.55f);
+                for (int i = 0; i < 5; i++)
+                {
+                    float h = 0.5f + i * 0.85f;
+                    float w = 0.9f + i * 0.75f;
+                    Build.Part("Disc" + i, PrimitiveType.Cylinder, spin, new Vector3((i % 2) * 0.18f, h, 0f),
+                        new Vector3(w, 0.34f, w), mat);
+                }
+            }
+            else
+            {
+                // Twisting funnel built from stacked, rotating, tapering soft vortex rings.
+                int count = LookSettings.Current == LookTier.Best ? 9 : 7;
+                rings = new Transform[count];
+                ringBaseY = new float[count];
+                ringSpeeds = new float[count];
+
+                Material discMat = MatFactory.TransparentSurface(
+                    FXTextures.VortexRing, new Color(0.84f, 0.90f, 0.97f, 0.46f), false, true, 2, 2.2f, 4.2f);
+                Material bandMat = MatFactory.TransparentSurface(
+                    Texture2D.whiteTexture, new Color(0.82f, 0.88f, 0.96f, 0.22f), false, true, 1, 2.2f, 4.2f);
+                Mesh bandMesh = PowerUpMeshes.TornadoBand();
+                Mesh quadMesh = FX.HorizontalQuadMesh();
+
+                for (int i = 0; i < count; i++)
+                {
+                    float frac = i / (float)(count - 1);
+                    float y = Mathf.Lerp(0.32f, 4.65f, frac);
+                    // Taper tightly near the base and flare gracefully into a wide funnel mouth.
+                    float r = Mathf.Lerp(0.60f, 2.45f, Mathf.Pow(frac, 1.35f));
+
+                    var ringPivot = Build.Empty("Ring" + i, spin, new Vector3(0f, y, 0f)).transform;
+                    ringPivot.localRotation = Quaternion.Euler(0f, i * 47f, 0f);
+
+                    var discGo = Build.MeshObject("Swirl", ringPivot, quadMesh, discMat, false);
+                    discGo.transform.localScale = new Vector3(r * 2.15f, 1f, r * 2.15f);
+                    Build.NoShadowRecursive(discGo);
+
+                    var bandGo = Build.MeshObject("Band", ringPivot, bandMesh, bandMat, false);
+                    bandGo.transform.localScale = new Vector3(r, Mathf.Lerp(0.58f, 1.05f, frac), r);
+                    Build.NoShadowRecursive(bandGo);
+
+                    rings[i] = ringPivot;
+                    ringBaseY[i] = y;
+                    ringSpeeds[i] = Mathf.Lerp(740f, 340f, frac);
+                }
+
+                // Swirling dust cloud and orbiting debris at the base.
+                var dust = PowerUpVFX.CreateTornadoBaseDust(go.transform);
+                dust.Play();
+                var debris = PowerUpVFX.CreateTornadoDebris(go.transform);
+                debris.Play();
             }
 
             var col = go.AddComponent<CapsuleCollider>();
@@ -174,12 +411,20 @@ namespace CartoonRacer
             var tornado = go.AddComponent<TornadoProjectile>();
             tornado.Owner = owner;
             tornado.Funnel = spin;
+            tornado.FunnelRings = rings;
+            tornado.RingBaseY = ringBaseY;
+            tornado.RingSpeeds = ringSpeeds;
         }
 
         public static void FreezeFlash(CarController victim)
         {
             if (victim == null) return;
-            FX.Burst(victim.transform.position + Vector3.up * 1.2f, new Color(0.6f, 0.95f, 1f), 34, 5f, 0.5f, 0.9f);
+            if (LookSettings.Current == LookTier.Classic)
+            {
+                FX.Burst(victim.transform.position + Vector3.up * 1.2f, new Color(0.6f, 0.95f, 1f), 34, 5f, 0.5f, 0.9f);
+                return;
+            }
+            PowerUpVFX.FreezeImpact(victim.transform.position + Vector3.up * 1.2f);
         }
 
         public static void Teleport(CarController car, RacerProgress progress)
@@ -191,12 +436,23 @@ namespace CartoonRacer
             int nearest = track.NearestIndex(car.transform.position);
             int destination = nearest + 9;
 
+            Vector3 startPos = car.transform.position;
+            Vector3 startFwd = car.transform.forward;
             Vector3 pos = track.Point(destination) + Vector3.up * 1.1f;
             Quaternion rot = Quaternion.LookRotation(track.Forward(destination), Vector3.up);
 
-            FX.Burst(car.transform.position + Vector3.up, new Color(0.45f, 0.8f, 1f), 40, 8f, 0.6f, 0.5f);
-            car.Teleport(pos, rot);
-            FX.Burst(pos + Vector3.up, new Color(0.45f, 0.8f, 1f), 40, 8f, 0.6f, 0.5f);
+            if (LookSettings.Current == LookTier.Classic)
+            {
+                FX.Burst(startPos + Vector3.up, new Color(0.45f, 0.8f, 1f), 40, 8f, 0.6f, 0.5f);
+                car.Teleport(pos, rot);
+                FX.Burst(pos + Vector3.up, new Color(0.45f, 0.8f, 1f), 40, 8f, 0.6f, 0.5f);
+            }
+            else
+            {
+                PowerUpVFX.TeleportPortal(startPos + Vector3.up * 0.45f, startFwd, false);
+                car.Teleport(pos, rot);
+                PowerUpVFX.TeleportPortal(pos + Vector3.up * 0.25f, rot * Vector3.forward, true);
+            }
         }
     }
 
@@ -229,6 +485,7 @@ namespace CartoonRacer
         public float TurnRate = 145f;
         public float Life = 7f;
         public float Damage = 20f;
+        public Transform SpinVisual;
 
         float _age;
 
@@ -237,6 +494,9 @@ namespace CartoonRacer
             float dt = Time.deltaTime;
             _age += dt;
             if (_age > Life) { Explode(false); return; }
+
+            if (SpinVisual != null)
+                SpinVisual.Rotate(0f, 0f, 320f * dt, Space.Self);
 
             if (Target != null)
             {
@@ -268,7 +528,10 @@ namespace CartoonRacer
 
         void Explode(bool hitCar, CarController victim = null)
         {
-            FX.Burst(transform.position, new Color(1f, 0.55f, 0.2f), 60, 13f, 1.1f, 0.75f);
+            if (LookSettings.Current == LookTier.Classic)
+                FX.Burst(transform.position, new Color(1f, 0.55f, 0.2f), 60, 13f, 1.1f, 0.75f);
+            else
+                PowerUpVFX.Explosion(transform.position, 1.0f);
             AudioManager.Play(SfxId.Explosion, transform.position);
 
             var racers = PowerUpUser.ActiveRacers();
@@ -300,6 +563,8 @@ namespace CartoonRacer
     {
         public CarController Owner;
         public MeshRenderer Lamp;
+        public Transform LampHalo;
+        public MeshRenderer LampHaloRend;
         public float Lifetime = 30f;
 
         float _age;
@@ -315,8 +580,18 @@ namespace CartoonRacer
         {
             _age += Time.deltaTime;
             if (_age > Lifetime) { Destroy(gameObject); return; }
+            float blink = Mathf.PingPong(_age * 2.2f, 1f);
+            bool lit = blink > 0.5f;
             if (Lamp != null)
-                Lamp.sharedMaterial = Mathf.PingPong(_age * 2.2f, 1f) > 0.5f ? _bright : _dim;
+                Lamp.sharedMaterial = lit ? _bright : _dim;
+            if (LampHalo != null && LampHaloRend != null)
+            {
+                Camera cam = Camera.main;
+                if (cam != null) LampHalo.rotation = cam.transform.rotation;
+                float camFade = PowerUpVFX.CameraProximityFade(LampHalo.position, 1.4f, 3.0f);
+                float a = (lit ? 0.58f : 0.10f) * camFade;
+                PowerUpVFX.SetRendererColor(LampHaloRend, new Color(1f, 0.28f, 0.18f, a));
+            }
         }
 
         void OnTriggerEnter(Collider other)
@@ -328,7 +603,10 @@ namespace CartoonRacer
             if (car == Owner && _age < 1.4f) return;   // grace so you don't eat your own drop
             if (car.IsGhost) return;
 
-            FX.Burst(transform.position + Vector3.up * 0.5f, new Color(1f, 0.5f, 0.15f), 70, 14f, 1.2f, 0.8f);
+            if (LookSettings.Current == LookTier.Classic)
+                FX.Burst(transform.position + Vector3.up * 0.5f, new Color(1f, 0.5f, 0.15f), 70, 14f, 1.2f, 0.8f);
+            else
+                PowerUpVFX.Explosion(transform.position + Vector3.up * 0.4f, 1.45f);
             AudioManager.Play(SfxId.Explosion, transform.position);
 
             var racers = PowerUpUser.ActiveRacers();
@@ -359,6 +637,9 @@ namespace CartoonRacer
     {
         public CarController Owner;
         public Transform Funnel;
+        public Transform[] FunnelRings;
+        public float[] RingBaseY;
+        public float[] RingSpeeds;
         public float Speed = 16f;
         public float Life = 6.5f;
 
@@ -376,7 +657,32 @@ namespace CartoonRacer
             _age += dt;
             if (_age > Life) { Fade(); return; }
 
-            if (Funnel != null) Funnel.Rotate(0f, 540f * dt, 0f, Space.Self);
+            if (FunnelRings != null && FunnelRings.Length > 0)
+            {
+                float enterScale = Mathf.Clamp01(_age / 0.25f);
+                float exitScale = Mathf.Clamp01((Life - _age) / 0.45f);
+                float env = Mathf.Min(enterScale, exitScale);
+                if (Funnel != null) Funnel.localScale = Vector3.one * Mathf.Max(0.05f, env);
+
+                int ringCount = FunnelRings.Length;
+                for (int r = 0; r < ringCount; r++)
+                {
+                    Transform rt = FunnelRings[r];
+                    if (rt == null) continue;
+                    float frac = r / (float)Mathf.Max(1, ringCount - 1);
+                    float swayAmp = Mathf.Lerp(0.06f, 0.46f, frac);
+                    float phase = _age * 5.2f + r * 0.65f;
+                    rt.localPosition = new Vector3(
+                        Mathf.Sin(phase) * swayAmp,
+                        RingBaseY[r],
+                        Mathf.Cos(phase * 0.85f) * swayAmp);
+                    rt.Rotate(0f, RingSpeeds[r] * dt, 0f, Space.Self);
+                }
+            }
+            else if (Funnel != null)
+            {
+                Funnel.Rotate(0f, 540f * dt, 0f, Space.Self);
+            }
 
             // Serpentine drift so it sweeps a wide path instead of a straight line.
             Vector3 side = Vector3.Cross(Vector3.up, _heading);
@@ -428,14 +734,28 @@ namespace CartoonRacer
         public PowerUpType Type = PowerUpType.Banana;
         public CarController Owner;
         public float Lifetime = 26f;
+        public Transform OilSheen;
+        public MeshRenderer OilSheenRend;
 
         float _age;
 
         void Update()
         {
-            _age += Time.deltaTime;
+            float dt = Time.deltaTime;
+            _age += dt;
             if (Type == PowerUpType.Banana)
-                transform.Rotate(0f, 90f * Time.deltaTime, 0f, Space.World);
+            {
+                transform.Rotate(0f, 90f * dt, 0f, Space.World);
+            }
+            else if (OilSheen != null && OilSheenRend != null)
+            {
+                OilSheen.Rotate(0f, 18f * dt, 0f, Space.Self);
+                float p = _age * 1.4f;
+                float rCol = 0.55f + 0.40f * Mathf.Cos(p);
+                float gCol = 0.55f + 0.40f * Mathf.Cos(p + 2.094f);
+                float bCol = 0.55f + 0.40f * Mathf.Cos(p + 4.188f);
+                PowerUpVFX.SetRendererColor(OilSheenRend, new Color(rCol, gCol, bCol, 0.16f));
+            }
             if (_age > Lifetime) Destroy(gameObject);
         }
 
@@ -453,7 +773,10 @@ namespace CartoonRacer
             {
                 car.ApplySpin(1.2f);
                 car.ApplySlow(1.0f, 0.5f);
-                FX.Burst(transform.position + Vector3.up * 0.4f, new Color(1f, 0.87f, 0.2f), 24, 5f, 0.4f, 0.8f);
+                if (LookSettings.Current == LookTier.Classic)
+                    FX.Burst(transform.position + Vector3.up * 0.4f, new Color(1f, 0.87f, 0.2f), 24, 5f, 0.4f, 0.8f);
+                else
+                    PowerUpVFX.BananaPop(transform.position + Vector3.up * 0.4f);
                 AudioManager.Play(SfxId.Bump, transform.position);
                 Destroy(gameObject);
             }

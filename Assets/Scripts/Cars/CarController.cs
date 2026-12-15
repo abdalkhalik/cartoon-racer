@@ -137,6 +137,7 @@ namespace CartoonRacer
         public System.Action<float> OnCrash;      // argument: impact strength 0..1
         public System.Action OnDriftSparks;
         public System.Action OnRespawned;
+        public System.Action OnShieldAbsorb;
 
         Vector3[] _springPoints;
         Vector3 _groundNormal = Vector3.up;
@@ -1452,6 +1453,7 @@ namespace CartoonRacer
         {
             if (!ShieldActive) return false;
             ShieldTimer = 0f;
+            if (OnShieldAbsorb != null) OnShieldAbsorb();
             return true;
         }
 

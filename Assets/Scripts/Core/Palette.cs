@@ -160,7 +160,8 @@ namespace CartoonRacer
             m.mainTexture = tex;
         }
 
-        static void ConfigureParticleMaterial(Material m, Texture2D tex, Color tint, bool additive, bool doubleSided, int queueOffset, bool enableFading)
+        static void ConfigureParticleMaterial(Material m, Texture2D tex, Color tint, bool additive, bool doubleSided, int queueOffset, bool enableFading,
+                                              float camNear = 1.0f, float camFar = 3.5f, int cullOverride = -1)
         {
             SetColor(m, tint);
             SetTexture(m, tex);
@@ -177,7 +178,11 @@ namespace CartoonRacer
                 ? UnityEngine.Rendering.BlendMode.One
                 : UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha));
             if (m.HasProperty("_ZWrite")) m.SetFloat("_ZWrite", 0f);
-            if (doubleSided && m.HasProperty("_Cull")) m.SetFloat("_Cull", (float)UnityEngine.Rendering.CullMode.Off);
+            if (m.HasProperty("_Cull"))
+            {
+                if (cullOverride >= 0) m.SetFloat("_Cull", (float)cullOverride);
+                else if (doubleSided) m.SetFloat("_Cull", (float)UnityEngine.Rendering.CullMode.Off);
+            }
 
             m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
             m.DisableKeyword("_ALPHATEST_ON");
@@ -190,16 +195,15 @@ namespace CartoonRacer
 
             if (enableFading)
             {
-                const float camNear = 1.0f;
-                const float camFar = 3.5f;
                 const float softNear = 0.0f;
                 const float softFar = 0.6f;
+                float fadeSpan = Mathf.Max(0.1f, camFar - camNear);
 
                 if (m.HasProperty("_CameraFadingEnabled")) m.SetFloat("_CameraFadingEnabled", 1f);
                 if (m.HasProperty("_CameraNearFadeDistance")) m.SetFloat("_CameraNearFadeDistance", camNear);
                 if (m.HasProperty("_CameraFarFadeDistance")) m.SetFloat("_CameraFarFadeDistance", camFar);
                 if (m.HasProperty("_CameraFadeParams"))
-                    m.SetVector("_CameraFadeParams", new Vector4(camNear, 1f / (camFar - camNear), 0f, 0f));
+                    m.SetVector("_CameraFadeParams", new Vector4(camNear, 1f / fadeSpan, 0f, 0f));
                 m.EnableKeyword("_FADING_ON");
 
                 if (m.HasProperty("_SoftParticlesEnabled"))
@@ -368,20 +372,51 @@ namespace CartoonRacer
             return ParticleAdditive(texture, Color.white, 5);
         }
 
-        /// <summary>Additive textured particle material with custom tint and queue offset.</summary>
-        public static Material ParticleAdditive(Texture2D texture, Color tint, int queueOffset = 5)
+        /// <summary>Additive textured particle material with custom tint, queue offset and culling mode.</summary>
+        public static Material ParticleAdditive(Texture2D texture, Color tint, int queueOffset = 5, bool doubleSided = false)
         {
             string texId = texture != null ? texture.GetEntityId().ToString() : "0";
-            string key = string.Format("PAdd|{0}|{1:F3}|{2:F3}|{3:F3}|{4:F3}|{5}",
-                texId, tint.r, tint.g, tint.b, tint.a, queueOffset);
+            string key = string.Format("PAdd|{0}|{1:F3}|{2:F3}|{3:F3}|{4:F3}|{5}|{6}",
+                texId, tint.r, tint.g, tint.b, tint.a, queueOffset, doubleSided ? 1 : 0);
             Material cached;
             if (Cache.TryGetValue(key, out cached) && cached != null) return cached;
 
             var m = FromTemplate("CR_Particle", ParticleShader);
             m.name = "CR_ParticleAdditive";
-            ConfigureParticleMaterial(m, texture, tint, true, false, queueOffset, true);
+            ConfigureParticleMaterial(m, texture, tint, true, doubleSided, queueOffset, true);
             Cache[key] = m;
             return m;
+        }
+
+        /// <summary>
+        /// Camera-faded transparent surface material built on the safe particle template so power-up
+        /// rings, shields, portals, slicks and afterimages never wash the screen at close range.
+        /// </summary>
+        public static Material TransparentSurface(Texture2D texture, Color tint, bool additive = false,
+                                                  bool doubleSided = false, int queueOffset = 0,
+                                                  float camNear = 1.8f, float camFar = 3.5f,
+                                                  UnityEngine.Rendering.CullMode cullMode = UnityEngine.Rendering.CullMode.Back)
+        {
+            Texture2D tex = texture != null ? texture : Texture2D.whiteTexture;
+            int cull = doubleSided ? (int)UnityEngine.Rendering.CullMode.Off : (int)cullMode;
+            string texId = tex.GetEntityId().ToString();
+            string key = string.Format("TS|{0}|{1:F3}|{2:F3}|{3:F3}|{4:F3}|{5}|{6}|{7}|{8:F2}|{9:F2}",
+                texId, tint.r, tint.g, tint.b, tint.a, additive ? 1 : 0, cull, queueOffset, camNear, camFar);
+            Material cached;
+            if (Cache.TryGetValue(key, out cached) && cached != null) return cached;
+
+            var m = FromTemplate("CR_Particle", ParticleShader);
+            m.name = additive ? "CR_TransparentAdd" : "CR_TransparentAlpha";
+            ConfigureParticleMaterial(m, tex, tint, additive, doubleSided, queueOffset, true, camNear, camFar, cull);
+            Cache[key] = m;
+            return m;
+        }
+
+        /// <summary>Soft spectral translucent body material for Ghost mode in Balanced and Best.</summary>
+        public static Material GhostBody(Color bodyColor)
+        {
+            Color spectral = Color.Lerp(bodyColor, new Color(0.72f, 0.95f, 1.00f), 0.42f);
+            return Glass(spectral, 0.34f);
         }
 
         /// <summary>Alpha-blended unlit vertex-coloured material for pooled tyre skid marks.</summary>

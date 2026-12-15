@@ -172,7 +172,10 @@ namespace CartoonRacer
 
                 case PowerUpType.Ghost:
                     _car.ApplyGhost(4.5f);
-                    FX.Burst(transform.position + Vector3.up, new Color(0.8f, 0.9f, 1f), 30, 6f, 0.6f, 0.7f);
+                    if (LookSettings.Current == LookTier.Classic)
+                        FX.Burst(transform.position + Vector3.up, new Color(0.8f, 0.9f, 1f), 30, 6f, 0.6f, 0.7f);
+                    else
+                        PowerUpVFX.GhostActivatePop(transform.position + Vector3.up);
                     AudioManager.Play(SfxId.Teleport, transform.position, 0.7f);
                     break;
 

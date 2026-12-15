@@ -19,6 +19,7 @@ namespace CartoonRacer
     {
         const string ArgFolder = "-autoshot";
         const string ArgLevels = "-autoshotLevels";
+        const string ArgPowerups = "-autoshotPowerups"; // fire every race power-up on the first level and capture each
         const string MobileQualityName = "Mobile";
 
         const float MenuWaitSeconds = 2f;
@@ -180,6 +181,9 @@ namespace CartoonRacer
                         yield return null;
                     yield return StartCoroutine(CaptureShot(prefix + "-b.png"));
 
+                    if (i == 0 && HasFlag(ArgPowerups) && !level.Battle)
+                        yield return StartCoroutine(PowerupShowcase(prefix));
+
                     if (i + 1 < levelIndices.Count)
                     {
                         director.GoToMenu();
@@ -202,6 +206,41 @@ namespace CartoonRacer
                 if (!completed)
                     Debug.LogError("[AutoShot] RunRoutine exited early before completing all shots.");
                 QuitNow();
+            }
+        }
+
+        static readonly PowerUpType[] ShowcaseTypes =
+        {
+            PowerUpType.Turbo, PowerUpType.Shield, PowerUpType.Rocket, PowerUpType.Banana, PowerUpType.Oil,
+            PowerUpType.Shockwave, PowerUpType.Freeze, PowerUpType.Magnet, PowerUpType.Giant,
+            PowerUpType.Teleport, PowerUpType.Mine, PowerUpType.Tornado, PowerUpType.Ghost
+        };
+
+        static bool HasFlag(string flag)
+        {
+            foreach (string a in Environment.GetCommandLineArgs())
+                if (string.Equals(a, flag, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        /// <summary>Grants and fires each race power-up on the player car and captures its effect twice.</summary>
+        IEnumerator PowerupShowcase(string prefix)
+        {
+            for (int t = 0; t < ShowcaseTypes.Length; t++)
+            {
+                var rm = RaceManager.Instance;
+                if (rm == null || rm.PlayerProgress == null || rm.State != RaceState.Racing) yield break;
+                var user = rm.PlayerProgress.GetComponent<PowerUpUser>();
+                if (user == null) yield break;
+                PowerUpType type = ShowcaseTypes[t];
+                user.Grant(type);
+                user.TryUse();
+                Debug.Log("[AutoShot] Power-up " + type);
+                yield return StartCoroutine(WaitRealtime(0.35f));
+                yield return StartCoroutine(CaptureShot(prefix + "-pu-" + type + "-a.png"));
+                yield return StartCoroutine(WaitRealtime(0.8f));
+                yield return StartCoroutine(CaptureShot(prefix + "-pu-" + type + "-b.png"));
+                yield return StartCoroutine(WaitRealtime(1.2f));
             }
         }
 

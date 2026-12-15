@@ -19,6 +19,17 @@ namespace CartoonRacer
         Vector3 _baseScale = Vector3.one;
         float _phase;
 
+        Transform _classicVisual;
+        Vector3 _classicBaseScale = Vector3.one;
+        Transform _craftedVisual;
+        Vector3 _craftedBaseScale = Vector3.one;
+        Transform _underGlow;
+        MeshRenderer _underGlowRend;
+        Vector3 _underGlowBaseScale = Vector3.one;
+        float _growT = 1f;
+        LookTier _builtTier;
+        bool _tierReady;
+
         void Awake()
         {
             if (Visual == null && transform.childCount > 0) Visual = transform.GetChild(0);
@@ -26,8 +37,114 @@ namespace CartoonRacer
             _phase = Random.value * 10f;
         }
 
+        void Start()
+        {
+            if (_classicVisual == null)
+            {
+                _classicVisual = Visual != null ? Visual : (transform.childCount > 0 ? transform.GetChild(0) : null);
+                if (_classicVisual != null) _classicBaseScale = _classicVisual.localScale;
+            }
+            ApplyLookTier();
+        }
+
+        void ApplyLookTier()
+        {
+            _builtTier = LookSettings.Current;
+            _tierReady = true;
+
+            if (_builtTier == LookTier.Classic)
+            {
+                if (_craftedVisual != null) _craftedVisual.gameObject.SetActive(false);
+                if (_underGlow != null) _underGlow.gameObject.SetActive(false);
+                Visual = _classicVisual;
+                _baseScale = _classicBaseScale;
+                if (Visual != null) Visual.gameObject.SetActive(Available);
+                return;
+            }
+
+            if (_craftedVisual == null) BuildCraftedVisual();
+            if (_classicVisual != null) _classicVisual.gameObject.SetActive(false);
+
+            Visual = _craftedVisual;
+            _baseScale = _craftedBaseScale;
+            if (Visual != null) Visual.gameObject.SetActive(Available);
+            if (_underGlow != null) _underGlow.gameObject.SetActive(Available);
+        }
+
+        void BuildCraftedVisual()
+        {
+            float scaleRatio = 1f;
+            if (_classicVisual != null)
+            {
+                var rend = _classicVisual.GetComponentInChildren<MeshRenderer>(true);
+                if (rend != null)
+                {
+                    Vector3 sz = rend.bounds.size;
+                    float maxDim = Mathf.Max(sz.x, Mathf.Max(sz.y, sz.z));
+                    if (maxDim > 0.3f && maxDim < 4.0f)
+                        scaleRatio = Mathf.Clamp(maxDim / 1.38f, 0.78f, 1.42f);
+                }
+            }
+
+            var rootGo = new GameObject("CraftedBox");
+            rootGo.transform.SetParent(transform, false);
+            rootGo.transform.localPosition = Vector3.zero;
+            rootGo.transform.localRotation = Quaternion.identity;
+            _craftedBaseScale = Vector3.one * scaleRatio;
+            rootGo.transform.localScale = _craftedBaseScale;
+            _craftedVisual = rootGo.transform;
+
+            // Glossy rounded golden cube.
+            var cubeGo = Build.MeshObject("Cube", _craftedVisual, PowerUpMeshes.ItemBoxCube(),
+                MatFactory.Solid(new Color(1.00f, 0.77f, 0.14f), 0.92f, 0.18f), false);
+            var cubeMr = cubeGo.GetComponent<MeshRenderer>();
+            if (cubeMr != null) cubeMr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+
+            // Softly glowing question-free star & sparkle-pip emblem on all six faces.
+            var emblemGo = Build.MeshObject("Emblems", _craftedVisual, PowerUpMeshes.ItemBoxEmblems(),
+                MatFactory.Glow(new Color(0.56f, 0.96f, 1.00f), 1.85f), false);
+            var emblemMr = emblemGo.GetComponent<MeshRenderer>();
+            if (emblemMr != null)
+            {
+                emblemMr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                emblemMr.receiveShadows = false;
+            }
+
+            // Soft radial glow pool underneath the floating box.
+            var glowGo = new GameObject("UnderGlow");
+            glowGo.transform.SetParent(transform, false);
+            var glowMf = glowGo.AddComponent<MeshFilter>();
+            glowMf.sharedMesh = FX.HorizontalQuadMesh();
+            _underGlowRend = glowGo.AddComponent<MeshRenderer>();
+            _underGlowRend.sharedMaterial = MatFactory.TransparentSurface(
+                FXTextures.SoftPuff, Color.white, true, true, -4, 1.4f, 3.0f);
+            _underGlowRend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            _underGlowRend.receiveShadows = false;
+
+            RaycastHit hit;
+            if (Physics.Raycast(transform.position + Vector3.up * 0.25f, Vector3.down, out hit, 4.5f, ~0, QueryTriggerInteraction.Ignore))
+            {
+                glowGo.transform.position = hit.point + hit.normal * 0.06f;
+                glowGo.transform.rotation = Quaternion.FromToRotation(Vector3.up, hit.normal);
+            }
+            else
+            {
+                glowGo.transform.localPosition = new Vector3(0f, -0.95f * scaleRatio, 0f);
+                glowGo.transform.localRotation = Quaternion.identity;
+            }
+
+            float glowDiam = 2.40f * scaleRatio;
+            _underGlowBaseScale = new Vector3(glowDiam, 1f, glowDiam);
+            glowGo.transform.localScale = _underGlowBaseScale;
+            _underGlow = glowGo.transform;
+            PowerUpVFX.SetRendererColor(_underGlowRend, new Color(1.00f, 0.86f, 0.36f, 0.44f));
+        }
+
         void Update()
         {
+            if (_tierReady && LookSettings.Current != _builtTier)
+                ApplyLookTier();
+
             float dt = Time.deltaTime;
 
             if (_hiddenTimer > 0f)
@@ -38,12 +155,43 @@ namespace CartoonRacer
             }
 
             _phase += dt;
-            if (Visual != null)
+            if (Visual == null) return;
+
+            if (!_tierReady || _builtTier == LookTier.Classic)
             {
                 Visual.localRotation = Quaternion.Euler(0f, _phase * 95f, Mathf.Sin(_phase * 2f) * 9f);
                 Visual.localPosition = new Vector3(0f, Mathf.Sin(_phase * 2.2f) * 0.28f, 0f);
                 _bounce = Mathf.Lerp(_bounce, 1f, 7f * dt);
                 Visual.localScale = _baseScale * _bounce;
+                return;
+            }
+
+            float bob = Mathf.Sin(_phase * 2.2f);
+            Visual.localRotation = Quaternion.Euler(
+                Mathf.Cos(_phase * 1.4f) * 5f,
+                _phase * 72f,
+                Mathf.Sin(_phase * 1.8f) * 8f);
+            Visual.localPosition = new Vector3(0f, bob * 0.24f, 0f);
+
+            float scaleMul = 1f;
+            if (_growT < 1f)
+            {
+                _growT = Mathf.Min(1f, _growT + dt / 0.46f);
+                // Smooth grow-back with a gentle cartoon overshoot that settles cleanly at 1.
+                float s = _growT;
+                float overshoot = Mathf.Sin(s * Mathf.PI) * 0.20f * (1f - s * 0.35f);
+                float ease = 1f - (1f - s) * (1f - s) * (1f - s);
+                scaleMul = Mathf.Max(0.03f, ease + overshoot);
+            }
+            Visual.localScale = _baseScale * scaleMul;
+
+            if (_underGlow != null && _underGlowRend != null)
+            {
+                float glowPulse = (1f - bob * 0.10f) * scaleMul;
+                _underGlow.localScale = _underGlowBaseScale * glowPulse;
+                float camFade = PowerUpVFX.CameraProximityFade(_underGlow.position, 1.4f, 3.0f);
+                float alpha = (0.40f + 0.08f * (1f - bob * 0.5f)) * scaleMul * camFade;
+                PowerUpVFX.SetRendererColor(_underGlowRend, new Color(1.00f, 0.86f, 0.36f, alpha));
             }
         }
 
@@ -72,7 +220,11 @@ namespace CartoonRacer
                                              vehicle));
             }
 
-            FX.Burst(transform.position, PowerUpUser.DisplayColor(user.Held), 26, 6f, 0.45f, 0.5f);
+            if (LookSettings.Current == LookTier.Classic)
+                FX.Burst(transform.position, PowerUpUser.DisplayColor(user.Held), 26, 6f, 0.45f, 0.5f);
+            else
+                PowerUpVFX.BoxCollectPop(transform.position, PowerUpUser.DisplayColor(user.Held));
+
             AudioManager.Play(SfxId.Pickup, transform.position);
             Hide();
         }
@@ -81,6 +233,7 @@ namespace CartoonRacer
         {
             _hiddenTimer = RespawnDelay;
             if (Visual != null) Visual.gameObject.SetActive(false);
+            if (_underGlow != null) _underGlow.gameObject.SetActive(false);
         }
 
         void Show()
@@ -88,7 +241,20 @@ namespace CartoonRacer
             if (Visual != null)
             {
                 Visual.gameObject.SetActive(true);
-                _bounce = 1.6f;
+                if (_builtTier == LookTier.Classic)
+                {
+                    _bounce = 1.6f;
+                }
+                else
+                {
+                    _growT = 0f;
+                    Visual.localScale = _baseScale * 0.03f;
+                    if (_underGlow != null)
+                    {
+                        _underGlow.gameObject.SetActive(true);
+                        _underGlow.localScale = _underGlowBaseScale * 0.03f;
+                    }
+                }
             }
         }
     }
