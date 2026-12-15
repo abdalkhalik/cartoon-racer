@@ -110,7 +110,27 @@ namespace CartoonRacer
         {
             int v = Mod(variant, 4);
             string tag = (towering ? "TowerCloud_" : "Cumulus_") + (moody ? "Moody_" : "Sun_") + v;
-            return GetOrCreate(tag, () => BuildCumulusCloud(v, towering, moody));
+            return GetOrCreate(tag, () => BuildCumulusCloud(v, towering, moody, industrial: false));
+        }
+
+        public static Mesh IndustrialCumulusCloud(int variant, bool towering)
+        {
+            int v = Mod(variant, 4);
+            string tag = (towering ? "TowerCloudInd_" : "CumulusInd_") + v;
+            return GetOrCreate(tag, () => BuildCumulusCloud(v, towering, moody: false, industrial: true));
+        }
+
+        public static Mesh CloudBankPuff(int variant, bool moody, bool industrial = false)
+        {
+            int v = Mod(variant, 3);
+            string styleTag = moody ? "Moody_" : (industrial ? "Ind_" : "Sun_");
+            return GetOrCreate("CloudBankPuff_" + styleTag + v, () => BuildCloudBankPuff(v, moody, industrial));
+        }
+
+        public static Mesh CloudWisp(int variant, bool industrial = false)
+        {
+            int v = Mod(variant, 2);
+            return GetOrCreate((industrial ? "CloudWispInd_" : "CloudWispSun_") + v, () => BuildCloudWisp(v, industrial));
         }
 
         public static Mesh SkyRingGateBody(float halfWidth, int variant, bool factoryStyle)
@@ -1112,218 +1132,698 @@ namespace CartoonRacer
         }
 
         // =====================================================================================
-        //  3. LAYERED CUMULUS CLOUDS & CLOUD-DECK FLIGHT LANE
+        //  3. SMOOTH PUFFY CUMULUS CLOUDS & BILLOWING CLOUD-DECK FLIGHT LANE
         // =====================================================================================
 
-        static Mesh BuildCumulusCloud(int variant, bool towering, bool moody)
+        sealed class SmoothMeshBuilder
         {
-            var b = new SceneryMeshBuilder();
-            int seed = 96100 + variant * 353 + (towering ? 1200 : 0) + (moody ? 2500 : 0);
-            var rng = new System.Random(seed);
+            readonly List<Vector3> _verts = new List<Vector3>(1024);
+            readonly List<Vector3> _norms = new List<Vector3>(1024);
+            readonly List<Color> _cols = new List<Color>(1024);
+            readonly List<Vector2> _uvs = new List<Vector2>(1024);
+            readonly List<int> _tris = new List<int>(2048);
 
-            Color underCol, midCol, topCol;
+            public void AddSmoothIndexed(Vector3[] verts, Vector3[] norms, Color[] cols, Vector2[] uvs, int[] tris)
+            {
+                int vBase = _verts.Count;
+                for (int i = 0; i < verts.Length; i++)
+                {
+                    _verts.Add(verts[i]);
+                    _norms.Add(norms[i]);
+                    _cols.Add(cols[i]);
+                    _uvs.Add(uvs[i]);
+                }
+                for (int i = 0; i < tris.Length; i++)
+                    _tris.Add(vBase + tris[i]);
+            }
+
+            public Mesh ToMesh(string meshName)
+            {
+                var mesh = new Mesh { name = meshName };
+                mesh.indexFormat = _verts.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+                mesh.vertices = _verts.ToArray();
+                mesh.normals = _norms.ToArray();
+                mesh.colors = _cols.ToArray();
+                mesh.uv = _uvs.ToArray();
+                mesh.triangles = _tris.ToArray();
+                mesh.RecalculateBounds();
+                return mesh;
+            }
+        }
+
+        struct CloudPalette
+        {
+            public Color BaseCol;
+            public Color MidCol;
+            public Color CrownCol;
+            public Color WarmRimCol;
+            public float RimStrength;
+        }
+
+        // Cloud meshes bake their warm sun-side rim along local +Z/+Y; WaterSkyDecorator aligns cloud yaw toward the world sun.
+        static readonly Vector3 CloudLocalSunDir = new Vector3(0f, 0.56f, 0.828f).normalized;
+
+        static CloudPalette GetCloudPalette(bool moody, bool industrial)
+        {
             if (moody)
             {
-                // Brooding silver-slate Thunder Bay storm clouds.
-                underCol = new Color(0.34f, 0.40f, 0.48f);
-                midCol   = new Color(0.56f, 0.62f, 0.69f);
-                topCol   = new Color(0.76f, 0.81f, 0.86f);
+                // Thunder Bay storm clouds: brooding slate-grey flat bases rising to lighter silver-grey tops.
+                return new CloudPalette
+                {
+                    BaseCol     = new Color(0.26f, 0.32f, 0.41f),
+                    MidCol      = new Color(0.47f, 0.54f, 0.63f),
+                    CrownCol    = new Color(0.76f, 0.81f, 0.87f),
+                    WarmRimCol  = new Color(0.88f, 0.91f, 0.95f),
+                    RimStrength = 0.40f
+                };
             }
-            else
+            if (industrial)
             {
-                // Crisp sunlit sky cumulus: bright creamy-white crowns with soft periwinkle blue-grey undersides.
-                underCol = new Color(0.60f, 0.70f, 0.82f);
-                midCol   = new Color(0.84f, 0.89f, 0.95f);
-                topCol   = new Color(0.98f, 0.99f, 1.00f);
+                // Sky Factory accent clouds: soft cool slate-blue bases, bright silver-white crowns, gentle warm rim.
+                return new CloudPalette
+                {
+                    BaseCol     = new Color(0.47f, 0.56f, 0.69f),
+                    MidCol      = new Color(0.75f, 0.81f, 0.89f),
+                    CrownCol    = new Color(0.92f, 0.95f, 0.98f),
+                    WarmRimCol  = new Color(0.99f, 0.94f, 0.84f),
+                    RimStrength = 0.55f
+                };
             }
+            // Sunlit sky cumulus: soft powder blue-grey bases, bright white crowns, warm creamy rim on the sun side.
+            return new CloudPalette
+            {
+                BaseCol     = new Color(0.54f, 0.65f, 0.80f),
+                MidCol      = new Color(0.81f, 0.87f, 0.94f),
+                CrownCol    = new Color(0.95f, 0.97f, 0.99f),
+                WarmRimCol  = new Color(1.00f, 0.95f, 0.83f),
+                RimStrength = 0.66f
+            };
+        }
+
+        static float SampleCloudBump(Vector3 dir, float bumpAmp, int seed)
+        {
+            float n = SceneryNoise.Fbm3D(dir.x * 1.15f + 2.3f, dir.y * 1.15f - 1.7f, dir.z * 1.15f + 4.1f, 2, seed);
+            float wave = Mathf.Sin(dir.x * 2.3f + seed * 0.17f) * Mathf.Cos(dir.z * 2.1f - seed * 0.13f);
+            return 1f + ((n - 0.5f) * 1.70f + wave * 0.14f) * bumpAmp;
+        }
+
+        static Vector3 EvaluateCloudLobeVertex(Vector3 center, Vector3 radii, Vector3 dir,
+                                               float bumpAmp, int seed, float flatBaseY, float flatBand)
+        {
+            float disp = SampleCloudBump(dir, bumpAmp, seed);
+            float yCompress = dir.y < 0f ? Mathf.Lerp(1f, 0.68f, -dir.y) : 1f;
+            Vector3 p = center + new Vector3(
+                dir.x * radii.x * disp,
+                dir.y * radii.y * disp * yCompress,
+                dir.z * radii.z * disp);
+
+            // C1-smooth monotonic soft-floor clamp flattens cloud bottoms cleanly without hard creases or inverted tris.
+            float yRef = flatBaseY + flatBand;
+            if (p.y < yRef)
+            {
+                float below = yRef - p.y;
+                p.y = yRef - flatBand * (below / (flatBand + 0.95f * below));
+            }
+            return p;
+        }
+
+        /// <summary>
+        /// Dedicated smooth puffy cloud lobe builder: ellipsoid with at least 14 segments and 8 rings,
+        /// smooth shared area-weighted normals, gentle low-frequency organic bumps, flattened base,
+        /// and height + sun-side warm rim vertex colouring.
+        /// </summary>
+        static void AddSmoothCloudLobe(SmoothMeshBuilder b, Vector3 center, Vector3 radii,
+                                       int segs, int rings, float bumpAmp, int seed,
+                                       float flatBaseY, float flatBand, float minY, float maxY,
+                                       Vector3 cloudCenter, Vector3 cloudExtent, CloudPalette pal)
+        {
+            int sCount = Mathf.Max(14, segs);
+            int rCount = Mathf.Max(8, rings);
+            int totalVerts = rCount * sCount + 2;
+            int botIdx = 0;
+            int topIdx = totalVerts - 1;
+
+            var verts = new Vector3[totalVerts];
+            var norms = new Vector3[totalVerts];
+            var cols  = new Color[totalVerts];
+            var uvs   = new Vector2[totalVerts];
+
+            verts[botIdx] = EvaluateCloudLobeVertex(center, radii, Vector3.down, bumpAmp, seed, flatBaseY, flatBand);
+            uvs[botIdx]   = new Vector2(0.5f, 0f);
+
+            for (int r = 0; r < rCount; r++)
+            {
+                float vFrac = (r + 1) / (float)(rCount + 1);
+                float elev = Mathf.Lerp(-Mathf.PI * 0.5f, Mathf.PI * 0.5f, vFrac);
+                float ce = Mathf.Cos(elev);
+                float se = Mathf.Sin(elev);
+
+                for (int j = 0; j < sCount; j++)
+                {
+                    float az = (j / (float)sCount) * (Mathf.PI * 2f);
+                    Vector3 dir = new Vector3(Mathf.Cos(az) * ce, se, Mathf.Sin(az) * ce);
+                    int vIdx = 1 + r * sCount + j;
+                    verts[vIdx] = EvaluateCloudLobeVertex(center, radii, dir, bumpAmp, seed, flatBaseY, flatBand);
+                    uvs[vIdx]   = new Vector2(j / (float)sCount, vFrac);
+                }
+            }
+
+            verts[topIdx] = EvaluateCloudLobeVertex(center, radii, Vector3.up, bumpAmp, seed, flatBaseY, flatBand);
+            uvs[topIdx]   = new Vector2(0.5f, 1f);
+
+            var tris = new int[2 * rCount * sCount * 3];
+            int ti = 0;
+
+            // Bottom cap (-Y outward)
+            for (int j = 0; j < sCount; j++)
+            {
+                int jNext = (j + 1) % sCount;
+                tris[ti++] = botIdx;
+                tris[ti++] = 1 + j;
+                tris[ti++] = 1 + jNext;
+            }
+
+            // Middle latitude strips (verified radial outward)
+            for (int r = 0; r < rCount - 1; r++)
+            {
+                int row0 = 1 + r * sCount;
+                int row1 = 1 + (r + 1) * sCount;
+                for (int j = 0; j < sCount; j++)
+                {
+                    int jNext = (j + 1) % sCount;
+                    int p00 = row0 + j;
+                    int p01 = row0 + jNext;
+                    int p10 = row1 + j;
+                    int p11 = row1 + jNext;
+                    tris[ti++] = p00; tris[ti++] = p10; tris[ti++] = p11;
+                    tris[ti++] = p00; tris[ti++] = p11; tris[ti++] = p01;
+                }
+            }
+
+            // Top cap (+Y outward)
+            int lastRow = 1 + (rCount - 1) * sCount;
+            for (int j = 0; j < sCount; j++)
+            {
+                int jNext = (j + 1) % sCount;
+                tris[ti++] = topIdx;
+                tris[ti++] = lastRow + jNext;
+                tris[ti++] = lastRow + j;
+            }
+
+            // Smooth shared area-weighted vertex normals across the entire lobe.
+            for (int k = 0; k < tris.Length; k += 3)
+            {
+                int i0 = tris[k];
+                int i1 = tris[k + 1];
+                int i2 = tris[k + 2];
+                Vector3 faceN = Vector3.Cross(verts[i1] - verts[i0], verts[i2] - verts[i0]);
+                norms[i0] += faceN;
+                norms[i1] += faceN;
+                norms[i2] += faceN;
+            }
+
+            float ySpan = Mathf.Max(0.5f, maxY - minY);
+            float invEx = 1f / Mathf.Max(0.5f, cloudExtent.x);
+            float invEy = 1f / Mathf.Max(0.5f, cloudExtent.y);
+            float invEz = 1f / Mathf.Max(0.5f, cloudExtent.z);
+
+            for (int vi = 0; vi < totalVerts; vi++)
+            {
+                Vector3 p = verts[vi];
+                Vector3 geomN = norms[vi].sqrMagnitude > 1e-8f ? norms[vi].normalized : Vector3.up;
+                Vector3 rel = p - cloudCenter;
+                Vector3 hullN = new Vector3(rel.x * invEx, rel.y * invEy, rel.z * invEz);
+                if (hullN.sqrMagnitude > 1e-8f)
+                    hullN.Normalize();
+                else
+                    hullN = geomN;
+
+                // Blend gently with the cohesive cloud-envelope normal so overlapping lobes read as one soft volume.
+                Vector3 smoothN = Vector3.Lerp(geomN, hullN, 0.24f).normalized;
+                norms[vi] = smoothN;
+
+                float hNorm = Mathf.Clamp01((p.y - minY) / ySpan);
+                float upFactor = Mathf.Clamp01(smoothN.y * 0.50f + 0.50f);
+                float shadeT = Mathf.Clamp01(hNorm * 0.62f + upFactor * 0.38f);
+                if (smoothN.y < -0.15f)
+                    shadeT *= Mathf.Lerp(1f, 0.42f, Mathf.Clamp01((-smoothN.y - 0.15f) / 0.65f));
+
+                Color col = shadeT < 0.48f
+                    ? Color.Lerp(pal.BaseCol, pal.MidCol, shadeT / 0.48f)
+                    : Color.Lerp(pal.MidCol, pal.CrownCol, (shadeT - 0.48f) / 0.52f);
+
+                // Warm rim on the sun-facing upper flank & crown.
+                float sunAlign = Mathf.Clamp01(Vector3.Dot(smoothN, CloudLocalSunDir));
+                float sunPosBias = Mathf.Clamp01((Vector3.Dot(rel, CloudLocalSunDir) * invEz) * 0.45f + 0.55f);
+                float rimMask = Mathf.Pow(sunAlign, 1.35f) * SceneryNoise.SmoothStep(0.28f, 0.88f, hNorm) * sunPosBias;
+                col = Color.Lerp(col, pal.WarmRimCol, Mathf.Clamp01(rimMask * pal.RimStrength));
+
+                // Soft cool shadow enrichment on the anti-sun underside flank.
+                float backShadow = Mathf.Clamp01(-Vector3.Dot(smoothN, CloudLocalSunDir)) * (1f - hNorm * 0.55f);
+                col = Color.Lerp(col, pal.BaseCol, backShadow * 0.24f);
+
+                cols[vi] = col;
+            }
+
+            b.AddSmoothIndexed(verts, norms, cols, uvs, tris);
+        }
+
+        static Mesh BuildCumulusCloud(int variant, bool towering, bool moody, bool industrial)
+        {
+            var b = new SmoothMeshBuilder();
+            int seed = 96100 + variant * 353 + (towering ? 1200 : 0) + (moody ? 2500 : 0) + (industrial ? 3900 : 0);
+            var rng = new System.Random(seed);
+            CloudPalette pal = GetCloudPalette(moody, industrial);
 
             if (!towering)
             {
-                // Broad flattened base pillow + 5-6 sculpted upper cumulus domes (NOT smooth spheres!).
-                float minY = -2.2f;
-                float maxY = 4.6f;
+                // 4 larger overlapping smooth lobes with a flattened cumulus base (~960 tris total).
+                float flatBaseY = -1.05f;
+                float flatBand  = 1.65f;
+                float minY      = -1.05f;
+                float maxY      = 4.65f;
+                Vector3 cloudCenter = new Vector3(0f, 1.15f, 0f);
+                Vector3 cloudExtent = new Vector3(6.2f, 3.2f, 4.6f);
 
-                FoliageMeshes.AddOrganicCanopyLobe(b, new Vector3(0f, -0.15f, 0f), new Vector3(4.8f, 1.85f, 3.6f),
-                    segs: 8, rings: 2, noiseAmp: 0.18f, seed: seed + 11, minY: minY, maxY: maxY, underCol, midCol, topCol);
+                float crownShiftX = variant == 0 ? -0.75f : (variant == 1 ? 0.85f : (variant == 2 ? -0.25f : 1.05f));
+                float crownShiftZ = (variant & 1) == 0 ? 0.35f : -0.35f;
 
-                int domes = 5 + (variant & 1);
-                for (int d = 0; d < domes; d++)
-                {
-                    float ang = (d / (float)domes) * (Mathf.PI * 2f) + variant * 0.55f;
-                    float dist = d == 0 ? 0.3f : SceneryNoise.Range(rng, 1.8f, 3.4f);
-                    float y = d == 0 ? SceneryNoise.Range(rng, 1.45f, 2.25f) : SceneryNoise.Range(rng, 0.45f, 1.55f);
-                    float rx = d == 0 ? SceneryNoise.Range(rng, 2.6f, 3.3f) : SceneryNoise.Range(rng, 1.7f, 2.6f);
-                    float ry = d == 0 ? SceneryNoise.Range(rng, 1.9f, 2.5f) : SceneryNoise.Range(rng, 1.2f, 1.8f);
-                    Vector3 center = new Vector3(Mathf.Cos(ang) * dist * 1.15f, y, Mathf.Sin(ang) * dist * 0.82f);
-                    FoliageMeshes.AddOrganicCanopyLobe(b, center, new Vector3(rx, ry, rx * 0.88f),
-                        segs: 7, rings: 2, noiseAmp: 0.19f, seed: seed + 47 + d * 31, minY: minY, maxY: maxY, underCol, midCol, topCol);
-                }
+                // Broad flattened base pillow.
+                AddSmoothCloudLobe(b, new Vector3(0f, -0.05f, 0f),
+                    new Vector3(5.3f + SceneryNoise.Range(rng, -0.3f, 0.4f), 2.05f, 3.9f + SceneryNoise.Range(rng, -0.2f, 0.3f)),
+                    segs: 16, rings: 8, bumpAmp: 0.085f, seed: seed + 11,
+                    flatBaseY, flatBand, minY, maxY, cloudCenter, cloudExtent, pal);
+
+                // Lofty central-offset crown puff.
+                AddSmoothCloudLobe(b, new Vector3(crownShiftX, SceneryNoise.Range(rng, 1.75f, 2.20f), crownShiftZ),
+                    new Vector3(SceneryNoise.Range(rng, 3.2f, 3.7f), SceneryNoise.Range(rng, 2.35f, 2.75f), SceneryNoise.Range(rng, 2.85f, 3.30f)),
+                    segs: 16, rings: 8, bumpAmp: 0.095f, seed: seed + 47,
+                    flatBaseY, flatBand, minY, maxY, cloudCenter, cloudExtent, pal);
+
+                // Left billowing shoulder puff.
+                AddSmoothCloudLobe(b, new Vector3(SceneryNoise.Range(rng, -3.7f, -2.9f), SceneryNoise.Range(rng, 0.65f, 1.25f), SceneryNoise.Range(rng, -0.7f, 0.7f)),
+                    new Vector3(SceneryNoise.Range(rng, 2.65f, 3.15f), SceneryNoise.Range(rng, 1.75f, 2.15f), SceneryNoise.Range(rng, 2.40f, 2.85f)),
+                    segs: 14, rings: 8, bumpAmp: 0.090f, seed: seed + 83,
+                    flatBaseY, flatBand, minY, maxY, cloudCenter, cloudExtent, pal);
+
+                // Right billowing shoulder puff.
+                AddSmoothCloudLobe(b, new Vector3(SceneryNoise.Range(rng, 2.9f, 3.8f), SceneryNoise.Range(rng, 0.55f, 1.15f), SceneryNoise.Range(rng, -0.7f, 0.7f)),
+                    new Vector3(SceneryNoise.Range(rng, 2.60f, 3.20f), SceneryNoise.Range(rng, 1.65f, 2.10f), SceneryNoise.Range(rng, 2.35f, 2.80f)),
+                    segs: 14, rings: 8, bumpAmp: 0.090f, seed: seed + 127,
+                    flatBaseY, flatBand, minY, maxY, cloudCenter, cloudExtent, pal);
 
                 return b.ToMesh("Cumulus_" + variant);
             }
             else
             {
-                // Grand towering cumulonimbus horizon cloud bank (broad shaded base -> billowing middle -> sunlit turret crown!).
-                float minY = -4.0f;
-                float maxY = 21.0f;
+                // Grand towering cumulus horizon cloud / stormhead built from 5 large overlapping smooth lobes (~1,184 tris total).
+                float flatBaseY = -1.6f;
+                float flatBand  = 3.4f;
+                float minY      = -1.6f;
+                float maxY      = 20.6f;
+                Vector3 cloudCenter = new Vector3(0f, 7.2f, 0f);
+                Vector3 cloudExtent = new Vector3(16.5f, 12.5f, 11.5f);
 
-                // Wide flat-bottomed cloud base shelf (3 overlapping base banks).
-                FoliageMeshes.AddOrganicCanopyLobe(b, new Vector3(0f, 0.5f, 0f), new Vector3(13.5f, 4.2f, 9.5f),
-                    segs: 9, rings: 2, noiseAmp: 0.18f, seed: seed + 19, minY: minY, maxY: maxY, underCol, midCol, topCol);
-                FoliageMeshes.AddOrganicCanopyLobe(b, new Vector3(-9.5f, 0.2f, 2.2f), new Vector3(8.5f, 3.4f, 7.2f),
-                    segs: 8, rings: 2, noiseAmp: 0.18f, seed: seed + 41, minY: minY, maxY: maxY, underCol, midCol, topCol);
-                FoliageMeshes.AddOrganicCanopyLobe(b, new Vector3( 9.8f, 0.4f, -1.8f), new Vector3(9.2f, 3.6f, 7.5f),
-                    segs: 8, rings: 2, noiseAmp: 0.18f, seed: seed + 67, minY: minY, maxY: maxY, underCol, midCol, topCol);
+                float summitShift = variant == 0 ? 1.8f : (variant == 1 ? -2.2f : (variant == 2 ? 0.6f : -1.2f));
 
-                // Mid billowing cumulus shoulders.
-                for (int m = 0; m < 4; m++)
-                {
-                    float mx = Mathf.Lerp(-8.5f, 8.5f, m / 3f) + SceneryNoise.Range(rng, -1.2f, 1.2f);
-                    float my = SceneryNoise.Range(rng, 4.5f, 7.8f);
-                    float mz = SceneryNoise.Range(rng, -3.5f, 3.5f);
-                    float mr = SceneryNoise.Range(rng, 5.2f, 7.2f);
-                    FoliageMeshes.AddOrganicCanopyLobe(b, new Vector3(mx, my, mz), new Vector3(mr, mr * 0.78f, mr * 0.85f),
-                        segs: 8, rings: 2, noiseAmp: 0.20f, seed: seed + 113 + m * 29, minY: minY, maxY: maxY, underCol, midCol, topCol);
-                }
+                // Wide flat-bottomed cloud base shelf.
+                AddSmoothCloudLobe(b, new Vector3(0f, 0.6f, 0f),
+                    new Vector3(14.6f, 4.7f, 10.4f),
+                    segs: 16, rings: 8, bumpAmp: 0.085f, seed: seed + 19,
+                    flatBaseY, flatBand, minY, maxY, cloudCenter, cloudExtent, pal);
 
-                // Towering bright sunlit cauliflower summit turrets!
-                float summitShift = variant % 2 == 0 ? 1.8f : -2.2f;
-                FoliageMeshes.AddOrganicCanopyLobe(b, new Vector3(summitShift, 11.8f, 0.5f), new Vector3(6.8f, 5.8f, 6.0f),
-                    segs: 8, rings: 3, noiseAmp: 0.20f, seed: seed + 241, minY: minY, maxY: maxY, underCol, midCol, topCol);
-                FoliageMeshes.AddOrganicCanopyLobe(b, new Vector3(summitShift - 4.2f, 10.2f, -1.8f), new Vector3(4.8f, 4.4f, 4.5f),
-                    segs: 7, rings: 2, noiseAmp: 0.20f, seed: seed + 277, minY: minY, maxY: maxY, underCol, midCol, topCol);
-                FoliageMeshes.AddOrganicCanopyLobe(b, new Vector3(summitShift + 1.2f, 16.5f, 0.2f), new Vector3(4.6f, 4.2f, 4.2f),
-                    segs: 7, rings: 2, noiseAmp: 0.21f, seed: seed + 311, minY: minY, maxY: maxY, underCol, midCol, topCol);
+                // Left & right billowing mid-level shoulders.
+                AddSmoothCloudLobe(b, new Vector3(-8.2f + SceneryNoise.Range(rng, -0.8f, 0.8f), SceneryNoise.Range(rng, 3.8f, 5.1f), SceneryNoise.Range(rng, 0.4f, 2.2f)),
+                    new Vector3(SceneryNoise.Range(rng, 7.8f, 9.0f), SceneryNoise.Range(rng, 4.8f, 5.6f), SceneryNoise.Range(rng, 7.0f, 8.0f)),
+                    segs: 14, rings: 8, bumpAmp: 0.090f, seed: seed + 61,
+                    flatBaseY, flatBand, minY, maxY, cloudCenter, cloudExtent, pal);
+
+                AddSmoothCloudLobe(b, new Vector3(8.5f + SceneryNoise.Range(rng, -0.8f, 0.8f), SceneryNoise.Range(rng, 3.4f, 4.8f), SceneryNoise.Range(rng, -2.2f, -0.3f)),
+                    new Vector3(SceneryNoise.Range(rng, 8.0f, 9.2f), SceneryNoise.Range(rng, 4.6f, 5.4f), SceneryNoise.Range(rng, 7.2f, 8.2f)),
+                    segs: 14, rings: 8, bumpAmp: 0.090f, seed: seed + 109,
+                    flatBaseY, flatBand, minY, maxY, cloudCenter, cloudExtent, pal);
+
+                // Grand billowing cauliflower main dome.
+                AddSmoothCloudLobe(b, new Vector3(summitShift, SceneryNoise.Range(rng, 9.2f, 10.4f), 0.4f),
+                    new Vector3(SceneryNoise.Range(rng, 7.4f, 8.4f), SceneryNoise.Range(rng, 6.3f, 7.2f), SceneryNoise.Range(rng, 6.6f, 7.5f)),
+                    segs: 16, rings: 8, bumpAmp: 0.095f, seed: seed + 173,
+                    flatBaseY, flatBand, minY, maxY, cloudCenter, cloudExtent, pal);
+
+                // Sunlit crowning summit turret.
+                float turretOffX = (variant & 1) == 0 ? -1.4f : 1.6f;
+                AddSmoothCloudLobe(b, new Vector3(summitShift + turretOffX, SceneryNoise.Range(rng, 14.6f, 16.0f), -0.3f),
+                    new Vector3(SceneryNoise.Range(rng, 5.0f, 5.8f), SceneryNoise.Range(rng, 4.6f, 5.4f), SceneryNoise.Range(rng, 4.7f, 5.4f)),
+                    segs: 14, rings: 8, bumpAmp: 0.100f, seed: seed + 241,
+                    flatBaseY, flatBand, minY, maxY, cloudCenter, cloudExtent, pal);
 
                 return b.ToMesh("TowerCloud_" + variant);
             }
         }
 
+        static Mesh BuildCloudBankPuff(int variant, bool moody, bool industrial)
+        {
+            var b = new SmoothMeshBuilder();
+            int seed = 96800 + variant * 277 + (moody ? 1400 : 0) + (industrial ? 2900 : 0);
+            var rng = new System.Random(seed);
+            CloudPalette pal = GetCloudPalette(moody, industrial);
+
+            // Compact 3-lobe smooth flattened cloud bank puff (~672 tris) that dissolves the cloud-deck lane edge!
+            float flatBaseY = -1.25f;
+            float flatBand  = 1.45f;
+            float minY      = -1.25f;
+            float maxY      = 3.10f;
+            Vector3 cloudCenter = new Vector3(0f, 0.55f, 0f);
+            Vector3 cloudExtent = new Vector3(4.5f, 2.4f, 3.6f);
+
+            float shiftX = variant == 0 ? -0.95f : (variant == 1 ? 1.05f : -0.35f);
+
+            AddSmoothCloudLobe(b, new Vector3(0f, -0.10f, 0f),
+                new Vector3(3.65f, 1.65f, 3.10f),
+                segs: 14, rings: 8, bumpAmp: 0.085f, seed: seed + 13,
+                flatBaseY, flatBand, minY, maxY, cloudCenter, cloudExtent, pal);
+
+            AddSmoothCloudLobe(b, new Vector3(shiftX, SceneryNoise.Range(rng, 0.95f, 1.35f), 0.35f),
+                new Vector3(SceneryNoise.Range(rng, 2.45f, 2.85f), SceneryNoise.Range(rng, 1.65f, 2.00f), SceneryNoise.Range(rng, 2.25f, 2.65f)),
+                segs: 14, rings: 8, bumpAmp: 0.090f, seed: seed + 53,
+                flatBaseY, flatBand, minY, maxY, cloudCenter, cloudExtent, pal);
+
+            AddSmoothCloudLobe(b, new Vector3(-shiftX * 1.25f, SceneryNoise.Range(rng, 0.45f, 0.85f), -0.50f),
+                new Vector3(SceneryNoise.Range(rng, 2.25f, 2.65f), SceneryNoise.Range(rng, 1.35f, 1.65f), SceneryNoise.Range(rng, 2.05f, 2.45f)),
+                segs: 14, rings: 8, bumpAmp: 0.085f, seed: seed + 97,
+                flatBaseY, flatBand, minY, maxY, cloudCenter, cloudExtent, pal);
+
+            return b.ToMesh("CloudBankPuff_" + variant);
+        }
+
+        static Mesh BuildCloudWisp(int variant, bool industrial)
+        {
+            var b = new SmoothMeshBuilder();
+            int seed = 96950 + variant * 193 + (industrial ? 1700 : 0);
+            CloudPalette pal = GetCloudPalette(moody: false, industrial: industrial);
+
+            // Airy 2-lobe smooth flattened cloud wisp (~448 tris).
+            float flatBaseY = -0.65f;
+            float flatBand  = 0.85f;
+            float minY      = -0.65f;
+            float maxY      = 1.85f;
+            Vector3 cloudCenter = new Vector3(0f, 0.30f, 0f);
+            Vector3 cloudExtent = new Vector3(4.2f, 1.4f, 2.6f);
+
+            float dirSign = variant == 0 ? 1f : -1f;
+            AddSmoothCloudLobe(b, new Vector3(-1.15f * dirSign, 0.08f, -0.15f),
+                new Vector3(3.05f, 1.12f, 2.15f),
+                segs: 14, rings: 8, bumpAmp: 0.080f, seed: seed + 17,
+                flatBaseY, flatBand, minY, maxY, cloudCenter, cloudExtent, pal);
+
+            AddSmoothCloudLobe(b, new Vector3(1.35f * dirSign, 0.42f, 0.22f),
+                new Vector3(2.35f, 1.22f, 1.90f),
+                segs: 14, rings: 8, bumpAmp: 0.085f, seed: seed + 67,
+                flatBaseY, flatBand, minY, maxY, cloudCenter, cloudExtent, pal);
+
+            return b.ToMesh("CloudWisp_" + variant);
+        }
+
+        static float SmoothMax(float a, float b, float k)
+        {
+            float h = Mathf.Clamp01(0.5f + 0.5f * (b - a) / k);
+            return Mathf.Lerp(a, b, h) + k * h * (1f - h);
+        }
+
         /// <summary>
-        /// Replaces the flat white sky slab with a continuous sculpted lumpy cumulus cloud deck
-        /// underneath the flight lane (bright sunlit tops, soft cool blue-grey undersides and crevices).
+        /// Smooth C1 cellular billowing mound field in [0, 1] for the sky cloud-deck lane:
+        /// broad rounded cumulus pillows (~8.4 m spacing) separated by soft curved hollows.
+        /// </summary>
+        static float SampleLaneBillow(float x, float z, int seed)
+        {
+            const float cellSize = 8.4f;
+            int gx = Mathf.FloorToInt(x / cellSize);
+            int gz = Mathf.FloorToInt(z / cellSize);
+
+            float best = 0f;
+            for (int dz = -1; dz <= 1; dz++)
+            {
+                int cz = gz + dz;
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    int cx = gx + dx;
+                    float jx = 0.18f + 0.64f * SceneryNoise.Hash(cx * 31 + 7, cz * 17 + 13, seed);
+                    float jz = 0.18f + 0.64f * SceneryNoise.Hash(cx * 19 + 11, cz * 37 + 5, seed + 43);
+                    float px = (cx + jx) * cellSize;
+                    float pz = (cz + jz) * cellSize;
+
+                    float rad = cellSize * (0.62f + 0.24f * SceneryNoise.Hash(cx * 13 + cz * 29, seed, 71));
+                    float amp = 0.80f + 0.22f * SceneryNoise.Hash(cx * 23 - cz * 11, seed, 97);
+
+                    float ddx = x - px;
+                    float ddz = z - pz;
+                    float u2 = (ddx * ddx + ddz * ddz) / (rad * rad);
+                    if (u2 < 1f)
+                    {
+                        float s = 1f - u2;
+                        float dome = s * s * amp;
+                        best = SmoothMax(best, dome, 0.22f);
+                    }
+                }
+            }
+
+            float broadSwell = SceneryNoise.Fbm2D(x * 0.028f + 3.1f, z * 0.028f - 5.4f, 2, seed + 137);
+            return Mathf.Clamp01(best * 0.82f + broadSwell * 0.24f - 0.04f);
+        }
+
+        /// <summary>
+        /// Smooth, visibly lumpy billowing cumulus cloud deck underneath the flight lane:
+        /// gentle rolling mounds (&lt;= 0.15 m vertical variation inside the driving width so plane
+        /// clearance is unaffected), larger organic billows just outside the edges, smooth shared
+        /// normals, soft blue-grey hollows between mounds, and sunlit crowns.
         /// </summary>
         public static Mesh BuildCloudDeckLaneMesh(Vector3[] lineL, Vector3[] lineR,
                                                   List<Vector3> centers, List<Vector3> rights,
                                                   bool factoryStyle, int seed)
         {
-            var b = new SceneryMeshBuilder();
             int n = centers.Count;
+            const int sub = 2;
+            int rows = n * sub;
+            const int prof = 21; // 0..3 left outer/shoulder, 4..14 lane interior (11 pts), 15..18 right shoulder/outer, 19..20 belly
 
-            Color topBright = factoryStyle ? new Color(0.92f, 0.94f, 0.97f) : new Color(0.98f, 0.99f, 1.00f);
-            Color topMid    = factoryStyle ? new Color(0.80f, 0.85f, 0.91f) : new Color(0.87f, 0.92f, 0.98f);
-            Color rimShade  = factoryStyle ? new Color(0.64f, 0.72f, 0.82f) : new Color(0.71f, 0.80f, 0.91f);
-            Color underCol  = factoryStyle ? new Color(0.48f, 0.56f, 0.67f) : new Color(0.56f, 0.67f, 0.82f);
+            Color topBright = factoryStyle ? new Color(0.90f, 0.92f, 0.95f) : new Color(0.92f, 0.94f, 0.97f);
+            Color warmCrest = factoryStyle ? new Color(0.94f, 0.93f, 0.90f) : new Color(0.96f, 0.95f, 0.91f);
+            Color topMid    = factoryStyle ? new Color(0.72f, 0.78f, 0.87f) : new Color(0.75f, 0.82f, 0.91f);
+            Color hollowCol = factoryStyle ? new Color(0.52f, 0.61f, 0.74f) : new Color(0.56f, 0.67f, 0.82f);
+            Color rimShade  = factoryStyle ? new Color(0.49f, 0.58f, 0.70f) : new Color(0.55f, 0.66f, 0.80f);
+            Color underCol  = factoryStyle ? new Color(0.38f, 0.46f, 0.58f) : new Color(0.45f, 0.56f, 0.72f);
 
-            // Cross-section from outer left curl -> raised puffy left edge -> soft bumpy flight carpet ->
-            // raised puffy right edge -> outer right curl -> thick rounded cumulus belly underneath!
-            const int prof = 13;
-            var ringVerts = new Vector3[n * prof];
-            var ringCols  = new Color[n * prof];
+            // Match WorldLook sun direction for Sky Meadow vs Sky Factory so sunlit mound crests align with the directional sun.
+            Vector3 worldSunDir = -(Quaternion.Euler(factoryStyle ? 32f : 30f, factoryStyle ? -42f : 42f, 0f) * Vector3.forward);
+            int billowSeed = seed + 51;
 
-            for (int i = 0; i < n; i++)
+            int vertCount = rows * prof;
+            var verts   = new Vector3[vertCount];
+            var norms   = new Vector3[vertCount];
+            var cols    = new Color[vertCount];
+            var uvs     = new Vector2[vertCount];
+            var billows = new float[vertCount];
+
+            for (int rIdx = 0; rIdx < rows; rIdx++)
             {
-                Vector3 pL = lineL[i];
-                Vector3 pR = lineR[i];
-                Vector3 outL = BiomePlaceUtil.OutwardDir(pL, centers[i], rights[i], -1);
-                Vector3 outR = BiomePlaceUtil.OutwardDir(pR, centers[i], rights[i],  1);
-                float baseY = centers[i].y;
+                int i0 = rIdx / sub;
+                int i1 = (i0 + 1) % n;
+                float frac = (rIdx % sub) / (float)sub;
+                float sIdx = i0 + frac;
+                float loopAng = (sIdx / (float)n) * (Mathf.PI * 2f);
 
-                // Lumpy organic cumulus undulations along the course length.
-                float fL1 = Mathf.Sin(i * 0.42f + seed * 0.13f);
-                float fL2 = Mathf.Cos(i * 0.87f - seed * 0.21f);
-                float fR1 = Mathf.Sin(i * 0.39f + 2.1f + seed * 0.17f);
-                float fR2 = Mathf.Cos(i * 0.83f + 1.3f - seed * 0.19f);
+                Vector3 pL = Vector3.Lerp(lineL[i0], lineL[i1], frac);
+                Vector3 pR = Vector3.Lerp(lineR[i0], lineR[i1], frac);
+                Vector3 cen = Vector3.Lerp(centers[i0], centers[i1], frac);
+                Vector3 rgt = Vector3.Lerp(rights[i0], rights[i1], frac);
+                if (rgt.sqrMagnitude > 1e-6f) rgt.Normalize();
+                else rgt = rights[i0];
 
-                float edgePushL = 3.2f + 1.6f * fL1 + 0.7f * fL2;
-                float edgePushR = 3.2f + 1.6f * fR1 + 0.7f * fR2;
-                float ridgeHL = 0.85f + 0.55f * fL1 + 0.28f * fL2;
-                float ridgeHR = 0.85f + 0.55f * fR1 + 0.28f * fR2;
-                float bellyDepth = 4.6f + 1.3f * Mathf.Sin(i * 0.28f + 0.8f);
+                Vector3 outL = BiomePlaceUtil.OutwardDir(pL, cen, rgt, -1);
+                Vector3 outR = BiomePlaceUtil.OutwardDir(pR, cen, rgt,  1);
+                float baseY = cen.y;
 
-                Vector3[] row = new Vector3[prof];
-                Color[] col   = new Color[prof];
+                // Seamless periodic outer-edge cloud bank modulation + world-space cellular billows.
+                float fL1 = Mathf.Sin(loopAng * 13f + seed * 0.13f);
+                float fL2 = Mathf.Cos(loopAng * 27f - seed * 0.21f);
+                float fR1 = Mathf.Sin(loopAng * 11f + 2.1f + seed * 0.17f);
+                float fR2 = Mathf.Cos(loopAng * 25f + 1.3f - seed * 0.19f);
 
-                // 0: outer-left lower curl (tucked under cloud edge)
-                row[0] = pL + outL * (edgePushL + 1.6f) + Vector3.up * (baseY - 1.45f - pL.y);
-                col[0] = underCol;
+                Vector3 probeCrestL = pL + outL * 2.1f;
+                Vector3 probeCrestR = pR + outR * 2.1f;
+                float bCrestL = SampleLaneBillow(probeCrestL.x, probeCrestL.z, billowSeed);
+                float bCrestR = SampleLaneBillow(probeCrestR.x, probeCrestR.z, billowSeed);
 
-                // 1: outer-left upper puff flank
-                row[1] = pL + outL * (edgePushL + 0.4f) + Vector3.up * (baseY + ridgeHL * 0.55f - pL.y);
-                col[1] = rimShade;
+                float crestOutL = 1.75f + 0.85f * bCrestL;
+                float crestOutR = 1.75f + 0.85f * bCrestR;
+                float edgePushL = Mathf.Max(crestOutL + 1.35f, 4.7f + 1.55f * fL1 + 0.70f * fL2 + 1.35f * bCrestL);
+                float edgePushR = Mathf.Max(crestOutR + 1.35f, 4.7f + 1.55f * fR1 + 0.70f * fR2 + 1.35f * bCrestR);
 
-                // 2: left edge raised cumulus ridge (just outside Wall_L collider)
-                row[2] = pL + outL * 0.85f + Vector3.up * (baseY + ridgeHL - pL.y);
-                col[2] = topBright;
+                float ridgeHL = 0.48f + 0.88f * bCrestL + 0.34f * fL1 + 0.16f * fL2;
+                float ridgeHR = 0.48f + 0.88f * bCrestR + 0.34f * fR1 + 0.16f * fR2;
+                float bellyDepth = 4.6f + 1.15f * Mathf.Sin(loopAng * 9f + 0.8f);
 
-                // 3..7: undulating pillowy flight lane carpet (strictly <= baseY - 0.10 m so planes skim softly above it!)
-                float[] laneUs = { 0.08f, 0.26f, 0.50f, 0.74f, 0.92f };
-                for (int k = 0; k < 5; k++)
+                int rowBase = rIdx * prof;
+
+                // 0: outer-left lower curl tucked under the cloud edge.
+                verts[rowBase + 0] = new Vector3(pL.x + outL.x * (edgePushL + 1.75f), baseY - 1.60f - bCrestL * 0.30f, pL.z + outL.z * (edgePushL + 1.75f));
+                billows[rowBase + 0] = 0f;
+
+                // 1: outer-left billowing flank.
+                verts[rowBase + 1] = new Vector3(pL.x + outL.x * (edgePushL + 0.45f), baseY + ridgeHL * 0.50f, pL.z + outL.z * (edgePushL + 0.45f));
+                billows[rowBase + 1] = bCrestL * 0.45f;
+
+                // 2: outer-left raised cloud bank crest (larger billows just outside the lane edge!).
+                verts[rowBase + 2] = new Vector3(pL.x + outL.x * crestOutL, baseY + ridgeHL, pL.z + outL.z * crestOutL);
+                billows[rowBase + 2] = bCrestL;
+
+                // 3: left edge shoulder just outside Wall_L.
+                Vector3 shL = pL + outL * 0.40f;
+                float bShL = SampleLaneBillow(shL.x, shL.z, billowSeed);
+                verts[rowBase + 3] = new Vector3(shL.x, baseY - 0.10f + bShL * 0.30f, shL.z);
+                billows[rowBase + 3] = bShL;
+
+                // 4..14: 11 interior lane stations — gentle rolling cloud mounds strictly <= 0.142 m variation
+                //        and strictly below baseY - 0.10 m so planes' clearance is completely unaffected!
+                for (int k = 0; k < 11; k++)
                 {
-                    Vector3 lp = Vector3.Lerp(pL, pR, laneUs[k]);
-                    float billow = SceneryNoise.Fbm2D(lp.x * 0.075f, lp.z * 0.075f, 2, seed + 51);
-                    float yOff = -0.34f + billow * 0.24f; // -0.34 .. -0.10 m
-                    // Subtle soft channel depression along the center so the flight lane reads effortlessly!
-                    float centerDip = (k == 2) ? -0.10f : (k == 1 || k == 3 ? -0.04f : 0.06f);
-                    row[3 + k] = new Vector3(lp.x, baseY + yOff + centerDip, lp.z);
-                    float litT = Mathf.Clamp01(billow * 0.85f + (k == 0 || k == 4 ? 0.18f : 0.02f));
-                    col[3 + k] = Color.Lerp(topMid, topBright, litT);
+                    float u = Mathf.Lerp(0.04f, 0.96f, k / 10f);
+                    Vector3 lp = Vector3.Lerp(pL, pR, u);
+                    float bVal = SampleLaneBillow(lp.x, lp.z, billowSeed);
+                    float yOff = -0.250f + bVal * 0.142f; // [-0.250 m .. -0.108 m], max variation 0.142 m <= 0.15 m
+                    verts[rowBase + 4 + k] = new Vector3(lp.x, baseY + yOff, lp.z);
+                    billows[rowBase + 4 + k] = bVal;
                 }
 
-                // 8: right edge raised cumulus ridge (just outside Wall_R collider)
-                row[8] = pR + outR * 0.85f + Vector3.up * (baseY + ridgeHR - pR.y);
-                col[8] = topBright;
+                // 15: right edge shoulder just outside Wall_R.
+                Vector3 shR = pR + outR * 0.40f;
+                float bShR = SampleLaneBillow(shR.x, shR.z, billowSeed);
+                verts[rowBase + 15] = new Vector3(shR.x, baseY - 0.10f + bShR * 0.30f, shR.z);
+                billows[rowBase + 15] = bShR;
 
-                // 9: outer-right upper puff flank
-                row[9] = pR + outR * (edgePushR + 0.4f) + Vector3.up * (baseY + ridgeHR * 0.55f - pR.y);
-                col[9] = rimShade;
+                // 16: outer-right raised cloud bank crest.
+                verts[rowBase + 16] = new Vector3(pR.x + outR.x * crestOutR, baseY + ridgeHR, pR.z + outR.z * crestOutR);
+                billows[rowBase + 16] = bCrestR;
 
-                // 10: outer-right lower curl
-                row[10] = pR + outR * (edgePushR + 1.6f) + Vector3.up * (baseY - 1.45f - pR.y);
-                col[10] = underCol;
+                // 17: outer-right billowing flank.
+                verts[rowBase + 17] = new Vector3(pR.x + outR.x * (edgePushR + 0.45f), baseY + ridgeHR * 0.50f, pR.z + outR.z * (edgePushR + 0.45f));
+                billows[rowBase + 17] = bCrestR * 0.45f;
 
-                // 11: right-center underside belly
+                // 18: outer-right lower curl.
+                verts[rowBase + 18] = new Vector3(pR.x + outR.x * (edgePushR + 1.75f), baseY - 1.60f - bCrestR * 0.30f, pR.z + outR.z * (edgePushR + 1.75f));
+                billows[rowBase + 18] = 0f;
+
+                // 19 & 20: thick rounded cumulus belly underneath the deck.
                 Vector3 bellyR = Vector3.Lerp(pL, pR, 0.72f);
-                row[11] = new Vector3(bellyR.x, baseY - bellyDepth * 0.88f, bellyR.z);
-                col[11] = underCol;
+                verts[rowBase + 19] = new Vector3(bellyR.x, baseY - bellyDepth * 0.90f, bellyR.z);
+                billows[rowBase + 19] = 0f;
 
-                // 12: left-center underside belly
                 Vector3 bellyL = Vector3.Lerp(pL, pR, 0.28f);
-                row[12] = new Vector3(bellyL.x, baseY - bellyDepth * 0.88f, bellyL.z);
-                col[12] = underCol;
+                verts[rowBase + 20] = new Vector3(bellyL.x, baseY - bellyDepth * 0.90f, bellyL.z);
+                billows[rowBase + 20] = 0f;
 
                 for (int p = 0; p < prof; p++)
-                {
-                    ringVerts[i * prof + p] = row[p];
-                    ringCols[i * prof + p] = col[p];
-                }
+                    uvs[rowBase + p] = new Vector2(p / (float)prof, sIdx * 0.25f);
             }
 
-            // Emit closed tubular cloud deck strip around the loop!
-            for (int i = 0; i < n; i++)
+            // Build closed smooth tubular strip around the entire loop.
+            var tris = new int[rows * prof * 6];
+            int ti = 0;
+            for (int rIdx = 0; rIdx < rows; rIdx++)
             {
-                int iNext = (i + 1) % n;
-                int r0 = i * prof;
-                int r1 = iNext * prof;
+                int nextRow = (rIdx + 1) % rows;
+                int r0 = rIdx * prof;
+                int r1 = nextRow * prof;
                 for (int p = 0; p < prof; p++)
                 {
                     int pNext = (p + 1) % prof;
-                    Vector3 v00 = ringVerts[r0 + p];
-                    Vector3 v01 = ringVerts[r0 + pNext];
-                    Vector3 v10 = ringVerts[r1 + p];
-                    Vector3 v11 = ringVerts[r1 + pNext];
-                    // Top stations (p=0..9) advance left->right (+right) with i->iNext (+fwd): Cross(+fwd, +right) = +Y outward!
-                    // Underside stations (p=10..12) wrap right->left (-right): Cross(+fwd, -right) = -Y outward!
-                    // Wait: verify Cross(v10-v00, v01-v00): for top p=0..9, v10-v00=+fwd, v01-v00=+right -> Cross(+fwd, +right) = +Y!
-                    // And in Unity left-handed coords: AddFlatQuad(v00, v10, v11, v01) has normal Cross(v10-v00, v11-v00) = +Y!
-                    float upBias = (p >= 2 && p <= 7) ? 0.42f : 0.12f;
-                    b.AddFlatQuad(v00, v10, v11, v01,
-                        ringCols[r0 + p], ringCols[r1 + p], ringCols[r1 + pNext], ringCols[r0 + pNext],
-                        normalUpBias: upBias);
+                    int a00 = r0 + p;
+                    int a01 = r0 + pNext;
+                    int a10 = r1 + p;
+                    int a11 = r1 + pNext;
+
+                    // Verified outward winding: Cross(a10-a00 (+fwd), a11-a00 (+fwd+right)) = +Y on top, -Y on belly.
+                    tris[ti++] = a00; tris[ti++] = a10; tris[ti++] = a11;
+                    tris[ti++] = a00; tris[ti++] = a11; tris[ti++] = a01;
                 }
             }
 
-            return b.ToMesh("CloudDeckLane");
+            // Accumulate smooth area-weighted shared normals across every quad.
+            for (int k = 0; k < tris.Length; k += 3)
+            {
+                int i0 = tris[k];
+                int i1 = tris[k + 1];
+                int i2 = tris[k + 2];
+                Vector3 faceN = Vector3.Cross(verts[i1] - verts[i0], verts[i2] - verts[i0]);
+                norms[i0] += faceN;
+                norms[i1] += faceN;
+                norms[i2] += faceN;
+            }
+
+            // Sculpt smooth pillowy normals & hollow-to-crest cloud shading across the deck.
+            const float gradEps = 0.45f;
+            for (int rIdx = 0; rIdx < rows; rIdx++)
+            {
+                int rowBase = rIdx * prof;
+                for (int p = 0; p < prof; p++)
+                {
+                    int vi = rowBase + p;
+                    Vector3 geomN = norms[vi].sqrMagnitude > 1e-8f ? norms[vi].normalized : Vector3.up;
+                    Vector3 pos = verts[vi];
+                    float bVal = billows[vi];
+
+                    if (p >= 3 && p <= 15)
+                    {
+                        // Perturb vertex normals smoothly using the analytical billow gradient so gentle <= 0.15 m mounds
+                        // catch crisp sunlit crests and cool shadowed slopes without raising geometry into plane clearance!
+                        float dBdx = (SampleLaneBillow(pos.x + gradEps, pos.z, billowSeed) - SampleLaneBillow(pos.x - gradEps, pos.z, billowSeed)) / (2f * gradEps);
+                        float dBdz = (SampleLaneBillow(pos.x, pos.z + gradEps, billowSeed) - SampleLaneBillow(pos.x, pos.z - gradEps, billowSeed)) / (2f * gradEps);
+                        Vector3 billowN = new Vector3(-dBdx * 2.55f, 1.0f, -dBdz * 2.55f).normalized;
+                        float blend = (p >= 4 && p <= 14) ? 0.85f : 0.48f;
+                        Vector3 finalN = Vector3.Lerp(geomN, billowN, blend).normalized;
+                        norms[vi] = finalN;
+
+                        float sunFace = Mathf.Clamp01(Vector3.Dot(finalN, worldSunDir));
+                        float sunBoost = Mathf.Clamp01((sunFace - 0.14f) / 0.68f);
+                        float shadeT = Mathf.Clamp01(bVal * 0.76f + sunBoost * 0.24f);
+                        Color laneCol = shadeT < 0.48f
+                            ? Color.Lerp(hollowCol, topMid, shadeT / 0.48f)
+                            : Color.Lerp(topMid, topBright, (shadeT - 0.48f) / 0.52f);
+
+                        float crestWarm = SceneryNoise.SmoothStep(0.66f, 0.96f, bVal) * SceneryNoise.SmoothStep(0.45f, 0.88f, sunFace);
+                        cols[vi] = Color.Lerp(laneCol, warmCrest, crestWarm * 0.45f);
+                    }
+                    else if (p == 2 || p == 16)
+                    {
+                        norms[vi] = geomN;
+                        float sunFace = Mathf.Clamp01(Vector3.Dot(geomN, worldSunDir));
+                        float shadeT = Mathf.Clamp01(bVal * 0.65f + sunFace * 0.35f);
+                        Color crestCol = shadeT < 0.45f
+                            ? Color.Lerp(rimShade, topMid, shadeT / 0.45f)
+                            : Color.Lerp(topMid, topBright, (shadeT - 0.45f) / 0.55f);
+                        cols[vi] = Color.Lerp(crestCol, warmCrest, SceneryNoise.SmoothStep(0.62f, 0.95f, bVal) * sunFace * 0.42f);
+                    }
+                    else if (p == 1 || p == 17)
+                    {
+                        norms[vi] = geomN;
+                        cols[vi] = Color.Lerp(underCol, rimShade, 0.55f + bVal * 0.45f);
+                    }
+                    else
+                    {
+                        norms[vi] = geomN;
+                        cols[vi] = underCol;
+                    }
+                }
+            }
+
+            var mesh = new Mesh { name = "CloudDeckLane" };
+            mesh.indexFormat = vertCount > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+            mesh.vertices = verts;
+            mesh.normals = norms;
+            mesh.uv = uvs;
+            mesh.colors = cols;
+            mesh.triangles = tris;
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         // =====================================================================================

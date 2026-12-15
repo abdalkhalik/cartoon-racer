@@ -1160,22 +1160,24 @@ namespace CartoonRacer
                 }
             }
 
-            // 5. Moody Thunder Bay Sky: Heavy Dark-Bottomed Storm Clouds + Distant Rain Shafts (NO lightning flashes!)
-            const int stormClouds = 22;
+            // 5. Moody Thunder Bay Sky: Smooth Dark-Bottomed Storm Clouds + Distant Rain Shafts (NO lightning flashes!)
+            const int stormClouds = 18;
             for (int c = 0; c < stormClouds; c++)
             {
                 float ang = (c / (float)stormClouds) * (Mathf.PI * 2f) + 0.18f;
                 float dist = 215f + SceneryNoise.Hash(c, seed, 101) * 185f;
-                float alt = 62f + SceneryNoise.Hash(c, seed, 109) * 38f;
+                float alt = 60f + SceneryNoise.Hash(c, seed, 109) * 38f;
                 Vector3 cPos = new Vector3(trackMid.x + Mathf.Cos(ang) * dist, trackMin.y + alt, trackMid.z + Mathf.Sin(ang) * dist);
-                float cScale = 2.6f + SceneryNoise.Hash(c, seed, 113) * 2.2f;
+                float cScale = 2.9f + SceneryNoise.Hash(c, seed, 113) * 2.2f;
                 bool isTower = (c % 2) == 0;
-                Quaternion cRot = Quaternion.Euler(0f, ang * Mathf.Rad2Deg + 90f, 0f);
+                // Align cloud local +Z toward Thunder Bay's sun azimuth (SunYaw 42 -> toSun azimuth 222 deg).
+                float cYaw = 222f + (SceneryNoise.Hash(c, seed, 117) - 0.5f) * 44f;
+                Quaternion cRot = Quaternion.Euler(0f, cYaw, 0f);
 
                 detailBaker.Add(WaterSkyMeshes.CumulusCloud(c % 4, towering: isTower, moody: true),
-                    cPos, cRot, new Vector3(cScale * 1.25f, cScale * 0.85f, cScale));
+                    cPos, cRot, new Vector3(cScale * 1.30f, cScale * 0.82f, cScale * 1.05f));
 
-                // 7 distant misty rain shafts falling from heavy storm-cloud undersides into the distant bay!
+                // 6 distant misty rain shafts falling from heavy storm-cloud undersides into the distant bay!
                 if ((c % 3) == 0 && dist > 235f)
                 {
                     Vector3 rainTop = new Vector3(cPos.x, cPos.y - 4f, cPos.z);
@@ -1338,7 +1340,7 @@ namespace CartoonRacer
                 Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
 
             BuildLaneEdgeCloudWisps(deckRoot, centers, rights, lineL, lineR, trackMin, trackMax,
-                isFactory, sceneryMat, seed + 61);
+                half, isFactory, sceneryMat, seed + 61);
 
             // 2. Glowing Ring Gates along the flight lane (shapes only, zero colliders, clear of StartFinish).
             BuildSkyRingGates(shadowRoot, glowRoot, centers, half, isFactory, sceneryMat, gateGlowMat);
@@ -1386,33 +1388,61 @@ namespace CartoonRacer
 
         static void BuildLaneEdgeCloudWisps(Transform deckRoot, List<Vector3> centers, List<Vector3> rights,
                                             Vector3[] lineL, Vector3[] lineR, Vector3 trackMin, Vector3 trackMax,
-                                            bool isFactory, Material sceneryMat, int seed)
+                                            float half, bool isFactory, Material sceneryMat, int seed)
         {
             int n = centers.Count;
             var edgeBaker = new BiomeSpatialChunkBaker(trackMin.x - 120f, trackMax.x + 120f, trackMin.z - 120f, trackMax.z + 120f, 4);
+            // Align cloud local +Z sun-side rim to world toSun azimuth (Sky Meadow: 222 deg, Sky Factory: 138 deg).
+            float sunAz = isFactory ? 138f : 222f;
 
             for (int side = 0; side < 2; side++)
             {
                 Vector3[] line = side == 0 ? lineL : lineR;
                 int sideSign = side == 0 ? -1 : 1;
 
-                for (int i = 0; i < n; i += 6)
+                for (int i = 0; i < n; i += 8)
                 {
                     Vector3 outDir = BiomePlaceUtil.OutwardDir(line[i], centers[i], rights[i], sideSign);
-                    float r = SceneryNoise.Hash(i * 11 + side * 29, seed, 7);
+                    float r1 = SceneryNoise.Hash(i * 11 + side * 29, seed, 7);
+                    float r2 = SceneryNoise.Hash(i * 17 + side * 43, seed, 19);
+                    float r3 = SceneryNoise.Hash(i * 23 + side * 59, seed, 31);
 
-                    // Soft billowing cumulus pillows hugging the outer edge of the flight deck!
-                    Vector3 pPos = line[i] + outDir * (3.8f + r * 3.2f) + Vector3.up * (-1.35f + r * 1.1f);
-                    float sc = 0.72f + r * 0.58f;
-                    edgeBaker.Add(WaterSkyMeshes.CumulusCloud((i + side) % 4, towering: false, moody: isFactory && r > 0.65f),
-                        pPos, Quaternion.Euler(0f, r * 360f, 0f), new Vector3(sc * 1.15f, sc * 0.52f, sc * 0.95f));
+                    // Overlapping smooth puffy cloud banks dissolving the lane edges organically (strictly outside driving width!).
+                    float scXZ = 1.05f + r1 * 0.65f;
+                    float scY  = 0.56f + r2 * 0.42f;
+                    float outPush = 0.85f + 3.45f * scXZ + r3 * 2.15f;
+                    float yOff = -0.50f + r2 * 1.10f;
+                    Vector3 pPos = line[i] + outDir * outPush + Vector3.up * yOff;
 
-                    // Occasional faint high cloud wisp marking the outer wall corridor gently without blocking the sky!
-                    if ((i % 18) == 0)
+                    if (TrackDecorator.ClearOfRoad(centers, pPos, half + 0.45f + 2.85f * scXZ))
                     {
-                        Vector3 wispPos = line[i] + outDir * (5.2f + r * 2.4f) + Vector3.up * (3.6f + r * 2.8f);
-                        edgeBaker.Add(WaterSkyMeshes.CumulusCloud((i + 2) % 4, towering: false, moody: false),
-                            wispPos, Quaternion.Euler(0f, r * 180f, 0f), new Vector3(0.75f, 0.32f, 0.65f));
+                        float yaw = sunAz + (r3 - 0.5f) * 44f;
+                        Mesh puffMesh = WaterSkyMeshes.CloudBankPuff((i + side) % 3, moody: false, industrial: isFactory && r1 > 0.58f);
+                        edgeBaker.Add(puffMesh, pPos, Quaternion.Euler(0f, yaw, 0f), new Vector3(scXZ * 1.15f, scY, scXZ * 0.95f));
+                    }
+
+                    // Occasional outer feathering wisp spilling away from the cloud bank into the open sky.
+                    if ((i % 24) == 0)
+                    {
+                        Vector3 featherPos = line[i] + outDir * (outPush + 4.4f + r2 * 2.8f) + Vector3.up * (-1.35f + r1 * 0.95f);
+                        if (TrackDecorator.ClearOfRoad(centers, featherPos, half + 5.5f))
+                        {
+                            float fYaw = sunAz + (r1 - 0.5f) * 48f;
+                            Mesh fMesh = WaterSkyMeshes.CloudWisp((i + side) % 2, industrial: isFactory && r2 > 0.50f);
+                            edgeBaker.Add(fMesh, featherPos, Quaternion.Euler(0f, fYaw, 0f), new Vector3(1.25f + r1 * 0.55f, 0.72f, 1.10f + r2 * 0.45f));
+                        }
+                    }
+
+                    // Occasional faint elevated smooth wisp gently framing the aerial corridor without cluttering the sky.
+                    if ((i % 24) == 8)
+                    {
+                        Vector3 wispPos = line[i] + outDir * (6.2f + r1 * 3.0f) + Vector3.up * (3.4f + r2 * 2.8f);
+                        if (TrackDecorator.ClearOfRoad(centers, wispPos, half + 5.0f))
+                        {
+                            float wYaw = sunAz + (r2 - 0.5f) * 44f;
+                            Mesh wispMesh = WaterSkyMeshes.CloudWisp((i + 1) % 2, industrial: isFactory && r3 > 0.65f);
+                            edgeBaker.Add(wispMesh, wispPos, Quaternion.Euler(0f, wYaw, 0f), new Vector3(0.95f + r3 * 0.35f, 0.55f, 0.85f + r1 * 0.30f));
+                        }
                     }
                 }
             }
@@ -1652,53 +1682,62 @@ namespace CartoonRacer
             var cloudBaker = new BiomeSpatialChunkBaker(
                 trackMid.x - farExtent, trackMid.x + farExtent,
                 trackMid.z - farExtent, trackMid.z + farExtent, 4);
+            // Align cloud local +Z warm sun-side rim toward the world sun azimuth.
+            float sunAz = isFactory ? 138f : 222f;
 
-            // 1. Small & Medium layered cumulus cloud clusters scattered at varied heights — leaving
+            // 1. Larger, softer layered cumulus clouds scattered at varied heights — leaving
             //    deliberate clear windows down to the patchwork countryside / industrial city far below!
             int midCloudCount = 0;
-            for (int i = 0; i < n && midCloudCount < 74; i += 6)
+            for (int i = 0; i < n && midCloudCount < 48; i += 6)
             {
-                for (int side = -1; side <= 1 && midCloudCount < 74; side += 2)
+                for (int side = -1; side <= 1 && midCloudCount < 48; side += 2)
                 {
                     float roll = SceneryNoise.Hash(i * 17 + side * 43, seed, 5);
-                    if (roll > 0.58f) continue; // preserve generous sight windows to the ground far below!
+                    if (roll > 0.52f) continue; // preserve generous sight windows to the ground far below!
 
-                    float dist = half + 16f + SceneryNoise.Hash(i, seed + side * 31, 11) * 95f;
+                    float dist = half + 18f + SceneryNoise.Hash(i, seed + side * 31, 11) * 95f;
                     float alt  = -24f + SceneryNoise.Hash(i, seed + side * 37, 17) * 52f;
                     Vector3 pos = centers[i] + rights[i] * (side * dist) + Vector3.up * alt;
 
                     // Never obstruct the flight lane corridor!
-                    if (alt > -8f && alt < 15f && !TrackDecorator.ClearOfRoad(centers, pos, half + 11f)) continue;
+                    if (alt > -8f && alt < 15f && !TrackDecorator.ClearOfRoad(centers, pos, half + 12f)) continue;
 
-                    float sc = dist < half + 32f
-                        ? (0.95f + roll * 1.25f)
-                        : (1.65f + roll * 2.40f);
-                    bool moodyTint = isFactory && roll < 0.24f;
-                    Quaternion rot = Quaternion.Euler(0f, SceneryNoise.Hash(i, seed, 29) * 360f, 0f);
+                    float sc = dist < half + 34f
+                        ? (1.15f + roll * 1.25f)
+                        : (1.95f + roll * 2.50f);
+                    bool indTint = isFactory && roll < 0.22f;
+                    float yaw = sunAz + (SceneryNoise.Hash(i, seed, 29) - 0.5f) * 48f;
+                    Quaternion rot = Quaternion.Euler(0f, yaw, 0f);
+                    int variant = (i + (side > 0 ? 1 : 0)) % 4;
+                    Mesh cloudMesh = indTint
+                        ? WaterSkyMeshes.IndustrialCumulusCloud(variant, towering: false)
+                        : WaterSkyMeshes.CumulusCloud(variant, towering: false, moody: false);
 
-                    cloudBaker.Add(WaterSkyMeshes.CumulusCloud((i + (side > 0 ? 1 : 0)) % 4, towering: false, moody: moodyTint),
-                        pos, rot, new Vector3(sc * 1.2f, sc * 0.85f, sc));
+                    cloudBaker.Add(cloudMesh, pos, rot, new Vector3(sc * 1.22f, sc * 0.85f, sc));
                     midCloudCount++;
                 }
             }
 
-            // 2. Big Towering Cumulus Horizon Clouds ringing 360 degrees around the entire sky!
+            // 2. Grand Towering Smooth Cumulus Horizon Clouds ringing 360 degrees around the entire sky!
             float horizonRadius = Mathf.Max(trackMax.x - trackMin.x, trackMax.z - trackMin.z) * 0.5f + 225f;
-            const int horizonCount = 26;
+            const int horizonCount = 20;
             for (int k = 0; k < horizonCount; k++)
             {
-                float ang = (k / (float)horizonCount) * (Mathf.PI * 2f) + (SceneryNoise.Hash(k, seed, 41) - 0.5f) * 0.12f;
-                float dist = horizonRadius + SceneryNoise.Hash(k, seed, 47) * 165f;
+                float hAng = (k / (float)horizonCount) * (Mathf.PI * 2f) + (SceneryNoise.Hash(k, seed, 41) - 0.5f) * 0.12f;
+                float hDist = horizonRadius + SceneryNoise.Hash(k, seed, 47) * 165f;
                 float baseAlt = trackMin.y - 26f + SceneryNoise.Hash(k, seed, 53) * 32f;
-                Vector3 pos = new Vector3(trackMid.x + Mathf.Cos(ang) * dist, baseAlt, trackMid.z + Mathf.Sin(ang) * dist);
+                Vector3 hPos = new Vector3(trackMid.x + Mathf.Cos(hAng) * hDist, baseAlt, trackMid.z + Mathf.Sin(hAng) * hDist);
 
-                float scXZ = 2.8f + SceneryNoise.Hash(k, seed, 59) * 2.2f;
-                float scY  = 2.6f + SceneryNoise.Hash(k, seed, 67) * 2.4f;
-                Quaternion rot = Quaternion.Euler(0f, ang * Mathf.Rad2Deg + 90f, 0f);
+                float scXZ = 3.2f + SceneryNoise.Hash(k, seed, 59) * 2.3f;
+                float scY  = 2.8f + SceneryNoise.Hash(k, seed, 67) * 2.3f;
+                float hYaw = sunAz + (SceneryNoise.Hash(k, seed, 73) - 0.5f) * 52f;
+                Quaternion hRot = Quaternion.Euler(0f, hYaw, 0f);
 
-                bool moodyTint = isFactory && (k % 3) == 0;
-                cloudBaker.Add(WaterSkyMeshes.CumulusCloud(k % 4, towering: true, moody: moodyTint),
-                    pos, rot, new Vector3(scXZ, scY, scXZ * 0.90f));
+                bool hIndTint = isFactory && (k % 3) == 0;
+                Mesh hMesh = hIndTint
+                    ? WaterSkyMeshes.IndustrialCumulusCloud(k % 4, towering: true)
+                    : WaterSkyMeshes.CumulusCloud(k % 4, towering: true, moody: false);
+                cloudBaker.Add(hMesh, hPos, hRot, new Vector3(scXZ, scY, scXZ * 0.92f));
             }
 
             cloudBaker.Emit("LayeredSkyClouds", detailRoot, sceneryMat, castShadows: false);

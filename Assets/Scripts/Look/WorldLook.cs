@@ -606,7 +606,8 @@ namespace CartoonRacer
                 if (def.Name == "Sky Factory" || def.Theme == TrackTheme.RobotFactory)
                 {
                     // High-altitude industrial skyway: crisp slate-blue sky above smoky steel city haze,
-                    // glowing ring gates, airship beacons and thruster pads popping cleanly.
+                    // restrained exposure & white point so cloud billows stay sculpted (~92-94% peak white)
+                    // while glowing ring gates, airship beacons and thruster pads pop cleanly.
                     WorldMood skyFact = MoodFor(TrackTheme.RobotFactory);
                     skyFact.SkyTop = new Color(0.18f, 0.35f, 0.58f);
                     skyFact.SkyTopBlend = 0.90f;
@@ -614,17 +615,26 @@ namespace CartoonRacer
                     skyFact.SkyHorizonBlend = 0.88f;
                     skyFact.SkyBottom = new Color(0.28f, 0.33f, 0.40f);
                     skyFact.SkyBottomBlend = 0.85f;
+                    skyFact.SunPitch = 32f;
+                    skyFact.SunYaw = -42f;
+                    skyFact.SunIntensity = 1.22f;
                     skyFact.CloudCover = 0.54f;
+                    skyFact.AmbientSky = new Color(0.40f, 0.54f, 0.78f);
+                    skyFact.AmbientEquator = new Color(0.52f, 0.60f, 0.70f);
+                    skyFact.AmbientScale = 0.50f;
                     skyFact.FogStart = 155f;
                     skyFact.FogEnd = 640f;
-                    skyFact.BloomThreshold = 0.98f;
-                    skyFact.BloomIntensity = 0.40f;
-                    skyFact.PostExposure = -0.04f;
+                    skyFact.Tonemapping = TonemappingMode.Neutral;
+                    skyFact.BloomThreshold = 1.34f;
+                    skyFact.BloomIntensity = 0.26f;
+                    skyFact.PostExposure = -0.30f;
+                    skyFact.Contrast = 10f;
+                    skyFact.ColorFilter = new Color(0.94f, 0.95f, 0.96f);
                     return skyFact;
                 }
 
-                // Sky Meadow: vivid azure high-altitude day with luminous clouds and atmospheric haze
-                // giving deep aerial perspective down to the patchwork fields, river and tiny villages below.
+                // Sky Meadow: vivid azure high-altitude day with soft shaded clouds and restrained
+                // exposure & white point so the billowing cloud lane peaks near 92-94% white (never clipped).
                 WorldMood skyMeadow = MoodFor(TrackTheme.SunnyMeadow);
                 skyMeadow.SkyTop = new Color(0.13f, 0.48f, 0.92f);
                 skyMeadow.SkyTopBlend = 0.92f;
@@ -632,18 +642,22 @@ namespace CartoonRacer
                 skyMeadow.SkyHorizonBlend = 0.90f;
                 skyMeadow.SkyBottom = new Color(0.56f, 0.74f, 0.86f);
                 skyMeadow.SkyBottomBlend = 0.88f;
-                skyMeadow.SunPitch = 34f;
+                skyMeadow.SunPitch = 30f;
                 skyMeadow.SunYaw = 42f;
-                skyMeadow.SunIntensity = 1.38f;
+                skyMeadow.SunIntensity = 1.20f;
                 skyMeadow.CloudCover = 0.34f;
-                skyMeadow.AmbientScale = 0.62f;
+                skyMeadow.AmbientSky = new Color(0.42f, 0.61f, 0.90f);
+                skyMeadow.AmbientEquator = new Color(0.55f, 0.67f, 0.80f);
+                skyMeadow.AmbientScale = 0.48f;
                 skyMeadow.FogStart = 170f;
                 skyMeadow.FogEnd = 680f;
                 skyMeadow.Tonemapping = TonemappingMode.Neutral;
-                skyMeadow.BloomThreshold = 1.15f;
-                skyMeadow.BloomIntensity = 0.28f;
-                skyMeadow.PostExposure = -0.12f;
-                skyMeadow.Saturation = 8f;
+                skyMeadow.BloomThreshold = 1.44f;
+                skyMeadow.BloomIntensity = 0.14f;
+                skyMeadow.PostExposure = -0.32f;
+                skyMeadow.Contrast = 8f;
+                skyMeadow.Saturation = 10f;
+                skyMeadow.ColorFilter = new Color(0.94f, 0.95f, 0.96f);
                 return skyMeadow;
             }
 
