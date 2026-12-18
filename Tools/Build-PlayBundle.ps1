@@ -26,15 +26,37 @@ $probe = Join-Path $env:TEMP ("cr-keycheck-" + [Guid]::NewGuid().ToString('N') +
 try {
     $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
     $env:CR_KEYSTORE_PASS = $plain
-    $env:CR_KEYALIAS_PASS = $plain   # one password for the store and the key
-    # Check the password opens the store and the private key (seconds) before a long build.
-    # keytool reads it from the environment, so it never appears on a command line. -certreq only
-    # writes a signing request to a temp file (deleted below); the keystore is not changed.
+    $env:CR_KEYALIAS_PASS = $plain   # usually one password for the store and the key
+    # Check the passwords (seconds) before a long build. keytool reads them from the environment,
+    # so they never appear on a command line. -certreq only writes a signing request to a temp file
+    # (deleted below) to prove the private key opens; the keystore is not changed.
     $ErrorActionPreference = 'Continue'   # keytool warnings on stderr must not stop the script
-    & $keytool -certreq -alias $KeyAlias -keystore $keystore -storepass:env CR_KEYSTORE_PASS -keypass:env CR_KEYALIAS_PASS -file $probe *> $null
-    $ok = $LASTEXITCODE -eq 0
+    & $keytool -list -keystore $keystore -storepass:env CR_KEYSTORE_PASS *> $null
+    $storeOk = $LASTEXITCODE -eq 0
     $ErrorActionPreference = 'Stop'
-    if (-not $ok) { throw 'That password does not open the upload key. Nothing was built; run the script again.' }
+    if (-not $storeOk) { throw 'That is not the keystore password for Keystore\cartoonracer-upload.keystore. Nothing was built; run the script again.' }
+    Write-Host 'Keystore password OK.'
+    $ErrorActionPreference = 'Continue'
+    & $keytool -list -keystore $keystore -alias $KeyAlias -storepass:env CR_KEYSTORE_PASS *> $null
+    $aliasOk = $LASTEXITCODE -eq 0
+    $ErrorActionPreference = 'Stop'
+    if (-not $aliasOk) { throw "The keystore has no key named '$KeyAlias'. Nothing was built." }
+    $keyOk = $false
+    for ($try = 0; $try -lt 2 -and -not $keyOk; $try++) {
+        if ($try -eq 1) {
+            $secureKey = Read-Host -AsSecureString "The key '$KeyAlias' has its own password. Enter the key password"
+            $kb = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureKey)
+            try { $env:CR_KEYALIAS_PASS = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($kb) }
+            finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($kb) }
+        }
+        $ErrorActionPreference = 'Continue'
+        & $keytool -certreq -alias $KeyAlias -keystore $keystore -storepass:env CR_KEYSTORE_PASS -keypass:env CR_KEYALIAS_PASS -file $probe *> $null
+        $keyOk = $LASTEXITCODE -eq 0
+        $ErrorActionPreference = 'Stop'
+        Remove-Item -LiteralPath $probe -ErrorAction SilentlyContinue
+    }
+    if (-not $keyOk) { throw 'The key password is wrong. Nothing was built; run the script again.' }
+    Write-Host 'Key password OK.'
 
     $env:CR_VERSION_NAME = $VersionName
     $env:CR_VERSION_CODE = "$VersionCode"
