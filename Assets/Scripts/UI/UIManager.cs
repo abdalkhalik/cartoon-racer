@@ -241,6 +241,23 @@ namespace CartoonRacer
 
         public int SelectedCar { get { return _selectedCar; } }
 
+        void OnEnable()
+        {
+            RemoteFlags.Changed -= HandleRemoteFlagsChanged;
+            RemoteFlags.Changed += HandleRemoteFlagsChanged;
+        }
+
+        void OnDisable()
+        {
+            RemoteFlags.Changed -= HandleRemoteFlagsChanged;
+        }
+
+        void HandleRemoteFlagsChanged()
+        {
+            if (_trackPanel != null && _trackPanel.gameObject.activeInHierarchy)
+                RefreshLevelButtons();
+        }
+
         // ==============================================================================
         public void BuildUI()
         {
@@ -428,6 +445,11 @@ namespace CartoonRacer
                 new Vector2(-600f, -60f), new Vector2(600f, 60f));
             UIFactory.ShadowLabel("Text", titleHolder, "LEVELS", 90, Accent);
 
+            var remoteNoticeHolder = UIFactory.Rect("RemoteUnlockNotice", trackContent, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Vector2(-400f, 294f), new Vector2(400f, 338f));
+            _remoteUnlockLabel = UIFactory.ShadowLabel("Text", remoteNoticeHolder, "All levels open", 26,
+                new Color(0.78f, 0.96f, 0.72f, 0.92f));
+
             // The campaign outgrew one screen, so the grid pages. PerPage cards fill five columns
             // and four rows, which is the most that clears the footer and the BACK button.
             _levelButtons = new Button[PerPage];
@@ -469,6 +491,7 @@ namespace CartoonRacer
         const int PerPage = 20;
         int _page;
         Text _pageLabel;
+        Text _remoteUnlockLabel;
 
         int PageCount { get { return Mathf.Max(1, Mathf.CeilToInt(Levels.All.Length / (float)PerPage)); } }
 
@@ -509,6 +532,9 @@ namespace CartoonRacer
                     ? (i + 1) + ". " + level.Name + "\n" + detail
                     : (i + 1) + ". " + level.Name + "\nLOCKED - FINISH TOP 2";
             }
+
+            if (_remoteUnlockLabel != null)
+                _remoteUnlockLabel.gameObject.SetActive(RemoteFlags.UnlockAllLevels);
 
             if (_pageLabel != null)
                 _pageLabel.text = "PAGE " + (_page + 1) + "/" + PageCount;

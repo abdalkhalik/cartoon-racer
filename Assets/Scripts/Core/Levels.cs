@@ -88,8 +88,9 @@ namespace CartoonRacer
 
         public static bool IsUnlocked(int index)
         {
-            // Campaign ladder: you only get the next level by finishing 1st or 2nd on this one.
-            return index >= 0 && index < All.Length && index <= HighestUnlocked;
+            // Campaign ladder: you only get the next level by finishing 1st or 2nd on this one,
+            // unless the remote review switch has opened every level.
+            return index >= 0 && index < All.Length && (index <= HighestUnlocked || RemoteFlags.UnlockAllLevels);
         }
 
         /// <summary>Called after a top-two finish. True when this actually opened a new level.</summary>

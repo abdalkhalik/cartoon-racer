@@ -119,6 +119,7 @@ declarations, and a wrong one gets an app suspended.
 **Q: Does your app collect or share any of the required user data types?**
 - Answer: **No**
 - Why: Google defines 'collect' as transmitting data off the user's device — this app transmits nothing, and a grep of Assets/Scripts confirms zero UnityWebRequest, System.Net, socket or HttpClient calls, no SDK, no backend and no account.
+- Update 2026-12-18 (version 1.2): the game now reads https://car-racer.zaabelworld.com/config.json at startup (RemoteFlags.cs, a switch that opens every level for Play review). The request sends no user data, identifiers or progress, and that nginx site has access_log off, so no IP addresses are stored. The answer stays 'No'. INTERNET is no longer removed in the manifest; ACCESS_NETWORK_STATE still is.
 
 **Q: Does the PlayerPrefs progress data count as collected data?**
 - Answer: **No — do not declare it**

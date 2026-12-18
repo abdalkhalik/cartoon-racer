@@ -5,9 +5,10 @@
   Two deliberate departures from Unity's default, both so the store listing and privacy
   policy are literally true rather than nearly true:
 
-    * INTERNET permission is REMOVED. The game contains no networking code, but the Unity
-      engine injects this permission by default, and a reviewer diffing the manifest against
-      a policy that says "never connects" sees a contradiction.
+    * INTERNET permission is kept for one thing only: at startup the game reads a small
+      settings file from https://car-racer.zaabelworld.com/config.json (see RemoteFlags.cs),
+      e.g. to open every level during Google Play review. Nothing about the player is sent,
+      and the game plays normally offline. ACCESS_NETWORK_STATE is still removed.
 
     * allowBackup is FALSE. Android's default is on, which would sync saved progress to the
       player's Google Drive — directly contradicting "your progress stays on your device".
@@ -16,7 +17,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
           xmlns:tools="http://schemas.android.com/tools">
 
-  <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
 
   <application android:allowBackup="false"

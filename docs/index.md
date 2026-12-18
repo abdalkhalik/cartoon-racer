@@ -1,8 +1,8 @@
 # Privacy Policy for Cartoon Racer
 
-**Last updated: 15 August 2026**
+**Last updated: 18 December 2026**
 
-This policy explains how Cartoon Racer (the "game") handles information. The short version: it doesn't collect any. Nothing you do in the game is sent anywhere, and nothing about you is gathered, stored off your device, or shared with anyone.
+This policy explains how Cartoon Racer (the "game") handles information. The short version: it doesn't collect any. Nothing you do in the game is sent anywhere, and nothing about you is gathered, stored off your device, or shared with anyone. The only thing the game does online is read one small settings file from our server, described below.
 
 ## What we collect
 
@@ -20,9 +20,9 @@ Cartoon Racer does not collect, request, store or transmit any personal informat
 
 ## What the game does not do
 
-- **No internet connection is used.** Cartoon Racer is a single-player offline game. The Android package does not request the `INTERNET` permission at all, so the game is incapable of sending or receiving data over a network.
+- **Nothing about you goes online.** Cartoon Racer is a single-player game that plays fully offline. Its only network use: when it starts, it reads one small settings file from `car-racer.zaabelworld.com` (for example, a switch that opens every level while a new version is being tested). That request carries nothing about you, your device or your progress: no identifiers, no account, no gameplay data. As with any internet request, our server sees the network address it came from, but it keeps no log of these requests, so that address is not stored. Without a connection, the game simply plays as normal.
 - **No advertising.** There are no ads and no advertising networks in the game.
-- **No third-party SDKs or services.** The game includes no analytics, crash-reporting, advertising or social integrations, and no third-party code that collects information. Unity's own analytics and networking modules have been removed from the build, and with no network permission nothing could be transmitted in any case.
+- **No third-party SDKs or services.** The game includes no analytics, crash-reporting, advertising or social integrations, and no third-party code that collects information. The settings file above is the game's only network request, and it goes to our own server, not to any third party.
 - **No user accounts.** There is nothing to register for and no profile to create.
 - **No data sharing or selling.** Since no data is collected, there is nothing to share, sell or disclose to anyone.
 
@@ -33,6 +33,7 @@ The game saves your progress locally on your own device so you can pick up where
 - Which campaign levels you have unlocked
 - Your points balance and which vehicle paint jobs you have bought
 - Basic settings and selections, such as your chosen vehicle and level
+- The last setting read from our server (a single on/off value)
 
 This information stays on your device. It is never uploaded, backed up to us, or made visible to anyone else. It contains nothing personal about you — only game progress.
 
