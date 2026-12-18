@@ -64,11 +64,17 @@ Unity.exe -batchmode -nographics -quit -projectPath . -executeMethod CartoonRace
 
 The bundle is signed from environment variables (`CR_KEYSTORE`, `CR_KEYSTORE_PASS`,
 `CR_KEYALIAS`, `CR_KEYALIAS_PASS`) so no signing material lives in the repository.
+`Tools/Build-PlayBundle.ps1 -VersionName 1.2 -VersionCode 3` sets them for you: it asks for the
+upload-key password (hidden), checks it before building, and cleans the Gradle files afterwards.
 
 ## Privacy
 
 The game has no ads, no in-app purchases, no accounts and no analytics, and collects no data.
-The Android manifest removes the `INTERNET` permission outright and disables cloud backup, so
-saved progress physically cannot leave the device. See [the privacy policy](docs/index.md).
+Its only network request reads https://car-racer.zaabelworld.com/config.json at startup
+(`RemoteFlags.cs`): `{"version":1,"unlockAllLevels":true}` opens every level, e.g. during Google
+Play review, without touching real progress. Set it back to `false` on the server afterwards.
+Nothing about the player is sent, the server keeps no access log, and the game plays normally
+offline. Cloud backup is disabled, so saved progress stays on the device. See
+[the privacy policy](docs/index.md).
 
 `plan.md` is the running design document and history of the project.
