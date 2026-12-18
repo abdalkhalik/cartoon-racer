@@ -41,11 +41,23 @@ try {
     $env:CR_KEYSTORE = $keystore
     $env:CR_KEYALIAS = $KeyAlias
     Write-Host "Building Cartoon Racer $VersionName ($VersionCode). This takes several minutes..."
-    $p = Start-Process -FilePath $unity -Wait -PassThru -ArgumentList @(
+    $p = Start-Process -FilePath $unity -PassThru -ArgumentList @(
         '-batchmode', '-nographics', '-quit', '-projectPath', "`"$project`"",
         '-executeMethod', 'CartoonRacerEditor.AndroidBuilder.BuildPlayBundle',
         '-logFile', "`"$log`"")
+    $p.WaitForExit()
 } finally {
+    # Runs even if the script is interrupted (Ctrl+C): wait for Unity, then remove secrets from disk.
+    if ($p -and -not $p.HasExited) { $p.WaitForExit() }
+    $gradleRoot = Join-Path $project 'Library\Bee\Android'
+    Get-ChildItem -Path $gradleRoot -Recurse -File -Include *.gradle, gradle.properties -ErrorAction SilentlyContinue |
+        ForEach-Object {
+            $text = [IO.File]::ReadAllText($_.FullName)
+            $clean = [Regex]::Replace($text, "(?m)^(\s*(?:storePassword|keyPassword)\s+)'[^']*'", "`$1''")
+            if ($clean -ne $text) { [IO.File]::WriteAllText($_.FullName, $clean) }
+        }
+    Get-ChildItem -Path $gradleRoot -Recurse -Directory -Filter '.gradle' -Force -ErrorAction SilentlyContinue |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
     foreach ($n in 'CR_VERSION_NAME', 'CR_VERSION_CODE', 'CR_KEYSTORE', 'CR_KEYSTORE_PASS', 'CR_KEYALIAS', 'CR_KEYALIAS_PASS') {
         Remove-Item "Env:$n" -ErrorAction SilentlyContinue
     }
@@ -54,15 +66,6 @@ try {
     [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
 }
 
-$gradleRoot = Join-Path $project 'Library\Bee\Android'
-Get-ChildItem -Path $gradleRoot -Recurse -File -Include *.gradle, gradle.properties -ErrorAction SilentlyContinue |
-    ForEach-Object {
-        $text = [IO.File]::ReadAllText($_.FullName)
-        $clean = [Regex]::Replace($text, "(?m)^(\s*(?:storePassword|keyPassword)\s+)'[^']*'", "`$1''")
-        if ($clean -ne $text) { [IO.File]::WriteAllText($_.FullName, $clean) }
-    }
-Get-ChildItem -Path $gradleRoot -Recurse -Directory -Filter '.gradle' -Force -ErrorAction SilentlyContinue |
-    ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
 
 Select-String -Path $log -Pattern '\[AndroidBuilder\]' | ForEach-Object { $_.Line }
 if ($p.ExitCode -ne 0) { throw "Unity exited with code $($p.ExitCode). See $log" }
