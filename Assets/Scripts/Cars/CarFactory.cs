@@ -119,7 +119,11 @@ namespace CartoonRacer
             // Tanks carry a main gun that works during the race, not just in the arena.
             if (vehicle == VehicleType.Tank) go.AddComponent<TankGun>();
 
-            if (isPlayer && !AutoShot.Active)
+            bool autopilot = AutoShot.Active;
+#if UNITY_STANDALONE || UNITY_EDITOR
+            if (PromoShot.Active) autopilot = true;
+#endif
+            if (isPlayer && !autopilot)
             {
                 go.AddComponent<PlayerCarController>();
             }

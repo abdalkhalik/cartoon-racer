@@ -63,6 +63,9 @@ namespace CartoonRacer
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Bootstrap()
         {
+#if UNITY_STANDALONE || UNITY_EDITOR
+            if (PromoShot.Active) return;
+#endif
             try
             {
                 EnsureLoaded();
@@ -188,14 +191,21 @@ namespace CartoonRacer
             bool changed = _unlockAllLevels != parsed;
             _unlockAllLevels = parsed;
 
-            try
+            bool skipPersist = false;
+#if UNITY_STANDALONE || UNITY_EDITOR
+            if (PromoShot.Active) skipPersist = true;
+#endif
+            if (!skipPersist)
             {
-                PlayerPrefs.SetInt(CacheKey, parsed ? 1 : 0);
-                PlayerPrefs.Save();
-            }
-            catch (Exception e)
-            {
-                LogFailureOnce("failed to save cached value: " + e.Message);
+                try
+                {
+                    PlayerPrefs.SetInt(CacheKey, parsed ? 1 : 0);
+                    PlayerPrefs.Save();
+                }
+                catch (Exception e)
+                {
+                    LogFailureOnce("failed to save cached value: " + e.Message);
+                }
             }
 
             if (changed)

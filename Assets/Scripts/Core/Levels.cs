@@ -96,6 +96,9 @@ namespace CartoonRacer
         /// <summary>Called after a top-two finish. True when this actually opened a new level.</summary>
         public static bool UnlockNext(int completedIndex)
         {
+#if UNITY_STANDALONE || UNITY_EDITOR
+            if (PromoShot.Active) return false;
+#endif
             if (completedIndex != HighestUnlocked) return false;
             if (completedIndex + 1 >= All.Length) return false;
             PlayerPrefs.SetInt(Key, completedIndex + 1);

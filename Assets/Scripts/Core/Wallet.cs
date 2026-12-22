@@ -17,6 +17,9 @@ namespace CartoonRacer
 
         public static void Add(int amount)
         {
+#if UNITY_STANDALONE || UNITY_EDITOR
+            if (PromoShot.Active) return;
+#endif
             if (amount <= 0) return;
             PlayerPrefs.SetInt(Key, Points + amount);
             PlayerPrefs.Save();
@@ -24,6 +27,9 @@ namespace CartoonRacer
 
         public static bool Spend(int amount)
         {
+#if UNITY_STANDALONE || UNITY_EDITOR
+            if (PromoShot.Active) return false;
+#endif
             if (amount > Points) return false;
             PlayerPrefs.SetInt(Key, Points - amount);
             PlayerPrefs.Save();
@@ -63,6 +69,9 @@ namespace CartoonRacer
 
         public static void Own(int index)
         {
+#if UNITY_STANDALONE || UNITY_EDITOR
+            if (PromoShot.Active) return;
+#endif
             PlayerPrefs.SetInt(Key, PlayerPrefs.GetInt(Key, 0) | (1 << index));
             PlayerPrefs.Save();
         }
