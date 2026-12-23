@@ -829,7 +829,7 @@ namespace CartoonRacer
                 out keyFill, out keyRim);
             _powerKeyHintLabel = UIFactory.HudText("Text", _powerKeyHintPlate, "SHIFT", 16, Color.white);
 
-            // Compact item name pill (right of slot on desktop, below slot on phone; hidden when empty).
+            // Compact item name pill (right of slot on desktop, above slot on phone; hidden when empty).
             Image nameFill;
             _powerNamePlate = UIFactory.HudPlate("PowerName", _powerSlot, new Vector2(1f, 0.5f),
                 new Vector2(0f, 0.5f), new Vector2(16f, 0f), new Vector2(188f, 40f),
@@ -914,22 +914,23 @@ namespace CartoonRacer
 
             if (touchLayout)
             {
-                // Phone: speedometer bottom-centre clear of Steer/Brake/Gas; power-up slot top-centre.
+                // Phone: speedometer bottom-centre clear of Steer/Brake/Gas; power-up slot in the pocket next to GAS under the right thumb.
                 UIFactory.SetAnchor(_speedGauge, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
                     new Vector2(0f, 18f), new Vector2(204f, 204f));
                 if (_speedLabel != null) _speedLabel.fontSize = 54;
 
-                UIFactory.SetAnchor(_powerSlot, new Vector2(0.5f, 1f), new Vector2(0.5f, 0.5f),
-                    new Vector2(0f, -90f), new Vector2(136f, 136f));
+                UIFactory.SetAnchor(_powerSlot, new Vector2(1f, 0f), new Vector2(0.5f, 0.5f),
+                    new Vector2(-368f, 398f), new Vector2(164f, 164f));
+                if (_powerIconRt != null) _powerIconRt.sizeDelta = new Vector2(100f, 100f);
 
-                UIFactory.SetAnchor(_powerNamePlate, new Vector2(0.5f, 0f), new Vector2(0.5f, 1f),
-                    new Vector2(0f, -10f), new Vector2(180f, 34f));
+                UIFactory.SetAnchor(_powerNamePlate, new Vector2(0.5f, 1f), new Vector2(0.5f, 0f),
+                    new Vector2(0f, 14f), new Vector2(190f, 36f));
                 if (_powerLabel != null) _powerLabel.fontSize = 20;
 
                 // On phones the round slot itself is the tap target; hide the desktop key hint.
                 if (_powerKeyHintPlate != null) _powerKeyHintPlate.gameObject.SetActive(false);
 
-                // Keep banners & hint clear of the top-centre power slot and bottom touch pads (+40px).
+                // Keep banners & hint clear of the top HUD and bottom touch pads (+40px).
                 if (_bannerPlate != null)
                     UIFactory.SetAnchor(_bannerPlate, new Vector2(0.5f, 0.69f), new Vector2(0.5f, 0.5f),
                         Vector2.zero, _bannerPlate.sizeDelta);
@@ -949,6 +950,7 @@ namespace CartoonRacer
 
                 UIFactory.SetAnchor(_powerSlot, new Vector2(0f, 0f), new Vector2(0.5f, 0.5f),
                     new Vector2(108f, 114f), new Vector2(138f, 138f));
+                if (_powerIconRt != null) _powerIconRt.sizeDelta = new Vector2(82f, 82f);
 
                 UIFactory.SetAnchor(_powerNamePlate, new Vector2(1f, 0.5f), new Vector2(0f, 0.5f),
                     new Vector2(16f, 0f), new Vector2(192f, 40f));
