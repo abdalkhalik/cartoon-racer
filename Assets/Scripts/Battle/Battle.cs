@@ -146,7 +146,7 @@ namespace CartoonRacer
         public void TakeDamage(float amount, CarController attacker, object source = null, float sourceCooldown = 0f)
         {
             if (Dead || _car == null) return;
-            if (_car.IsGhost) return;   // untouchable while phased
+            if (_car.IsGhost || _car.IsInManoeuvre) return;   // untouchable while phased or dodging
             if (_car.ConsumeShield())
             {
                 AudioManager.Play(SfxId.Shield, transform.position, 0.7f);
@@ -230,6 +230,7 @@ namespace CartoonRacer
                 if (car != null)
                 {
                     if (car == Owner) return;
+                    if (car.IsGhost || car.IsInManoeuvre) return;
                     var hp = rb.GetComponent<VehicleHealth>();
                     if (hp != null) hp.TakeDamage(Damage, Owner);
                     car.ApplyKnock(transform.forward + Vector3.up * 0.15f, KnockForce);
@@ -391,6 +392,7 @@ namespace CartoonRacer
             if (rb == null) return;
             var car = rb.GetComponent<CarController>();
             if (car == null || car == Owner) return;
+            if (car.IsGhost || car.IsInManoeuvre) return;
             var hp = rb.GetComponent<VehicleHealth>();
             if (hp != null) hp.TakeDamage(12f, Owner, this, 1.0f);
             car.ApplyKnock((car.transform.position - Owner.transform.position).normalized, 6f);

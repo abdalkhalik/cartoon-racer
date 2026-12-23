@@ -9,20 +9,36 @@ using UnityEngine.InputSystem.UI;
 namespace CartoonRacer
 {
     /// <summary>
-    /// Builds the whole interface from code with uGUI. Legacy <see cref="Text"/> is used on purpose:
-    /// it renders with Unity's built-in font, so the project needs no TMP essentials import.
+    /// Builds the interface from code with uGUI. Uses the Baloo ExtraBold dynamic font when
+    /// present in Resources so all labels share the chunky cartoon look with zero TMP dependency.
+    /// Never sets FontStyle.Bold on dynamic fonts.
     /// </summary>
     public static class UIFactory
     {
+        static readonly Color InkColor = new Color32(0x14, 0x18, 0x21, 0xFF);
         static Font _font;
+        static bool _fontIsBaloo;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            _font = null;
+            _fontIsBaloo = false;
+        }
 
         public static Font UiFont
         {
             get
             {
-                if (_font == null) _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-                if (_font == null) _font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-                if (_font == null) _font = UnityEngine.Font.CreateDynamicFontFromOSFont("Arial", 32);
+                if (_font == null)
+                {
+                    _font = Resources.Load<Font>("UI/Fonts/Baloo-ExtraBold");
+                    if (_font == null) _font = Resources.Load<Font>("UI/Fonts/Baloo-SemiBold");
+                    _fontIsBaloo = _font != null;
+                    if (_font == null) _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                    if (_font == null) _font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+                    if (_font == null) _font = UnityEngine.Font.CreateDynamicFontFromOSFont("Arial", 32);
+                }
                 return _font;
             }
         }
@@ -38,12 +54,8 @@ namespace CartoonRacer
 
             var scaler = go.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            // Phones get a smaller reference size, so the HUD, menus and touch pads draw about 20%
-            // larger than on desktop and stay readable on a 6-inch screen.
-            scaler.referenceResolution = TouchControls.ShouldShow
-                ? new Vector2(1600f, 900f)
-                : new Vector2(1920f, 1080f);
-            scaler.matchWidthOrHeight = 0.5f;
+            scaler.referenceResolution = new Vector2(1280f, 720f);
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
 
             go.AddComponent<GraphicRaycaster>();
             EnsureEventSystem();
@@ -89,9 +101,13 @@ namespace CartoonRacer
         public static Text Label(string name, Transform parent, string text, int size, Color color,
                                  TextAnchor alignment = TextAnchor.MiddleCenter)
         {
-            var rt = Rect(name, parent, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            Font font = UiFont;
+            // Baloo sits high in its line box; shift downward to match UiKit.Label centring.
+            float shift = UiKit.BalooShift(size, alignment, _fontIsBaloo);
+            var rt = Rect(name, parent, Vector2.zero, Vector2.one,
+                new Vector2(0f, -shift), new Vector2(0f, -shift));
             var label = rt.gameObject.AddComponent<Text>();
-            label.font = UiFont;
+            label.font = font;
             label.text = text;
             label.fontSize = size;
             label.color = color;
@@ -99,21 +115,21 @@ namespace CartoonRacer
             label.horizontalOverflow = HorizontalWrapMode.Overflow;
             label.verticalOverflow = VerticalWrapMode.Overflow;
             label.raycastTarget = false;
-            label.fontStyle = FontStyle.Bold;
+            label.fontStyle = FontStyle.Normal;
             return label;
         }
 
-        /// <summary>Label plus a hard drop shadow — reads well over a bright cartoon scene.</summary>
+        /// <summary>Label with a crisp ink outline and hard drop shadow for reading over scenes.</summary>
         public static Text ShadowLabel(string name, Transform parent, string text, int size, Color color,
                                        TextAnchor alignment = TextAnchor.MiddleCenter)
         {
             var label = Label(name, parent, text, size, color, alignment);
-            var shadow = label.gameObject.AddComponent<Shadow>();
-            shadow.effectColor = new Color(0f, 0f, 0f, 0.75f);
-            shadow.effectDistance = new Vector2(3f, -3f);
             var outline = label.gameObject.AddComponent<Outline>();
-            outline.effectColor = new Color(0f, 0f, 0f, 0.55f);
+            outline.effectColor = InkColor;
             outline.effectDistance = new Vector2(2f, -2f);
+            var shadow = label.gameObject.AddComponent<Shadow>();
+            shadow.effectColor = InkColor;
+            shadow.effectDistance = new Vector2(0f, -3f);
             return label;
         }
 
@@ -133,17 +149,16 @@ namespace CartoonRacer
 
             var colors = button.colors;
             colors.normalColor = Color.white;
-            colors.highlightedColor = new Color(1.15f, 1.15f, 1.15f, 1f);
-            colors.pressedColor = new Color(0.8f, 0.8f, 0.8f, 1f);
+            colors.highlightedColor = new Color(1.08f, 1.08f, 1.08f, 1f);
+            colors.pressedColor = new Color(0.86f, 0.86f, 0.86f, 1f);
             colors.selectedColor = Color.white;
             colors.fadeDuration = 0.08f;
             button.colors = colors;
 
-            var label = Label("Text", rt, caption, 40, Color.white);
-            label.fontStyle = FontStyle.Bold;
+            var label = Label("Text", rt, caption, 34, Color.white);
             var shadow = label.gameObject.AddComponent<Shadow>();
-            shadow.effectColor = new Color(0f, 0f, 0f, 0.6f);
-            shadow.effectDistance = new Vector2(2f, -2f);
+            shadow.effectColor = InkColor;
+            shadow.effectDistance = new Vector2(0f, -2.5f);
 
             if (onClick != null)
             {
@@ -156,7 +171,7 @@ namespace CartoonRacer
             return button;
         }
 
-        /// <summary>Rounded cartoon card used by the menus, HUD and the results table.</summary>
+        /// <summary>Rounded cartoon card used by legacy callers.</summary>
         public static Image Card(string name, Transform parent, Vector2 anchoredPosition, Vector2 size, Color color)
         {
             var rt = Rect(name, parent, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
@@ -194,23 +209,23 @@ namespace CartoonRacer
             rt.anchoredPosition = anchoredPos;
         }
 
-        /// <summary>Bold HUD label with a strong dark outline and drop shadow for all 14 worlds.</summary>
+        /// <summary>Heavy HUD label with a crisp ink outline and hard drop shadow.</summary>
         public static Text HudText(string name, Transform parent, string text, int size, Color color,
                                    TextAnchor alignment = TextAnchor.MiddleCenter)
         {
             var label = Label(name, parent, text, size, color, alignment);
             var outline = label.gameObject.AddComponent<Outline>();
-            outline.effectColor = new Color(0.04f, 0.05f, 0.12f, 0.92f);
+            outline.effectColor = InkColor;
             outline.effectDistance = new Vector2(2.2f, -2.2f);
             var shadow = label.gameObject.AddComponent<Shadow>();
-            shadow.effectColor = new Color(0f, 0f, 0f, 0.72f);
-            shadow.effectDistance = new Vector2(2.5f, -3f);
+            shadow.effectColor = InkColor;
+            shadow.effectDistance = new Vector2(0f, -3f);
             return label;
         }
 
         /// <summary>
-        /// Shared cartoon HUD plate: soft drop shadow, dark translucent fill, optional top bright
-        /// accent bar, and a crisp 3-4px light rim with dark outer hairline.
+        /// Flat cartoon HUD plate: hard 6-unit ink drop shadow below, solid fill, and crisp 4-unit
+        /// outline rim (no glass, no gradients, no glow).
         /// </summary>
         public static RectTransform HudPlate(string name, Transform parent, Vector2 anchor, Vector2 pivot,
                                              Vector2 anchoredPos, Vector2 size, Color fillColor, Color rimColor,
@@ -222,11 +237,11 @@ namespace CartoonRacer
             plate.anchoredPosition = anchoredPos;
 
             var shadowRt = Rect("Shadow", plate, Vector2.zero, Vector2.one,
-                new Vector2(-8f, -12f), new Vector2(10f, 4f));
+                new Vector2(0f, -6f), new Vector2(0f, -6f));
             var shadowImg = shadowRt.gameObject.AddComponent<Image>();
-            shadowImg.sprite = UiSprites.HudSoftShadow();
+            shadowImg.sprite = UiSprites.HudPlateFill();
             shadowImg.type = Image.Type.Sliced;
-            shadowImg.color = new Color(0.02f, 0.03f, 0.08f, 0.48f);
+            shadowImg.color = InkColor;
             shadowImg.raycastTarget = false;
 
             var fillRt = Rect("Fill", plate, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
@@ -238,8 +253,8 @@ namespace CartoonRacer
 
             if (accentColor.a > 0.01f)
             {
-                var accentRt = Rect("Accent", plate, new Vector2(0.07f, 1f), new Vector2(0.93f, 1f),
-                    new Vector2(0f, -10.5f), new Vector2(0f, -5.5f));
+                var accentRt = Rect("Accent", plate, new Vector2(0.08f, 1f), new Vector2(0.92f, 1f),
+                    new Vector2(0f, -10f), new Vector2(0f, -5f));
                 var accentImg = accentRt.gameObject.AddComponent<Image>();
                 accentImg.sprite = UiSprites.HudPillFill();
                 accentImg.type = Image.Type.Sliced;

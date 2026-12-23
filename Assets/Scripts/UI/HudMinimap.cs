@@ -7,15 +7,16 @@ using UnityEngine.UI;
 namespace CartoonRacer
 {
     /// <summary>
-    /// Semi-transparent race minimap rendered once per race into a reusable Texture2D from the
-    /// track waypoints, with pooled coloured rival dots and a larger highlighted player dot.
+    /// Race minimap rasterised once per race into a reusable Texture2D from the track waypoints,
+    /// framed in an ink-outlined UiKit plate with pooled rival dots and a highlighted player dot.
+    /// Zero per-frame allocations.
     /// </summary>
     public class HudMinimap : MonoBehaviour
     {
         const int TexW = 192;
         const int TexH = 162;
-        const float TexPad = 15f;
-        const float MapInset = 12f;
+        const float TexPad = 16f;
+        const float MapInset = 10f;
         const int MaxRivalDots = 12;
 
         RectTransform _root;
@@ -49,30 +50,7 @@ namespace CartoonRacer
             _root.sizeDelta = size;
             _root.anchoredPosition = anchoredPos;
 
-            // Soft drop shadow behind the semi-transparent plate.
-            var shadowRt = UIFactory.Rect("Shadow", _root, Vector2.zero, Vector2.one,
-                new Vector2(-8f, -12f), new Vector2(10f, 4f));
-            var shadowImg = shadowRt.gameObject.AddComponent<Image>();
-            shadowImg.sprite = UiSprites.HudSoftShadow();
-            shadowImg.type = Image.Type.Sliced;
-            shadowImg.color = new Color(0.02f, 0.03f, 0.08f, 0.42f);
-            shadowImg.raycastTarget = false;
-
-            // Dark translucent fill.
-            var fillRt = UIFactory.Rect("Fill", _root, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            var fillImg = fillRt.gameObject.AddComponent<Image>();
-            fillImg.sprite = UiSprites.HudPlateFill();
-            fillImg.type = Image.Type.Sliced;
-            fillImg.color = new Color(0.06f, 0.08f, 0.15f, 0.48f);
-            fillImg.raycastTarget = false;
-
-            // Crisp light rim.
-            var rimRt = UIFactory.Rect("Rim", _root, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            var rimImg = rimRt.gameObject.AddComponent<Image>();
-            rimImg.sprite = UiSprites.HudPlateRim();
-            rimImg.type = Image.Type.Sliced;
-            rimImg.color = new Color(0.95f, 0.97f, 1f, 0.62f);
-            rimImg.raycastTarget = false;
+            UiKit.Plate(_root, UiKit.Ink, 18f, true);
 
             // Inner map canvas.
             var mapArea = UIFactory.Rect("MapArea", _root, Vector2.zero, Vector2.one,
@@ -100,17 +78,17 @@ namespace CartoonRacer
             {
                 var dotRt = UIFactory.Rect("RivalDot" + i, dotLayer, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
                     Vector2.zero, Vector2.zero);
-                dotRt.sizeDelta = new Vector2(15f, 15f);
+                dotRt.sizeDelta = new Vector2(14f, 14f);
                 var back = dotRt.gameObject.AddComponent<Image>();
                 back.sprite = disc;
-                back.color = new Color(0.05f, 0.06f, 0.12f, 0.92f);
+                back.color = UiKit.Ink;
                 back.raycastTarget = false;
 
                 var innerRt = UIFactory.Rect("Fill", dotRt, Vector2.zero, Vector2.one,
                     new Vector2(2.5f, 2.5f), new Vector2(-2.5f, -2.5f));
                 var inner = innerRt.gameObject.AddComponent<Image>();
                 inner.sprite = disc;
-                inner.color = Color.white;
+                inner.color = UiKit.White;
                 inner.raycastTarget = false;
 
                 dotRt.gameObject.SetActive(false);
@@ -121,35 +99,33 @@ namespace CartoonRacer
             // Player dot always renders on top of rival dots.
             _playerDot = UIFactory.Rect("PlayerDot", dotLayer, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
                 Vector2.zero, Vector2.zero);
-            _playerDot.sizeDelta = new Vector2(24f, 24f);
-            var playerShadow = _playerDot.gameObject.AddComponent<Image>();
-            playerShadow.sprite = disc;
-            playerShadow.color = new Color(0.04f, 0.05f, 0.12f, 0.88f);
-            playerShadow.raycastTarget = false;
+            _playerDot.sizeDelta = new Vector2(22f, 22f);
+            var playerInk = _playerDot.gameObject.AddComponent<Image>();
+            playerInk.sprite = disc;
+            playerInk.color = UiKit.Ink;
+            playerInk.raycastTarget = false;
 
             var playerRingRt = UIFactory.Rect("WhiteRing", _playerDot, Vector2.zero, Vector2.one,
-                new Vector2(2f, 2f), new Vector2(-2f, -2f));
+                new Vector2(2.5f, 2.5f), new Vector2(-2.5f, -2.5f));
             var playerRing = playerRingRt.gameObject.AddComponent<Image>();
             playerRing.sprite = disc;
-            playerRing.color = Color.white;
+            playerRing.color = UiKit.White;
             playerRing.raycastTarget = false;
 
             var playerInnerRt = UIFactory.Rect("Fill", _playerDot, Vector2.zero, Vector2.one,
-                new Vector2(5f, 5f), new Vector2(-5f, -5f));
+                new Vector2(5.5f, 5.5f), new Vector2(-5.5f, -5.5f));
             _playerFill = playerInnerRt.gameObject.AddComponent<Image>();
             _playerFill.sprite = disc;
-            _playerFill.color = new Color(1f, 0.78f, 0.20f, 1f);
+            _playerFill.color = UiKit.Yellow;
             _playerFill.raycastTarget = false;
-
-            var playerCoreRt = UIFactory.Rect("Core", _playerDot, Vector2.zero, Vector2.one,
-                new Vector2(9f, 9f), new Vector2(-9f, -9f));
-            var playerCore = playerCoreRt.gameObject.AddComponent<Image>();
-            playerCore.sprite = disc;
-            playerCore.color = new Color(1f, 1f, 1f, 0.90f);
-            playerCore.raycastTarget = false;
 
             _playerDot.gameObject.SetActive(false);
             _root.gameObject.SetActive(false);
+        }
+
+        public void SetPosition(Vector2 anchoredPos)
+        {
+            if (_root != null) _root.anchoredPosition = anchoredPos;
         }
 
         public void SetVisible(bool visible)
@@ -197,25 +173,25 @@ namespace CartoonRacer
             Array.Clear(_pixels, 0, _pixels.Length);
 
             int n = _points.Count;
-            // Pass 1: dark outline underneath the track ribbon.
-            var borderColor = new Color32(16, 20, 34, 215);
+            // Pass 1: bold slate casing under the track loop.
+            var borderColor = new Color32(58, 68, 88, 255);
             for (int i = 0; i < n; i++)
             {
                 Vector2 a = WorldToTex(_points[i], texScale);
                 Vector2 b = WorldToTex(_points[(i + 1) % n], texScale);
-                DrawCapsule(a, b, 5.2f, borderColor);
+                DrawCapsule(a, b, 5.4f, borderColor);
             }
 
-            // Pass 2: crisp light track ribbon.
-            var roadColor = new Color32(236, 243, 255, 228);
+            // Pass 2: crisp bright white track ribbon.
+            var roadColor = new Color32(255, 255, 255, 255);
             for (int i = 0; i < n; i++)
             {
                 Vector2 a = WorldToTex(_points[i], texScale);
                 Vector2 b = WorldToTex(_points[(i + 1) % n], texScale);
-                DrawCapsule(a, b, 2.8f, roadColor);
+                DrawCapsule(a, b, 3.0f, roadColor);
             }
 
-            // Pass 3: start/finish line marker across point 0.
+            // Pass 3: yellow start/finish marker across point 0.
             Vector2 pStart = WorldToTex(_points[0], texScale);
             Vector2 pNext = WorldToTex(_points[1 % n], texScale);
             Vector2 dir = pNext - pStart;
@@ -223,7 +199,7 @@ namespace CartoonRacer
             {
                 dir.Normalize();
                 Vector2 perp = new Vector2(-dir.y, dir.x);
-                DrawCapsule(pStart - perp * 6.5f, pStart + perp * 6.5f, 2.4f, new Color32(255, 210, 48, 255));
+                DrawCapsule(pStart - perp * 7.0f, pStart + perp * 7.0f, 2.8f, new Color32(0xFF, 0xD0, 0x28, 255));
             }
 
             _tex.SetPixels32(_pixels);
@@ -240,8 +216,8 @@ namespace CartoonRacer
 
             int rivalSlot = 0;
             bool sawPlayer = false;
-            float maxX = _mapUiSize.x * 0.47f;
-            float maxY = _mapUiSize.y * 0.47f;
+            float maxX = _mapUiSize.x * 0.46f;
+            float maxY = _mapUiSize.y * 0.46f;
 
             if (racers != null)
             {
@@ -300,13 +276,10 @@ namespace CartoonRacer
 
             Vector3 reference = Vector3.zero;
             if (track.StartGrid != null && track.StartGrid.Count > 0)
-            {
                 reference = track.StartGrid[0].forward;
-            }
             else if (_points.Count >= 2)
-            {
                 reference = _points[1] - _points[0];
-            }
+
             reference.y = 0f;
             if (reference.sqrMagnitude > 0.0001f)
                 TrackForwardSign = Vector3.Dot(derived, reference) >= 0f ? 1f : -1f;
@@ -397,7 +370,6 @@ namespace CartoonRacer
                 dst.Clear();
             }
 
-            // Fallback: Catmull-Rom loop through the race checkpoints.
             if (track.Checkpoints != null && track.Checkpoints.Count >= 3)
             {
                 int cpCount = track.Checkpoints.Count;

@@ -1783,10 +1783,17 @@ namespace CartoonRacer
         {
             Color clay = new Color(0.76f, 0.42f, 0.24f);
             Color clayDark = Palette.Darker(clay, 0.32f);
-            AddCylinder(b, pos, pos + Vector3.up * (0.56f * scale), 0.25f * scale, 0.35f * scale, 4,
+            FoliageMeshes.AddSmoothCylinder(b, pos, pos + Vector3.up * (0.56f * scale), 0.25f * scale, 0.35f * scale, 6,
                 clayDark, clay, capTop: true, capBot: false);
-            AddFacetedBlob(b, pos + Vector3.up * (0.94f * scale), new Vector3(0.55f, 0.50f, 0.55f) * scale,
-                PalmLeafMid, PalmLeafDk, PalmLeafSun, 4);
+            Vector3 bushC = pos + Vector3.up * (0.92f * scale);
+            Vector3 bushR = new Vector3(0.56f, 0.48f, 0.54f) * scale;
+            int potSeed = Mathf.RoundToInt((pos.x * 37f + pos.z * 53f + scale * 100f) * 10f) ^ 0x451;
+            FoliageMeshes.AddSmoothCrownLobe(b, bushC, bushR,
+                highDetail: false, scallopAmp: 0.16f, seed: potSeed,
+                bushC, bushR * 1.15f,
+                minY: pos.y + 0.45f * scale, maxY: pos.y + 1.48f * scale,
+                swayMinY: pos.y + 0.45f * scale, swayMaxY: pos.y + 1.48f * scale, maxSwayWeight: 0.32f,
+                PalmLeafDk, PalmLeafMid, PalmLeafSun);
         }
 
         // =====================================================================================
@@ -1941,9 +1948,9 @@ namespace CartoonRacer
             float leanAz = variant * 1.65f + 0.35f;
             Vector3 leanDir = new Vector3(Mathf.Cos(leanAz), 0f, Mathf.Sin(leanAz));
 
-            // 1. Curved ringed trunk (7 stepped leaf-scar rings x 5 sides -> ~75 tris, crisp ringed silhouette).
+            // 1. Smooth curved ringed trunk (7 stepped leaf-scar rings x 6 sides -> 90 tris, alpha = 1).
             const int rings = 7;
-            const int segs = 5;
+            const int segs = 6;
             Vector3 crownPos = Vector3.zero;
             for (int r = 0; r < rings; r++)
             {
@@ -1964,14 +1971,15 @@ namespace CartoonRacer
 
                 Color cBot = Color.Lerp(PalmBarkShd, PalmBarkSun, u0 * 0.35f);
                 Color cTop = Color.Lerp(PalmBarkSun, BrickPale, 0.14f);
-                AddCylinder(b, p0, p1, rBot, rTop, segs, cBot, cTop, capTop: (r == rings - 1), capBot: false);
+                FoliageMeshes.AddSmoothCylinder(b, p0, p1, rBot, rTop, segs, cBot, cTop, capTop: (r == rings - 1), capBot: false);
                 crownPos = p1;
             }
 
-            AddFacetedBlob(b, crownPos + Vector3.up * 0.15f, new Vector3(0.42f, 0.44f, 0.42f),
-                PalmBarkShd, WoodDark, PalmBarkSun, 5);
+            // Smooth rounded palm crown heart (20 tris, alpha = 1).
+            FoliageMeshes.AddSmoothBerryOrNut(b, crownPos + Vector3.up * 0.15f, new Vector3(0.42f, 0.44f, 0.42f),
+                WoodDark, PalmBarkShd, PalmBarkSun, sway01: -1f);
 
-            // 2. Orange date clusters hanging just beneath the lower fronds.
+            // 2. Smooth hanging golden-orange date clusters beneath the lower fronds (60 tris).
             if (variant != 2)
             {
                 const int bunches = 3;
@@ -1980,14 +1988,17 @@ namespace CartoonRacer
                     float a = d * (Mathf.PI * 2f / bunches) + variant * 0.7f;
                     Vector3 outDir = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
                     Vector3 stalkEnd = crownPos + outDir * 0.64f - Vector3.up * 0.45f;
-                    AddFacetedBlob(b, stalkEnd - Vector3.up * 0.32f, new Vector3(0.25f, 0.42f, 0.25f),
-                        DateOrange, DateDark, new Color(0.98f, 0.68f, 0.18f), 5);
+                    FoliageMeshes.AddSmoothBerryOrNut(b, stalkEnd - Vector3.up * 0.32f, new Vector3(0.25f, 0.42f, 0.25f),
+                        DateDark, DateOrange, new Color(0.98f, 0.68f, 0.18f), sway01: 0.14f);
                 }
             }
 
-            // 3. Crown of 9 wide arching notched fronds (~108 tris total, rich full feathery crown!).
-            const int upperFronds = 4;
-            const int lowerFronds = 5;
+            // 3. Crown of 11 smooth 5-segment arching ribbed fronds (440 tris -> 550/610 tris total <= 900)!
+            const int upperFronds = 5;
+            const int lowerFronds = 6;
+            Vector3 crownCenter = crownPos + Vector3.up * 0.40f;
+            Color underUpper = Palette.Darker(PalmLeafMid, 0.26f);
+            Color underLower = Palette.Darker(PalmLeafDk, 0.26f);
 
             for (int f = 0; f < upperFronds; f++)
             {
@@ -1995,66 +2006,23 @@ namespace CartoonRacer
                 float len = SceneryNoise.Range(rng, 2.85f, 3.55f);
                 float lift = SceneryNoise.Range(rng, 1.35f, 1.85f);
                 float droop = SceneryNoise.Range(rng, -0.15f, 0.30f);
-                AddNotchedPalmFrond(b, crownPos + Vector3.up * 0.25f, az, len, lift, droop, 0.76f, isUpper: true, rng);
+                Color tipC = SceneryNoise.JitterColor(PalmLeafSun, 0.04f, rng);
+                FoliageMeshes.AddSmoothPalmFrond(b, crownPos + Vector3.up * 0.25f, az, len, lift, droop, 0.76f,
+                    segs: 5, baseSway: 0.14f, tipSway: 0.86f, PalmLeafMid, tipC, underUpper, crownCenter);
             }
 
             for (int f = 0; f < lowerFronds; f++)
             {
-                float az = (f / (float)lowerFronds) * (Mathf.PI * 2f) + 0.38f + SceneryNoise.Range(rng, -0.16f, 0.16f);
+                float az = (f / (float)lowerFronds) * (Mathf.PI * 2f) + 0.35f + SceneryNoise.Range(rng, -0.16f, 0.16f);
                 float len = SceneryNoise.Range(rng, 3.45f, 4.35f);
                 float lift = SceneryNoise.Range(rng, 0.72f, 1.15f);
                 float droop = SceneryNoise.Range(rng, -1.28f, -0.68f);
-                AddNotchedPalmFrond(b, crownPos + Vector3.up * 0.08f, az, len, lift, droop, 0.90f, isUpper: false, rng);
+                Color tipC = SceneryNoise.JitterColor(PalmLeafMid, 0.04f, rng);
+                FoliageMeshes.AddSmoothPalmFrond(b, crownPos + Vector3.up * 0.08f, az, len, lift, droop, 0.90f,
+                    segs: 5, baseSway: 0.14f, tipSway: 0.90f, PalmLeafDk, tipC, underLower, crownCenter);
             }
 
             return b.ToMesh("DatePalm_" + variant);
-        }
-
-        static void AddNotchedPalmFrond(SceneryMeshBuilder b, Vector3 origin, float azimuth,
-                                        float length, float midLift, float tipDrop, float maxHalfWidth,
-                                        bool isUpper, System.Random rng)
-        {
-            Vector3 fwd = new Vector3(Mathf.Cos(azimuth), 0f, Mathf.Sin(azimuth));
-            Vector3 side = new Vector3(-fwd.z, 0f, fwd.x);
-            Color baseCol = isUpper ? PalmLeafMid : PalmLeafDk;
-            Color tipCol = SceneryNoise.JitterColor(isUpper ? PalmLeafSun : PalmLeafMid, 0.04f, rng);
-            Color underCol = Palette.Darker(baseCol, 0.26f);
-
-            const int segs = 3;
-            Vector3[] spine = new Vector3[segs + 1];
-            for (int i = 0; i <= segs; i++)
-            {
-                float u = i / (float)segs;
-                float y = 4f * midLift * u * (1f - u) + tipDrop * u * u;
-                spine[i] = origin + fwd * (length * u) + Vector3.up * y;
-            }
-
-            for (int i = 0; i < segs; i++)
-            {
-                float u0 = i / (float)segs;
-                float uMid = (i + 0.58f) / segs;
-                float u1 = (i + 1) / (float)segs;
-
-                Vector3 p0 = spine[i];
-                Vector3 p1 = spine[i + 1];
-                Vector3 pMid = Vector3.Lerp(p0, p1, 0.55f);
-
-                float wEnv = Mathf.Sin(Mathf.Clamp01(uMid) * Mathf.PI) * maxHalfWidth;
-                if (i == segs - 1) wEnv *= 0.65f;
-                float vDroop = wEnv * 0.42f;
-
-                Vector3 tipL = pMid - side * wEnv + fwd * (length * 0.08f) - Vector3.up * vDroop;
-                Vector3 tipR = pMid + side * wEnv + fwd * (length * 0.08f) - Vector3.up * vDroop;
-
-                Color c0 = Color.Lerp(baseCol, tipCol, u0);
-                Color c1 = Color.Lerp(baseCol, tipCol, u1);
-                Color cLeaf = Color.Lerp(c0, tipCol, 0.55f);
-
-                b.AddFlatTriangle(p0, p1, tipL, c0, c1, cLeaf, normalUpBias: 0.45f);
-                b.AddFlatTriangle(p0, tipR, p1, c0, cLeaf, c1, normalUpBias: 0.45f);
-                b.AddFlatTriangle(p0, tipL, p1, underCol, underCol, underCol, normalUpBias: 0f);
-                b.AddFlatTriangle(p0, p1, tipR, underCol, underCol, underCol, normalUpBias: 0f);
-            }
         }
 
         // =====================================================================================
@@ -2489,12 +2457,26 @@ namespace CartoonRacer
             AddRooftopPlantPot(b, new Vector3( 0.45f, 0f, -0.12f), 0.95f);
             if (variant == 1)
             {
-                // Warm crimson-terracotta flowering shrub accent in a 3rd pot.
+                // Warm crimson-terracotta flowering shrub accent in a 3rd pot (smooth rounded crown + blossom puffs).
                 Vector3 p = new Vector3(0.02f, 0f, 0.48f);
                 Color clay = new Color(0.74f, 0.40f, 0.22f);
-                AddCylinder(b, p, p + Vector3.up * 0.48f, 0.20f, 0.28f, 5, Palette.Darker(clay, 0.3f), clay, true, false);
-                AddFacetedBlob(b, p + Vector3.up * 0.80f, new Vector3(0.44f, 0.40f, 0.44f),
-                    PalmLeafMid, PalmLeafDk, new Color(0.84f, 0.32f, 0.26f), 5);
+                FoliageMeshes.AddSmoothCylinder(b, p, p + Vector3.up * 0.48f, 0.20f, 0.28f, 6,
+                    Palette.Darker(clay, 0.3f), clay, capTop: true, capBot: false);
+                Vector3 bc = p + Vector3.up * 0.80f;
+                Vector3 br = new Vector3(0.46f, 0.40f, 0.46f);
+                FoliageMeshes.AddSmoothCrownLobe(b, bc, br,
+                    highDetail: false, scallopAmp: 0.16f, seed: 47311,
+                    bc, br * 1.15f, minY: 0.42f, maxY: 1.24f,
+                    swayMinY: 0.42f, swayMaxY: 1.24f, maxSwayWeight: 0.32f,
+                    PalmLeafDk, PalmLeafMid, PalmLeafSun);
+                Color bloomCol = new Color(0.86f, 0.32f, 0.26f);
+                for (int fl = 0; fl < 3; fl++)
+                {
+                    float fa = fl * 2.1f + 0.4f;
+                    Vector3 fp = bc + new Vector3(Mathf.Cos(fa) * 0.28f, 0.24f, Mathf.Sin(fa) * 0.28f);
+                    FoliageMeshes.AddSmoothBerryOrNut(b, fp, new Vector3(0.11f, 0.10f, 0.11f),
+                        Palette.Darker(bloomCol, 0.25f), bloomCol, Palette.Lighter(bloomCol, 0.22f), sway01: 0.30f);
+                }
             }
             return b.ToMesh("PottedPlantCluster_" + variant);
         }

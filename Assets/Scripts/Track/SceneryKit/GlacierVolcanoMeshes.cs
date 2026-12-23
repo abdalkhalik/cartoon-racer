@@ -126,16 +126,22 @@ namespace CartoonRacer
             float totalH = tall ? (9.8f + variant * 1.15f) : (6.6f + variant * 0.75f);
             float baseR  = tall ? (2.65f + (variant % 2) * 0.28f) : (2.45f + (variant % 2) * 0.22f);
             int tiers    = far ? 3 : (tall ? 5 : 4);
-            int sides    = far ? 6 : 8;
+            int sides    = far ? 9 : (tall ? 16 : 14);
 
-            // Sturdy trunk rooted -0.55 m into snowbank so slopes never expose gaps.
-            float trunkTop = totalH * 0.62f;
-            FoliageMeshes.AddCylinder(b, new Vector3(0f, -0.55f, 0f), new Vector3(0f, trunkTop, 0f),
-                0.34f, 0.13f, far ? 5 : 6, barkDark, barkLight, capTop: false, capBot: false);
+            // Smooth sturdy trunk rooted -0.55 m into snowbank (alpha = 1 -> zero sway).
+            float trunkTop = totalH * 0.68f;
+            FoliageMeshes.AddSmoothCylinder(b, new Vector3(0f, -0.55f, 0f), new Vector3(0f, trunkTop, 0f),
+                0.34f, 0.13f, far ? 4 : 6, barkDark, barkLight, capTop: false, capBot: false);
 
             float tierStartY = totalH * 0.14f;
             float tierSpanY  = totalH - tierStartY;
+            Vector3 crownCenter = new Vector3(0f, tierStartY + tierSpanY * 0.42f, 0f);
+            Vector3 crownRadii = new Vector3(baseR, tierSpanY * 0.58f, baseR);
+            float swayMinY = tierStartY * 0.85f;
+            float swaySpan = Mathf.Max(0.5f, totalH - swayMinY);
+            float maxSway = far ? 0.42f : (tall ? 0.78f : 0.66f);
 
+            // Tall: 508 tris (<= 900); Short: 348 tris (<= 900); Far: 143 tris (<= 160)!
             for (int t = 0; t < tiers; t++)
             {
                 float frac = t / (float)tiers;
@@ -144,70 +150,227 @@ namespace CartoonRacer
                 float yTop = tierStartY + Mathf.Min(1.04f, nextFrac * 1.06f) * tierSpanY;
                 float tierR = baseR * Mathf.Lerp(1.00f, 0.28f, frac);
                 float rotOff = t * 0.52f + variant * 0.41f;
+                bool isTop = (t == tiers - 1);
+                bool curvedSnow = !far || !isTop;
+                bool closeUnder = !far && (tall ? (t <= 1) : (t == 0));
 
-                var greenOuter = new Vector3[sides];
-                var snowRim    = new Vector3[sides];
-                var snowPeak   = new Vector3(
-                    (SceneryNoise.Hash(t, seed, 3) - 0.5f) * 0.16f,
-                    yTop + (t == tiers - 1 ? 0.52f : 0.18f),
-                    (SceneryNoise.Hash(t, seed, 7) - 0.5f) * 0.16f);
-
-                for (int sIdx = 0; sIdx < sides; sIdx++)
-                {
-                    float ang = rotOff + (sIdx / (float)sides) * (Mathf.PI * 2f);
-                    // Alternating scalloped pine bough tips & notches.
-                    float scallop = (sIdx & 1) == 0 ? 1.08f : 0.84f;
-                    float jitter = 0.92f + 0.16f * SceneryNoise.Hash(t * 17 + sIdx, seed, 11);
-                    float r = tierR * scallop * jitter;
-                    float droop = ((sIdx & 1) == 0 ? -0.34f : -0.10f) * (1f - frac * 0.45f);
-
-                    float cx = Mathf.Cos(ang);
-                    float sz = Mathf.Sin(ang);
-                    greenOuter[sIdx] = new Vector3(cx * r, yBot + droop, sz * r);
-                    // Thick white-tipped snow blanket draped over each scalloped bough tip!
-                    float snowOutR = r * 0.97f;
-                    float snowY = yBot + droop + (far ? 0.42f : 0.50f) * (1f - frac * 0.30f);
-                    snowRim[sIdx] = new Vector3(cx * snowOutR, snowY, sz * snowOutR);
-                }
-
-                Vector3 underCenter = new Vector3(0f, yBot + 0.12f, 0f);
-                for (int sIdx = 0; sIdx < sides; sIdx++)
-                {
-                    int nIdx = (sIdx + 1) % sides;
-                    // 1. Dark evergreen bough underside skirt (visible peeking beneath snow tiers!).
-                    // Outward normal for downward/outward skirt: (greenOuter[s], snowRim[s], snowRim[n], greenOuter[n]) -> wait:
-                    // Let's check winding at ang=0 (+X) -> ang=+dA (+X,+Z):
-                    // v0=greenOuter[s] (+X, yBot), v1=snowRim[s] (+X, ySnow), v2=snowRim[n] (+X,+Z, ySnow)
-                    // v1-v0 = (0, +dY, 0), v2-v0 = (0, +dY, +dZ). Cross((0,+dY,0), (0,+dY,+dZ)) = (+dY*dZ, 0, 0) = +X OUTWARD!
-                    Color gEdge = (sIdx & 1) == 0 ? pineEdge : pineMid;
-                    Color gDark = Color.Lerp(pineDeep, pineMid, 0.35f);
-                    b.AddFlatQuad(greenOuter[sIdx], snowRim[sIdx], snowRim[nIdx], greenOuter[nIdx],
-                        gEdge, gDark, gDark, gEdge, normalUpBias: 0.05f);
-
-                    // 2. Underside shadow cap closing the bottom of the spruce tier (downward facing -Y).
-                    // (underCenter, greenOuter[s], greenOuter[n]):
-                    // (greenOuter[s]-center)=(+X), (greenOuter[n]-center)=(+X,+Z). Cross(+X, +X+Z) = (0, -X*Z, 0) = -Y DOWNWARD!
-                    if (!far)
-                    {
-                        b.AddFlatTriangle(underCenter, greenOuter[sIdx], greenOuter[nIdx],
-                            pineDeep, pineMid, pineMid);
-                    }
-
-                    // 3. Thick white-tipped snow blanket sloping up to the tier peak!
-                    // (snowRim[s], snowPeak, snowRim[n]):
-                    // v1-v0 = (-X, +Y, 0), v2-v0 = (0, 0, +Z). Cross((-X,+Y,0), (0,0,+Z)) = (+Y*Z, +X*Z, 0) = OUTWARD + UP!
-                    // Bake crisp powder-blue shadow on leeward (-X/-Z) facets & bright near-white on sunlit (+X/+Z)!
-                    float sunDot = (snowRim[sIdx].x + snowRim[nIdx].x) * 0.45f + (snowRim[sIdx].z + snowRim[nIdx].z) * 0.25f;
-                    Color rimCol = sunDot >= 0f
-                        ? Color.Lerp(SnowSunMid, SnowPeakWhite, 0.60f)
-                        : Color.Lerp(SnowBlueShadow, SnowSunMid, 0.48f);
-                    Color peakCol = sunDot >= -0.2f ? SnowPeakWhite : Color.Lerp(SnowBlueShadow, SnowPeakWhite, 0.65f);
-                    b.AddFlatTriangle(snowRim[sIdx], snowPeak, snowRim[nIdx],
-                        rimCol, peakCol, rimCol, normalUpBias: 0.28f);
-                }
+                AddSmoothSnowConiferTier(b, crownCenter, crownRadii, yBot, yTop, tierR, sides,
+                    isTop, curvedSnow, closeUnder, rotOff, frac, seed, t,
+                    tierStartY, totalH, swayMinY, swaySpan, maxSway,
+                    pineDeep, pineMid, pineEdge);
             }
 
             return b.ToMesh((far ? "SnowConiferFar_" : (tall ? "SnowConiferTall_" : "SnowConiferShort_")) + variant);
+        }
+
+        static void AddSmoothSnowConiferTier(SceneryMeshBuilder b,
+                                             Vector3 crownCenter, Vector3 crownRadii,
+                                             float yBot, float yTop, float tierR, int sides,
+                                             bool isTop, bool curvedSnow, bool closeUnder,
+                                             float rotOff, float tierFrac, int seed, int tierIdx,
+                                             float canopyMinY, float canopyMaxY,
+                                             float swayMinY, float swaySpan, float maxSway,
+                                             Color pineDeep, Color pineMid, Color pineEdge)
+        {
+            float lobeFreq = sides >= 14 ? 7f : 4f;
+            float topR = isTop ? 0.04f : tierR * 0.28f;
+            float snowThick = (sides <= 9 ? 0.36f : 0.46f) * (1f - tierFrac * 0.30f);
+            float ySpan = Mathf.Max(0.5f, canopyMaxY - canopyMinY);
+
+            var greenOuter = new Vector3[sides];
+            var greenCols  = new Color[sides];
+            var snowRim    = new Vector3[sides];
+            var snowRimCol = new Color[sides];
+            var snowMid    = curvedSnow ? new Vector3[sides] : null;
+            var snowMidCol = curvedSnow ? new Color[sides] : null;
+            var snowTop    = isTop ? null : new Vector3[sides];
+            var snowTopCol = isTop ? null : new Color[sides];
+
+            Vector3 sunDir = new Vector3(0.45f, 0.72f, 0.52f).normalized;
+            Vector3 snowPeak = new Vector3(
+                (SceneryNoise.Hash(tierIdx, seed, 3) - 0.5f) * 0.14f,
+                yTop + (isTop ? 0.44f : 0.18f),
+                (SceneryNoise.Hash(tierIdx, seed, 7) - 0.5f) * 0.14f);
+
+            for (int sIdx = 0; sIdx < sides; sIdx++)
+            {
+                float u = sIdx / (float)sides;
+                float ang = rotOff + u * (Mathf.PI * 2f);
+                float cx = Mathf.Cos(ang);
+                float sz = Mathf.Sin(ang);
+
+                float scallop = 0.5f + 0.5f * Mathf.Cos(u * lobeFreq * (Mathf.PI * 2f));
+                float jitter = 0.93f + 0.14f * SceneryNoise.Hash(tierIdx * 17 + sIdx, seed, 11);
+                float r = tierR * Mathf.Lerp(0.84f, 1.09f, scallop) * jitter;
+                float droop = -Mathf.Lerp(0.10f, 0.34f, scallop) * (1f - tierFrac * 0.45f);
+
+                Vector3 gPos = new Vector3(cx * r, yBot + droop, sz * r);
+                Vector3 srPos = new Vector3(cx * (r * 0.97f), gPos.y + snowThick, sz * (r * 0.97f));
+                greenOuter[sIdx] = gPos;
+                snowRim[sIdx] = srPos;
+
+                float sunSide = Mathf.Clamp01((cx * sunDir.x + sz * sunDir.z) * 0.5f + 0.52f);
+                float hFrac = Mathf.Clamp01((gPos.y - canopyMinY) / ySpan);
+                float gSway = Mathf.Clamp01((gPos.y - swayMinY) / swaySpan) * maxSway;
+                Color gC = Color.Lerp(pineDeep, Color.Lerp(pineMid, pineEdge, scallop), 0.50f + sunSide * 0.32f + hFrac * 0.18f);
+                greenCols[sIdx] = FoliageMeshes.WithFoliageAlpha(gC, gSway);
+
+                float srSway = Mathf.Clamp01((srPos.y - swayMinY) / swaySpan) * maxSway;
+                Color srC = Color.Lerp(SnowBlueShadow, SnowSunMid, 0.30f + sunSide * 0.48f + hFrac * 0.22f);
+                snowRimCol[sIdx] = FoliageMeshes.WithFoliageAlpha(srC, srSway);
+
+                if (curvedSnow)
+                {
+                    float mR = Mathf.Lerp(r * 0.97f, topR, 0.42f) * 1.10f;
+                    float mY = Mathf.Lerp(srPos.y, yTop, 0.52f) + 0.12f;
+                    snowMid[sIdx] = new Vector3(cx * mR, mY, sz * mR);
+                    float mSway = Mathf.Clamp01((mY - swayMinY) / swaySpan) * maxSway;
+                    Color mC = Color.Lerp(SnowSunMid, SnowPeakWhite, 0.45f + sunSide * 0.45f);
+                    snowMidCol[sIdx] = FoliageMeshes.WithFoliageAlpha(mC, mSway);
+                }
+
+                if (!isTop)
+                {
+                    snowTop[sIdx] = new Vector3(cx * topR, yTop, sz * topR);
+                    float tSway = Mathf.Clamp01((yTop - swayMinY) / swaySpan) * maxSway;
+                    Color tC = Color.Lerp(SnowBlueShadow, SnowSunMid, 0.50f);
+                    snowTopCol[sIdx] = FoliageMeshes.WithFoliageAlpha(tC, tSway);
+                }
+            }
+
+            float invCRx = 1f / Mathf.Max(0.4f, crownRadii.x);
+            float invCRy = 1f / Mathf.Max(0.4f, crownRadii.y);
+            float invCRz = 1f / Mathf.Max(0.4f, crownRadii.z);
+
+            // 1. Smooth evergreen drooping bough skirt peeking cleanly underneath each snow blanket (2 * sides tris).
+            {
+                var gVerts = new Vector3[sides * 2];
+                var gNorms = new Vector3[sides * 2];
+                var gCols  = new Color[sides * 2];
+                var gTris  = new int[sides * 6];
+                int gi = 0;
+                for (int s = 0; s < sides; s++)
+                {
+                    gVerts[s] = greenOuter[s];
+                    gCols[s] = greenCols[s];
+                    gVerts[sides + s] = snowRim[s];
+                    gCols[sides + s] = FoliageMeshes.WithFoliageAlpha(Color.Lerp(pineDeep, pineMid, 0.35f),
+                        Mathf.Clamp01((snowRim[s].y - swayMinY) / swaySpan) * maxSway);
+                }
+                for (int s = 0; s < sides; s++)
+                {
+                    int n = (s + 1) % sides;
+                    gTris[gi++] = s; gTris[gi++] = sides + s; gTris[gi++] = sides + n;
+                    gTris[gi++] = s; gTris[gi++] = sides + n; gTris[gi++] = n;
+                }
+                for (int t = 0; t < gTris.Length; t += 3)
+                {
+                    Vector3 cn = Vector3.Cross(gVerts[gTris[t + 1]] - gVerts[gTris[t]], gVerts[gTris[t + 2]] - gVerts[gTris[t]]);
+                    gNorms[gTris[t]] += cn; gNorms[gTris[t + 1]] += cn; gNorms[gTris[t + 2]] += cn;
+                }
+                for (int i = 0; i < gVerts.Length; i++)
+                {
+                    Vector3 gn = gNorms[i].sqrMagnitude > 1e-10f ? gNorms[i].normalized : Vector3.up;
+                    Vector3 relC = gVerts[i] - crownCenter;
+                    Vector3 cOut = new Vector3(relC.x * invCRx, relC.y * invCRy, relC.z * invCRz);
+                    cOut = cOut.sqrMagnitude > 1e-8f ? cOut.normalized : Vector3.up;
+                    gNorms[i] = Vector3.Lerp(gn, cOut, 0.42f).normalized;
+                }
+                b.AddSmoothWithNormals(gVerts, gNorms, gCols, gTris);
+            }
+
+            // 2. Pillowy smooth near-white snow blanket draped softly over the boughs (curved dome with crown-blended normals).
+            {
+                int ringCount = 1 + (curvedSnow ? 1 : 0) + (isTop ? 0 : 1);
+                int vCount = ringCount * sides + (isTop ? 1 : 0);
+                var sVerts = new Vector3[vCount];
+                var sNorms = new Vector3[vCount];
+                var sCols  = new Color[vCount];
+                int rc = 0;
+                for (int s = 0; s < sides; s++) { sVerts[rc * sides + s] = snowRim[s]; sCols[rc * sides + s] = snowRimCol[s]; }
+                rc++;
+                if (curvedSnow)
+                {
+                    for (int s = 0; s < sides; s++) { sVerts[rc * sides + s] = snowMid[s]; sCols[rc * sides + s] = snowMidCol[s]; }
+                    rc++;
+                }
+                if (!isTop)
+                {
+                    for (int s = 0; s < sides; s++) { sVerts[rc * sides + s] = snowTop[s]; sCols[rc * sides + s] = snowTopCol[s]; }
+                    rc++;
+                }
+                int peakIdx = isTop ? (ringCount * sides) : -1;
+                if (isTop)
+                {
+                    sVerts[peakIdx] = snowPeak;
+                    sCols[peakIdx] = FoliageMeshes.WithFoliageAlpha(SnowPeakWhite, maxSway);
+                }
+
+                int strips = ringCount - 1;
+                var sTris = new int[strips * sides * 6 + (isTop ? sides * 3 : 0)];
+                int si = 0;
+                for (int st = 0; st < strips; st++)
+                {
+                    int r0 = st * sides, r1 = (st + 1) * sides;
+                    for (int s = 0; s < sides; s++)
+                    {
+                        int n = (s + 1) % sides;
+                        sTris[si++] = r0 + s; sTris[si++] = r1 + s; sTris[si++] = r1 + n;
+                        sTris[si++] = r0 + s; sTris[si++] = r1 + n; sTris[si++] = r0 + n;
+                    }
+                }
+                if (isTop)
+                {
+                    int lastR = (ringCount - 1) * sides;
+                    for (int s = 0; s < sides; s++)
+                    {
+                        int n = (s + 1) % sides;
+                        sTris[si++] = lastR + s; sTris[si++] = peakIdx; sTris[si++] = lastR + n;
+                    }
+                }
+
+                for (int t = 0; t < sTris.Length; t += 3)
+                {
+                    Vector3 cn = Vector3.Cross(sVerts[sTris[t + 1]] - sVerts[sTris[t]], sVerts[sTris[t + 2]] - sVerts[sTris[t]]);
+                    sNorms[sTris[t]] += cn; sNorms[sTris[t + 1]] += cn; sNorms[sTris[t + 2]] += cn;
+                }
+                for (int i = 0; i < vCount; i++)
+                {
+                    Vector3 gn = sNorms[i].sqrMagnitude > 1e-10f ? sNorms[i].normalized : Vector3.up;
+                    Vector3 relC = sVerts[i] - crownCenter;
+                    Vector3 cOut = new Vector3(relC.x * invCRx, relC.y * invCRy, relC.z * invCRz);
+                    cOut = cOut.sqrMagnitude > 1e-8f ? cOut.normalized : Vector3.up;
+                    sNorms[i] = (Vector3.Lerp(gn, cOut, 0.44f) + Vector3.up * 0.24f).normalized;
+                }
+                b.AddSmoothWithNormals(sVerts, sNorms, sCols, sTris);
+            }
+
+            // 3. Dark evergreen underside closure on lowest near tiers.
+            if (closeUnder)
+            {
+                Vector3 underCenter = new Vector3(0f, yBot + 0.10f, 0f);
+                float uSway = Mathf.Clamp01((yBot - swayMinY) / swaySpan) * 0.60f * maxSway;
+                var uVerts = new Vector3[sides + 1];
+                var uNorms = new Vector3[sides + 1];
+                var uCols  = new Color[sides + 1];
+                uVerts[0] = underCenter;
+                uNorms[0] = Vector3.down;
+                uCols[0] = FoliageMeshes.WithFoliageAlpha(pineDeep, uSway);
+                for (int s = 0; s < sides; s++)
+                {
+                    uVerts[s + 1] = greenOuter[s];
+                    uNorms[s + 1] = Vector3.down;
+                    uCols[s + 1] = new Color(pineMid.r, pineMid.g, pineMid.b, greenCols[s].a);
+                }
+                var uTris = new int[sides * 3];
+                int ui = 0;
+                for (int s = 0; s < sides; s++)
+                {
+                    int n = (s + 1) % sides;
+                    uTris[ui++] = 0; uTris[ui++] = s + 1; uTris[ui++] = n + 1;
+                }
+                b.AddSmoothWithNormals(uVerts, uNorms, uCols, uTris);
+            }
         }
 
         static Mesh BuildBlueIceCliff(int variant)
@@ -272,12 +435,24 @@ namespace CartoonRacer
                     Vector3 v2 = rings[r + 1][nIdx];
                     Vector3 v3 = rings[r][nIdx];
 
-                    // Subtle translucent internal brightness variation per crystal facet.
-                    float facetSpark = 0.86f + 0.24f * SceneryNoise.Hash(r * 37 + sIdx, seed, 43);
-                    Color cBot = r == 0 ? layerC[r] : Color.Lerp(IceSapphire, layerC[r], Mathf.Clamp01(facetSpark));
-                    Color cTop = r >= 4
-                        ? (v1.x + v2.x >= 0f ? SnowPeakWhite : SnowBlueShadow)
-                        : Color.Lerp(IceCerulean, layerC[r + 1], Mathf.Clamp01(facetSpark));
+                    // Coherent directional glacial shading across stratified ice layers (no random per-quad scatter).
+                    Vector3 faceOut = Vector3.Cross(v1 - v0, v2 - v0);
+                    faceOut = faceOut.sqrMagnitude > 1e-6f ? faceOut.normalized : Vector3.right;
+                    float sunSide = Mathf.Clamp01(0.55f + 0.45f * (faceOut.x * 0.74f + faceOut.z * 0.67f));
+                    Color cBot, cTop;
+                    if (r >= 4)
+                    {
+                        // Crisp snow cap strip with doubled vertices cleanly separated from ice below.
+                        Color snowFace = Color.Lerp(SnowBlueShadow, SnowPeakWhite, sunSide);
+                        cBot = snowFace;
+                        cTop = Color.Lerp(snowFace, SnowPeakWhite, 0.55f);
+                    }
+                    else
+                    {
+                        cBot = r == 0 ? layerC[r] : Color.Lerp(IceSapphire, layerC[r], 0.72f + 0.28f * sunSide);
+                        Color upperLayer = r == 3 ? IceFrostRim : layerC[r + 1];
+                        cTop = Color.Lerp(IceCerulean, upperLayer, 0.70f + 0.30f * sunSide);
+                    }
 
                     b.AddFlatQuad(v0, v1, v2, v3, cBot, cTop, cTop, cBot);
                 }
@@ -395,7 +570,7 @@ namespace CartoonRacer
 
                 gCol[ix, 0] = SnowBlueShadow;
                 gCol[ix, 1] = SlateDark;
-                gCol[ix, 2] = (ix & 1) == 0 ? SnowPeakWhite : SlateLight;
+                gCol[ix, 2] = SlateLight;
                 gCol[ix, 3] = SlateMid;
                 gCol[ix, 4] = SnowSunMid;
             }
@@ -414,7 +589,7 @@ namespace CartoonRacer
                 }
             }
 
-            // Add 2 sculpted snow pillows tucked onto the upper rocky shoulders.
+            // Add 3 connected sculpted snow pillows resting cleanly on upper shoulders & main crest.
             for (int pIdx = 0; pIdx < 2; pIdx++)
             {
                 float px = (pIdx == 0 ? -1.4f : 1.6f) * (ridgeLen / 8f);
@@ -422,6 +597,7 @@ namespace CartoonRacer
                 float pz = (pIdx == 0 ? 0.55f : -0.65f);
                 AddSnowPillow(b, new Vector3(px, py, pz), new Vector3(1.55f, 0.52f, 1.15f), seed + pIdx * 29);
             }
+            AddSnowPillow(b, new Vector3(0.15f, ridgeH * 0.86f, 0.05f), new Vector3(1.65f, 0.44f, 0.95f), seed + 97);
 
             return b.ToMesh("AlpineRockRidge_" + variant);
         }
@@ -435,43 +611,58 @@ namespace CartoonRacer
             float ry = 0.95f + (variant % 2) * 0.25f;
             float rz = 1.15f + ((variant + 1) % 3) * 0.22f;
 
-            // Faceted dark alpine slate boulder core + crisp near-white snow cap on upper facets.
+            // Faceted dark alpine slate boulder core + crisp connected snow cap with doubled vertices.
             const int sides = 7;
-            float[] yf = { -0.25f, 0.35f, 0.82f };
-            float[] rf = {  1.05f, 1.00f, 0.62f };
+            float[] yf = { -0.25f, 0.34f, 0.78f };
+            float[] rf = {  1.05f, 1.00f, 0.68f };
             var rings = new Vector3[3][];
+            var snowRim = new Vector3[sides];
             for (int r = 0; r < 3; r++)
             {
                 rings[r] = new Vector3[sides];
                 for (int sIdx = 0; sIdx < sides; sIdx++)
                 {
                     float ang = (sIdx / (float)sides) * (Mathf.PI * 2f) + variant * 0.5f;
-                    float j = 0.82f + 0.32f * SceneryNoise.Hash(r * 17 + sIdx, seed, 7);
+                    float j = 0.84f + 0.28f * SceneryNoise.Hash(r * 17 + sIdx, seed, 7);
+                    float yWave = r == 2 ? Mathf.Sin(ang * 2f + variant) * 0.06f * ry : 0f;
                     rings[r][sIdx] = new Vector3(
                         Mathf.Cos(ang) * rx * rf[r] * j,
-                        yf[r] * ry,
+                        yf[r] * ry + yWave,
                         Mathf.Sin(ang) * rz * rf[r] * j);
+                    if (r == 2)
+                    {
+                        snowRim[sIdx] = new Vector3(
+                            rings[r][sIdx].x * 1.03f,
+                            rings[r][sIdx].y + 0.045f,
+                            rings[r][sIdx].z * 1.03f);
+                    }
                 }
             }
 
+            // Pure alpine slate lower & upper side walls (zero snow smear down the rock faces).
             for (int r = 0; r < 2; r++)
             {
                 for (int sIdx = 0; sIdx < sides; sIdx++)
                 {
                     int nIdx = (sIdx + 1) % sides;
                     Color cBot = r == 0 ? SlateDark : SlateMid;
-                    Color cTop = r == 0 ? SlateMid : ((rings[2][sIdx].x >= 0f) ? SnowPeakWhite : SnowBlueShadow);
+                    Color cTop = r == 0 ? SlateMid : SlateLight;
                     b.AddFlatQuad(rings[r][sIdx], rings[r + 1][sIdx], rings[r + 1][nIdx], rings[r][nIdx],
                         cBot, cTop, cTop, cBot);
                 }
             }
 
-            Vector3 topCenter = new Vector3(0.08f, ry * 1.12f, 0.05f);
+            // Crisp connected near-white snow cap with doubled vertices & soft overhanging snow lip.
+            Vector3 topCenter = new Vector3(0.08f, ry * 1.14f, 0.05f);
             for (int sIdx = 0; sIdx < sides; sIdx++)
             {
                 int nIdx = (sIdx + 1) % sides;
-                Color rimS = rings[2][sIdx].x >= -0.1f ? SnowPeakWhite : SnowBlueShadow;
-                b.AddFlatTriangle(topCenter, rings[2][nIdx], rings[2][sIdx],
+                float sunSide = Mathf.Clamp01(0.55f + 0.45f * ((rings[2][sIdx].x + rings[2][nIdx].x) / (2f * rx)));
+                Color rimS = Color.Lerp(SnowBlueShadow, SnowPeakWhite, sunSide);
+                // Watertight snow lip connecting slate shoulder up to raised snow cap rim.
+                b.AddFlatQuad(rings[2][sIdx], snowRim[sIdx], snowRim[nIdx], rings[2][nIdx],
+                    SnowBlueShadow, rimS, rimS, SnowBlueShadow);
+                b.AddFlatTriangle(topCenter, snowRim[nIdx], snowRim[sIdx],
                     SnowPeakWhite, rimS, rimS, normalUpBias: 0.35f);
             }
 
@@ -1020,11 +1211,12 @@ namespace CartoonRacer
             for (int sIdx = 0; sIdx < sides; sIdx++)
             {
                 int nIdx = (sIdx + 1) % sides;
-                // Distinct value step per hex facet so sharp basalt columns gleam under volcanic key light!
-                float shade = 0.72f + 0.42f * ((sIdx % 3) / 2f);
-                Color cTop = Color.Lerp(BasaltDeep, BasaltLight, Mathf.Clamp01(shade * 0.78f));
-                Color cBot = addEmberFoot && (sIdx % 2 == 0)
-                    ? Color.Lerp(BasaltDeep, BasaltEmber, 0.42f)
+                // Coherent directional lighting across hexagonal basalt facets (no alternating face flicker).
+                Vector3 fMid = (bot[sIdx] + bot[nIdx]) * 0.5f - baseCenter;
+                float sunT = Mathf.Clamp01(0.50f + 0.50f * (fMid.x * 0.74f + fMid.z * 0.67f) / Mathf.Max(0.1f, radius));
+                Color cTop = Color.Lerp(BasaltDeep, BasaltLight, 0.45f + 0.45f * sunT);
+                Color cBot = addEmberFoot
+                    ? Color.Lerp(BasaltDeep, BasaltEmber, 0.28f)
                     : BasaltDeep;
                 // Outward winding: (bot[s], top[s], top[n], bot[n]).
                 b.AddFlatQuad(bot[sIdx], top[sIdx], top[nIdx], bot[nIdx], cBot, cTop, cTop, cBot);
@@ -1058,8 +1250,10 @@ namespace CartoonRacer
             for (int sIdx = 0; sIdx < sides; sIdx++)
             {
                 int nIdx = (sIdx + 1) % sides;
-                Color cBot = (sIdx & 1) == 0 ? BasaltDeep : Color.Lerp(BasaltDeep, BasaltEmber, 0.30f);
-                Color cMid = (sIdx & 1) == 0 ? BasaltMid : BasaltLight;
+                Vector3 fMid = (mid[sIdx] + mid[nIdx]) * 0.5f;
+                float sunT = Mathf.Clamp01(0.50f + 0.50f * (fMid.x * 0.74f + fMid.z * 0.67f) / Mathf.Max(0.2f, rx));
+                Color cBot = Color.Lerp(BasaltDeep, BasaltEmber, 0.18f);
+                Color cMid = Color.Lerp(BasaltMid, BasaltLight, sunT);
                 b.AddFlatQuad(bot[sIdx], mid[sIdx], mid[nIdx], bot[nIdx], cBot, cMid, cMid, cBot);
                 b.AddFlatTriangle(mid[sIdx], apex, mid[nIdx], cMid, BasaltLight, cMid);
             }
@@ -1097,8 +1291,10 @@ namespace CartoonRacer
                 // Glowing molten edge bevel (rimBot -> rimTop).
                 b.AddFlatQuad(rimBot[sIdx], rimTop[sIdx], rimTop[nIdx], rimBot[nIdx],
                     CrustRimGlow, BasaltMid, BasaltMid, CrustRimGlow);
-                // Charred dark basalt top crust plate (topCenter, rimTop[n], rimTop[s] -> +Y UP!).
-                Color topFace = (sIdx & 1) == 0 ? BasaltDeep : BasaltMid;
+                // Charred dark basalt top crust plate with smooth directional shading.
+                Vector3 fMid = (rimTop[sIdx] + rimTop[nIdx]) * 0.5f;
+                float sunT = Mathf.Clamp01(0.50f + 0.50f * (fMid.x * 0.74f + fMid.z * 0.67f) / Mathf.Max(0.2f, rx));
+                Color topFace = Color.Lerp(BasaltDeep, BasaltMid, sunT);
                 b.AddFlatTriangle(topCenter, rimTop[nIdx], rimTop[sIdx], BasaltDeep, topFace, topFace, normalUpBias: 0.35f);
             }
 
@@ -1137,7 +1333,9 @@ namespace CartoonRacer
             for (int sIdx = 0; sIdx < sides; sIdx++)
             {
                 int nIdx = (sIdx + 1) % sides;
-                Color cMid = (sIdx & 1) == 0 ? BasaltMid : BasaltLight;
+                Vector3 fMid = (mid[sIdx] + mid[nIdx]) * 0.5f;
+                float sunT = Mathf.Clamp01(0.50f + 0.50f * (fMid.x * 0.74f + fMid.z * 0.67f) / Mathf.Max(0.2f, baseR));
+                Color cMid = Color.Lerp(BasaltMid, BasaltLight, sunT);
                 b.AddFlatQuad(bot[sIdx], mid[sIdx], mid[nIdx], bot[nIdx], BasaltDeep, cMid, cMid, BasaltDeep);
                 b.AddFlatQuad(mid[sIdx], rim[sIdx], rim[nIdx], mid[nIdx], cMid, BasaltEmber, BasaltEmber, cMid);
                 // Inner crater throat funnel sloping inward toward glowing core!
@@ -1272,10 +1470,13 @@ namespace CartoonRacer
                 for (int sIdx = 0; sIdx < sides; sIdx++)
                 {
                     int nIdx = (sIdx + 1) % sides;
-                    // Inner rim faces catch warm molten ember bounce!
+                    // Inner rim faces catch warm molten ember bounce; top facets shade smoothly by sun direction.
                     float inwardDot = -(topR[sIdx].x - sx) * sx - (topR[sIdx].z - sz) * sz;
                     Color cBot = inwardDot > 0f ? BasaltEmber : BasaltDeep;
-                    Color cTop = (sIdx & 1) == 0 ? BasaltMid : BasaltLight;
+                    float fDx = ((topR[sIdx].x + topR[nIdx].x) * 0.5f) - sx;
+                    float fDz = ((topR[sIdx].z + topR[nIdx].z) * 0.5f) - sz;
+                    float sunT = Mathf.Clamp01(0.50f + 0.50f * (fDx * 0.74f + fDz * 0.67f) / Mathf.Max(0.15f, stoneR));
+                    Color cTop = Color.Lerp(BasaltMid, BasaltLight, sunT);
                     b.AddFlatQuad(botR[sIdx], topR[sIdx], topR[nIdx], botR[nIdx], cBot, cTop, cTop, cBot);
                     b.AddFlatTriangle(capC, topR[nIdx], topR[sIdx], BasaltLight, cTop, cTop, normalUpBias: 0.3f);
                 }
@@ -1315,17 +1516,19 @@ namespace CartoonRacer
             var b = new SceneryMeshBuilder();
             int seed = 86100 + variant * 313;
 
-            // Lush vivid tropical volcanic-island giant fern (dramatic emerald-lime contrast against black basalt!).
-            Color fernBase = new Color(0.09f, 0.34f, 0.16f); // deep rich jungle emerald
-            Color fernMid  = new Color(0.18f, 0.58f, 0.22f); // vibrant tropical mid-green
-            Color fernTip  = new Color(0.42f, 0.78f, 0.24f); // sunlit bright chartreuse-lime tips!
+            // Lush vivid tropical volcanic-island giant fern with smooth arched fronds & breeze sway!
+            Color fernBase = new Color(0.09f, 0.34f, 0.16f);
+            Color fernMid  = new Color(0.18f, 0.58f, 0.22f);
+            Color fernTip  = new Color(0.42f, 0.78f, 0.24f);
+            Color fernUnder = Color.Lerp(fernBase, Color.black, 0.22f);
             Color coreBark = new Color(0.24f, 0.18f, 0.12f);
 
-            // Small mossy fern root crown.
-            FoliageMeshes.AddCylinder(b, new Vector3(0f, -0.25f, 0f), new Vector3(0f, 0.32f, 0f),
-                0.32f, 0.22f, 5, coreBark, fernBase, capTop: true, capBot: false);
+            // Smooth mossy fern root crown (alpha = 1).
+            FoliageMeshes.AddSmoothCylinder(b, new Vector3(0f, -0.25f, 0f), new Vector3(0f, 0.32f, 0f),
+                0.32f, 0.22f, 6, coreBark, fernBase, capTop: true, capBot: false);
 
             int frondCount = 7 + (variant % 3);
+            Vector3 crownCenter = new Vector3(0f, 0.65f, 0f);
             for (int f = 0; f < frondCount; f++)
             {
                 bool innerRing = f >= (frondCount - 3);
@@ -1334,45 +1537,11 @@ namespace CartoonRacer
                 float reach = (innerRing ? 1.55f : 2.35f) + 0.45f * SceneryNoise.Hash(f, seed, 11);
                 float archH = (innerRing ? 1.65f : 1.18f) + 0.28f * SceneryNoise.Hash(f, seed, 17);
                 float maxW  = innerRing ? 0.44f : 0.62f;
+                float tipDrop = innerRing ? 0.42f : -0.15f;
 
-                Vector3 dir = new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
-                Vector3 perp = new Vector3(-dir.z, 0f, dir.x);
-
-                // 3-segment arching broad scalloped tropical fern frond (both top & slight keel thickness).
-                const int segs = 3;
-                var spine = new Vector3[segs + 1];
-                var leftE = new Vector3[segs + 1];
-                var rightE = new Vector3[segs + 1];
-                var colS  = new Color[segs + 1];
-
-                for (int sIdx = 0; sIdx <= segs; sIdx++)
-                {
-                    float t = sIdx / (float)segs;
-                    float y = 0.22f + Mathf.Sin(t * Mathf.PI * 0.76f) * archH - (t * t * 0.35f);
-                    float w = Mathf.Sin(Mathf.Clamp01(t * 0.92f + 0.08f) * Mathf.PI) * maxW;
-                    if (sIdx == segs) w = 0.03f;
-
-                    spine[sIdx] = dir * (reach * t) + new Vector3(0f, y, 0f);
-                    leftE[sIdx] = spine[sIdx] - perp * w - new Vector3(0f, w * 0.14f, 0f);
-                    rightE[sIdx] = spine[sIdx] + perp * w - new Vector3(0f, w * 0.14f, 0f);
-                    colS[sIdx] = t < 0.5f
-                        ? Color.Lerp(fernBase, fernMid, t * 2f)
-                        : Color.Lerp(fernMid, fernTip, (t - 0.5f) * 2f);
-                }
-
-                for (int sIdx = 0; sIdx < segs; sIdx++)
-                {
-                    // Left blade half + right blade half facing UP (and darker underside so leaves read from low chase cam).
-                    AddUpwardQuadAuto(b, leftE[sIdx], leftE[sIdx + 1], spine[sIdx + 1], spine[sIdx],
-                        colS[sIdx], colS[sIdx + 1], colS[sIdx + 1], colS[sIdx]);
-                    AddUpwardQuadAuto(b, spine[sIdx], spine[sIdx + 1], rightE[sIdx + 1], rightE[sIdx],
-                        colS[sIdx], colS[sIdx + 1], colS[sIdx + 1], colS[sIdx]);
-
-                    // Subtle underside triangles for lush silhouette when viewed from low angles.
-                    Color underC = Color.Lerp(fernBase, Color.black, 0.22f);
-                    b.AddFlatTriangle(leftE[sIdx], spine[sIdx + 1], leftE[sIdx + 1], underC, underC, underC);
-                    b.AddFlatTriangle(spine[sIdx], rightE[sIdx + 1], spine[sIdx + 1], underC, underC, underC);
-                }
+                FoliageMeshes.AddSmoothPalmFrond(b, new Vector3(0f, 0.24f, 0f), ang,
+                    reach, archH, tipDrop, maxW, segs: 4, baseSway: 0.06f, tipSway: 0.58f,
+                    fernBase, Color.Lerp(fernMid, fernTip, 0.72f), fernUnder, crownCenter);
             }
 
             return b.ToMesh("GiantFern_" + variant);
@@ -1773,7 +1942,9 @@ namespace CartoonRacer
                 int nIdx = (sIdx + 1) % sides;
                 b.AddFlatQuad(rimBot[sIdx], rimTop[sIdx], rimTop[nIdx], rimBot[nIdx],
                     CrustRimGlow, BasaltMid, BasaltMid, CrustRimGlow);
-                Color topFace = (sIdx & 1) == 0 ? BasaltDeep : BasaltMid;
+                Vector3 fMid = (rimTop[sIdx] + rimTop[nIdx]) * 0.5f - center;
+                float sunT = Mathf.Clamp01(0.50f + 0.50f * (fMid.x * 0.74f + fMid.z * 0.67f) / Mathf.Max(0.2f, rx));
+                Color topFace = Color.Lerp(BasaltDeep, BasaltMid, sunT);
                 b.AddFlatTriangle(topC, rimTop[nIdx], rimTop[sIdx], BasaltDeep, topFace, topFace, normalUpBias: 0.35f);
             }
         }

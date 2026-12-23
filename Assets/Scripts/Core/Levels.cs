@@ -11,9 +11,11 @@ namespace CartoonRacer
         public readonly System.Func<TrackDefinition> MakeDef;
         public readonly VehicleType Vehicle;
         public readonly bool Battle;     // arena fight instead of a race
+        public readonly float WaveAmplitude; // optional peak wave amplitude in metres (0 = default)
 
         public LevelDef(string name, int laps, float aiSkill, VehicleType vehicle,
-                        System.Func<TrackDefinition> makeDef, bool battle = false)
+                        System.Func<TrackDefinition> makeDef, bool battle = false,
+                        float waveAmplitude = 0f)
         {
             Name = name;
             Laps = laps;
@@ -21,6 +23,7 @@ namespace CartoonRacer
             Vehicle = vehicle;
             MakeDef = makeDef;
             Battle = battle;
+            WaveAmplitude = waveAmplitude;
         }
 
         public string DifficultyName
@@ -48,13 +51,13 @@ namespace CartoonRacer
             new LevelDef("Dirt Rally",       2, 0.40f, VehicleType.Bike,      TrackDefinition.DirtRally),
             new LevelDef("Sky Meadow",       2, 0.45f, VehicleType.Plane,     TrackDefinition.SkyMeadow),
             new LevelDef("Robot Factory",    3, 0.50f, VehicleType.Car,       TrackDefinition.RobotFactory),
-            new LevelDef("Candy Bay",        2, 0.55f, VehicleType.Boat,      TrackDefinition.CandyBay),
-            new LevelDef("Thunder Bay",      2, 0.60f, VehicleType.Speedboat, TrackDefinition.ThunderBay),
+            new LevelDef("Candy Bay",        2, 0.55f, VehicleType.Boat,      TrackDefinition.CandyBay, waveAmplitude: 0.35f),
+            new LevelDef("Thunder Bay",      2, 0.60f, VehicleType.Speedboat, TrackDefinition.ThunderBay, waveAmplitude: 0.55f),
             new LevelDef("Sunny Meadow GP",  3, 0.70f, VehicleType.Car,       TrackDefinition.SunnyMeadow),
             new LevelDef("Sky Factory",      3, 0.75f, VehicleType.Plane,     TrackDefinition.SkyFactory),
             new LevelDef("Neon Moto GP",     3, 0.80f, VehicleType.Bike,      TrackDefinition.NeonMotoGP),
-            new LevelDef("Choco Rapids",     3, 0.85f, VehicleType.Boat,      TrackDefinition.ChocoRapids),
-            new LevelDef("Sugar Sprint",     3, 0.88f, VehicleType.Speedboat, TrackDefinition.SugarSprint),
+            new LevelDef("Choco Rapids",     3, 0.85f, VehicleType.Boat,      TrackDefinition.ChocoRapids, waveAmplitude: 0.16f),
+            new LevelDef("Sugar Sprint",     3, 0.88f, VehicleType.Speedboat, TrackDefinition.SugarSprint, waveAmplitude: 0.35f),
             new LevelDef("Candy Canyon GP",  3, 0.90f, VehicleType.Car,       TrackDefinition.CandyCanyon),
             new LevelDef("Robot Factory GP", 3, 1.00f, VehicleType.Car,       TrackDefinition.RobotFactory),
 
@@ -80,6 +83,26 @@ namespace CartoonRacer
         };
 
         const string Key = "cr_unlocked";
+
+        const float DefaultBoatWaveAmplitude = 0.35f;      // m: default bay swell for uncatalogued boat courses
+        const float DefaultSpeedboatWaveAmplitude = 0.55f; // m: default open-sea swell for uncatalogued speedboat courses
+
+        /// <summary>Returns the configured peak wave amplitude (metres) for a track definition.</summary>
+        public static float WaveAmplitudeFor(TrackDefinition def)
+        {
+            if (def == null || !def.Vehicle.IsWater()) return 0f;
+
+            for (int i = 0; i < All.Length; i++)
+            {
+                var lvl = All[i];
+                if (lvl.Name == def.Name && lvl.Vehicle == def.Vehicle && lvl.WaveAmplitude > 0f)
+                    return lvl.WaveAmplitude;
+            }
+
+            return def.Vehicle == VehicleType.Speedboat
+                ? DefaultSpeedboatWaveAmplitude
+                : DefaultBoatWaveAmplitude;
+        }
 
         public static int HighestUnlocked
         {

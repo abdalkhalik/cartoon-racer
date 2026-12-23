@@ -12,7 +12,7 @@ namespace CartoonRacer
         const string AssistKey = "cr_assist";
 
         static bool _loaded;
-        static bool _useTyreModel;
+        static bool _useTyreModel = true;
         static float _playerAssist = 0.7f;
 
         /// <summary>Non-persistent test override (null = use the saved setting).</summary>
@@ -25,7 +25,7 @@ namespace CartoonRacer
         {
             if (_loaded) return;
             _loaded = true;
-            _useTyreModel = PlayerPrefs.GetInt(TyreModelKey, 0) != 0;
+            _useTyreModel = PlayerPrefs.GetInt(TyreModelKey, 1) != 0;
             _playerAssist = Mathf.Clamp01(PlayerPrefs.GetFloat(AssistKey, 0.7f));
         }
 

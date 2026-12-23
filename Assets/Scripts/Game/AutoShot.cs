@@ -20,12 +20,23 @@ namespace CartoonRacer
         const string ArgFolder = "-autoshot";
         const string ArgLevels = "-autoshotLevels";
         const string ArgPowerups = "-autoshotPowerups"; // fire every race power-up on the first level and capture each
+        const string ArgScreens = "-autoshotScreens";   // capture countdown, pause, finish replay, podium and results on level 1
+        const string ArgCup = "-autoshotCup";           // start first cup, capture cup countdown and cup standings
+        const string ArgTier = "-autoshotTier";         // LookTier override: 0=Classic, 1=Balanced, 2=Best
         const string MobileQualityName = "Mobile";
 
         const float MenuWaitSeconds = 2f;
+        const float GarageWaitSeconds = 1.2f;
+        const float ScreenWaitSeconds = 0.8f;
+        const float CountdownShotDelaySeconds = 0.35f;
         const float ShotASeconds = 7f;
         const float ShotBSeconds = 14f;
+        const float ReplayCaptureDelaySeconds = 0.75f;
+        const float PodiumWaitSeconds = 1.0f;
+        const float ResultsSettledSeconds = 2.3f;
+        const float CupRaceRunSeconds = 2.0f;
         const float CountdownTimeoutSeconds = 12f;
+        const float ResultsTimeoutSeconds = 12f;
         const float FileFlushTimeoutSeconds = 10f;
         const float SafetyTimeoutSeconds = 360f; // 6 minutes minimum; scales with level count
 
@@ -47,11 +58,34 @@ namespace CartoonRacer
         /// <summary>True only while an "-autoshot" run is active.</summary>
         public static bool Active { get; private set; }
 
+        /// <summary>
+        /// Always true for the full lifetime of an "-autoshot" run (even during replay/podium
+        /// capture windows), guaranteeing save helpers never touch the real player's PlayerPrefs.
+        /// </summary>
+        public static bool SuppressSaves { get; private set; }
+
+        struct IntPrefSnap
+        {
+            public string Key;
+            public bool HadKey;
+            public int Value;
+        }
+
         string _outDir;
         string _levelsArg;
+        LookTier _lookTier = LookTier.Balanced;
         bool _quitting;
         float _safetyDeadline;
         Coroutine _safetyRoutine;
+        readonly List<IntPrefSnap> _prefSnaps = new List<IntPrefSnap>(16);
+        bool _hasPrefSnapshot;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            Active = false;
+            SuppressSaves = false;
+        }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Bootstrap()
@@ -62,12 +96,30 @@ namespace CartoonRacer
             string levelsArg;
             TryGetArg(ArgLevels, out levelsArg);
 
+            LookTier lookTier = LookTier.Balanced;
+            string tierArg;
+            if (TryGetArg(ArgTier, out tierArg))
+            {
+                int parsedTier;
+                if (int.TryParse(tierArg.Trim(), out parsedTier)
+                    && parsedTier >= (int)LookTier.Classic
+                    && parsedTier <= (int)LookTier.Best)
+                {
+                    lookTier = (LookTier)parsedTier;
+                }
+                else
+                {
+                    Debug.LogWarning("[AutoShot] Ignoring invalid -autoshotTier value: '" + tierArg + "' (expected 0|1|2).");
+                }
+            }
+
             Active = true;
+            SuppressSaves = true;
             Application.runInBackground = true;
 
             // Apply quality and non-persistent overrides before GameDirector.Start() runs.
             SwitchToMobileQuality();
-            LookSettings.Override = LookTier.Balanced;
+            LookSettings.Override = lookTier;
             PhysicsSettings.TyreModelOverride = true;
 
             var go = new GameObject("AutoShot");
@@ -75,6 +127,7 @@ namespace CartoonRacer
             var runner = go.AddComponent<AutoShot>();
             runner._outDir = outDir;
             runner._levelsArg = levelsArg;
+            runner._lookTier = lookTier;
         }
 
         void Start()
@@ -86,9 +139,11 @@ namespace CartoonRacer
 
         void OnDestroy()
         {
-            if (Active)
+            RestorePrefSnapshot();
+            if (Active || SuppressSaves)
             {
                 Active = false;
+                SuppressSaves = false;
                 LookSettings.Override = null;
                 PhysicsSettings.TyreModelOverride = null;
             }
@@ -129,29 +184,40 @@ namespace CartoonRacer
 
                 var director = GameDirector.Instance;
                 SwitchToMobileQuality();
-                LookSettings.Override = LookTier.Balanced;
+                LookSettings.Override = _lookTier;
                 PhysicsSettings.TyreModelOverride = true;
+                Debug.Log("[AutoShot] LookTier=" + _lookTier + " (" + (int)_lookTier + ")");
                 director.ApplyLook();
 
                 yield return StartCoroutine(WaitRealtime(MenuWaitSeconds));
                 yield return StartCoroutine(CaptureShot("00-menu.png"));
 
-                // The car and level screens, so layout changes can be checked on every aspect ratio.
+                // The garage, level and cup screens, so layout changes can be checked on every aspect ratio.
                 var ui = FindFirstObjectByType<UIManager>();
                 if (ui != null)
                 {
                     ui.ShowCarSelect();
-                    yield return StartCoroutine(WaitRealtime(0.6f));
+                    yield return StartCoroutine(WaitRealtime(GarageWaitSeconds));
                     yield return StartCoroutine(CaptureShot("00-cars.png"));
+
                     ui.ShowLevelSelect();
-                    yield return StartCoroutine(WaitRealtime(0.6f));
+                    yield return StartCoroutine(WaitRealtime(ScreenWaitSeconds));
                     yield return StartCoroutine(CaptureShot("00-levels.png"));
+
+                    ui.ShowCups();
+                    yield return StartCoroutine(WaitRealtime(ScreenWaitSeconds));
+                    yield return StartCoroutine(CaptureShot("00-cups.png"));
+
                     ui.ShowMenu();
                     yield return StartCoroutine(WaitRealtime(0.3f));
                 }
 
+                bool captureScreens = HasFlag(ArgScreens);
+                bool captureCup = HasFlag(ArgCup);
+
                 List<int> levelIndices = ResolveLevels(_levelsArg);
-                _safetyDeadline = Mathf.Max(_safetyDeadline, Time.realtimeSinceStartup + 120f + levelIndices.Count * 90f);
+                float extraBudget = (captureScreens ? 60f : 0f) + (captureCup ? 60f : 0f);
+                _safetyDeadline = Mathf.Max(_safetyDeadline, Time.realtimeSinceStartup + 120f + levelIndices.Count * 90f + extraBudget);
                 Debug.Log("[AutoShot] Capturing " + levelIndices.Count + " level(s): " + string.Join(",", levelIndices));
 
                 for (int i = 0; i < levelIndices.Count; i++)
@@ -159,12 +225,25 @@ namespace CartoonRacer
                     int levelIndex = levelIndices[i];
                     LevelDef level = Levels.All[levelIndex];
                     string prefix = string.Format("{0:00}-{1}", i + 1, SanitizeName(level.Name, levelIndex));
+                    bool doScreens = i == 0 && captureScreens && !level.Battle;
 
                     Debug.Log("[AutoShot] Level " + levelIndex + " (" + level.Name + ")");
                     SelectLevelForShot(director, levelIndex);
                     yield return null;
 
                     director.StartRace();
+
+                    if (doScreens)
+                    {
+                        float cdAppearDeadline = Time.realtimeSinceStartup + 2.5f;
+                        while (Time.realtimeSinceStartup < cdAppearDeadline
+                            && (RaceManager.Instance == null || RaceManager.Instance.State != RaceState.Countdown))
+                        {
+                            yield return null;
+                        }
+                        yield return StartCoroutine(WaitRealtime(CountdownShotDelaySeconds));
+                        yield return StartCoroutine(CaptureShot("02-countdown.png"));
+                    }
 
                     // Wait for the 3-2-1-GO countdown to finish before starting the shot clock.
                     float countdownDeadline = Time.realtimeSinceStartup + CountdownTimeoutSeconds;
@@ -195,14 +274,34 @@ namespace CartoonRacer
                         yield return null;
                     yield return StartCoroutine(CaptureShot(prefix + "-b.png"));
 
+                    if (doScreens && ui != null)
+                    {
+                        ui.SetPaused(true);
+                        yield return StartCoroutine(WaitRealtime(0.35f));
+                        yield return StartCoroutine(CaptureShot("02-pause.png"));
+                        ui.SetPaused(false);
+                        yield return StartCoroutine(WaitRealtime(0.25f));
+                    }
+
                     if (i == 0 && HasFlag(ArgPowerups) && !level.Battle)
                         yield return StartCoroutine(PowerupShowcase(prefix));
+
+                    if (doScreens)
+                    {
+                        yield return StartCoroutine(FinishRaceAndCapture(
+                            director, "02-replay.png", "02-podium.png", "02-results.png"));
+                    }
 
                     if (i + 1 < levelIndices.Count)
                     {
                         director.GoToMenu();
                         yield return StartCoroutine(WaitRealtime(0.5f));
                     }
+                }
+
+                if (captureCup)
+                {
+                    yield return StartCoroutine(RunCupCapture(director, ui));
                 }
 
                 // Let the final rendered frame and OS file buffers settle before quitting.
@@ -235,6 +334,166 @@ namespace CartoonRacer
             foreach (string a in Environment.GetCommandLineArgs())
                 if (string.Equals(a, flag, StringComparison.OrdinalIgnoreCase)) return true;
             return false;
+        }
+
+        /// <summary>
+        /// Ends the active race cleanly via <see cref="RaceManager.FinishPlayerForAutoShot"/> so the
+        /// real finish replay, 3D podium, results and cup standings code run without mutating saves.
+        /// </summary>
+        IEnumerator FinishRaceAndCapture(
+            GameDirector director,
+            string replayFile,
+            string podiumFile,
+            string resultsFile)
+        {
+            var rm = RaceManager.Instance;
+            if (director == null || rm == null) yield break;
+
+            TakePrefSnapshot();
+            float resultsOpenedAt = -1f;
+            try
+            {
+                // Temporarily release Active (while SuppressSaves stays true) so GameDirector and
+                // FinishReplay execute the real replay, podium and cup standings flow.
+                Active = false;
+                rm.FinishPlayerForAutoShot();
+
+                if (!string.IsNullOrEmpty(replayFile))
+                {
+                    float replayStart = Time.realtimeSinceStartup;
+                    while (Time.realtimeSinceStartup - replayStart < ReplayCaptureDelaySeconds)
+                    {
+                        if (director.Screen == GameScreen.Results)
+                        {
+                            resultsOpenedAt = Time.realtimeSinceStartup;
+                            break;
+                        }
+                        yield return null;
+                    }
+
+                    if (director.Screen != GameScreen.Results)
+                        yield return StartCoroutine(CaptureShot(replayFile));
+                }
+
+                float resultsDeadline = Time.realtimeSinceStartup + ResultsTimeoutSeconds;
+                while (director.Screen != GameScreen.Results && Time.realtimeSinceStartup < resultsDeadline)
+                    yield return null;
+
+                if (resultsOpenedAt < 0f)
+                    resultsOpenedAt = Time.realtimeSinceStartup;
+            }
+            finally
+            {
+                Active = true;
+                RestorePrefSnapshot();
+            }
+
+            if (director.Screen != GameScreen.Results)
+            {
+                Debug.LogWarning("[AutoShot] Timed out waiting for GameScreen.Results.");
+                yield break;
+            }
+
+            if (!string.IsNullOrEmpty(podiumFile))
+            {
+                float waitPodium = PodiumWaitSeconds - (Time.realtimeSinceStartup - resultsOpenedAt);
+                if (waitPodium > 0f) yield return StartCoroutine(WaitRealtime(waitPodium));
+                yield return StartCoroutine(CaptureShot(podiumFile));
+            }
+
+            if (!string.IsNullOrEmpty(resultsFile))
+            {
+                float waitResults = ResultsSettledSeconds - (Time.realtimeSinceStartup - resultsOpenedAt);
+                if (waitResults > 0f) yield return StartCoroutine(WaitRealtime(waitResults));
+                yield return StartCoroutine(CaptureShot(resultsFile));
+            }
+        }
+
+        /// <summary>Starts Cup 0 (Meadow Cup) as the Cups screen does, captures countdown and standings.</summary>
+        IEnumerator RunCupCapture(GameDirector director, UIManager ui)
+        {
+            if (director == null) yield break;
+
+            director.GoToMenu();
+            yield return StartCoroutine(WaitRealtime(0.4f));
+
+            if (ui != null) ui.HideMenus();
+            Debug.Log("[AutoShot] Starting first cup (Cup 0)");
+            director.StartCup(0);
+
+            float cdAppearDeadline = Time.realtimeSinceStartup + 2.5f;
+            while (Time.realtimeSinceStartup < cdAppearDeadline
+                && (RaceManager.Instance == null || RaceManager.Instance.State != RaceState.Countdown))
+            {
+                yield return null;
+            }
+            yield return StartCoroutine(WaitRealtime(CountdownShotDelaySeconds));
+            yield return StartCoroutine(CaptureShot("03-cup-countdown.png"));
+
+            float countdownDeadline = Time.realtimeSinceStartup + CountdownTimeoutSeconds;
+            while (Time.realtimeSinceStartup < countdownDeadline)
+            {
+                if (RaceManager.Instance != null && RaceManager.Instance.State == RaceState.Racing)
+                    break;
+                yield return null;
+            }
+
+            yield return StartCoroutine(WaitRealtime(CupRaceRunSeconds));
+            yield return StartCoroutine(FinishRaceAndCapture(director, null, null, "03-cup-standings.png"));
+
+            Cups.Abandon();
+        }
+
+        void TakePrefSnapshot()
+        {
+            if (_hasPrefSnapshot) return;
+            _prefSnaps.Clear();
+            RecordPrefSnap("cr_unlocked");
+            for (int i = 0; i < RiderCatalog.All.Length; i++)
+            {
+                string id = RiderCatalog.All[i].Id;
+                RecordPrefSnap("cr_rival_won_" + id);
+                RecordPrefSnap("cr_rival_lost_" + id);
+            }
+            _hasPrefSnapshot = true;
+        }
+
+        void RecordPrefSnap(string key)
+        {
+            bool has = PlayerPrefs.HasKey(key);
+            _prefSnaps.Add(new IntPrefSnap
+            {
+                Key = key,
+                HadKey = has,
+                Value = has ? PlayerPrefs.GetInt(key, 0) : 0
+            });
+        }
+
+        void RestorePrefSnapshot()
+        {
+            if (!_hasPrefSnapshot) return;
+            _hasPrefSnapshot = false;
+
+            bool dirty = false;
+            for (int i = 0; i < _prefSnaps.Count; i++)
+            {
+                IntPrefSnap snap = _prefSnaps[i];
+                if (snap.HadKey)
+                {
+                    if (!PlayerPrefs.HasKey(snap.Key) || PlayerPrefs.GetInt(snap.Key, 0) != snap.Value)
+                    {
+                        PlayerPrefs.SetInt(snap.Key, snap.Value);
+                        dirty = true;
+                    }
+                }
+                else if (PlayerPrefs.HasKey(snap.Key))
+                {
+                    PlayerPrefs.DeleteKey(snap.Key);
+                    dirty = true;
+                }
+            }
+            _prefSnaps.Clear();
+            if (dirty) PlayerPrefs.Save();
         }
 
         /// <summary>Grants and fires each race power-up on the player car and captures its effect twice.</summary>
@@ -505,7 +764,9 @@ namespace CartoonRacer
             if (_quitting) return;
             _quitting = true;
 
+            RestorePrefSnapshot();
             Active = false;
+            SuppressSaves = false;
             LookSettings.Override = null;
             PhysicsSettings.TyreModelOverride = null;
 

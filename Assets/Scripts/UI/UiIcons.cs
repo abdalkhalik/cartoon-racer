@@ -3,13 +3,41 @@ using UnityEngine;
 namespace CartoonRacer
 {
     /// <summary>
-    /// Cartoon UI chrome drawn at runtime. The rounded, dark-outlined panel is 9-sliced, so one
-    /// 64px sprite skins every button and card in the game — flat squares read as programmer art.
+    /// Flat cartoon UI chrome drawn at runtime: crisp rounded rectangles, 4-unit ink outlines,
+    /// solid circles and radial arcs with no gradients, no glass and no glow.
     /// </summary>
     public static class UiSprites
     {
         const int S = 64;
         static Sprite _panel;
+        static Sprite _hudPlateFill;
+        static Sprite _hudPlateRim;
+        static Sprite _hudSoftShadow;
+        static Sprite _hudPillFill;
+        static Sprite _circleFilled;
+        static Sprite _circleSoftShadow;
+        static Sprite _ringRim;
+        static Sprite _ringGlow;
+        static Sprite _arcRingThick;
+        static Sprite _arcRingThin;
+        static Sprite _arcRingThinGlow;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            _panel = null;
+            _hudPlateFill = null;
+            _hudPlateRim = null;
+            _hudSoftShadow = null;
+            _hudPillFill = null;
+            _circleFilled = null;
+            _circleSoftShadow = null;
+            _ringRim = null;
+            _ringGlow = null;
+            _arcRingThick = null;
+            _arcRingThin = null;
+            _arcRingThinGlow = null;
+        }
 
         public static Sprite RoundedPanel()
         {
@@ -17,9 +45,9 @@ namespace CartoonRacer
 
             var px = new Color32[S * S];
             var white = new Color32(255, 255, 255, 255);
-            var outline = new Color32(35, 32, 52, 255);
+            var outline = new Color32(20, 24, 33, 255);
             const float radius = 17f;
-            const float outlineWidth = 4.5f;
+            const float outlineWidth = 4.0f;
             const float half = (S - 1) * 0.5f;
 
             for (int y = 0; y < S; y++)
@@ -54,62 +82,40 @@ namespace CartoonRacer
             image.type = UnityEngine.UI.Image.Type.Sliced;
         }
 
-        // ---- HUD procedural sprites (generated once at runtime) ---------------------------
-        static Sprite _hudPlateFill;
-        static Sprite _hudPlateRim;
-        static Sprite _hudSoftShadow;
-        static Sprite _hudPillFill;
-        static Sprite _circleFilled;
-        static Sprite _circleSoftShadow;
-        static Sprite _ringRim;
-        static Sprite _ringGlow;
-        static Sprite _arcRingThick;
-        static Sprite _arcRingThin;
-        static Sprite _arcRingThinGlow;
-
-        /// <summary>
-        /// 9-sliced anti-aliased rounded rectangle fill for HUD plates, with a gentle top-to-bottom
-        /// cartoon shading gradient so tinted dark or coloured plates have depth.
-        /// </summary>
+        /// <summary>Flat pure-white 9-sliced rounded rectangle fill for HUD plates (no gradient).</summary>
         public static Sprite HudPlateFill()
         {
             if (_hudPlateFill != null) return _hudPlateFill;
 
             const int size = 128;
-            const float radius = 22f;
-            const float inset = 2f;
+            const float radius = 20f;
+            const float inset = 1f;
             const float half = (size - 1) * 0.5f;
             var px = new Color32[size * size];
 
             for (int y = 0; y < size; y++)
             {
-                float v = y / (float)(size - 1);
-                byte lum = (byte)Mathf.RoundToInt(Mathf.Lerp(218f, 255f, v));
                 for (int x = 0; x < size; x++)
                 {
                     float sd = RoundedRectSdf(x - half, y - half, half - inset, half - inset, radius);
                     float alpha = Mathf.Clamp01(0.5f - sd);
-                    px[y * size + x] = new Color32(lum, lum, lum, (byte)Mathf.RoundToInt(alpha * 255f));
+                    px[y * size + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(alpha * 255f));
                 }
             }
 
-            _hudPlateFill = MakeSlicedSprite("HudPlateFill", px, size, new Vector4(28f, 28f, 28f, 28f));
+            _hudPlateFill = MakeSlicedSprite("HudPlateFill", px, size, new Vector4(26f, 26f, 26f, 26f));
             return _hudPlateFill;
         }
 
-        /// <summary>
-        /// 9-sliced 3.5px light rim with a crisp 1.5px dark outer hairline so HUD plates stay sharp
-        /// against both white snow/clouds and dark night levels.
-        /// </summary>
+        /// <summary>Crisp 9-sliced 4-unit solid outline ring (tint with UiKit.Ink).</summary>
         public static Sprite HudPlateRim()
         {
             if (_hudPlateRim != null) return _hudPlateRim;
 
             const int size = 128;
-            const float radius = 22f;
-            const float inset = 2f;
-            const float rimThickness = 3.6f;
-            const float darkOuter = 1.6f;
+            const float radius = 20f;
+            const float inset = 1f;
+            const float rimThickness = 4.0f;
             const float half = (size - 1) * 0.5f;
             var px = new Color32[size * size];
 
@@ -117,61 +123,30 @@ namespace CartoonRacer
                 for (int x = 0; x < size; x++)
                 {
                     float sd = RoundedRectSdf(x - half, y - half, half - inset, half - inset, radius);
-                    // Light rim lives in [-rimThickness, 0]; dark hairline sits just outside in [0, darkOuter].
-                    float lightCov = Mathf.Clamp01(0.5f - sd) * Mathf.Clamp01(sd + rimThickness + 0.5f);
-                    float outerCov = Mathf.Clamp01(darkOuter + 0.5f - sd) * Mathf.Clamp01(sd + 0.5f);
-
-                    float totalA = Mathf.Clamp01(lightCov + outerCov * 0.72f);
-                    if (totalA <= 0.002f)
-                    {
-                        px[y * size + x] = new Color32(0, 0, 0, 0);
-                        continue;
-                    }
-
-                    // Blend crisp white rim over dark slate outer edge.
-                    float lightShare = lightCov / totalA;
-                    byte r = (byte)Mathf.RoundToInt(Mathf.Lerp(18f, 255f, lightShare));
-                    byte g = (byte)Mathf.RoundToInt(Mathf.Lerp(20f, 255f, lightShare));
-                    byte b = (byte)Mathf.RoundToInt(Mathf.Lerp(34f, 255f, lightShare));
-                    px[y * size + x] = new Color32(r, g, b, (byte)Mathf.RoundToInt(totalA * 255f));
+                    float cov = Mathf.Clamp01(0.5f - sd) * Mathf.Clamp01(sd + rimThickness + 0.5f);
+                    px[y * size + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(cov * 255f));
                 }
 
-            _hudPlateRim = MakeSlicedSprite("HudPlateRim", px, size, new Vector4(28f, 28f, 28f, 28f));
+            _hudPlateRim = MakeSlicedSprite("HudPlateRim", px, size, new Vector4(26f, 26f, 26f, 26f));
             return _hudPlateRim;
         }
 
-        /// <summary>9-sliced soft blurred rounded shadow placed slightly behind and below HUD plates.</summary>
+        /// <summary>Crisp hard-edged 9-sliced shadow plate matching HudPlateFill.</summary>
         public static Sprite HudSoftShadow()
         {
             if (_hudSoftShadow != null) return _hudSoftShadow;
-
-            const int size = 128;
-            const float radius = 22f;
-            const float blur = 14f;
-            const float half = (size - 1) * 0.5f;
-            var px = new Color32[size * size];
-
-            for (int y = 0; y < size; y++)
-                for (int x = 0; x < size; x++)
-                {
-                    float sd = RoundedRectSdf(x - half, y - half, half - blur, half - blur, radius);
-                    float t = Mathf.Clamp01(1f - Mathf.Max(0f, sd) / blur);
-                    float alpha = t * t * (3f - 2f * t);
-                    px[y * size + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(alpha * 255f));
-                }
-
-            _hudSoftShadow = MakeSlicedSprite("HudSoftShadow", px, size, new Vector4(36f, 36f, 36f, 36f));
+            _hudSoftShadow = HudPlateFill();
             return _hudSoftShadow;
         }
 
-        /// <summary>Compact 9-sliced capsule fill for small pills, accent bars and lap pips.</summary>
+        /// <summary>Compact 9-sliced capsule fill for small pills, lap pips and progress bars.</summary>
         public static Sprite HudPillFill()
         {
             if (_hudPillFill != null) return _hudPillFill;
 
             const int size = 64;
             const float radius = 14f;
-            const float inset = 1.5f;
+            const float inset = 1f;
             const float half = (size - 1) * 0.5f;
             var px = new Color32[size * size];
 
@@ -187,25 +162,23 @@ namespace CartoonRacer
             return _hudPillFill;
         }
 
-        /// <summary>Anti-aliased solid disc for round HUD slots, buttons, pips and minimap dots.</summary>
+        /// <summary>Flat anti-aliased solid white disc for round HUD slots, dials and minimap dots.</summary>
         public static Sprite CircleFilled()
         {
             if (_circleFilled != null) return _circleFilled;
 
             const int size = 128;
             const float half = (size - 1) * 0.5f;
-            const float radius = half - 2.5f;
+            const float radius = half - 1.5f;
             var px = new Color32[size * size];
 
             for (int y = 0; y < size; y++)
             {
-                float v = y / (float)(size - 1);
-                byte lum = (byte)Mathf.RoundToInt(Mathf.Lerp(226f, 255f, v));
                 for (int x = 0; x < size; x++)
                 {
                     float d = Mathf.Sqrt((x - half) * (x - half) + (y - half) * (y - half));
                     float alpha = Mathf.Clamp01(radius - d + 0.5f);
-                    px[y * size + x] = new Color32(lum, lum, lum, (byte)Mathf.RoundToInt(alpha * 255f));
+                    px[y * size + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(alpha * 255f));
                 }
             }
 
@@ -213,128 +186,66 @@ namespace CartoonRacer
             return _circleFilled;
         }
 
-        /// <summary>Soft radial drop shadow for circular HUD dials, slots and buttons.</summary>
+        /// <summary>Hard-edged disc used for the 6-unit ink drop shadow behind circular widgets.</summary>
         public static Sprite CircleSoftShadow()
         {
             if (_circleSoftShadow != null) return _circleSoftShadow;
-
-            const int size = 128;
-            const float half = (size - 1) * 0.5f;
-            const float innerR = half - 16f;
-            const float blur = 15f;
-            var px = new Color32[size * size];
-
-            for (int y = 0; y < size; y++)
-                for (int x = 0; x < size; x++)
-                {
-                    float d = Mathf.Sqrt((x - half) * (x - half) + (y - half) * (y - half));
-                    float t = Mathf.Clamp01(1f - Mathf.Max(0f, d - innerR) / blur);
-                    float alpha = t * t * (3f - 2f * t);
-                    px[y * size + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(alpha * 255f));
-                }
-
-            _circleSoftShadow = MakeSprite("HudCircleSoftShadow", px, size);
+            _circleSoftShadow = CircleFilled();
             return _circleSoftShadow;
         }
 
-        /// <summary>Crisp circular light rim with a dark outer hairline for round plates and dials.</summary>
+        /// <summary>Crisp 4-unit solid circular ink outline for round slots, dials and buttons.</summary>
         public static Sprite RingRim()
         {
             if (_ringRim != null) return _ringRim;
 
             const int size = 128;
             const float half = (size - 1) * 0.5f;
-            const float outerR = half - 2.5f;
-            const float innerR = outerR - 3.6f;
-            const float darkOuter = outerR + 1.6f;
+            const float outerR = half - 1.5f;
+            const float innerR = outerR - 4.2f;
             var px = new Color32[size * size];
 
             for (int y = 0; y < size; y++)
                 for (int x = 0; x < size; x++)
                 {
                     float d = Mathf.Sqrt((x - half) * (x - half) + (y - half) * (y - half));
-                    float lightCov = Mathf.Clamp01(outerR - d + 0.5f) * Mathf.Clamp01(d - innerR + 0.5f);
-                    float outerCov = Mathf.Clamp01(darkOuter - d + 0.5f) * Mathf.Clamp01(d - outerR + 0.5f);
-                    float totalA = Mathf.Clamp01(lightCov + outerCov * 0.72f);
-                    if (totalA <= 0.002f)
-                    {
-                        px[y * size + x] = new Color32(0, 0, 0, 0);
-                        continue;
-                    }
-
-                    float lightShare = lightCov / totalA;
-                    byte r = (byte)Mathf.RoundToInt(Mathf.Lerp(18f, 255f, lightShare));
-                    byte g = (byte)Mathf.RoundToInt(Mathf.Lerp(20f, 255f, lightShare));
-                    byte b = (byte)Mathf.RoundToInt(Mathf.Lerp(34f, 255f, lightShare));
-                    px[y * size + x] = new Color32(r, g, b, (byte)Mathf.RoundToInt(totalA * 255f));
+                    float cov = Mathf.Clamp01(outerR - d + 0.5f) * Mathf.Clamp01(d - innerR + 0.5f);
+                    px[y * size + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(cov * 255f));
                 }
 
             _ringRim = MakeSprite("HudRingRim", px, size);
             return _ringRim;
         }
 
-        /// <summary>Soft luminous ring halo used for the held power-up pulse and countdown burst.</summary>
+        /// <summary>Crisp outer accent ring kept for compatibility (no fuzzy glow).</summary>
         public static Sprite RingGlow()
         {
             if (_ringGlow != null) return _ringGlow;
-
-            const int size = 128;
-            const float half = (size - 1) * 0.5f;
-            const float peakR = half * 0.78f;
-            const float spread = half * 0.21f;
-            var px = new Color32[size * size];
-
-            for (int y = 0; y < size; y++)
-                for (int x = 0; x < size; x++)
-                {
-                    float d = Mathf.Sqrt((x - half) * (x - half) + (y - half) * (y - half));
-                    float dist = Mathf.Abs(d - peakR) / spread;
-                    float t = Mathf.Clamp01(1f - dist);
-                    float alpha = t * t;
-                    px[y * size + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(alpha * 255f));
-                }
-
-            _ringGlow = MakeSprite("HudRingGlow", px, size);
+            _ringGlow = RingRim();
             return _ringGlow;
         }
 
-        /// <summary>Thick anti-aliased ring sprite (256px) for the radial-filled speedometer arc.</summary>
+        /// <summary>Thick flat anti-aliased annulus (256px) for radial speedometer and boost rings.</summary>
         public static Sprite ArcRingThick()
         {
             if (_arcRingThick != null) return _arcRingThick;
-            _arcRingThick = MakeAnnulus("HudArcRingThick", 256, 97f, 115f);
+            _arcRingThick = MakeAnnulus("HudArcRingThick", 256, 98f, 118f);
             return _arcRingThick;
         }
 
-        /// <summary>Thinner concentric ring sprite (256px) for the radial-filled boost/reload arc.</summary>
+        /// <summary>Thinner concentric flat annulus (256px) for inner boost/reload arc.</summary>
         public static Sprite ArcRingThin()
         {
             if (_arcRingThin != null) return _arcRingThin;
-            _arcRingThin = MakeAnnulus("HudArcRingThin", 256, 79f, 90f);
+            _arcRingThin = MakeAnnulus("HudArcRingThin", 256, 78f, 91f);
             return _arcRingThin;
         }
 
-        /// <summary>Soft glow halo matched to ArcRingThin so the boost arc glows brightly when full.</summary>
+        /// <summary>Kept for API compatibility; returns crisp thin annulus with no blur.</summary>
         public static Sprite ArcRingThinGlow()
         {
             if (_arcRingThinGlow != null) return _arcRingThinGlow;
-
-            const int size = 256;
-            const float half = (size - 1) * 0.5f;
-            const float peakR = 84.5f;
-            const float spread = 16.5f;
-            var px = new Color32[size * size];
-
-            for (int y = 0; y < size; y++)
-                for (int x = 0; x < size; x++)
-                {
-                    float d = Mathf.Sqrt((x - half) * (x - half) + (y - half) * (y - half));
-                    float t = Mathf.Clamp01(1f - Mathf.Abs(d - peakR) / spread);
-                    float alpha = t * t;
-                    px[y * size + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(alpha * 255f));
-                }
-
-            _arcRingThinGlow = MakeSprite("HudArcRingThinGlow", px, size);
+            _arcRingThinGlow = ArcRingThin();
             return _arcRingThinGlow;
         }
 
@@ -347,16 +258,13 @@ namespace CartoonRacer
                 for (int x = 0; x < size; x++)
                 {
                     float d = Mathf.Sqrt((x - half) * (x - half) + (y - half) * (y - half));
-                    float alpha = Mathf.Clamp01(outerR - d + 0.75f) * Mathf.Clamp01(d - innerR + 0.75f);
+                    float alpha = Mathf.Clamp01(outerR - d + 0.65f) * Mathf.Clamp01(d - innerR + 0.65f);
                     if (alpha <= 0.002f)
                     {
                         px[y * size + x] = new Color32(0, 0, 0, 0);
                         continue;
                     }
-                    // Subtle radial sheen across the arc thickness so it feels dimensional.
-                    float across = Mathf.Clamp01((d - innerR) / Mathf.Max(1f, outerR - innerR));
-                    byte lum = (byte)Mathf.RoundToInt(Mathf.Lerp(232f, 255f, across));
-                    px[y * size + x] = new Color32(lum, lum, lum, (byte)Mathf.RoundToInt(alpha * 255f));
+                    px[y * size + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(alpha * 255f));
                 }
 
             return MakeSprite(spriteName, px, size);
@@ -404,8 +312,8 @@ namespace CartoonRacer
     }
 
     /// <summary>
-    /// Runtime-drawn glyphs for the touch controls and HUD buttons — same rasteriser approach as
-    /// PowerUpIcons: white silhouettes on transparent, tinted by the UI.
+    /// Runtime-drawn glyphs for the touch controls and HUD buttons: flat white silhouettes on
+    /// transparent, tinted by the UI (plus the flat yellow/ink coin glyph).
     /// </summary>
     public static class UiIcons
     {
@@ -413,76 +321,46 @@ namespace CartoonRacer
         static readonly Color32 On = new Color32(255, 255, 255, 255);
         static readonly Color32 Off = new Color32(0, 0, 0, 0);
 
-        static Sprite _gas, _brake, _drift, _restart, _coin;
+        static Sprite _gas, _down, _brake, _drift, _cannon, _restart, _pause, _play, _coin, _flame;
 
-        /// <summary>Cartoon gold coin with dark outline, beveled inner ring and specular highlight.</summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            _gas = null;
+            _down = null;
+            _brake = null;
+            _drift = null;
+            _cannon = null;
+            _restart = null;
+            _pause = null;
+            _play = null;
+            _coin = null;
+            _flame = null;
+        }
+
+        /// <summary>Flat cartoon gold coin matching UiKit.Coin (#FFD028 face, #D99A00 ring, ink edge).</summary>
         public static Sprite Coin()
         {
             if (_coin != null) return _coin;
 
             const float half = (Size - 1) * 0.5f;
             var buffer = new Color32[Size * Size];
+            var ink = new Color32(0x14, 0x18, 0x21, 255);
+            var rim = new Color32(0xD9, 0x9A, 0x00, 255);
+            var face = new Color32(0xFF, 0xD0, 0x28, 255);
 
             for (int y = 0; y < Size; y++)
                 for (int x = 0; x < Size; x++)
                 {
                     float dx = x - half;
                     float dy = y - half;
-                    // Slightly oval coin (wider vertically) for classic arcade character.
-                    float rx = dx / 25.5f;
-                    float ry = dy / 28.0f;
-                    float r = Mathf.Sqrt(rx * rx + ry * ry);
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    float alpha = Mathf.Clamp01(29.5f - r);
+                    if (alpha <= 0.002f) continue;
 
-                    float outerAlpha = Mathf.Clamp01((1.05f - r) * 14f);
-                    if (outerAlpha <= 0.002f) continue;
-
-                    Color c;
-                    if (r > 0.90f)
-                    {
-                        // Dark espresso-gold outline so the coin pops over bright snow & dark nights.
-                        c = new Color(0.28f, 0.16f, 0.03f, 1f);
-                    }
-                    else if (r > 0.74f)
-                    {
-                        // Bright outer bevel rim with subtle top-left lighting.
-                        float rimLit = Mathf.Clamp01(0.55f + (dy - dx * 0.5f) / 48f);
-                        c = Color.Lerp(new Color(0.88f, 0.56f, 0.06f, 1f), new Color(1f, 0.89f, 0.30f, 1f), rimLit);
-                    }
-                    else if (r > 0.65f)
-                    {
-                        // Recessed bevel groove.
-                        c = new Color(0.74f, 0.43f, 0.05f, 1f);
-                    }
-                    else
-                    {
-                        // Main coin face with warm gradient.
-                        float faceLit = Mathf.Clamp01(0.5f + dy / 40f);
-                        c = Color.Lerp(new Color(0.95f, 0.66f, 0.09f, 1f), new Color(1f, 0.86f, 0.24f, 1f), faceLit);
-
-                        // Tall central emboss bar (classic racing coin detail).
-                        if (Mathf.Abs(dx) < 3.6f && Mathf.Abs(dy) < 11.5f)
-                        {
-                            c = dx < 0f
-                                ? new Color(1f, 0.95f, 0.58f, 1f)
-                                : new Color(0.82f, 0.50f, 0.06f, 1f);
-                        }
-                    }
-
-                    // Specular gleam dot upper-left.
-                    float gx = dx + 7.5f;
-                    float gy = dy - 10.5f;
-                    float gd = Mathf.Sqrt(gx * gx + gy * gy);
-                    if (gd < 4.5f && r < 0.86f)
-                    {
-                        float gleam = Mathf.Clamp01(1f - gd / 4.5f) * 0.75f;
-                        c = Color.Lerp(c, Color.white, gleam);
-                    }
-
-                    buffer[y * Size + x] = new Color32(
-                        (byte)Mathf.RoundToInt(c.r * 255f),
-                        (byte)Mathf.RoundToInt(c.g * 255f),
-                        (byte)Mathf.RoundToInt(c.b * 255f),
-                        (byte)Mathf.RoundToInt(outerAlpha * 255f));
+                    Color32 c = r > 25.5f ? ink : (r > 19.5f ? rim : face);
+                    c.a = (byte)Mathf.RoundToInt(alpha * 255f);
+                    buffer[y * Size + x] = c;
                 }
 
             var tex = new Texture2D(Size, Size, TextureFormat.RGBA32, false)
@@ -498,7 +376,7 @@ namespace CartoonRacer
             return _coin;
         }
 
-        /// <summary>Double chevron up — "floor it".</summary>
+        /// <summary>Double chevron up for GAS / UP.</summary>
         public static Sprite Gas()
         {
             if (_gas != null) return _gas;
@@ -509,9 +387,7 @@ namespace CartoonRacer
             });
         }
 
-        static Sprite _down;
-
-        /// <summary>Double chevron down — dive.</summary>
+        /// <summary>Double chevron down for dive.</summary>
         public static Sprite Down()
         {
             if (_down != null) return _down;
@@ -545,36 +421,69 @@ namespace CartoonRacer
             return _drift = Make(b =>
             {
                 Ring(b, 32, 40, 26, 17);
-                RectFill(b, 0, 40, 63, 63, false);   // keep only the lower sweep
-                Tri(b, 60, 46, 44, 42, 52, 24);      // arrowhead at the right tip
-                RectFill(b, 8, 50, 20, 55);          // skid dashes
+                RectFill(b, 0, 40, 63, 63, false);
+                Tri(b, 60, 46, 44, 42, 52, 24);
+                RectFill(b, 8, 50, 20, 55);
                 RectFill(b, 16, 58, 28, 62);
             });
         }
 
-        /// <summary>Tank barrel with a muzzle blast — the FIRE pedal.</summary>
+        /// <summary>Tank barrel with a muzzle blast for the FIRE pedal.</summary>
         public static Sprite Cannon()
         {
             if (_cannon != null) return _cannon;
             return _cannon = Make(b =>
             {
-                RectFill(b, 6, 24, 34, 40);          // breech
-                RectFill(b, 34, 28, 48, 36);         // barrel
-                Tri(b, 62, 32, 48, 18, 48, 46);      // muzzle blast
-                RectFill(b, 12, 29, 20, 35, false);  // breech detail
+                RectFill(b, 6, 24, 34, 40);
+                RectFill(b, 34, 28, 48, 36);
+                Tri(b, 62, 32, 48, 18, 48, 46);
+                RectFill(b, 12, 29, 20, 35, false);
             });
         }
-        static Sprite _cannon;
 
-        /// <summary>Circular arrow — restart.</summary>
+        /// <summary>Circular arrow for restart.</summary>
         public static Sprite Restart()
         {
             if (_restart != null) return _restart;
             return _restart = Make(b =>
             {
                 Ring(b, 32, 32, 24, 15);
-                Tri(b, 32, 32, 64, 32, 64, 64, false);   // open the top-right quarter
-                Tri(b, 60, 44, 42, 52, 48, 30);          // arrowhead into the gap
+                Tri(b, 32, 32, 64, 32, 64, 64, false);
+                Tri(b, 60, 44, 42, 52, 48, 30);
+            });
+        }
+
+        /// <summary>Two solid vertical bars for pause.</summary>
+        public static Sprite Pause()
+        {
+            if (_pause != null) return _pause;
+            return _pause = Make(b =>
+            {
+                RectFill(b, 15, 12, 27, 52);
+                RectFill(b, 37, 12, 49, 52);
+            });
+        }
+
+        /// <summary>Right-pointing play triangle.</summary>
+        public static Sprite Play()
+        {
+            if (_play != null) return _play;
+            return _play = Make(b =>
+            {
+                Tri(b, 18, 12, 18, 52, 52, 32);
+            });
+        }
+
+        /// <summary>Chunky flat lightning/boost bolt for inside the speed dial.</summary>
+        public static Sprite Flame()
+        {
+            if (_flame != null) return _flame;
+            return _flame = Make(b =>
+            {
+                // Clean twin-triangle bolt pointing down-left to top-right.
+                Tri(b, 38, 60, 14, 30, 34, 30);
+                Tri(b, 26, 4, 50, 34, 30, 34);
+                RectFill(b, 26, 28, 38, 36);
             });
         }
 

@@ -1,0 +1,1 @@
+{ "name": "crafted-art", "private": true, "type": "module", "description": "Sculpts Cartoon Racer's riders and machines and exports Assets/Resources/Crafted/*.bytes", "dependencies": { "three": "^0.170.0" } }

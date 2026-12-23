@@ -969,10 +969,26 @@ namespace CartoonRacer
             }
             else if (variant == 1)
             {
-                // Concrete sidewalk planter box with low stylized dark-teal clipped hedge block.
+                // Concrete sidewalk planter box with soft rounded lumpy stylized dark-teal clipped hedge (never a box!).
                 GreenWorldMeshes.AddAxisBox(b, -1.15f, 1.15f, -0.15f, 0.68f, -0.68f, 0.68f, concDark, concTop, concTop);
-                GreenWorldMeshes.AddAxisBox(b, -0.96f, 0.96f, 0.66f, 1.22f, -0.50f, 0.50f,
-                    new Color(0.08f, 0.28f, 0.28f), new Color(0.14f, 0.44f, 0.42f), new Color(0.18f, 0.52f, 0.48f));
+                Color hDark = new Color(0.06f, 0.22f, 0.24f);
+                Color hMid  = new Color(0.13f, 0.42f, 0.40f);
+                Color hTop  = new Color(0.22f, 0.56f, 0.50f);
+                Vector3 crownC = new Vector3(0f, 0.92f, 0f);
+                Vector3 crownR = new Vector3(1.12f, 0.48f, 0.62f);
+                // 3 overlapping varied-size smooth UnitOct1 mounds (96 hedge tris + 10 planter = 106 tris <= 220).
+                FoliageMeshes.AddSmoothCrownLobe(b, new Vector3( 0.00f, 0.94f, 0.00f), new Vector3(0.62f, 0.44f, 0.54f),
+                    highDetail: false, scallopAmp: 0.14f, seed: 94101,
+                    crownC, crownR, minY: 0.62f, maxY: 1.40f,
+                    swayMinY: 0.66f, swayMaxY: 1.40f, maxSwayWeight: 0.30f, hDark, hMid, hTop);
+                FoliageMeshes.AddSmoothCrownLobe(b, new Vector3(-0.56f, 0.88f, 0.02f), new Vector3(0.48f, 0.38f, 0.48f),
+                    highDetail: false, scallopAmp: 0.14f, seed: 94157,
+                    crownC, crownR, minY: 0.62f, maxY: 1.40f,
+                    swayMinY: 0.66f, swayMaxY: 1.40f, maxSwayWeight: 0.30f, hDark, hMid, hTop);
+                FoliageMeshes.AddSmoothCrownLobe(b, new Vector3( 0.56f, 0.90f, -0.02f), new Vector3(0.50f, 0.40f, 0.48f),
+                    highDetail: false, scallopAmp: 0.14f, seed: 94219,
+                    crownC, crownR, minY: 0.62f, maxY: 1.40f,
+                    swayMinY: 0.66f, swayMaxY: 1.40f, maxSwayWeight: 0.30f, hDark, hMid, hTop);
             }
             else
             {

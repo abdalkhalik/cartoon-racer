@@ -903,8 +903,13 @@ namespace CartoonRacer
             // Variant 2 adds a second angled companion log tucked across the back end.
             if (variant == 2)
             {
-                AddMossyLogTube(b, new Vector3(-1.35f, 0.26f, -0.8f), new Vector3(1.45f, 0.36f, 0.65f),
-                    0.32f, 0.26f, barkDark, barkLight, heartWood, mossMid, mossSun, seed + 503);
+                Vector3 cA = new Vector3(-1.35f, 0.26f, -0.8f);
+                Vector3 cB = new Vector3(1.45f, 0.36f, 0.65f);
+                AddMossyLogTube(b, cA, cB, 0.32f, 0.26f, barkDark, barkLight, heartWood, mossMid, mossSun, seed + 503);
+                Vector3 cm = Vector3.Lerp(cA, cB, 0.48f) + Vector3.up * 0.22f;
+                FoliageMeshes.AddOrganicCanopyLobe(b, cm, new Vector3(0.32f, 0.14f, 0.52f),
+                    segs: 5, rings: 1, noiseAmp: 0.18f, seed: seed + 613,
+                    minY: cm.y - 0.15f, maxY: cm.y + 0.24f, mossDark, mossMid, mossSun);
             }
 
             return b.ToMesh("FallenLog_" + variant);
@@ -935,10 +940,12 @@ namespace CartoonRacer
                 ring0[j] = a + dir * (rA * jr0);
                 ring1[j] = end + dir * (rB * jr1);
 
-                bool topMoss = dir.y > 0.55f;
-                Color baseBark = dir.y < -0.2f ? barkDark : barkLight;
-                col0[j] = topMoss ? Color.Lerp(baseBark, mossMid, 0.72f) : baseBark;
-                col1[j] = topMoss ? Color.Lerp(baseBark, mossSun, 0.65f) : baseBark;
+                // Keep log bark cleanly shaded (connected moss pads sit as separate geometry on top,
+                // preventing green vertex smear down the side bark quads).
+                float barkT = SceneryNoise.SmoothStep(-0.55f, 0.55f, dir.y);
+                Color barkCol = Color.Lerp(barkDark, barkLight, barkT);
+                col0[j] = barkCol;
+                col1[j] = barkCol;
             }
 
             // Verified outward winding: at ang=0 (+right): j->jNext is +up, ring0->ring1 is +fwd.
@@ -947,10 +954,7 @@ namespace CartoonRacer
             {
                 int jNext = (j + 1) % segs;
                 b.AddFlatQuad(ring0[j], ring0[jNext], ring1[jNext], ring1[j], col0[j], col0[jNext], col1[jNext], col1[j]);
-                // End cap (+fwd): Cross(ring1[j]-end, ring1[jNext]-end) = Cross(+right, +up) = +fwd?
-                // Check: right=(1,0,0), up=(0,1,0), fwd=(0,0,1). Cross((1,0,0), (0,1,0)) = (0,0,+1) = +fwd!
                 b.AddFlatTriangle(end, ring1[j], ring1[jNext], cutWood, barkLight, barkLight);
-                // Start cap (-fwd): Cross(+up, +right) = -fwd!
                 b.AddFlatTriangle(a, ring0[jNext], ring0[j], cutWood, barkLight, barkLight);
             }
         }
@@ -989,64 +993,80 @@ namespace CartoonRacer
         static void AddMossyRockChunk(SceneryMeshBuilder b, Vector3 center, Vector3 radii, int segs, int rings,
                                       int seed, Color rockDark, Color rockMid, Color mossMid, Color mossSun)
         {
-            int total = rings * segs + 2;
-            var verts = new Vector3[total];
-            var cols = new Color[total];
-            int botIdx = 0;
-            int topIdx = total - 1;
+            // Sculpt a cohesive grey stone body up to an organic wavy mossline ring, then add ONE
+            // connected moss cap with doubled vertices and a crisp bevel lip (zero camo bleed).
+            int stoneRings = Mathf.Max(2, rings);
+            var ringPts = new Vector3[stoneRings][];
+            var ringCols = new Color[stoneRings][];
+            var capBorderPts = new Vector3[segs];
+            var capMidPts = new Vector3[segs];
+            float wavePhase = (seed & 255) * 0.13f;
 
-            verts[botIdx] = center + Vector3.down * (radii.y * 0.72f);
-            cols[botIdx] = rockDark;
-
-            for (int r = 0; r < rings; r++)
+            for (int r = 0; r < stoneRings; r++)
             {
-                float elev = Mathf.Lerp(-Mathf.PI * 0.30f, Mathf.PI * 0.36f, rings == 1 ? 0.5f : r / (float)(rings - 1));
-                float ce = Mathf.Cos(elev);
-                float se = Mathf.Sin(elev);
+                ringPts[r] = new Vector3[segs];
+                ringCols[r] = new Color[segs];
+                float rFrac = r / (float)(stoneRings - 1);
                 for (int j = 0; j < segs; j++)
                 {
                     float a = (j / (float)segs) * (Mathf.PI * 2f);
+                    float wavyTop = 0.24f + 0.11f * Mathf.Sin(a * 3f + wavePhase) + 0.05f * Mathf.Cos(a * 2f - wavePhase);
+                    float elev = Mathf.Lerp(-Mathf.PI * 0.30f, wavyTop, rFrac);
+                    float ce = Mathf.Cos(elev);
+                    float se = Mathf.Sin(elev);
                     Vector3 dir = new Vector3(Mathf.Cos(a) * ce, se, Mathf.Sin(a) * ce);
-                    float n = SceneryNoise.Fbm3D(dir.x * 1.8f + 5.1f, dir.y * 1.8f, dir.z * 1.8f - 3.7f, 2, seed);
-                    float disp = 0.76f + n * 0.44f;
-                    verts[1 + r * segs + j] = center + new Vector3(dir.x * radii.x * disp, dir.y * radii.y * disp, dir.z * radii.z * disp);
+                    float n = SceneryNoise.Fbm3D(dir.x * 1.6f + 5.1f, dir.y * 1.6f, dir.z * 1.6f - 3.7f, 2, seed);
+                    float disp = 0.80f + n * 0.36f;
 
-                    float mossT = SceneryNoise.SmoothStep(0.32f, 0.78f, dir.y + (n - 0.5f) * 0.35f);
-                    float baseAO = SceneryNoise.SmoothStep(-0.45f, 0.25f, dir.y);
-                    Color rockC = Color.Lerp(rockDark, rockMid, baseAO);
-                    Color mossC = Color.Lerp(mossMid, mossSun, Mathf.Clamp01(dir.y));
-                    cols[1 + r * segs + j] = Color.Lerp(rockC, mossC, mossT * 0.85f);
+                    Vector3 p = center + new Vector3(dir.x * radii.x * disp, dir.y * radii.y * disp, dir.z * radii.z * disp);
+                    ringPts[r][j] = p;
+                    ringCols[r][j] = Color.Lerp(rockDark, rockMid, SceneryNoise.SmoothStep(-0.45f, 0.35f, dir.y));
+
+                    if (r == stoneRings - 1)
+                    {
+                        // Raised doubled-vertex moss border + mid-cap ring for rounded plush moss cushion.
+                        capBorderPts[j] = p + new Vector3(dir.x * 0.025f, 0.032f, dir.z * 0.025f);
+                        float midElev = Mathf.Lerp(wavyTop, Mathf.PI * 0.44f, 0.55f);
+                        Vector3 mDir = new Vector3(Mathf.Cos(a) * Mathf.Cos(midElev), Mathf.Sin(midElev), Mathf.Sin(a) * Mathf.Cos(midElev));
+                        float mDisp = 0.82f + n * 0.32f;
+                        capMidPts[j] = center + new Vector3(mDir.x * radii.x * mDisp, mDir.y * radii.y * mDisp + 0.035f, mDir.z * radii.z * mDisp);
+                    }
                 }
             }
 
-            verts[topIdx] = center + Vector3.up * (radii.y * 0.96f);
-            cols[topIdx] = mossSun;
+            Vector3 botPt = center + Vector3.down * (radii.y * 0.72f);
+            Vector3 topPt = center + Vector3.up * (radii.y * 0.96f + 0.04f);
+            Color mossLip = Palette.Darker(mossMid, 0.22f);
 
-            var tris = new List<int>(segs * 6 + (rings - 1) * segs * 6);
+            // Stone underside & side strips (pure grey stone, outward winding).
             for (int j = 0; j < segs; j++)
             {
                 int jNext = (j + 1) % segs;
-                tris.Add(botIdx); tris.Add(1 + j); tris.Add(1 + jNext);
-            }
-            for (int r = 0; r < rings - 1; r++)
-            {
-                int row0 = 1 + r * segs;
-                int row1 = 1 + (r + 1) * segs;
-                for (int j = 0; j < segs; j++)
+                b.AddFlatTriangle(botPt, ringPts[0][j], ringPts[0][jNext], rockDark, ringCols[0][j], ringCols[0][jNext]);
+                for (int r = 0; r < stoneRings - 1; r++)
                 {
-                    int jNext = (j + 1) % segs;
-                    tris.Add(row0 + j); tris.Add(row1 + j); tris.Add(row1 + jNext);
-                    tris.Add(row0 + j); tris.Add(row1 + jNext); tris.Add(row0 + jNext);
+                    b.AddFlatQuad(ringPts[r][j], ringPts[r + 1][j], ringPts[r + 1][jNext], ringPts[r][jNext],
+                        ringCols[r][j], ringCols[r + 1][j], ringCols[r + 1][jNext], ringCols[r][jNext]);
                 }
-            }
-            int lastRow = 1 + (rings - 1) * segs;
-            for (int j = 0; j < segs; j++)
-            {
-                int jNext = (j + 1) % segs;
-                tris.Add(topIdx); tris.Add(lastRow + jNext); tris.Add(lastRow + j);
-            }
 
-            b.AddFlatIndexed(verts, cols, tris.ToArray(), topHighlight: 0.12f, facetJitter: 0.04f, seed: seed);
+                // Watertight bevel lip separating stone border from connected moss cap (doubled vertices).
+                Vector3 s0 = ringPts[stoneRings - 1][j];
+                Vector3 s1 = ringPts[stoneRings - 1][jNext];
+                Vector3 m0 = capBorderPts[j];
+                Vector3 m1 = capBorderPts[jNext];
+                Vector3 lipOut = ((s0 + s1) * 0.5f - center);
+                lipOut.y = Mathf.Max(0.15f, lipOut.y);
+                if (Vector3.Dot(Vector3.Cross(m0 - s0, m1 - s0), lipOut) >= 0f)
+                    b.AddFlatQuad(s0, m0, m1, s1, mossLip, mossMid, mossMid, mossLip);
+                else
+                    b.AddFlatQuad(s0, s1, m1, m0, mossLip, mossLip, mossMid, mossMid);
+
+                // Connected rounded moss cap in one cohesive moss colour (zero jitter).
+                b.AddFlatQuad(capBorderPts[j], capMidPts[j], capMidPts[jNext], capBorderPts[jNext],
+                    mossMid, mossSun, mossSun, mossMid, normalUpBias: 0.20f);
+                b.AddFlatTriangle(topPt, capMidPts[jNext], capMidPts[j],
+                    mossSun, mossSun, mossSun, normalUpBias: 0.35f);
+            }
         }
 
         static Mesh BuildTreeStump(int variant)
@@ -1287,7 +1307,7 @@ namespace CartoonRacer
             float leanZ = SceneryNoise.Range(rng, -1.15f, 1.15f);
             float twistAz = SceneryNoise.Range(rng, 0f, 6.28f);
 
-            // 1. Twisted gnarled S-curving trunk rising from root crown (~1.1 m) to upper fork.
+            // 1. Smooth twisted gnarled S-curving trunk rising from root crown (~1.1 m) to upper fork (40 tris, alpha=1).
             var trunkPts = new Vector3[5];
             var trunkRads = new float[5];
             for (int i = 0; i < 5; i++)
@@ -1303,9 +1323,10 @@ namespace CartoonRacer
                 float knot = i == 0 ? 1.24f : (i == 2 ? 1.08f : 1.0f);
                 trunkRads[i] = Mathf.Lerp(0.56f, 0.23f, u) * knot;
             }
-            FoliageMeshes.AddTaperedLimb(b, trunkPts, trunkRads, segs: 4, barkSun, barkWet, seed, shadeTopUnderCanopy: true);
+            FoliageMeshes.AddSmoothTaperedLimb(b, trunkPts, trunkRads, segs: 5, barkSun, barkWet, seed,
+                shadeTopUnderCanopy: true, capTip: false);
 
-            // 2. 5 STRONGLY ARCHED STILT ROOTS hooping outward then plunging deep into water/mud (-1.20 m)!
+            // 2. 5 STRONGLY ARCHED STILT ROOTS hooping outward then plunging deep into water/mud (-1.20 m, 144 tris)!
             const int rootCount = 5;
             float rootBaseAz = SceneryNoise.Range(rng, 0f, 6.28f);
             for (int r = 0; r < rootCount; r++)
@@ -1317,37 +1338,40 @@ namespace CartoonRacer
                 float uAttach = Mathf.Clamp01((attachY - 1.05f) / Mathf.Max(1f, trunkH - 1.05f));
                 Vector3 trunkOrigin = Vector3.Lerp(trunkPts[0], trunkPts[2], uAttach * 1.2f);
 
-                // True arched mangrove hoop: pushes outward + slightly up before plunging steeply into water.
                 Vector3 r0 = new Vector3(trunkOrigin.x, attachY, trunkOrigin.z);
                 Vector3 r1 = r0 + outDir * (reach * 0.42f) + Vector3.up * SceneryNoise.Range(rng, 0.08f, 0.34f);
                 Vector3 r2 = new Vector3(r0.x, 0f, r0.z) + outDir * (reach * 0.84f) + Vector3.up * (attachY * 0.42f);
                 Vector3 r3 = new Vector3(r0.x, 0f, r0.z) + outDir * reach - Vector3.up * 1.20f;
-                FoliageMeshes.AddTaperedLimb(b, new[] { r0, r1, r2, r3 }, new[] { 0.25f, 0.20f, 0.16f, 0.11f },
-                    segs: 3, barkMid, barkWet, seed + 100 + r * 43);
+                FoliageMeshes.AddSmoothTaperedLimb(b, new[] { r0, r1, r2, r3 }, new[] { 0.25f, 0.20f, 0.16f, 0.11f },
+                    segs: 4, barkMid, barkWet, seed + 100 + r * 43, shadeTopUnderCanopy: false, capTip: false);
 
-                // Secondary aerial prop-root dropping from mid-arch straight down on 2 roots.
                 if (r == 0 || r == 2)
                 {
                     Vector3 dropBot = new Vector3(r1.x + outDir.x * 0.25f, -1.10f, r1.z + outDir.z * 0.25f);
-                    FoliageMeshes.AddTaperedLimb(b, new[] { r1, Vector3.Lerp(r1, dropBot, 0.5f) + outDir * 0.18f, dropBot },
-                        new[] { 0.12f, 0.09f, 0.07f }, segs: 3, barkMid, barkWet, seed + 250 + r * 17);
+                    FoliageMeshes.AddSmoothTaperedLimb(b, new[] { r1, Vector3.Lerp(r1, dropBot, 0.5f) + outDir * 0.18f, dropBot },
+                        new[] { 0.12f, 0.09f, 0.07f }, segs: 3, barkMid, barkWet, seed + 250 + r * 17,
+                        shadeTopUnderCanopy: false, capTip: false);
                 }
             }
 
-            // 3. Asymmetric crooked limbs at staggered heights + organic DROOPING lobes (NO table-top!)
-            //    + 9 thin hanging Spanish moss strip curtains draped from limbs & sagging lobe edges!
+            // 3. Asymmetric crooked limbs + 6 smooth overlapping weeping UnitIco1 crown clusters (480 tris)
+            //    + 9 gently swaying hanging Spanish moss curtains (54 tris) -> 766 tris total (<= 900)!
             Vector3 fork = trunkPts[4] - Vector3.up * 0.40f;
             float canopyMinY = fork.y - 1.2f;
-            float canopyMaxY = fork.y + 5.8f;
+            float canopyMaxY = fork.y + 5.9f;
+            Vector3 crownCenter = fork + new Vector3(leanX * 0.18f, 1.95f, leanZ * 0.18f);
+            Vector3 crownRadii = new Vector3(5.6f, 3.8f, 5.6f);
 
-            // High off-center uneven crown mound (tall dome with sagging scalloped edges, never flat!).
+            // High off-center uneven main crown mound (UnitIco1, 80 tris).
             Vector3 crownPos = fork + new Vector3(leanX * 0.24f, 2.75f + variant * 0.20f, leanZ * 0.24f);
-            AddDroopingCanopyLobe(b, crownPos,
-                new Vector3(SceneryNoise.Range(rng, 2.45f, 2.95f), SceneryNoise.Range(rng, 1.95f, 2.45f), SceneryNoise.Range(rng, 2.35f, 2.85f)),
-                segs: 6, rings: 2, droopAmount: 1.15f, seed: seed + 700,
-                canopyMinY, canopyMaxY, leafDark, leafMid, leafSun);
+            FoliageMeshes.AddSmoothCrownLobe(b, crownPos,
+                new Vector3(SceneryNoise.Range(rng, 2.55f, 3.05f), SceneryNoise.Range(rng, 2.00f, 2.48f), SceneryNoise.Range(rng, 2.45f, 2.95f)),
+                highDetail: true, scallopAmp: 0.16f, seed: seed + 700,
+                crownCenter, crownRadii, canopyMinY, canopyMaxY,
+                swayMinY: fork.y - 0.8f, swayMaxY: canopyMaxY, maxSwayWeight: 0.86f,
+                leafDark, leafMid, leafSun, droopAmount: 1.05f);
 
-            // 3 bold spreading crooked boughs at VERY different heights (low weeping -> mid -> high shoulder).
+            // 3 bold spreading crooked boughs at staggered heights with weeping smooth UnitIco1 crowns!
             float[] limbRises = { 0.35f, 1.55f, 2.30f };
             float[] limbReaches = { 3.25f, 2.80f, 2.35f };
             const int limbCount = 3;
@@ -1363,23 +1387,36 @@ namespace CartoonRacer
                 Vector3 p0 = fork + Vector3.up * (br == 0 ? -0.45f : 0f);
                 Vector3 p1 = p0 + outDir * (reach * 0.52f) + sideDir * SceneryNoise.Range(rng, -0.45f, 0.45f) + Vector3.up * (rise * 0.72f + 0.35f);
                 Vector3 p2 = p0 + outDir * reach + Vector3.up * rise;
-                FoliageMeshes.AddTaperedLimb(b, new[] { p0, p1, p2 }, new[] { 0.22f, 0.14f, 0.08f },
-                    segs: 3, barkMid, barkWet, seed + 300 + br * 37, shadeTopUnderCanopy: true);
+                FoliageMeshes.AddSmoothTaperedLimb(b, new[] { p0, p1, p2 }, new[] { 0.22f, 0.14f, 0.08f },
+                    segs: 4, barkMid, barkWet, seed + 300 + br * 37, shadeTopUnderCanopy: true, capTip: false);
 
-                // Irregular drooping foliage lobe sagging below the outer limb tip!
-                float rXZ = SceneryNoise.Range(rng, 2.15f, 2.80f);
-                float rY  = SceneryNoise.Range(rng, 1.45f, 1.95f);
-                float droop = SceneryNoise.Range(rng, 1.05f, 1.55f);
+                float rXZ = SceneryNoise.Range(rng, 2.20f, 2.85f);
+                float rY  = SceneryNoise.Range(rng, 1.50f, 2.00f);
+                float droop = SceneryNoise.Range(rng, 0.95f, 1.45f);
                 Color lMid = SceneryNoise.JitterColor(leafMid, 0.03f, rng);
-                AddDroopingCanopyLobe(b, p2 + Vector3.up * 0.55f,
-                    new Vector3(rXZ, rY, rXZ * SceneryNoise.Range(rng, 0.85f, 1.15f)),
-                    segs: 6, rings: 2, droopAmount: droop, seed: seed + 500 + br * 53,
-                    canopyMinY, canopyMaxY, leafDark, lMid, leafSun);
+                FoliageMeshes.AddSmoothCrownLobe(b, p2 + Vector3.up * 0.60f,
+                    new Vector3(rXZ, rY, rXZ * SceneryNoise.Range(rng, 0.86f, 1.14f)),
+                    highDetail: true, scallopAmp: 0.17f, seed: seed + 500 + br * 53,
+                    crownCenter, crownRadii, canopyMinY, canopyMaxY,
+                    swayMinY: fork.y - 0.8f, swayMaxY: canopyMaxY, maxSwayWeight: 0.88f,
+                    leafDark, lMid, leafSun, droopAmount: droop);
 
-                // 3 long thin hanging Spanish moss strip curtains per bough (9 total, varied angles -> readable from any view!).
                 AddSingleMossStrip(b, p1 - Vector3.up * 0.10f, len: SceneryNoise.Range(rng, 2.3f, 3.6f), halfW: SceneryNoise.Range(rng, 0.17f, 0.25f), mossTop, mossBot, seed + br * 19);
                 AddSingleMossStrip(b, p2 + outDir * (rXZ * 0.48f) - Vector3.up * (droop * 0.35f), len: SceneryNoise.Range(rng, 2.5f, 4.1f), halfW: SceneryNoise.Range(rng, 0.16f, 0.24f), mossTop, mossBot, seed + br * 29 + 7);
                 AddSingleMossStrip(b, p2 + sideDir * (rXZ * 0.52f) - Vector3.up * (droop * 0.25f), len: SceneryNoise.Range(rng, 2.0f, 3.3f), halfW: SceneryNoise.Range(rng, 0.15f, 0.22f), mossTop, mossBot, seed + br * 41 + 13);
+            }
+
+            // 2 asymmetric upper/shoulder secondary leaf pillows for soft uneven mangrove silhouette (2 x 80 = 160 tris).
+            for (int u = 0; u < 2; u++)
+            {
+                float ua = rootBaseAz + 1.3f + u * 2.9f + variant * 0.7f;
+                Vector3 uPos = crownPos + new Vector3(Mathf.Cos(ua) * 1.95f, u == 0 ? 0.85f : -0.35f, Mathf.Sin(ua) * 1.95f);
+                Vector3 uRad = u == 0 ? new Vector3(2.05f, 1.52f, 1.95f) : new Vector3(1.85f, 1.38f, 1.78f);
+                FoliageMeshes.AddSmoothCrownLobe(b, uPos, uRad,
+                    highDetail: true, scallopAmp: 0.16f, seed: seed + 880 + u * 59,
+                    crownCenter, crownRadii, canopyMinY, canopyMaxY,
+                    swayMinY: fork.y - 0.8f, swayMaxY: canopyMaxY, maxSwayWeight: 0.90f,
+                    leafDark, SceneryNoise.JitterColor(leafMid, 0.03f, rng), leafSun, droopAmount: 0.65f);
             }
 
             return b.ToMesh("MangroveTree_" + variant);
@@ -1403,10 +1440,10 @@ namespace CartoonRacer
             float leanX = SceneryNoise.Range(rng, -0.95f, 0.95f);
             float leanZ = SceneryNoise.Range(rng, -0.95f, 0.95f);
 
-            FoliageMeshes.AddCylinder(b, new Vector3(0f, 0.6f, 0f), new Vector3(leanX, trunkH, leanZ),
-                0.54f, 0.24f, segs: 3, barkWet, barkMid, capTop: false, capBot: false);
+            // Smooth trunk (8) + 3 arched stilt roots (3 x 12 = 36) = 44 wood tris (alpha = 1).
+            FoliageMeshes.AddSmoothCylinder(b, new Vector3(0f, 0.6f, 0f), new Vector3(leanX, trunkH, leanZ),
+                0.54f, 0.24f, segs: 4, barkWet, barkMid, capTop: false, capBot: false);
 
-            // 3 arched stilt roots plunging into water/mud.
             for (int r = 0; r < 3; r++)
             {
                 float a = r * (Mathf.PI * 2f / 3f) + variant * 0.7f;
@@ -1414,113 +1451,43 @@ namespace CartoonRacer
                 Vector3 r0 = new Vector3(leanX * 0.25f, 2.0f, leanZ * 0.25f);
                 Vector3 r1 = r0 + outDir * 1.45f + Vector3.up * 0.15f;
                 Vector3 r2 = outDir * 2.55f - Vector3.up * 1.15f;
-                FoliageMeshes.AddTaperedLimb(b, new[] { r0, r1, r2 }, new[] { 0.22f, 0.16f, 0.10f }, 3, barkMid, barkWet, seed + r * 31);
+                FoliageMeshes.AddSmoothTaperedLimb(b, new[] { r0, r1, r2 }, new[] { 0.22f, 0.16f, 0.10f },
+                    segs: 3, barkMid, barkWet, seed + r * 31, shadeTopUnderCanopy: false, capTip: false);
             }
 
-            // 2 staggered organic drooping lobes + 3 thin hanging moss strips (~90 tris total!).
+            // 3 varied-size smooth drooping UnitOct1 canopy lumps (96) + 3 swaying moss strips (12) = 152 tris (<= 160)!
             Vector3 fork = new Vector3(leanX, trunkH, leanZ);
-            AddDroopingCanopyLobe(b, fork + Vector3.up * 2.0f, new Vector3(3.2f, 2.2f, 3.0f),
-                segs: 5, rings: 2, droopAmount: 1.15f, seed: seed + 101, fork.y - 1f, fork.y + 5f, leafDark, leafMid, leafSun);
+            Vector3 crownCenter = fork + Vector3.up * 1.65f;
+            Vector3 crownRadii = new Vector3(5.4f, 3.6f, 5.4f);
+
+            FoliageMeshes.AddSmoothCrownLobe(b, fork + Vector3.up * 2.15f, new Vector3(3.35f, 2.30f, 3.15f),
+                highDetail: false, scallopAmp: 0.16f, seed: seed + 101,
+                crownCenter, crownRadii, fork.y - 1.2f, fork.y + 5.2f,
+                swayMinY: fork.y - 0.8f, swayMaxY: fork.y + 5.2f, maxSwayWeight: 0.45f,
+                leafDark, leafMid, leafSun, droopAmount: 1.05f);
 
             float sideA = variant * 1.6f + 0.6f;
             Vector3 sideOut = new Vector3(Mathf.Cos(sideA), 0f, Mathf.Sin(sideA));
-            Vector3 lp = fork + sideOut * 2.55f + Vector3.up * 0.65f;
-            AddDroopingCanopyLobe(b, lp, new Vector3(2.8f, 1.75f, 2.6f),
-                segs: 4, rings: 2, droopAmount: 1.25f, seed: seed + 201, fork.y - 1.2f, fork.y + 4.8f, leafDark, leafMid, leafSun);
+            Vector3 lp = fork + sideOut * 2.55f + Vector3.up * 0.70f;
+            FoliageMeshes.AddSmoothCrownLobe(b, lp, new Vector3(2.85f, 1.85f, 2.65f),
+                highDetail: false, scallopAmp: 0.16f, seed: seed + 201,
+                crownCenter, crownRadii, fork.y - 1.2f, fork.y + 5.0f,
+                swayMinY: fork.y - 0.8f, swayMaxY: fork.y + 5.2f, maxSwayWeight: 0.45f,
+                leafDark, leafMid, leafSun, droopAmount: 1.15f);
+
+            float sideB = sideA + 2.55f;
+            Vector3 lp2 = fork + new Vector3(Mathf.Cos(sideB) * 2.25f, 1.25f, Mathf.Sin(sideB) * 2.25f);
+            FoliageMeshes.AddSmoothCrownLobe(b, lp2, new Vector3(2.45f, 1.70f, 2.35f),
+                highDetail: false, scallopAmp: 0.15f, seed: seed + 307,
+                crownCenter, crownRadii, fork.y - 1.2f, fork.y + 5.0f,
+                swayMinY: fork.y - 0.8f, swayMaxY: fork.y + 5.2f, maxSwayWeight: 0.45f,
+                leafDark, leafMid, leafSun, droopAmount: 0.90f);
 
             AddLeanMossStrip(b, lp + sideOut * 1.25f - Vector3.up * 0.35f, len: 3.2f, halfW: 0.24f, mossTop, mossBot, seed + 19);
             AddLeanMossStrip(b, fork - sideOut * 1.65f + Vector3.up * 0.90f, len: 3.0f, halfW: 0.23f, mossTop, mossBot, seed + 37);
             AddLeanMossStrip(b, fork + new Vector3(-sideOut.z, 0f, sideOut.x) * 1.75f + Vector3.up * 0.70f, len: 2.7f, halfW: 0.22f, mossTop, mossBot, seed + 53);
 
             return b.ToMesh("MangroveTreeFar_" + variant);
-        }
-
-        /// <summary>
-        /// Organic domed foliage lobe whose irregular scalloped outer edges sag downward like weeping
-        /// mangrove/cypress boughs — eliminates flat table-top silhouettes.
-        /// </summary>
-        static void AddDroopingCanopyLobe(SceneryMeshBuilder b, Vector3 center, Vector3 radii,
-                                          int segs, int rings, float droopAmount, int seed,
-                                          float minY, float maxY,
-                                          Color darkCol, Color midCol, Color sunCol)
-        {
-            int totalVerts = rings * segs + 2;
-            var verts = new Vector3[totalVerts];
-            var cols = new Color[totalVerts];
-            int botIdx = 0;
-            int topIdx = totalVerts - 1;
-            float ySpan = Mathf.Max(0.25f, maxY - minY);
-
-            // Tucked-up dark interior underside pole so outer fringes hang visibly below the center!
-            verts[botIdx] = center + new Vector3(0f, -radii.y * 0.52f, 0f);
-            cols[botIdx] = darkCol;
-
-            for (int r = 0; r < rings; r++)
-            {
-                float elev = Mathf.Lerp(-Mathf.PI * 0.24f, Mathf.PI * 0.38f, rings == 1 ? 0.5f : r / (float)(rings - 1));
-                float ce = Mathf.Cos(elev);
-                float se = Mathf.Sin(elev);
-
-                for (int j = 0; j < segs; j++)
-                {
-                    float a = (j / (float)segs) * (Mathf.PI * 2f);
-                    Vector3 dir = new Vector3(Mathf.Cos(a) * ce, se, Mathf.Sin(a) * ce);
-                    float n = SceneryNoise.Fbm3D(dir.x * 2.0f + 4.3f, dir.y * 2.0f - 2.1f, dir.z * 2.0f + 6.7f, 2, seed);
-
-                    // Irregular outer bough scallops that sag down strongly at the perimeter.
-                    float scallop = 0.5f + 0.5f * Mathf.Sin(a * 3f + seed * 0.31f) * Mathf.Cos(a * 2f - seed * 0.17f);
-                    float radMul = (0.84f + n * 0.34f) * (0.88f + scallop * 0.28f);
-                    float edgeFactor = 1f - SceneryNoise.SmoothStep(-0.08f, 0.38f, dir.y);
-                    float sagY = edgeFactor * droopAmount * (0.35f + 0.95f * scallop) * (0.70f + 0.55f * n);
-
-                    Vector3 p = center + new Vector3(
-                        dir.x * radii.x * radMul,
-                        dir.y * radii.y * (0.88f + n * 0.28f) - sagY,
-                        dir.z * radii.z * radMul);
-                    int idx = 1 + r * segs + j;
-                    verts[idx] = p;
-
-                    float hNorm = Mathf.Clamp01((p.y - minY) / ySpan);
-                    float localUp = Mathf.Clamp01(dir.y * 0.60f + 0.45f);
-                    float shadeT = Mathf.Clamp01(hNorm * 0.50f + localUp * 0.50f - edgeFactor * 0.18f);
-
-                    Color c = shadeT < 0.46f
-                        ? Color.Lerp(darkCol, midCol, shadeT / 0.46f)
-                        : Color.Lerp(midCol, sunCol, (shadeT - 0.46f) / 0.54f);
-                    cols[idx] = FoliageMeshes.ScaleRgb(c, 0.92f + n * 0.16f);
-                }
-            }
-
-            float topN = SceneryNoise.Fbm3D(0f, 1.9f, 0f, 2, seed);
-            verts[topIdx] = center + new Vector3(0f, radii.y * (0.96f + topN * 0.24f), 0f);
-            cols[topIdx] = sunCol;
-
-            var tris = new List<int>(segs * 6 + (rings - 1) * segs * 6);
-            for (int j = 0; j < segs; j++)
-            {
-                int jNext = (j + 1) % segs;
-                tris.Add(botIdx); tris.Add(1 + j); tris.Add(1 + jNext);
-            }
-            for (int r = 0; r < rings - 1; r++)
-            {
-                int row0 = 1 + r * segs;
-                int row1 = 1 + (r + 1) * segs;
-                for (int j = 0; j < segs; j++)
-                {
-                    int jNext = (j + 1) % segs;
-                    tris.Add(row0 + j); tris.Add(row1 + j); tris.Add(row1 + jNext);
-                    tris.Add(row0 + j); tris.Add(row1 + jNext); tris.Add(row0 + jNext);
-                }
-            }
-            int lastRow = 1 + (rings - 1) * segs;
-            for (int j = 0; j < segs; j++)
-            {
-                int jNext = (j + 1) % segs;
-                tris.Add(topIdx); tris.Add(lastRow + jNext); tris.Add(lastRow + j);
-            }
-
-            b.AddFlatIndexed(verts, cols, tris.ToArray(), topHighlight: 0.11f, facetJitter: 0.03f,
-                seed: seed, normalUpBias: 0.40f);
         }
 
         static void AddSingleMossStrip(SceneryMeshBuilder b, Vector3 topPos, float len, float halfW,
@@ -1537,12 +1504,16 @@ namespace CartoonRacer
             Vector3 mL = mid - side * 0.52f;
             Vector3 mR = mid + side * 0.52f;
 
-            b.AddFlatTriangle(tL, mL, tR, topCol, botCol, topCol, normalUpBias: 0.22f);
-            b.AddFlatTriangle(tR, mL, mR, topCol, botCol, botCol, normalUpBias: 0.22f);
-            b.AddFlatTriangle(mL, tip, mR, botCol, botCol, botCol, normalUpBias: 0.22f);
-            b.AddFlatTriangle(tR, mL, tL, topCol, botCol, topCol, normalUpBias: 0.22f);
-            b.AddFlatTriangle(mR, mL, tR, botCol, botCol, topCol, normalUpBias: 0.22f);
-            b.AddFlatTriangle(mR, tip, mL, botCol, botCol, botCol, normalUpBias: 0.22f);
+            Color cTop = FoliageMeshes.WithFoliageAlpha(topCol, 0.08f);
+            Color cMid = FoliageMeshes.WithFoliageAlpha(Color.Lerp(topCol, botCol, 0.55f), 0.44f);
+            Color cTip = FoliageMeshes.WithFoliageAlpha(botCol, 0.78f);
+
+            b.AddFlatTriangle(tL, mL, tR, cTop, cMid, cTop, normalUpBias: 0.22f);
+            b.AddFlatTriangle(tR, mL, mR, cTop, cMid, cMid, normalUpBias: 0.22f);
+            b.AddFlatTriangle(mL, tip, mR, cMid, cTip, cMid, normalUpBias: 0.22f);
+            b.AddFlatTriangle(tR, mL, tL, cTop, cMid, cTop, normalUpBias: 0.22f);
+            b.AddFlatTriangle(mR, mL, tR, cMid, cMid, cTop, normalUpBias: 0.22f);
+            b.AddFlatTriangle(mR, tip, mL, cMid, cTip, cMid, normalUpBias: 0.22f);
         }
 
         static void AddLeanMossStrip(SceneryMeshBuilder b, Vector3 topPos, float len, float halfW,
@@ -1556,16 +1527,22 @@ namespace CartoonRacer
             Vector3 bL = tip - side * 0.20f;
             Vector3 bR = tip + side * 0.20f;
 
-            b.AddFlatTriangle(tL, bL, tR, topCol, botCol, topCol, normalUpBias: 0.22f);
-            b.AddFlatTriangle(tR, bL, bR, topCol, botCol, botCol, normalUpBias: 0.22f);
-            b.AddFlatTriangle(tR, bL, tL, topCol, botCol, topCol, normalUpBias: 0.22f);
-            b.AddFlatTriangle(bR, bL, tR, botCol, botCol, topCol, normalUpBias: 0.22f);
+            Color cTop = FoliageMeshes.WithFoliageAlpha(topCol, 0.08f);
+            Color cBot = FoliageMeshes.WithFoliageAlpha(botCol, 0.54f);
+
+            b.AddFlatTriangle(tL, bL, tR, cTop, cBot, cTop, normalUpBias: 0.22f);
+            b.AddFlatTriangle(tR, bL, bR, cTop, cBot, cBot, normalUpBias: 0.22f);
+            b.AddFlatTriangle(tR, bL, tL, cTop, cBot, cTop, normalUpBias: 0.22f);
+            b.AddFlatTriangle(bR, bL, tR, cBot, cBot, cTop, normalUpBias: 0.22f);
         }
 
         static void AddMossDrape(SceneryMeshBuilder b, Vector3 topPos, float len, float halfW,
                                  Color topCol, Color botCol, int seed)
         {
-            // Crossed double-sided wispy hanging Spanish moss strip curtain (readable thin drapery from any angle!).
+            Color cTop = FoliageMeshes.WithFoliageAlpha(topCol, 0.08f);
+            Color cMid = FoliageMeshes.WithFoliageAlpha(Color.Lerp(topCol, botCol, 0.55f), 0.44f);
+            Color cTip = FoliageMeshes.WithFoliageAlpha(botCol, 0.78f);
+
             for (int k = 0; k < 2; k++)
             {
                 float a = (k * 0.5f) * Mathf.PI + SceneryNoise.Hash(seed, k, 11) * 0.8f;
@@ -1579,13 +1556,12 @@ namespace CartoonRacer
                 Vector3 mL = mid - side * 0.54f;
                 Vector3 mR = mid + side * 0.54f;
 
-                b.AddFlatTriangle(tL, mL, tR, topCol, botCol, topCol, normalUpBias: 0.24f);
-                b.AddFlatTriangle(tR, mL, mR, topCol, botCol, botCol, normalUpBias: 0.24f);
-                b.AddFlatTriangle(mL, tip, mR, botCol, botCol, botCol, normalUpBias: 0.24f);
-                // Back side
-                b.AddFlatTriangle(tR, mL, tL, topCol, botCol, topCol, normalUpBias: 0.24f);
-                b.AddFlatTriangle(mR, mL, tR, botCol, botCol, topCol, normalUpBias: 0.24f);
-                b.AddFlatTriangle(mR, tip, mL, botCol, botCol, botCol, normalUpBias: 0.24f);
+                b.AddFlatTriangle(tL, mL, tR, cTop, cMid, cTop, normalUpBias: 0.24f);
+                b.AddFlatTriangle(tR, mL, mR, cTop, cMid, cMid, normalUpBias: 0.24f);
+                b.AddFlatTriangle(mL, tip, mR, cMid, cTip, cMid, normalUpBias: 0.24f);
+                b.AddFlatTriangle(tR, mL, tL, cTop, cMid, cTop, normalUpBias: 0.24f);
+                b.AddFlatTriangle(mR, mL, tR, cMid, cMid, cTop, normalUpBias: 0.24f);
+                b.AddFlatTriangle(mR, tip, mL, cMid, cTip, cMid, normalUpBias: 0.24f);
             }
         }
 
@@ -1633,9 +1609,13 @@ namespace CartoonRacer
             {
                 float t = (m + 0.5f) / 3f;
                 Vector3 mp = t < 0.5f ? Vector3.Lerp(pA, pMid, t * 2f) : Vector3.Lerp(pMid, pB, (t - 0.5f) * 2f);
-                FoliageMeshes.AddOrganicCanopyLobe(b, mp + Vector3.up * (r0 * 0.72f), new Vector3(r0 * 0.72f, 0.18f, 0.78f),
-                    segs: 5, rings: 1, noiseAmp: 0.20f, seed: seed + 200 + m * 37,
-                    minY: mp.y, maxY: mp.y + 0.5f, mossDark, mossMid, mossSun);
+                Vector3 mc = mp + Vector3.up * (r0 * 0.72f);
+                FoliageMeshes.AddSmoothCrownLobe(b, mc, new Vector3(r0 * 0.72f, 0.20f, 0.78f),
+                    highDetail: false, scallopAmp: 0.16f, seed: seed + 200 + m * 37,
+                    mc, new Vector3(r0, 0.32f, 0.90f),
+                    minY: mp.y, maxY: mp.y + 0.55f,
+                    swayMinY: 0f, swayMaxY: 1f, maxSwayWeight: 0f,
+                    mossDark, mossMid, mossSun);
             }
 
             return b.ToMesh("SwampLogBridge_" + variant);
@@ -1859,7 +1839,7 @@ namespace CartoonRacer
                 // Water-lily flower resting on pad 0 (and pad 2 on variant 2).
                 if (p == 0 || (variant == 2 && p == 2))
                 {
-                    FoliageMeshes.AddDiamondPuff(b, c + Vector3.up * 0.12f, new Vector3(0.18f, 0.14f, 0.18f), bloomC, bloomDk, Color.white);
+                    FoliageMeshes.AddSmoothBerryOrNut(b, c + Vector3.up * 0.12f, new Vector3(0.18f, 0.14f, 0.18f), bloomDk, bloomC, Color.white, sway01: -1f);
                 }
             }
 

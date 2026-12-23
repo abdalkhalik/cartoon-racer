@@ -6,6 +6,7 @@ namespace CartoonRacer
     public class RacerProgress : MonoBehaviour
     {
         public string RacerName = "Racer";
+        public string RiderId = "";
         public bool IsPlayer;
         public int CarIndex;
         public AIPersonality Personality = AIPersonality.Beginner;

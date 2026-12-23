@@ -247,6 +247,90 @@ namespace CartoonRacer
         }
 
         /// <summary>
+        /// Appends an indexed smooth-shaded sub-mesh using caller-supplied per-vertex normals
+        /// (e.g. crown-centred blended normals for stylized foliage). Preserves vertex alpha.
+        /// </summary>
+        public void AddSmoothWithNormals(Vector3[] verts, Vector3[] norms, Color[] colors, int[] tris)
+        {
+            int count = verts.Length;
+            int baseIdx = _verts.Count;
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 n = norms[i].sqrMagnitude > 1e-10f ? norms[i].normalized : Vector3.up;
+                _verts.Add(verts[i]);
+                _norms.Add(n);
+                _colors.Add(colors[i]);
+            }
+
+            for (int i = 0; i < tris.Length; i++)
+                _tris.Add(baseIdx + tris[i]);
+        }
+
+        /// <summary>
+        /// Appends a pre-built mesh transformed by (pos, rot, scale) while preserving authored
+        /// smooth/flat vertex normals, shared vertices, and vertex-colour alpha (foliage sway).
+        /// Falls back to flat triangles only when source normals are absent.
+        /// </summary>
+        public void AddTransformedMesh(Vector3[] srcVerts, Vector3[] srcNorms, Color32[] srcColors, int[] srcTris,
+                                       Vector3 pos, Quaternion rot, Vector3 scale, float fallbackUpBias = 0f)
+        {
+            if (srcVerts == null || srcTris == null || srcTris.Length == 0) return;
+
+            int vCount = srcVerts.Length;
+            bool hasCols = srcColors != null && srcColors.Length == vCount;
+            bool hasNorms = srcNorms != null && srcNorms.Length == vCount;
+
+            if (!hasNorms)
+            {
+                for (int t = 0; t < srcTris.Length; t += 3)
+                {
+                    int i0 = srcTris[t];
+                    int i1 = srcTris[t + 1];
+                    int i2 = srcTris[t + 2];
+                    Vector3 v0 = pos + rot * Vector3.Scale(srcVerts[i0], scale);
+                    Vector3 v1 = pos + rot * Vector3.Scale(srcVerts[i1], scale);
+                    Vector3 v2 = pos + rot * Vector3.Scale(srcVerts[i2], scale);
+                    Color c0 = hasCols ? (Color)srcColors[i0] : Color.white;
+                    Color c1 = hasCols ? (Color)srcColors[i1] : Color.white;
+                    Color c2 = hasCols ? (Color)srcColors[i2] : Color.white;
+                    AddFlatTriangle(v0, v1, v2, c0, c1, c2, fallbackUpBias);
+                }
+                return;
+            }
+
+            float invSx = Mathf.Abs(scale.x) > 1e-5f ? (1f / scale.x) : 1f;
+            float invSy = Mathf.Abs(scale.y) > 1e-5f ? (1f / scale.y) : 1f;
+            float invSz = Mathf.Abs(scale.z) > 1e-5f ? (1f / scale.z) : 1f;
+            Vector3 invScale = new Vector3(invSx, invSy, invSz);
+
+            int baseIdx = _verts.Count;
+            Color32 white32 = new Color32(255, 255, 255, 255);
+            for (int i = 0; i < vCount; i++)
+            {
+                _verts.Add(pos + rot * Vector3.Scale(srcVerts[i], scale));
+                Vector3 n = rot * Vector3.Scale(srcNorms[i], invScale);
+                _norms.Add(n.sqrMagnitude > 1e-10f ? n.normalized : Vector3.up);
+                _colors.Add(hasCols ? srcColors[i] : white32);
+            }
+
+            bool flipWinding = (scale.x * scale.y * scale.z) < 0f;
+            if (!flipWinding)
+            {
+                for (int i = 0; i < srcTris.Length; i++)
+                    _tris.Add(baseIdx + srcTris[i]);
+            }
+            else
+            {
+                for (int i = 0; i < srcTris.Length; i += 3)
+                {
+                    _tris.Add(baseIdx + srcTris[i]);
+                    _tris.Add(baseIdx + srcTris[i + 2]);
+                    _tris.Add(baseIdx + srcTris[i + 1]);
+                }
+            }
+        }
+
+        /// <summary>
         /// Appends a pre-built indexed sub-mesh as crisp flat-shaded triangles with per-facet shading
         /// (top highlight + optional per-facet luminance jitter).
         /// </summary>

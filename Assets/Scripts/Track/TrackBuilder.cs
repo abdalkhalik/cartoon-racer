@@ -188,6 +188,7 @@ namespace CartoonRacer
 
             // ---- surfaces ----------------------------------------------------------------
             var surfaces = Build.Empty("Surfaces", result.Root).transform;
+            var waterFloorColliders = water ? new List<Collider>(4) : null;
 
             if (!sky)
             {
@@ -208,58 +209,71 @@ namespace CartoonRacer
                     groundMat, Vector3.zero, true);
                 ground.isStatic = true;
                 ground.AddComponent<OffRoadSurface>().SpeedMultiplier = 0.55f;
-                if (stylizedTerrain || stylizedWater)
+                if (waterFloorColliders != null)
+                {
+                    var gc = ground.GetComponent<Collider>();
+                    if (gc != null) waterFloorColliders.Add(gc);
+                }
+                if (stylizedTerrain || water)
                 {
                     var groundMr = ground.GetComponent<MeshRenderer>();
                     if (groundMr != null) groundMr.enabled = false;
                 }
             }
 
-            Material roadMat = sky
-                ? MatFactory.Solid(new Color(0.96f, 0.97f, 1f), 0.08f)
-                : MatFactory.Solid(def.Road, 0.18f);
+            Material roadMat = BuildRoadMaterial(def);
             var roadGo = Build.MeshObject("Road", surfaces,
                 Ribbon(lat, centers, rights, -half, half, 0.02f, 5f), roadMat, true);
-            if (stylizedWater || stylizedSky)
+            if (waterFloorColliders != null)
             {
-                // Keep Road collider intact for boat/plane physics; stylized water ribbon or cumulus
-                // cloud deck renders visually in its place.
+                var rc = roadGo.GetComponent<Collider>();
+                if (rc != null) waterFloorColliders.Add(rc);
+            }
+            if (water || stylizedSky)
+            {
+                // Keep Road collider and mesh intact for PhysicsAudit / raycasts; the unified
+                // real-wave water mesh or cumulus cloud deck renders visually in its place.
                 var roadMr = roadGo.GetComponent<MeshRenderer>();
                 if (roadMr != null) roadMr.enabled = false;
             }
 
             // Opaque cloud deck: translucent shoulders under translucent walls flicker-fought on
             // mobile GPUs (transparent sort order is unstable). Boat shoulders are open water.
-            Material shoulderMat;
-            if (sky) shoulderMat = MatFactory.Solid(new Color(0.93f, 0.95f, 1f), 0.06f);
-            else if (water) shoulderMat = MatFactory.Solid(Palette.Darker(def.Road, 0.15f), 0.65f);
-            else shoulderMat = MatFactory.Solid(def.Ground, 0.1f);
+            Material shoulderMat = MatFactory.TrackGround(def);
             var shoulderL = Build.MeshObject("Shoulder_L", surfaces,
                 Ribbon(lat, centers, rights, -half - 26f, -half, -0.12f, 8f), shoulderMat, true);
             var shoulderR = Build.MeshObject("Shoulder_R", surfaces,
                 Ribbon(lat, centers, rights, half, half + 26f, -0.12f, 8f), shoulderMat, true);
+            if (waterFloorColliders != null)
+            {
+                var scL = shoulderL.GetComponent<Collider>();
+                var scR = shoulderR.GetComponent<Collider>();
+                if (scL != null) waterFloorColliders.Add(scL);
+                if (scR != null) waterFloorColliders.Add(scR);
+            }
             if (!sky)
             {
                 shoulderL.AddComponent<OffRoadSurface>();
                 shoulderR.AddComponent<OffRoadSurface>();
             }
-            if (stylizedTerrain || stylizedWater || stylizedSky)
+            if (stylizedTerrain || water || stylizedSky)
             {
                 // Keep shoulder colliders and OffRoadSurface physics intact, while hiding the
-                // flat monochrome ribbons so stylized terrain, water or cloud decks show cleanly.
+                // flat monochrome ribbons so stylized terrain, real water or cloud decks show cleanly.
                 var mrL = shoulderL.GetComponent<MeshRenderer>();
                 var mrR = shoulderR.GetComponent<MeshRenderer>();
                 if (mrL != null) mrL.enabled = false;
                 if (mrR != null) mrR.enabled = false;
             }
 
+            Material edgeLineMat = MatFactory.TrackPaint(def, def.EdgeLine, false);
             var edgeL = Build.MeshObject("EdgeLine_L", surfaces,
                 Ribbon(lat, centers, rights, -half + 0.15f, -half + 0.75f, 0.06f, 4f),
-                MatFactory.Solid(def.EdgeLine, 0.3f), false);
+                edgeLineMat, false);
             var edgeR = Build.MeshObject("EdgeLine_R", surfaces,
                 Ribbon(lat, centers, rights, half - 0.75f, half - 0.15f, 0.06f, 4f),
-                MatFactory.Solid(def.EdgeLine, 0.3f), false);
-            if (stylizedWater || stylizedSky)
+                edgeLineMat, false);
+            if (water || stylizedSky)
             {
                 var emrL = edgeL.GetComponent<MeshRenderer>();
                 var emrR = edgeR.GetComponent<MeshRenderer>();
@@ -273,11 +287,11 @@ namespace CartoonRacer
                 float lane = half / 3f;
                 var dashL = Build.MeshObject("LaneDash_L", surfaces,
                     DashedRibbon(lat, centers, rights, -lane - 0.25f, -lane + 0.25f, 0.06f, 4, 3),
-                    MatFactory.Solid(def.EdgeLine, 0.3f), false);
+                    edgeLineMat, false);
                 var dashR = Build.MeshObject("LaneDash_R", surfaces,
                     DashedRibbon(lat, centers, rights, lane - 0.25f, lane + 0.25f, 0.06f, 4, 3),
-                    MatFactory.Solid(def.EdgeLine, 0.3f), false);
-                if (stylizedWater || stylizedSky)
+                    edgeLineMat, false);
+                if (water || stylizedSky)
                 {
                     var dmrL = dashL.GetComponent<MeshRenderer>();
                     var dmrR = dashR.GetComponent<MeshRenderer>();
@@ -289,19 +303,20 @@ namespace CartoonRacer
             {
                 Build.MeshObject("CentreDashes", surfaces,
                     DashedRibbon(lat, centers, rights, -0.3f, 0.3f, 0.06f, 4, 3),
-                    MatFactory.Solid(def.EdgeLine, 0.3f), false);
+                    edgeLineMat, false);
             }
 
             // Alternating curb blocks read instantly as "edge of the road" (clouds and water don't
             // have curbs — the boat channel is marked by its foam edge lines instead).
             if (!sky && !water)
             {
+                Material curbMat = MatFactory.TrackPaint(def, def.Curb, true);
                 Build.MeshObject("Curb_A", surfaces,
                     DashedRibbon(lat, centers, rights, -half - 1.1f, -half, 0.10f, 2, 2),
-                    MatFactory.Solid(def.Curb, 0.25f), false);
+                    curbMat, false);
                 Build.MeshObject("Curb_B", surfaces,
                     DashedRibbon(lat, centers, rights, half, half + 1.1f, 0.10f, 2, 2),
-                    MatFactory.Solid(def.Curb, 0.25f), false);
+                    curbMat, false);
             }
 
             // ---- guard walls --------------------------------------------------------------
@@ -342,8 +357,16 @@ namespace CartoonRacer
                 int idx = (c * stride) % n;
                 Vector3 pos = centers[idx] + Vector3.up * 2.6f;
                 Quaternion rot = Quaternion.LookRotation(Vector3.Cross(rights[idx], Vector3.up), Vector3.up);
-                var go = Build.TriggerBox("Checkpoint_" + c, cpRoot, pos, new Vector3(def.Width + 8f, 6f, 2.5f), rot);
+                Vector3 triggerSize = new Vector3(def.Width + 8f, sky ? 28f : 6f, 2.5f);
+                var go = Build.TriggerBox("Checkpoint_" + c, cpRoot, pos, triggerSize, rot);
                 go.transform.localPosition = pos;
+                if (sky)
+                {
+                    // Plane checkpoints: trigger centre sits 13 m above the road (2.6 + 10.4) with
+                    // height 28 m while transform.position stays unchanged so respawns stay put.
+                    var box = go.GetComponent<BoxCollider>();
+                    if (box != null) box.center = new Vector3(0f, 10.4f, 0f);
+                }
                 var cp = go.AddComponent<Checkpoint>();
                 cp.Index = c;
                 cp.WaypointIndex = idx;
@@ -373,12 +396,61 @@ namespace CartoonRacer
 
             // ---- scenery ----------------------------------------------------------------------
             TrackDecorator.Decorate(result, centers, rights);
+            CornerSigns.Build(result.Root, def, centers, rights);
+
+            // ---- real water surface meshes & shared CPU/GPU wave field -----------------------
+            if (water)
+            {
+                BuildWaterSurfaceAndField(result, def, centers, rights, lat, waterFloorColliders);
+            }
+            else
+            {
+                WaterSurface.ClearTrackField();
+                WaterWakeMarks.ClearWakeField();
+            }
 
             Vector3 sum = Vector3.zero;
             for (int i = 0; i < n; i++) sum += centers[i];
             result.Center = sum / n;
 
             return result;
+        }
+
+        // ==================================================================================
+        static Material BuildRoadMaterial(TrackDefinition def)
+        {
+            if (def == null || LookSettings.Current == LookTier.Classic
+                || def.Vehicle == VehicleType.Plane || def.Vehicle.IsWater())
+                return MatFactory.TrackRoad(def);
+
+            MatFactory.TrackSurfaceKind kind = MatFactory.RoadKindFor(def);
+            if (kind != MatFactory.TrackSurfaceKind.Asphalt && kind != MatFactory.TrackSurfaceKind.CityAsphalt)
+                return MatFactory.TrackRoad(def);
+
+            // Shift violet-tinted asphalt bases (e.g. 0.35/0.36/0.42 -> 0.36/0.37/0.40 and darker/lighter
+            // equivalents proportionally) while leaving warm chocolate or stone roads untouched.
+            Color rCol = def.Road;
+            float maxRG = Mathf.Max(rCol.r, rCol.g);
+            if (rCol.b <= maxRG + 0.035f)
+                return MatFactory.TrackRoad(def);
+
+            float r = Mathf.Clamp01(rCol.r * (0.36f / 0.35f));
+            float g = Mathf.Clamp01(rCol.g * (0.37f / 0.36f));
+            // Keep SunnyMeadow (0.36, 0.37, 0.44) anchored right around (0.36, 0.37, 0.40) without brightening it.
+            if (rCol.r >= 0.355f && rCol.g >= 0.365f)
+            {
+                r = rCol.r;
+                g = rCol.g;
+            }
+            float newMaxRG = Mathf.Max(r, g);
+            float b = Mathf.Min(rCol.b * (0.40f / 0.42f), newMaxRG + newMaxRG * (0.03f / 0.37f));
+            Color baseCol = new Color(r, g, Mathf.Clamp01(b), 1f);
+
+            float metallic = def.Surface == SurfaceType.Metal ? 0.24f : 0f;
+            float wetResp = def.Theme == TrackTheme.Mine ? 0.25f : 1f;
+            float snowResp = (def.Theme == TrackTheme.Mine || def.Theme == TrackTheme.Volcano) ? 0f : 1f;
+
+            return MatFactory.TrackSurface(kind, baseCol, def.Ground, def.DecorB, true, -1f, metallic, wetResp, snowResp);
         }
 
         // ==================================================================================
@@ -508,9 +580,13 @@ namespace CartoonRacer
             }
 
             var root = Build.Empty("Shortcut", track.Root).transform;
+            Material dirtMat = LookSettings.Current == LookTier.Classic
+                ? MatFactory.Solid(Palette.Darker(def.Ground, 0.45f), 0.08f)
+                : MatFactory.TrackSurface(MatFactory.TrackSurfaceKind.Dirt,
+                    Palette.Darker(def.Ground, 0.45f), def.Ground, def.DecorB, true);
             var dirt = Build.MeshObject("DirtPath", root,
                 OpenRibbon(path, pathRights, -3.6f, 3.6f, 0.05f, 5f),
-                MatFactory.Solid(Palette.Darker(def.Ground, 0.45f), 0.08f), true);
+                dirtMat, true);
 
             var surface = dirt.AddComponent<OffRoadSurface>();
             surface.SpeedMultiplier = 0.86f;   // slower than tarmac, far better than open grass
@@ -748,6 +824,815 @@ namespace CartoonRacer
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
             return mesh;
+        }
+
+        // ==================================================================================
+        //  REAL WATER SURFACE MESHES & SHARED WAVE FIELD (WaterSurface + CRWater.shader)
+        // ==================================================================================
+
+        const string WaterMaterialTemplatePath = "CRMats/CR_Water";
+
+        const float WaterFineBandRadius = 40.0f;            // m: distance from centre line using ~2 m water cells
+        const float WaterCoarseCellSize = 8.0f;             // m: outer water grid cell size beyond 40 m
+        const int WaterFineSubdivisions = 4;                // cells: 8 m / 4 = 2 m cells within the fine band
+        const float WaterDomainMargin = 160.0f;             // m: outer grid extent past track bounds before horizon skirt
+        const float WaterHorizonMargin = 720.0f;            // m: total horizon skirt reach past track bounds
+        const int WaterHorizonRings = 4;                    // rings: concentric horizon rings beyond the detailed grid
+        const int WaterChunkGrid = 4;                       // chunks per axis (4 x 4 static frustum-culled chunks)
+        const int WaterMaxTotalVertices = 60000;            // verts: strict upper vertex budget per water level
+        const int WaterTargetMaxVertices = 55000;           // verts: safety ceiling used to pick grid subdivision
+        const float WaterFieldCellSize = 2.5f;              // m: cached CPU base-height & calm grid spacing
+        const float WaterChannelBaseOffset = 0.02f;         // m: road/channel waterline offset above spline centers
+        const float WaterFarSeaDrop = 0.45f;                // m: open-sea elevation below track min Y (matches horizon islands)
+        const float WaterFarBlendStart = 55.0f;             // m: distance from centre line where elevation begins blending to far sea
+        const float WaterFarBlendEnd = 155.0f;              // m: distance from centre line where elevation reaches far sea
+        const float WaterShoreCalmZeroBand = 0.45f;         // m: clearance inside channel wall where wave amplitude reaches 0
+        const float WaterShoreCalmFullDist = 3.20f;         // m: clearance inside channel wall where waves reach full amplitude
+        const float WaterOuterShoreZeroBand = 3.20f;        // m: apron outside channel wall kept calm for beaches/boardwalks
+        const float WaterOuterShoreFullDist = 15.0f;        // m: distance outside channel wall where open-sea waves reach full amplitude
+        const float WaterStartLineCalmRadius = 7.5f;        // m: calm radius around start/finish line so start strip stays dry
+        const float WaterStartLineCalmFullDist = 22.0f;     // m: distance past start line where full waves resume
+        const float WaterStartGridCalmCap = 0.18f;          // unitless: gentle wave cap over start grid slots for clean launches
+        const float WaterStartGridCalmRadius = 6.5f;        // m: calm core radius around each start grid slot
+        const float WaterStartGridCalmFade = 14.0f;         // m: outer fade radius around each start grid slot
+        const float WaterPropCalmPad = 1.6f;                // m: zero-wave margin around islands, docks, piers and cliffs
+        const float WaterPropCalmFade = 6.5f;               // m: smooth calm ramp width outside obstacle margins
+        const float WaterPropFoamWidth = 3.4f;              // m: shore foam ring width around islands, piers and cliffs
+        const float WaterPropShallowWidth = 9.5f;           // m: shallow turquoise ring width around islands and cliffs
+        const float WaterBoundsExtraPad = 0.75f;            // m: vertical frustum-cull margin added on top of wave amplitude
+
+        const float WindDegCandyBay = 24f;                  // deg: prevailing wind direction for Candy Bay
+        const float WindDegThunderBay = 38f;                // deg: storm wind direction for Thunder Bay
+        const float WindDegChocoRapids = 16f;               // deg: canyon breeze direction for Choco Rapids
+        const float WindDegSugarSprint = 32f;               // deg: cross-bay breeze direction for Sugar Sprint
+        const float WindDegDefault = 25f;                   // deg: fallback wind direction for custom water levels
+
+        struct WaterObstacleZone
+        {
+            public float MinX;
+            public float MaxX;
+            public float MinZ;
+            public float MaxZ;
+        }
+
+        static readonly Dictionary<string, Material> ClassicWaterMaterials = new Dictionary<string, Material>();
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetWaterBuilderStatics()
+        {
+            ClassicWaterMaterials.Clear();
+        }
+
+        static float WaterWindDegreesFor(TrackDefinition def)
+        {
+            if (def == null) return WindDegDefault;
+            if (def.Name == "Thunder Bay") return WindDegThunderBay;
+            if (def.Name == "Choco Rapids") return WindDegChocoRapids;
+            if (def.Name == "Sugar Sprint") return WindDegSugarSprint;
+            if (def.Name == "Candy Bay") return WindDegCandyBay;
+            return WindDegDefault;
+        }
+
+        static void BuildWaterSurfaceAndField(BuiltTrack result, TrackDefinition def,
+                                              List<Vector3> centers, List<Vector3> rights,
+                                              System.Func<int, float, float> lat,
+                                              List<Collider> floorColliders)
+        {
+            int n = centers.Count;
+            if (n < 4) return;
+
+            float half = def.Width * 0.5f;
+            float amplitude = Levels.WaveAmplitudeFor(def);
+            float windDeg = WaterWindDegreesFor(def);
+
+            // Reset wake trails and configure the single shared wave spectrum for CPU + GPU.
+            WaterWakeMarks.ClearWakeField();
+            WaterSurface.ResetAuditClock();
+            WaterSurface.Configure(amplitude, windDeg);
+
+            Vector3 trackMin = centers[0];
+            Vector3 trackMax = centers[0];
+            for (int i = 1; i < n; i++)
+            {
+                trackMin = Vector3.Min(trackMin, centers[i]);
+                trackMax = Vector3.Max(trackMax, centers[i]);
+            }
+            float farSeaY = trackMin.y - WaterFarSeaDrop;
+
+            // Spatial distance + smooth elevation field around the closed track loop.
+            var field = new TrackField(def, centers, result.ShortcutPoints,
+                pad: WaterDomainMargin + 40f, cellSize: 5f);
+
+            // Gather island / pier / dock / cliff footprints from Scenery so water calms to zero there.
+            var obstacles = CollectWaterObstacleZones(result.Root, field, half);
+
+            // Locate optional Choco Rapids river-mouth inflow plume so bay water blends smoothly.
+            bool hasChocoMouth;
+            Vector2 chocoMouthXZ;
+            float chocoMouthRadius;
+            FindChocoMouthPlume(result.Root, def, out hasChocoMouth, out chocoMouthXZ, out chocoMouthRadius);
+
+            // ---- 1. Build cached CPU base-height & calm grid (read identically by GPU mesh bake) ----
+            float gridOriginX = trackMin.x - WaterDomainMargin;
+            float gridOriginZ = trackMin.z - WaterDomainMargin;
+            float gridSpanX = (trackMax.x - trackMin.x) + WaterDomainMargin * 2f;
+            float gridSpanZ = (trackMax.z - trackMin.z) + WaterDomainMargin * 2f;
+            int gridW = Mathf.Max(2, Mathf.CeilToInt(gridSpanX / WaterFieldCellSize) + 1);
+            int gridH = Mathf.Max(2, Mathf.CeilToInt(gridSpanZ / WaterFieldCellSize) + 1);
+
+            var baseYGrid = new float[gridW * gridH];
+            var calmGrid = new float[gridW * gridH];
+
+            Vector3 startCenter = centers[0];
+            Vector3 startRight = rights[0];
+            float startHalfSpan = half + 2.0f;
+
+            for (int gz = 0; gz < gridH; gz++)
+            {
+                float wz = gridOriginZ + gz * WaterFieldCellSize;
+                int row = gz * gridW;
+                for (int gx = 0; gx < gridW; gx++)
+                {
+                    float wx = gridOriginX + gx * WaterFieldCellSize;
+                    float distToCenter;
+                    float smoothY;
+                    int nearestWp;
+                    field.QueryTrack(wx, wz, out distToCenter, out smoothY, out nearestWp);
+
+                    float farBlend = WaterSmoothStep(WaterFarBlendStart, WaterFarBlendEnd, distToCenter);
+                    baseYGrid[row + gx] = Mathf.Lerp(smoothY + WaterChannelBaseOffset, farSeaY, farBlend);
+
+                    calmGrid[row + gx] = EvaluateWaterCalm(wx, wz, distToCenter, nearestWp,
+                        centers, rights, lat, half, startCenter, startRight, startHalfSpan,
+                        result.StartGrid, obstacles);
+                }
+            }
+
+            Collider[] floorArray = floorColliders != null && floorColliders.Count > 0
+                ? floorColliders.ToArray()
+                : null;
+
+            WaterSurface.SetTrackField(gridOriginX, gridOriginZ, WaterFieldCellSize,
+                gridW, gridH, baseYGrid, calmGrid, farSeaY, floorArray);
+            WaterSurface.PushToShader();
+
+            // ---- 2. Reuse per-level CR_Water material and retire legacy flat water meshes ----
+            Material waterMat = ResolveWaterMaterialAndCleanupLegacy(result.Root, def, amplitude);
+
+            // ---- 3. Build adaptive static chunked water mesh (<= 60k vertices) + horizon skirt ----
+            var waterRootGo = Build.Empty("RealWaterSurface", result.Root);
+            waterRootGo.isStatic = true;
+            waterRootGo.AddComponent<WaterSurfaceDriver>();
+
+            BuildAdaptiveWaterChunks(waterRootGo.transform, waterMat, field, centers, rights, lat,
+                half, trackMin, trackMax, farSeaY, amplitude, obstacles,
+                hasChocoMouth, chocoMouthXZ, chocoMouthRadius);
+        }
+
+        static float EvaluateWaterCalm(float x, float z, float distToCenter, int nearestWp,
+                                       List<Vector3> centers, List<Vector3> rights,
+                                       System.Func<int, float, float> lat, float half,
+                                       Vector3 startCenter, Vector3 startRight, float startHalfSpan,
+                                       List<Pose> startGrid, List<WaterObstacleZone> obstacles)
+        {
+            // Local wall offset respects inner-corner lateral clamping so shore edges never gap.
+            Vector3 wpPos = centers[nearestWp];
+            Vector3 wpRight = rights[nearestWp];
+            float sideDot = (x - wpPos.x) * wpRight.x + (z - wpPos.z) * wpRight.z;
+            float sideSign = sideDot >= 0f ? 1f : -1f;
+            float localWallDist = Mathf.Abs(lat(nearestWp, sideSign * (half + 2.0f)));
+
+            float calm;
+            if (distToCenter < localWallDist)
+            {
+                float clearance = localWallDist - distToCenter;
+                calm = WaterSmoothStep(WaterShoreCalmZeroBand, WaterShoreCalmFullDist, clearance);
+            }
+            else
+            {
+                float outDist = distToCenter - localWallDist;
+                calm = WaterSmoothStep(WaterOuterShoreZeroBand, WaterOuterShoreFullDist, outDist);
+            }
+
+            if (calm <= 0.001f) return 0f;
+
+            // Start/finish line stays calm so the checkered strip and arch poles stay crisp and dry.
+            float sdx = x - startCenter.x;
+            float sdz = z - startCenter.z;
+            float proj = Mathf.Clamp(sdx * startRight.x + sdz * startRight.z, -startHalfSpan, startHalfSpan);
+            float clx = startCenter.x + startRight.x * proj;
+            float clz = startCenter.z + startRight.z * proj;
+            float dStart = Mathf.Sqrt((x - clx) * (x - clx) + (z - clz) * (z - clz));
+            if (dStart < WaterStartLineCalmFullDist)
+                calm *= WaterSmoothStep(WaterStartLineCalmRadius, WaterStartLineCalmFullDist, dStart);
+
+            // Start grid sits in the harbour quay behind the line: keep swell gentle for fair starts.
+            if (startGrid != null && calm > WaterStartGridCalmCap)
+            {
+                for (int i = 0; i < startGrid.Count; i++)
+                {
+                    Vector3 gp = startGrid[i].position;
+                    float gx = x - gp.x;
+                    float gz = z - gp.z;
+                    float gd2 = gx * gx + gz * gz;
+                    if (gd2 < WaterStartGridCalmFade * WaterStartGridCalmFade)
+                    {
+                        float gd = Mathf.Sqrt(gd2);
+                        float t = WaterSmoothStep(WaterStartGridCalmRadius, WaterStartGridCalmFade, gd);
+                        float slotCap = Mathf.Lerp(WaterStartGridCalmCap, 1f, t);
+                        if (calm > slotCap) calm = slotCap;
+                    }
+                }
+            }
+
+            if (calm <= 0.001f) return 0f;
+
+            // Offshore islands, piers, docks, cliffs and huts: amplitude goes to 0 at every edge.
+            for (int i = 0; i < obstacles.Count; i++)
+            {
+                WaterObstacleZone oz = obstacles[i];
+                float dx = x < oz.MinX ? (oz.MinX - x) : (x > oz.MaxX ? (x - oz.MaxX) : 0f);
+                float dz = z < oz.MinZ ? (oz.MinZ - z) : (z > oz.MaxZ ? (z - oz.MaxZ) : 0f);
+                float d2 = dx * dx + dz * dz;
+                float reach = WaterPropCalmPad + WaterPropCalmFade;
+                if (d2 >= reach * reach) continue;
+
+                float d = Mathf.Sqrt(d2);
+                float cObs = WaterSmoothStep(WaterPropCalmPad, reach, d);
+                if (cObs < calm) calm = cObs;
+                if (calm <= 0.001f) return 0f;
+            }
+
+            return Mathf.Clamp01(calm);
+        }
+
+        static List<WaterObstacleZone> CollectWaterObstacleZones(Transform trackRoot, TrackField field, float half)
+        {
+            var zones = new List<WaterObstacleZone>(64);
+            Transform scenery = trackRoot != null ? trackRoot.Find("Scenery") : null;
+            if (scenery == null) return zones;
+
+            var renderers = scenery.GetComponentsInChildren<MeshRenderer>(false);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                MeshRenderer mr = renderers[i];
+                if (mr == null) continue;
+                string name = mr.gameObject.name;
+                string parentName = mr.transform.parent != null ? mr.transform.parent.name : string.Empty;
+
+                // Skip water surfaces, channel-long terrain strips, floating buoys/boats and overhead arches.
+                if (parentName == "Buoy"
+                    || name == "WaterChannelSurface" || name == "OpenSeaSurface" || name == "ChocoRiverMouthWater"
+                    || name == "WaterShoreTerrain" || name == "WaterBoardwalkAndBooms"
+                    || name == "SugarSprintArch" || name == "Buoy" || name == "BuoyLight"
+                    || name == "MooredBoat" || name == "CoastalTree" || name == "LollipopPalm"
+                    || name == "Foam" || name == "OffshoreIsletProps"
+                    || name.StartsWith("CandyShoreDetail") || name.StartsWith("ThunderBayDetail")
+                    || name.StartsWith("HorizonIsland"))
+                    continue;
+
+                Bounds b = mr.bounds;
+                Vector3 sz = b.size;
+                if (sz.x < 0.25f || sz.z < 0.25f || sz.x > 65f || sz.z > 65f) continue;
+
+                // Never damp the navigable centre of the racing channel (e.g. from overhead banners/props).
+                float distCenter;
+                float unusedY;
+                int unusedWp;
+                field.QueryTrack(b.center.x, b.center.z, out distCenter, out unusedY, out unusedWp);
+                if (distCenter < half + 1.5f) continue;
+
+                zones.Add(new WaterObstacleZone
+                {
+                    MinX = b.min.x,
+                    MaxX = b.max.x,
+                    MinZ = b.min.z,
+                    MaxZ = b.max.z
+                });
+            }
+
+            return zones;
+        }
+
+        static void FindChocoMouthPlume(Transform trackRoot, TrackDefinition def,
+                                        out bool found, out Vector2 centerXZ, out float radius)
+        {
+            found = false;
+            centerXZ = Vector2.zero;
+            radius = 0f;
+            if (def == null || def.Name != "Choco Rapids" || trackRoot == null) return;
+
+            Transform mouth = trackRoot.Find("Scenery/Water_Surface/ChocoRiverMouthWater");
+            if (mouth == null) return;
+            var mf = mouth.GetComponent<MeshFilter>();
+            if (mf != null && mf.sharedMesh != null && mf.sharedMesh.vertexCount > 0)
+            {
+                // First row of ChocoRiverMouth mesh sits right at the bay inflow mouth (u = 0).
+                Vector3[] v = mf.sharedMesh.vertices;
+                int rowSamples = Mathf.Min(7, v.Length);
+                Vector3 sum = Vector3.zero;
+                for (int i = 0; i < rowSamples; i++) sum += mouth.TransformPoint(v[i]);
+                Vector3 avg = sum / rowSamples;
+                found = true;
+                centerXZ = new Vector2(avg.x, avg.z);
+                radius = 26f;
+            }
+        }
+
+        static Material ResolveWaterMaterialAndCleanupLegacy(Transform trackRoot, TrackDefinition def, float amplitude)
+        {
+            Material mat = null;
+            Transform waterSurfaceGroup = trackRoot != null ? trackRoot.Find("Scenery/Water_Surface") : null;
+            if (waterSurfaceGroup != null)
+            {
+                Transform oldChannel = waterSurfaceGroup.Find("WaterChannelSurface");
+                if (oldChannel != null)
+                {
+                    var mr = oldChannel.GetComponent<MeshRenderer>();
+                    if (mr != null && mr.sharedMaterial != null)
+                        mat = mr.sharedMaterial;
+                    DestroyBuildObject(oldChannel.gameObject);
+                }
+
+                Transform oldSea = waterSurfaceGroup.Find("OpenSeaSurface");
+                if (oldSea != null)
+                    DestroyBuildObject(oldSea.gameObject);
+
+                Transform chocoMouth = waterSurfaceGroup.Find("ChocoRiverMouthWater");
+                if (chocoMouth != null)
+                    RemapChocoRiverMouthMesh(chocoMouth, amplitude);
+            }
+
+            if (mat == null && LookSettings.Current != LookTier.Classic)
+                mat = WaterSkyDecorator.GetWaterMaterial(def);
+
+            if (mat != null) return mat;
+
+            // Classic tier (or headless build): clone the bundled CR_Water material asset so shader
+            // stays included in builds without relying on Shader.Find.
+            string key = def != null ? def.Name : "WaterDefault";
+            Material cached;
+            if (ClassicWaterMaterials.TryGetValue(key, out cached) && cached != null)
+                return cached;
+
+            Material template = Resources.Load<Material>(WaterMaterialTemplatePath);
+            if (template != null)
+            {
+                mat = new Material(template) { name = "CR_Water_Classic_" + key.Replace(" ", "") };
+                mat.enableInstancing = true;
+                if (def != null)
+                {
+                    bool isThunder = def.Name == "Thunder Bay";
+                    mat.SetColor("_ShallowColor", isThunder
+                        ? new Color(0.11f, 0.56f, 0.62f)
+                        : Palette.Lighter(def.Road, 0.25f));
+                    mat.SetColor("_DeepColor", isThunder
+                        ? new Color(0.04f, 0.18f, 0.40f)
+                        : Palette.Darker(def.Road, 0.35f));
+                    mat.SetColor("_SkyTintColor", Palette.Lighter(def.Sky, 0.18f));
+                }
+                ClassicWaterMaterials[key] = mat;
+                return mat;
+            }
+
+            return MatFactory.Solid(def != null ? def.Road : new Color(0.14f, 0.52f, 0.88f), 0.72f);
+        }
+
+        static void RemapChocoRiverMouthMesh(Transform mouthTr, float amplitude)
+        {
+            var mf = mouthTr.GetComponent<MeshFilter>();
+            if (mf == null || mf.sharedMesh == null) return;
+            Mesh mesh = mf.sharedMesh;
+            if (!mesh.isReadable) return;
+
+            Vector3[] verts = mesh.vertices;
+            Color[] cols = mesh.colors;
+            if (cols == null || cols.Length != verts.Length) return;
+
+            for (int i = 0; i < verts.Length; i++)
+            {
+                Vector3 wpos = mouthTr.TransformPoint(verts[i]);
+                Color c = cols[i];
+                float oldChocoMask = c.a;
+                // Remap chocolate accent to B and bake live WaterSurface.Calm into A.
+                c.b = oldChocoMask;
+                c.a = WaterSurface.Calm(wpos.x, wpos.z);
+                cols[i] = c;
+            }
+            mesh.colors = cols;
+            mesh.RecalculateBounds();
+            ExpandWaterBounds(mesh, amplitude);
+        }
+
+        static void DestroyBuildObject(GameObject go)
+        {
+            if (go == null) return;
+            if (Application.isPlaying) Object.Destroy(go);
+            else Object.DestroyImmediate(go);
+        }
+
+        static void ExpandWaterBounds(Mesh mesh, float amplitude)
+        {
+            Bounds b = mesh.bounds;
+            float pad = Mathf.Max(0.5f, amplitude + WaterBoundsExtraPad);
+            b.Expand(new Vector3(0f, pad * 2f, 0f));
+            mesh.bounds = b;
+        }
+
+        static void BuildAdaptiveWaterChunks(Transform parent, Material mat, TrackField field,
+                                             List<Vector3> centers, List<Vector3> rights,
+                                             System.Func<int, float, float> lat,
+                                             float half, Vector3 trackMin, Vector3 trackMax,
+                                             float farSeaY, float amplitude,
+                                             List<WaterObstacleZone> obstacles,
+                                             bool hasChocoMouth, Vector2 chocoMouthXZ, float chocoMouthRadius)
+        {
+            float minX = trackMin.x - WaterDomainMargin;
+            float maxX = trackMax.x + WaterDomainMargin;
+            float minZ = trackMin.z - WaterDomainMargin;
+            float maxZ = trackMax.z + WaterDomainMargin;
+
+            // Pick macro cell size & fine subdivision within strict 60k vertex budget.
+            float macroSize = WaterCoarseCellSize;
+            int subdiv = WaterFineSubdivisions;
+            int macroCols = 0;
+            int macroRows = 0;
+            bool[] isFine = null;
+
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                macroCols = Mathf.Max(4, Mathf.CeilToInt((maxX - minX) / macroSize));
+                macroRows = Mathf.Max(4, Mathf.CeilToInt((maxZ - minZ) / macroSize));
+                isFine = new bool[macroCols * macroRows];
+                float fineThreshold = WaterFineBandRadius + macroSize * 0.72f;
+                int fineCount = 0;
+
+                for (int mz = 0; mz < macroRows; mz++)
+                {
+                    float cz = minZ + (mz + 0.5f) * macroSize;
+                    int row = mz * macroCols;
+                    for (int mx = 0; mx < macroCols; mx++)
+                    {
+                        float cx = minX + (mx + 0.5f) * macroSize;
+                        float dist;
+                        float unusedY;
+                        int unusedWp;
+                        field.QueryTrack(cx, cz, out dist, out unusedY, out unusedWp);
+                        if (dist <= fineThreshold)
+                        {
+                            isFine[row + mx] = true;
+                            fineCount++;
+                        }
+                    }
+                }
+
+                int coarseCount = macroCols * macroRows - fineCount;
+                int skirtVertsEst = 2 * (macroCols + macroRows) * (WaterHorizonRings + 1);
+                int estVerts = Mathf.RoundToInt((fineCount * (subdiv * subdiv) + coarseCount * 1.6f) * 1.12f) + skirtVertsEst;
+                if (estVerts <= WaterTargetMaxVertices)
+                    break;
+
+                if (subdiv > 3) subdiv = 3;
+                else macroSize += 1.5f;
+            }
+
+            float fineStep = macroSize / subdiv;
+            float domainMaxX = minX + macroCols * macroSize;
+            float domainMaxZ = minZ + macroRows * macroSize;
+
+            int chunkCols = Mathf.Min(WaterChunkGrid, macroCols);
+            int chunkRows = Mathf.Min(WaterChunkGrid, macroRows);
+            int totalVerticesBuilt = 0;
+
+            var verts = new List<Vector3>(4096);
+            var norms = new List<Vector3>(4096);
+            var cols = new List<Color>(4096);
+            var tris = new List<int>(16384);
+            var vertMap = new Dictionary<long, int>(4096);
+            var ringLoop = new List<int>(32);
+
+            for (int cz = 0; cz < chunkRows; cz++)
+            {
+                int mz0 = (cz * macroRows) / chunkRows;
+                int mz1 = ((cz + 1) * macroRows) / chunkRows;
+
+                for (int cx = 0; cx < chunkCols; cx++)
+                {
+                    int mx0 = (cx * macroCols) / chunkCols;
+                    int mx1 = ((cx + 1) * macroCols) / chunkCols;
+
+                    verts.Clear();
+                    norms.Clear();
+                    cols.Clear();
+                    tris.Clear();
+                    vertMap.Clear();
+
+                    for (int mz = mz0; mz < mz1; mz++)
+                    {
+                        int szBase = mz * subdiv;
+                        for (int mx = mx0; mx < mx1; mx++)
+                        {
+                            int sxBase = mx * subdiv;
+                            bool fine = isFine[mz * macroCols + mx];
+
+                            if (fine)
+                            {
+                                for (int dz = 0; dz < subdiv; dz++)
+                                {
+                                    for (int dx = 0; dx < subdiv; dx++)
+                                    {
+                                        int i00 = GetOrAddWaterVertex(sxBase + dx,     szBase + dz,     minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap);
+                                        int i10 = GetOrAddWaterVertex(sxBase + dx + 1, szBase + dz,     minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap);
+                                        int i01 = GetOrAddWaterVertex(sxBase + dx,     szBase + dz + 1, minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap);
+                                        int i11 = GetOrAddWaterVertex(sxBase + dx + 1, szBase + dz + 1, minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap);
+
+                                        AddUpwardTri(tris, verts, i00, i01, i11);
+                                        AddUpwardTri(tris, verts, i00, i11, i10);
+                                    }
+                                }
+                            }
+                            else
+                            {
+                                bool fineS = mz > 0 && isFine[(mz - 1) * macroCols + mx];
+                                bool fineN = mz + 1 < macroRows && isFine[(mz + 1) * macroCols + mx];
+                                bool fineW = mx > 0 && isFine[mz * macroCols + (mx - 1)];
+                                bool fineE = mx + 1 < macroCols && isFine[mz * macroCols + (mx + 1)];
+
+                                if (!fineS && !fineN && !fineW && !fineE)
+                                {
+                                    int i00 = GetOrAddWaterVertex(sxBase,          szBase,          minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap);
+                                    int i10 = GetOrAddWaterVertex(sxBase + subdiv, szBase,          minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap);
+                                    int i01 = GetOrAddWaterVertex(sxBase,          szBase + subdiv, minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap);
+                                    int i11 = GetOrAddWaterVertex(sxBase + subdiv, szBase + subdiv, minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap);
+
+                                    AddUpwardTri(tris, verts, i00, i01, i11);
+                                    AddUpwardTri(tris, verts, i00, i11, i10);
+                                }
+                                else
+                                {
+                                    // Watertight center-fan transition eliminates T-junction cracks along fine/coarse borders.
+                                    float centerX = minX + (mx + 0.5f) * macroSize;
+                                    float centerZ = minZ + (mz + 0.5f) * macroSize;
+                                    int iCenter = AddStandaloneWaterVertex(centerX, centerZ, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols);
+
+                                    ringLoop.Clear();
+                                    // South edge: west -> east
+                                    int stepS = fineS ? 1 : subdiv;
+                                    for (int s = 0; s < subdiv; s += stepS)
+                                        ringLoop.Add(GetOrAddWaterVertex(sxBase + s, szBase, minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap));
+                                    // East edge: south -> north
+                                    int stepE = fineE ? 1 : subdiv;
+                                    for (int s = 0; s < subdiv; s += stepE)
+                                        ringLoop.Add(GetOrAddWaterVertex(sxBase + subdiv, szBase + s, minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap));
+                                    // North edge: east -> west
+                                    int stepN = fineN ? 1 : subdiv;
+                                    for (int s = subdiv; s > 0; s -= stepN)
+                                        ringLoop.Add(GetOrAddWaterVertex(sxBase + s, szBase + subdiv, minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap));
+                                    // West edge: north -> south
+                                    int stepW = fineW ? 1 : subdiv;
+                                    for (int s = subdiv; s > 0; s -= stepW)
+                                        ringLoop.Add(GetOrAddWaterVertex(sxBase, szBase + s, minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap));
+
+                                    int ringCount = ringLoop.Count;
+                                    for (int r = 0; r < ringCount; r++)
+                                        AddUpwardTri(tris, verts, iCenter, ringLoop[(r + 1) % ringCount], ringLoop[r]);
+                                }
+                            }
+                        }
+                    }
+
+                    if (verts.Count == 0 || tris.Count == 0) continue;
+                    totalVerticesBuilt += verts.Count;
+
+                    var mesh = new Mesh { name = "WaterChunk_" + cx + "_" + cz };
+                    mesh.indexFormat = verts.Count > 65000
+                        ? UnityEngine.Rendering.IndexFormat.UInt32
+                        : UnityEngine.Rendering.IndexFormat.UInt16;
+                    mesh.SetVertices(verts);
+                    mesh.SetNormals(norms);
+                    mesh.SetColors(cols);
+                    mesh.SetTriangles(tris, 0);
+                    mesh.RecalculateBounds();
+                    ExpandWaterBounds(mesh, amplitude);
+
+                    CreateStaticWaterChunkObject("WaterChunk_" + cx + "_" + cz, parent, mesh, mat);
+                }
+            }
+
+            // Outer horizon skirt connects seamlessly to the detailed grid perimeter out to the fog horizon.
+            int perimVerts = 2 * (macroCols + macroRows);
+            int remainingBudget = WaterMaxTotalVertices - totalVerticesBuilt;
+            int allowedRings = perimVerts > 0 ? Mathf.Min(WaterHorizonRings, (remainingBudget / perimVerts) - 1) : 0;
+            if (allowedRings >= 1)
+            {
+                BuildHorizonWaterSkirt(parent, mat, minX, domainMaxX, minZ, domainMaxZ,
+                    macroCols, macroRows, macroSize, allowedRings, farSeaY, amplitude);
+            }
+        }
+
+        static void BuildHorizonWaterSkirt(Transform parent, Material mat,
+                                           float minX, float maxX, float minZ, float maxZ,
+                                           int macroCols, int macroRows, float macroSize,
+                                           int horizonRings, float farSeaY, float amplitude)
+        {
+            // Perimeter coordinates walk strictly along the outer coarse grid vertices (0 cracks).
+            var innerPts = new List<Vector2>(2 * (macroCols + macroRows));
+            for (int x = 0; x < macroCols; x++) innerPts.Add(new Vector2(minX + x * macroSize, minZ));
+            for (int z = 0; z < macroRows; z++) innerPts.Add(new Vector2(maxX, minZ + z * macroSize));
+            for (int x = macroCols; x > 0; x--) innerPts.Add(new Vector2(minX + x * macroSize, maxZ));
+            for (int z = macroRows; z > 0; z--) innerPts.Add(new Vector2(minX, minZ + z * macroSize));
+
+            int perim = innerPts.Count;
+            if (perim < 4) return;
+
+            float midX = 0.5f * (minX + maxX);
+            float midZ = 0.5f * (minZ + maxZ);
+            float extraReach = Mathf.Max(120f, WaterHorizonMargin - WaterDomainMargin);
+
+            int ringCount = horizonRings + 1;
+            var verts = new List<Vector3>(perim * ringCount);
+            var norms = new List<Vector3>(perim * ringCount);
+            var cols = new List<Color>(perim * ringCount);
+            var tris = new List<int>(perim * horizonRings * 6);
+
+            for (int r = 0; r < ringCount; r++)
+            {
+                float t = r / (float)horizonRings;
+                float expand = extraReach * t * t;
+                for (int i = 0; i < perim; i++)
+                {
+                    Vector2 p = innerPts[i];
+                    float dx = p.x - midX;
+                    float dz = p.y - midZ;
+                    float len = Mathf.Sqrt(dx * dx + dz * dz);
+                    float nx = len > 0.01f ? dx / len : 1f;
+                    float nz = len > 0.01f ? dz / len : 0f;
+
+                    float wx = p.x + nx * expand;
+                    float wz = p.y + nz * expand;
+                    float wy = r == 0 ? WaterSurface.BaseHeight(wx, wz) : farSeaY;
+                    float calm = r == 0 ? WaterSurface.Calm(wx, wz) : 1f;
+
+                    verts.Add(new Vector3(wx, wy, wz));
+                    norms.Add(Vector3.up);
+                    cols.Add(new Color(1f, 0f, 0f, calm));
+                }
+            }
+
+            for (int r = 0; r < horizonRings; r++)
+            {
+                int row0 = r * perim;
+                int row1 = (r + 1) * perim;
+                for (int i = 0; i < perim; i++)
+                {
+                    int iNext = (i + 1) % perim;
+                    int a = row0 + i;
+                    int b = row0 + iNext;
+                    int c = row1 + i;
+                    int d = row1 + iNext;
+                    AddUpwardTri(tris, verts, a, c, d);
+                    AddUpwardTri(tris, verts, a, d, b);
+                }
+            }
+
+            var mesh = new Mesh { name = "WaterHorizonSkirt" };
+            mesh.indexFormat = verts.Count > 65000
+                ? UnityEngine.Rendering.IndexFormat.UInt32
+                : UnityEngine.Rendering.IndexFormat.UInt16;
+            mesh.SetVertices(verts);
+            mesh.SetNormals(norms);
+            mesh.SetColors(cols);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateBounds();
+            ExpandWaterBounds(mesh, amplitude);
+
+            CreateStaticWaterChunkObject("WaterHorizonSkirt", parent, mesh, mat);
+        }
+
+        static void CreateStaticWaterChunkObject(string name, Transform parent, Mesh mesh, Material mat)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.isStatic = true;
+            var mf = go.AddComponent<MeshFilter>();
+            mf.sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = mat;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = true;
+        }
+
+        static int GetOrAddWaterVertex(int sx, int sz, float minX, float minZ, float fineStep,
+                                       TrackField field, List<Vector3> centers, List<Vector3> rights,
+                                       System.Func<int, float, float> lat, float half,
+                                       List<WaterObstacleZone> obstacles,
+                                       bool hasChocoMouth, Vector2 chocoMouthXZ, float chocoMouthRadius,
+                                       List<Vector3> verts, List<Vector3> norms, List<Color> cols,
+                                       Dictionary<long, int> vertMap)
+        {
+            long key = ((long)sx << 32) | (uint)sz;
+            int idx;
+            if (vertMap.TryGetValue(key, out idx))
+                return idx;
+
+            float wx = minX + sx * fineStep;
+            float wz = minZ + sz * fineStep;
+            idx = AddStandaloneWaterVertex(wx, wz, field, centers, rights, lat, half, obstacles,
+                hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols);
+            vertMap[key] = idx;
+            return idx;
+        }
+
+        static int AddStandaloneWaterVertex(float wx, float wz, TrackField field,
+                                            List<Vector3> centers, List<Vector3> rights,
+                                            System.Func<int, float, float> lat, float half,
+                                            List<WaterObstacleZone> obstacles,
+                                            bool hasChocoMouth, Vector2 chocoMouthXZ, float chocoMouthRadius,
+                                            List<Vector3> verts, List<Vector3> norms, List<Color> cols)
+        {
+            float wy = WaterSurface.BaseHeight(wx, wz);
+            float calm = WaterSurface.Calm(wx, wz);
+
+            float distToCenter;
+            float unusedY;
+            int nearestWp;
+            field.QueryTrack(wx, wz, out distToCenter, out unusedY, out nearestWp);
+
+            Vector3 wpPos = centers[nearestWp];
+            Vector3 wpRight = rights[nearestWp];
+            float sideSign = ((wx - wpPos.x) * wpRight.x + (wz - wpPos.z) * wpRight.z) >= 0f ? 1f : -1f;
+            float localWallDist = Mathf.Abs(lat(nearestWp, sideSign * (half + 2.0f)));
+
+            // Depth (R: 0 shallow turquoise -> 1 deep teal) and shore foam (G: 0 clear -> 1 foam rim).
+            float distToWall = Mathf.Abs(distToCenter - localWallDist);
+            float depth;
+            if (distToCenter < localWallDist)
+            {
+                float clearWall = localWallDist - distToCenter;
+                depth = Mathf.Lerp(0.12f, 0.86f, WaterSmoothStep(0.4f, 6.2f, clearWall));
+            }
+            else
+            {
+                depth = Mathf.Lerp(0.10f, 1.00f, WaterSmoothStep(2.0f, 24.0f, distToCenter - localWallDist));
+            }
+
+            float foam = 1f - WaterSmoothStep(0.2f, 3.6f, distToWall);
+
+            // Shallow halo and shore foam around offshore islands, piers, docks and cliffs.
+            for (int i = 0; i < obstacles.Count; i++)
+            {
+                WaterObstacleZone oz = obstacles[i];
+                float dx = wx < oz.MinX ? (oz.MinX - wx) : (wx > oz.MaxX ? (wx - oz.MaxX) : 0f);
+                float dz = wz < oz.MinZ ? (oz.MinZ - wz) : (wz > oz.MaxZ ? (wz - oz.MaxZ) : 0f);
+                float d2 = dx * dx + dz * dz;
+                if (d2 >= WaterPropShallowWidth * WaterPropShallowWidth) continue;
+
+                float d = Mathf.Sqrt(d2);
+                float obsDepth = WaterSmoothStep(0.5f, WaterPropShallowWidth, d);
+                if (obsDepth < depth) depth = obsDepth;
+                float obsFoam = 1f - WaterSmoothStep(0.3f, WaterPropFoamWidth, d);
+                if (obsFoam > foam) foam = obsFoam;
+            }
+
+            // Optional Choco Rapids chocolate river mouth inflow tint (vertex color B).
+            float chocoAccent = 0f;
+            if (hasChocoMouth && chocoMouthRadius > 0.1f)
+            {
+                float mdx = wx - chocoMouthXZ.x;
+                float mdz = wz - chocoMouthXZ.y;
+                float md = Mathf.Sqrt(mdx * mdx + mdz * mdz);
+                if (md < chocoMouthRadius)
+                    chocoAccent = 0.72f * (1f - WaterSmoothStep(4f, chocoMouthRadius, md));
+            }
+
+            int idx = verts.Count;
+            verts.Add(new Vector3(wx, wy, wz));
+            norms.Add(Vector3.up);
+            cols.Add(new Color(Mathf.Clamp01(depth), Mathf.Clamp01(foam), Mathf.Clamp01(chocoAccent), calm));
+            return idx;
+        }
+
+        static void AddUpwardTri(List<int> tris, List<Vector3> verts, int i0, int i1, int i2)
+        {
+            Vector3 a = verts[i0];
+            Vector3 b = verts[i1];
+            Vector3 c = verts[i2];
+            float crossY = (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z);
+            if (crossY >= 0f)
+            {
+                tris.Add(i0); tris.Add(i1); tris.Add(i2);
+            }
+            else
+            {
+                tris.Add(i0); tris.Add(i2); tris.Add(i1);
+            }
+        }
+
+        static float WaterSmoothStep(float edge0, float edge1, float x)
+        {
+            if (edge1 <= edge0) return x >= edge1 ? 1f : 0f;
+            float t = Mathf.Clamp01((x - edge0) / (edge1 - edge0));
+            return t * t * (3f - 2f * t);
         }
     }
 }

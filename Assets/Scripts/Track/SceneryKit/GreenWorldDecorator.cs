@@ -2926,6 +2926,7 @@ namespace CartoonRacer
         sealed class UnpackedMeshData
         {
             public Vector3[] Verts;
+            public Vector3[] Norms;
             public Color32[] Colors;
             public int[] Tris;
         }
@@ -2963,6 +2964,7 @@ namespace CartoonRacer
                     data = new UnpackedMeshData
                     {
                         Verts = mesh.vertices,
+                        Norms = mesh.normals,
                         Colors = mesh.colors32,
                         Tris = mesh.triangles
                     };
@@ -2980,23 +2982,7 @@ namespace CartoonRacer
                     _cells[cellIdx] = b;
                 }
 
-                bool hasCols = data.Colors != null && data.Colors.Length == data.Verts.Length;
-                int triLen = data.Tris.Length;
-                for (int t = 0; t < triLen; t += 3)
-                {
-                    int i0 = data.Tris[t];
-                    int i1 = data.Tris[t + 1];
-                    int i2 = data.Tris[t + 2];
-
-                    Vector3 v0 = pos + rot * Vector3.Scale(data.Verts[i0], scale);
-                    Vector3 v1 = pos + rot * Vector3.Scale(data.Verts[i1], scale);
-                    Vector3 v2 = pos + rot * Vector3.Scale(data.Verts[i2], scale);
-
-                    Color c0 = hasCols ? (Color)data.Colors[i0] : Color.white;
-                    Color c1 = hasCols ? (Color)data.Colors[i1] : Color.white;
-                    Color c2 = hasCols ? (Color)data.Colors[i2] : Color.white;
-                    b.AddFlatTriangle(v0, v1, v2, c0, c1, c2, normalUpBias);
-                }
+                b.AddTransformedMesh(data.Verts, data.Norms, data.Colors, data.Tris, pos, rot, scale, normalUpBias);
             }
 
             public void Emit(string prefix, Transform parent, Material mat, bool castShadows)

@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
@@ -20,19 +21,46 @@ namespace CartoonRacer
         public static GameDirector Instance { get; private set; }
 
         public GameScreen Screen { get; private set; }
+        public RaceMode Mode { get; private set; }
         public BuiltTrack Track { get; private set; }
         public BattleArena Arena { get; private set; }
         public CarController PlayerCar { get; private set; }
+        public StuntTracker PlayerStunt { get; private set; }
+        public RaceReport LastReport { get; private set; }
+        public GhostLap Ghost { get { return _ghost; } }
+        public FinishReplay Replay { get { return _replay; } }
+        public Podium Podium { get { return _podium; } }
+        public GarageStage GarageStage { get { return _stage; } }
+        public int PlayerCarIndex { get { return _playerCarIndex; } }
+        public bool IsCupRaceRecorded { get { return _cupRaceRecorded; } }
+        public bool CanRestartCurrentRace { get { return Mode != RaceMode.Cup || !_cupRaceRecorded; } }
+
+        /// <summary>Raised once at the end of every race and battle, before the results screen opens.</summary>
+        public event Action<RaceReport> OnReport;
 
         RaceManager _race;
         BattleManager _battle;
+        GhostLap _ghost;
+        FinishReplay _replay;
+        Podium _podium;
+        GarageStage _stage;
         bool _battleHooked;
+        bool _playerCrossedFinish;
+        bool _cupRaceRecorded;
+        bool _reportRaisedThisRace;
+        string _activePlayerRiderId = "layla";
+        int _playerPowerUpsUsed;
+        int _playerRespawns;
+        CarController _trackedPlayerCar;
+        PowerUpUser _trackedPlayerPower;
         PowerUpManager _powerUps;
         ObstacleManager _obstacles;
         UIManager _ui;
         CameraFollow _camera;
         Light _sun;
         TrackDefinition _currentDef;
+        TrackDefinition _appliedLookDef;
+        LookTier _appliedLookTier;
         Bounds _worldBounds;
         Transform _carRoot;
         Transform _trackRoot;
@@ -40,18 +68,22 @@ namespace CartoonRacer
         int _playerCarIndex;
         readonly List<GameObject> _cars = new List<GameObject>();
 
-        static readonly string[] RivalNames = { "Zippy", "Bruiser", "Cactus Kate", "Wobbles", "Sparkplug" };
-        static readonly AIPersonality[] RivalPersonalities =
-        {
-            AIPersonality.Speedy, AIPersonality.Aggressive, AIPersonality.Defensive,
-            AIPersonality.Beginner, AIPersonality.Speedy
-        };
-
         public int CurrentLevel { get; private set; }
+
+        static bool IsAutomatedRun()
+        {
+            if (AutoShot.Active) return true;
+#if UNITY_STANDALONE || UNITY_EDITOR
+            if (PromoShot.Active) return true;
+#endif
+            if (Application.isBatchMode) return true;
+            return false;
+        }
 
         void Awake()
         {
             Instance = this;
+            Mode = RaceMode.Single;
 
             // Resume the campaign at the highest level the player has unlocked.
             CurrentLevel = Levels.HighestUnlocked;
@@ -72,24 +104,33 @@ namespace CartoonRacer
             gameObject.AddComponent<AudioManager>();
             _race = gameObject.AddComponent<RaceManager>();
             _battle = gameObject.AddComponent<BattleManager>();
+            _ghost = gameObject.AddComponent<GhostLap>();
+            _replay = gameObject.AddComponent<FinishReplay>();
+            _podium = gameObject.AddComponent<Podium>();
+            _stage = gameObject.AddComponent<GarageStage>();
             _powerUps = gameObject.AddComponent<PowerUpManager>();
             _obstacles = gameObject.AddComponent<ObstacleManager>();
-
-            _ui = gameObject.AddComponent<UIManager>();
-            _ui.BuildUI();
-            _ui.OnStartRace = StartRace;
-            _ui.OnRestart = StartRace;
-            _ui.OnBackToMenu = GoToMenu;
-            _ui.OnCarPicked = index => _playerCarIndex = index;
-            _ui.OnLevelPicked = SelectLevel;
-            _ui.OnNextLevel = () => { SelectLevel(CurrentLevel + 1); StartRace(); };
-            _ui.OnLookTierChanged = ApplyLook;
 
             _carRoot = Build.Empty("Cars", transform).transform;
             _trackRoot = Build.Empty("TrackRoot", transform).transform;
 
             SetupCamera();
             SetupLighting();
+
+            _ui = gameObject.AddComponent<UIManager>();
+            _ui.OnStartRace = StartRace;
+            _ui.OnRestart = RestartRace;
+            _ui.OnBackToMenu = GoToMenu;
+            _ui.OnGoToCups = GoToCups;
+            _ui.OnCarPicked = index =>
+            {
+                _playerCarIndex = index;
+                _ui.SetSelectedCar(index);
+            };
+            _ui.OnLevelPicked = SelectLevel;
+            _ui.OnNextLevel = HandleNextLevelButton;
+            _ui.OnLookTierChanged = ApplyLook;
+            _ui.BuildUI();
         }
 
         void Start()
@@ -100,11 +141,72 @@ namespace CartoonRacer
 
         void OnDestroy()
         {
+            UnhookPlayerTrackers();
+            CancelPresentation();
+            Weather.End();
             if (Instance == this)
             {
                 WorldLook.Cleanup();
                 Instance = null;
             }
+        }
+
+        void HandleNextLevelButton()
+        {
+            if (Mode == RaceMode.Cup)
+            {
+                NextInCup();
+                return;
+            }
+            SelectLevel(CurrentLevel + 1);
+            StartRace();
+        }
+
+        void CancelPresentation()
+        {
+            if (_ui != null)
+            {
+                _ui.SetPaused(false);
+                _ui.HideFinishReplayOverlay();
+                _ui.HideMenus();
+            }
+            if (_replay != null) _replay.Cancel();
+            if (_ghost != null) _ghost.End();
+            if (_podium != null && _podium.IsVisible) _podium.Hide();
+            if (_stage != null && _stage.IsVisible) _stage.Hide();
+            Time.timeScale = 1f;
+        }
+
+        public void HidePodium()
+        {
+            if (_podium != null && _podium.IsVisible) _podium.Hide();
+        }
+
+        public void ShowStage(GarageStage.Scene scene)
+        {
+            if (_stage == null) return;
+            if (_podium != null && _podium.IsVisible) _podium.Hide();
+
+            VehicleType vehicle = (CurrentLevel >= 0 && CurrentLevel < Levels.All.Length)
+                ? Levels.All[CurrentLevel].Vehicle
+                : VehicleType.Car;
+            bool automated = IsAutomatedRun();
+            string riderId = automated ? RiderCatalog.All[0].Id : RiderCatalog.Selected;
+            int eng = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Engine);
+            int tyr = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Tyres);
+            int spr = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Springs);
+            int bod = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Body);
+
+            _stage.Show(scene, vehicle, _playerCarIndex, riderId, eng, tyr, spr, bod);
+
+            Camera cam = _camera != null ? _camera.GetComponent<Camera>() : null;
+            if (cam == null) cam = Camera.main;
+            _stage.ApplyToCamera(cam, _camera);
+        }
+
+        public void HideStage()
+        {
+            if (_stage != null && _stage.IsVisible) _stage.Hide();
         }
 
         // ==============================================================================
@@ -149,6 +251,8 @@ namespace CartoonRacer
         // ==============================================================================
         void RebuildTrack()
         {
+            CancelPresentation();
+            Weather.End();
             ClearCars();
             if (Track != null && Track.Root != null) Build.SafeDestroy(Track.Root.gameObject);
             if (Arena != null && Arena.Root != null) Build.SafeDestroy(Arena.Root.gameObject);
@@ -181,12 +285,36 @@ namespace CartoonRacer
             ApplyLook();
         }
 
+        void LoadLevelForMode(int index)
+        {
+            if (index < 0 || index >= Levels.All.Length) return;
+            bool needRebuild = CurrentLevel != index
+                || (Levels.All[index].Battle ? Arena == null : Track == null)
+                || Laps != Levels.All[index].Laps;
+            CurrentLevel = index;
+            Laps = Levels.All[index].Laps;
+            if (needRebuild) RebuildTrack();
+        }
+
         public void ApplyLook()
         {
             if (_currentDef == null) return;
+            LookTier tier = LookSettings.Current;
+            if (_stage != null && _stage.IsVisible
+                && _appliedLookDef == _currentDef
+                && _appliedLookTier == tier)
+            {
+                return;
+            }
             var cam = _camera != null ? _camera.GetComponent<Camera>() : null;
             if (cam == null) cam = Camera.main;
             WorldLook.Apply(_currentDef, cam, _sun, _worldBounds);
+            _appliedLookDef = _currentDef;
+            _appliedLookTier = tier;
+            if (_stage != null && _stage.IsVisible)
+                _stage.ApplyToCamera(cam, _camera);
+            else if (_podium != null && _podium.IsVisible)
+                _podium.ApplyToCamera(cam, _camera);
         }
 
         public void SelectLevel(int index)
@@ -199,28 +327,141 @@ namespace CartoonRacer
 
         public void GoToMenu()
         {
+            CancelPresentation();
+            Weather.End();
+            if (_race != null) _race.Cancel();
+            if (_battle != null) _battle.StopAllCoroutines();
+
             Screen = GameScreen.MainMenu;
+            Mode = RaceMode.Single;
+            _cupRaceRecorded = false;
             ClearCars();
             _powerUps.Clear();
             _obstacles.Clear();
             Time.timeScale = 1f;
 
-            if (_camera != null && Track != null)
-                _camera.StartOrbit(Track.Waypoints.Point(0) + Vector3.up * 2f, 34f, 16f);
-            else if (_camera != null && Arena != null)
-                _camera.StartOrbit(Arena.Center + Vector3.up * 2f, Arena.Radius * 0.85f, 18f);
-
             _ui.ShowMenu();
         }
 
+        public void GoToCups()
+        {
+            CancelPresentation();
+            Weather.End();
+            if (_race != null) _race.Cancel();
+            if (_battle != null) _battle.StopAllCoroutines();
+
+            Screen = GameScreen.MainMenu;
+            Mode = RaceMode.Single;
+            _cupRaceRecorded = false;
+            ClearCars();
+            _powerUps.Clear();
+            _obstacles.Clear();
+            Time.timeScale = 1f;
+
+            _ui.ShowCups();
+        }
+
+        /// <summary>Starts a single race (or battle) on <see cref="CurrentLevel"/>.</summary>
         public void StartRace()
         {
+            Mode = RaceMode.Single;
+            _cupRaceRecorded = false;
+            LaunchCurrentLevel();
+        }
+
+        /// <summary>
+        /// Restarts the active race in its current mode. In a cup, restarting is only permitted
+        /// before the race has finished and been recorded into the cup standings.
+        /// </summary>
+        public void RestartRace()
+        {
+            if (Mode == RaceMode.Cup && _cupRaceRecorded) return;
+            LaunchCurrentLevel();
+        }
+
+        /// <summary>Starts a four-race cup from Race 1 if unlocked.</summary>
+        public void StartCup(int cup)
+        {
+            string rider = IsAutomatedRun() ? RiderCatalog.All[0].Id : RiderCatalog.Selected;
+            if (!Cups.Start(cup, rider)) return;
+            ContinueCup();
+        }
+
+        /// <summary>Resumes the active cup at its current unrecorded race.</summary>
+        public void ContinueCup()
+        {
+            if (!Cups.Active || Cups.IsFinished) return;
+            int levelIndex = Cups.CurrentLevelIndex;
+            if (levelIndex < 0 || levelIndex >= Levels.All.Length) return;
+
+            Mode = RaceMode.Cup;
+            _cupRaceRecorded = false;
+            LoadLevelForMode(levelIndex);
+            LaunchCurrentLevel();
+        }
+
+        /// <summary>Abandons the active cup and clears its saved progress.</summary>
+        public void AbandonCup()
+        {
+            Cups.Abandon();
+            _cupRaceRecorded = false;
+            Mode = RaceMode.Single;
+            if (Screen != GameScreen.MainMenu)
+                GoToMenu();
+            else
+                CancelPresentation();
+        }
+
+        /// <summary>Launches today's deterministic daily challenge.</summary>
+        public void StartDaily()
+        {
+            DailyChallengeInfo today = DailyChallenge.Today;
+            int levelIndex = today.LevelIndex;
+            if (levelIndex < 0 || levelIndex >= Levels.All.Length) return;
+
+            Mode = RaceMode.Daily;
+            _cupRaceRecorded = false;
+            LoadLevelForMode(levelIndex);
+            LaunchCurrentLevel();
+        }
+
+        /// <summary>Advances to the next race of the active cup after a recorded cup race.</summary>
+        public void NextInCup()
+        {
+            if (!Cups.Active || Cups.IsFinished)
+            {
+                GoToMenu();
+                return;
+            }
+            ContinueCup();
+        }
+
+        void LaunchCurrentLevel()
+        {
+            CancelPresentation();
+            Weather.End();
+            if (_race != null) _race.Cancel();
+            if (_battle != null) _battle.StopAllCoroutines();
+
             if (Levels.All[CurrentLevel].Battle)
             {
                 StartBattle();
                 return;
             }
 
+            StartRaceInternal();
+        }
+
+        string ResolveActivePlayerRiderId(bool automated)
+        {
+            if (automated) return RiderCatalog.All[0].Id;
+            if (Mode == RaceMode.Cup && Cups.Active && !string.IsNullOrEmpty(Cups.PlayerId))
+                return Cups.PlayerId;
+            return RiderCatalog.Selected;
+        }
+
+        void StartRaceInternal()
+        {
             if (Track == null) RebuildTrack();
 
             ClearCars();
@@ -228,7 +469,33 @@ namespace CartoonRacer
             _obstacles.BuildFor(Track);
 
             _race.Setup(Track, Laps);
+            _playerCrossedFinish = false;
+            _reportRaisedThisRace = false;
+            _playerPowerUpsUsed = 0;
+            _playerRespawns = 0;
             HookRaceEvents();
+
+            bool automated = IsAutomatedRun();
+            LevelDef level = Levels.All[CurrentLevel];
+            VehicleType vehicle = Track.Definition.Vehicle;
+            float skill = level.AISkill;
+
+            _activePlayerRiderId = ResolveActivePlayerRiderId(automated);
+            IReadOnlyList<string> rivalGrid = RivalProfiles.Grid(_activePlayerRiderId);
+
+            UpgradeEffects playerUpgrades = automated ? UpgradeEffects.Neutral : Upgrades.Effects(vehicle);
+            UpgradeEffects rivalUpgrades = automated ? UpgradeEffects.Neutral : Upgrades.RivalEffects(skill);
+            int pEng = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Engine);
+            int pTyr = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Tyres);
+            int pSpr = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Springs);
+            int pBod = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Body);
+            int rStep = automated ? 0 : Mathf.Clamp(Mathf.RoundToInt(skill * Upgrades.MaxStep), 0, Upgrades.MaxStep);
+
+            bool hasDailyFastRival = Mode == RaceMode.Daily && !automated
+                && DailyChallenge.Today.LevelIndex == CurrentLevel
+                && DailyChallenge.Today.Goal == DailyGoalKind.WinWithFastRival;
+            string fastRivalId = hasDailyFastRival ? DailyChallenge.Today.FastRivalId : "";
+            float fastRivalBoost = hasDailyFastRival ? DailyChallenge.Today.RivalSpeedBoost : 1f;
 
             // Player always starts from the back of the grid — more overtaking, more fun.
             int gridCount = Track.StartGrid.Count;
@@ -242,32 +509,49 @@ namespace CartoonRacer
                 Pose pose = Track.StartGrid[slot];
                 bool isPlayer = slot == playerSlot;
 
-                VehicleType vehicle = Track.Definition.Vehicle;
                 GameObject carGo;
+                string riderId;
+                RivalProfile? appliedProfile = null;
+
                 if (isPlayer)
                 {
+                    riderId = _activePlayerRiderId;
                     carGo = CarFactory.Spawn(_playerCarIndex, Palette.CarName(_playerCarIndex), true,
-                        AIPersonality.Speedy, pose, _carRoot, vehicle);
+                        AIPersonality.Speedy, pose, _carRoot, vehicle, riderId,
+                        engineUpgrade: pEng, tyresUpgrade: pTyr, springsUpgrade: pSpr, bodyUpgrade: pBod);
                     PlayerCar = carGo.GetComponent<CarController>();
                 }
                 else
                 {
-                    int colorIndex = NextFreeColor(usedColors);
+                    string rivalId = rivalGrid[rivalIndex % rivalGrid.Count];
+                    RivalProfile prof = RivalProfiles.For(rivalId);
+                    int colorIndex = prof.PaintIndex;
+                    if (usedColors.Contains(colorIndex))
+                        colorIndex = NextFreeColor(usedColors);
                     usedColors.Add(colorIndex);
-                    string name = RivalNames[rivalIndex % RivalNames.Length];
-                    var personality = RivalPersonalities[rivalIndex % RivalPersonalities.Length];
+                    riderId = prof.Id;
+                    appliedProfile = prof;
                     rivalIndex++;
-                    carGo = CarFactory.Spawn(colorIndex, name, false, personality, pose, _carRoot, vehicle);
+
+                    carGo = CarFactory.Spawn(colorIndex, prof.DisplayName, false, PersonalityFromProfile(prof),
+                        pose, _carRoot, vehicle, riderId,
+                        engineUpgrade: rStep, tyresUpgrade: rStep, springsUpgrade: rStep, bodyUpgrade: rStep);
                 }
 
                 _cars.Add(carGo);
                 var progress = carGo.GetComponent<RacerProgress>();
                 progress.GridSlot = slot;
+                progress.RiderId = riderId;
                 _race.Register(progress);
+
+                if (appliedProfile.HasValue)
+                {
+                    var rivalAi = carGo.GetComponent<AICarController>();
+                    if (rivalAi != null) rivalAi.ApplyRivalProfile(appliedProfile.Value);
+                }
             }
 
             // Bind the AI now that the player exists, scaled to the level's difficulty.
-            float skill = Levels.All[CurrentLevel].AISkill;
             for (int i = 0; i < _cars.Count; i++)
             {
                 var body = _cars[i].GetComponent<CarController>();
@@ -276,6 +560,7 @@ namespace CartoonRacer
                     body.TrackRef = Track.Waypoints;
                     // Every racer drives the level's surface: ice slides, sand ploughs, rock rumbles.
                     body.Surface = SurfaceProfile.For(Track.Definition.Surface);
+                    body.UpgradeEffects = body.IsPlayer ? playerUpgrades : rivalUpgrades;
                 }
 
                 var ai = _cars[i].GetComponent<AICarController>();
@@ -283,6 +568,16 @@ namespace CartoonRacer
                 ai.Bind(Track.Waypoints, PlayerCar != null ? PlayerCar.transform : null);
                 ai.SpeedScale *= 0.88f + 0.20f * skill;
                 ai.MistakeChance = Mathf.Max(0.02f, ai.MistakeChance * (1.35f - skill));
+
+                if (hasDailyFastRival && !string.IsNullOrEmpty(fastRivalId))
+                {
+                    var prog = _cars[i].GetComponent<RacerProgress>();
+                    if (prog != null && !prog.IsPlayer
+                        && string.Equals(prog.RiderId, fastRivalId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        ai.SpeedScale *= fastRivalBoost;
+                    }
+                }
             }
 
             // Physics has not stepped yet, so nudge anyone whose grid slot overlaps scenery.
@@ -295,7 +590,22 @@ namespace CartoonRacer
 
             if (PlayerCar != null)
             {
-                _ui.SetPlayer(PlayerCar, PlayerCar.GetComponent<PowerUpUser>(), PlayerCar.GetComponent<RacerProgress>());
+                PlayerStunt = PlayerCar.GetComponent<StuntTracker>();
+                if (PlayerStunt == null) PlayerStunt = PlayerCar.gameObject.AddComponent<StuntTracker>();
+                PlayerStunt.ResetTracker();
+
+                var playerPower = PlayerCar.GetComponent<PowerUpUser>();
+                var playerProgress = PlayerCar.GetComponent<RacerProgress>();
+                HookPlayerTrackers(PlayerCar, playerPower);
+
+                if (_ghost != null)
+                {
+                    bool useGhost = (Mode == RaceMode.Single || Mode == RaceMode.Daily) && !automated;
+                    if (useGhost) _ghost.Begin(PlayerCar, playerProgress, CurrentLevel);
+                    else _ghost.End();
+                }
+
+                _ui.SetPlayer(PlayerCar, playerPower, playerProgress);
                 if (_camera != null) _camera.SetTarget(PlayerCar.transform);
             }
 
@@ -304,23 +614,51 @@ namespace CartoonRacer
             _ui.SetFlightMode(Track.Definition.Vehicle == VehicleType.Plane);
             _ui.SetTankMode(Track.Definition.Vehicle == VehicleType.Tank);
             _ui.SetHint(HintFor(Track.Definition.Vehicle));
+            _ui.SetLiveLevelGoals(CurrentLevel, false);
+
+            ShowPreRaceInfo();
+
             Screen = GameScreen.Racing;
+            Weather.Begin(CurrentLevel);
             _race.BeginCountdown();
         }
 
-        /// <summary>The one-line coaching note under the HUD, per vehicle.</summary>
+        void ShowPreRaceInfo()
+        {
+            string duelId = RivalProfiles.DuelRival(CurrentLevel, _activePlayerRiderId);
+            string cupName = "";
+            int cupRaceNum = 0;
+            int cupRaceCount = 0;
+            if (Mode == RaceMode.Cup && Cups.Active)
+            {
+                int ci = Cups.ActiveCupIndex;
+                if (ci >= 0 && ci < Cups.All.Length)
+                {
+                    cupName = Cups.All[ci].Name;
+                    cupRaceNum = Cups.CurrentRaceIndex + 1;
+                    cupRaceCount = Cups.All[ci].RaceCount;
+                }
+            }
+            _ui.ShowPreRaceCard(duelId, cupName, cupRaceNum, cupRaceCount);
+        }
+
+        /// <summary>The one-line coaching note during the countdown, per vehicle.</summary>
         static string HintFor(VehicleType vehicle)
         {
             switch (vehicle)
             {
                 case VehicleType.Plane:
-                    return "UP / DOWN to climb and dive - fly through the rings!";
+                    return TouchControls.ShouldShow
+                        ? "Double tap arrows to roll, Up to loop, Slow to boost"
+                        : "Double tap A or D to roll, W to loop, E to boost";
                 case VehicleType.Tank:
                     return TouchControls.ShouldShow
-                        ? "Tap FIRE to shoot - the inner dial ring is your reload"
-                        : "SPACE fires the main gun - the inner dial ring is your reload";
+                        ? "Tap Fire to shoot. Inner ring shows reload"
+                        : "Space fires the main gun. Inner ring shows reload";
                 default:
-                    return "Drive through the glowing boxes to grab a power-up";
+                    return TouchControls.ShouldShow
+                        ? "Stunts fill the ring. Double tap Gas to boost"
+                        : "Stunts fill boost. Press E or double tap W";
             }
         }
 
@@ -331,8 +669,34 @@ namespace CartoonRacer
             ClearCars();
             _powerUps.Clear();
             _obstacles.Clear();
+            if (_ghost != null) _ghost.End();
 
+            _reportRaisedThisRace = false;
+            _playerPowerUpsUsed = 0;
+            _playerRespawns = 0;
+
+            bool automated = IsAutomatedRun();
             var level = Levels.All[CurrentLevel];
+            float skill = level.AISkill;
+            VehicleType vehicle = level.Vehicle;
+
+            _activePlayerRiderId = ResolveActivePlayerRiderId(automated);
+            IReadOnlyList<string> rivalGrid = RivalProfiles.Grid(_activePlayerRiderId);
+
+            UpgradeEffects playerUpgrades = automated ? UpgradeEffects.Neutral : Upgrades.Effects(vehicle);
+            UpgradeEffects rivalUpgrades = automated ? UpgradeEffects.Neutral : Upgrades.RivalEffects(skill);
+            int pEng = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Engine);
+            int pTyr = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Tyres);
+            int pSpr = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Springs);
+            int pBod = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Body);
+            int rStep = automated ? 0 : Mathf.Clamp(Mathf.RoundToInt(skill * Upgrades.MaxStep), 0, Upgrades.MaxStep);
+
+            bool hasDailyFastRival = Mode == RaceMode.Daily && !automated
+                && DailyChallenge.Today.LevelIndex == CurrentLevel
+                && DailyChallenge.Today.Goal == DailyGoalKind.WinWithFastRival;
+            string fastRivalId = hasDailyFastRival ? DailyChallenge.Today.FastRivalId : "";
+            float fastRivalBoost = hasDailyFastRival ? DailyChallenge.Today.RivalSpeedBoost : 1f;
+
             var fighters = new List<RacerProgress>();
             var usedColors = new List<int> { _playerCarIndex };
             int rivalIndex = 0;
@@ -343,36 +707,56 @@ namespace CartoonRacer
                 bool isPlayer = slot == 0;
 
                 GameObject carGo;
+                string riderId;
+                RivalProfile? appliedProfile = null;
+
                 if (isPlayer)
                 {
+                    riderId = _activePlayerRiderId;
                     carGo = CarFactory.Spawn(_playerCarIndex, Palette.CarName(_playerCarIndex), true,
-                        AIPersonality.Speedy, pose, _carRoot, level.Vehicle);
+                        AIPersonality.Speedy, pose, _carRoot, vehicle, riderId,
+                        engineUpgrade: pEng, tyresUpgrade: pTyr, springsUpgrade: pSpr, bodyUpgrade: pBod);
                     PlayerCar = carGo.GetComponent<CarController>();
                 }
                 else
                 {
-                    int colorIndex = NextFreeColor(usedColors);
+                    string rivalId = rivalGrid[rivalIndex % rivalGrid.Count];
+                    RivalProfile prof = RivalProfiles.For(rivalId);
+                    int colorIndex = prof.PaintIndex;
+                    if (usedColors.Contains(colorIndex))
+                        colorIndex = NextFreeColor(usedColors);
                     usedColors.Add(colorIndex);
-                    string name = RivalNames[rivalIndex % RivalNames.Length];
-                    var personality = RivalPersonalities[rivalIndex % RivalPersonalities.Length];
+                    riderId = prof.Id;
+                    appliedProfile = prof;
                     rivalIndex++;
-                    carGo = CarFactory.Spawn(colorIndex, name, false, personality, pose, _carRoot, level.Vehicle);
+
+                    carGo = CarFactory.Spawn(colorIndex, prof.DisplayName, false, PersonalityFromProfile(prof),
+                        pose, _carRoot, vehicle, riderId,
+                        engineUpgrade: rStep, tyresUpgrade: rStep, springsUpgrade: rStep, bodyUpgrade: rStep);
                 }
 
                 _cars.Add(carGo);
                 var progress = carGo.GetComponent<RacerProgress>();
                 progress.GridSlot = slot;
+                progress.RiderId = riderId;
                 fighters.Add(progress);
+
+                if (appliedProfile.HasValue)
+                {
+                    var rivalAi = carGo.GetComponent<AICarController>();
+                    if (rivalAi != null) rivalAi.ApplyRivalProfile(appliedProfile.Value);
+                }
             }
 
-            float skill = level.AISkill;
+            SurfaceProfile arenaSurface = SurfaceProfile.For(level.MakeDef().Surface);
             for (int i = 0; i < _cars.Count; i++)
             {
                 var body = _cars[i].GetComponent<CarController>();
                 if (body != null)
                 {
-                    if (level.Vehicle == VehicleType.Plane) body.FlightMaxClimb = 20f;
-                    body.Surface = SurfaceProfile.For(level.MakeDef().Surface);
+                    if (vehicle == VehicleType.Plane) body.FlightMaxClimb = 20f;
+                    body.Surface = arenaSurface;
+                    body.UpgradeEffects = body.IsPlayer ? playerUpgrades : rivalUpgrades;
                 }
 
                 var ai = _cars[i].GetComponent<AICarController>();
@@ -380,6 +764,16 @@ namespace CartoonRacer
                 ai.BattleMode = true;
                 ai.SpeedScale *= 0.88f + 0.20f * skill;
                 ai.MistakeChance = Mathf.Max(0.02f, ai.MistakeChance * (1.35f - skill));
+
+                if (hasDailyFastRival && !string.IsNullOrEmpty(fastRivalId))
+                {
+                    var prog = _cars[i].GetComponent<RacerProgress>();
+                    if (prog != null && !prog.IsPlayer
+                        && string.Equals(prog.RiderId, fastRivalId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        ai.SpeedScale *= fastRivalBoost;
+                    }
+                }
             }
 
             Physics.SyncTransforms();
@@ -393,18 +787,29 @@ namespace CartoonRacer
 
             if (PlayerCar != null)
             {
-                _ui.SetPlayer(PlayerCar, PlayerCar.GetComponent<PowerUpUser>(), PlayerCar.GetComponent<RacerProgress>());
+                PlayerStunt = PlayerCar.GetComponent<StuntTracker>();
+                if (PlayerStunt == null) PlayerStunt = PlayerCar.gameObject.AddComponent<StuntTracker>();
+                PlayerStunt.ResetTracker();
+
+                var playerPower = PlayerCar.GetComponent<PowerUpUser>();
+                var playerProgress = PlayerCar.GetComponent<RacerProgress>();
+                HookPlayerTrackers(PlayerCar, playerPower);
+
+                _ui.SetPlayer(PlayerCar, playerPower, playerProgress);
                 if (_camera != null) _camera.SetTarget(PlayerCar.transform);
             }
 
             _ui.SetTrack(null);
             _ui.ShowHud();
-            _ui.SetFlightMode(level.Vehicle == VehicleType.Plane);
-            _ui.SetTankMode(level.Vehicle == VehicleType.Tank);
-            _ui.SetHint("Grab a weapon box and fight - last one standing wins!");
+            _ui.SetFlightMode(vehicle == VehicleType.Plane);
+            _ui.SetTankMode(vehicle == VehicleType.Tank);
+            _ui.SetHint("Grab a weapon box. Last one standing wins");
+            _ui.SetLiveLevelGoals(CurrentLevel, true);
+            ShowPreRaceInfo();
             Screen = GameScreen.Racing;
 
             HookBattleEvents();
+            Weather.Begin(CurrentLevel);
             _battle.Begin();
         }
 
@@ -413,45 +818,109 @@ namespace CartoonRacer
             if (_battleHooked) return;
             _battleHooked = true;
 
-            _battle.OnCountdownTick += value => _ui.PlayCountdown(value);
+            _battle.OnCountdownTick += value =>
+            {
+                _ui.PlayCountdown(value);
+                if (value <= 0) _ui.OnRaceGo();
+            };
             _battle.OnBattleEnded += () =>
             {
+                if (_reportRaisedThisRace) return;
+                _reportRaisedThisRace = true;
+
+                _ui.SetPaused(false);
+                _ui.HideFinishReplayOverlay();
+                Weather.End();
+                Time.timeScale = 1f;
                 Screen = GameScreen.Results;
+                if (PlayerStunt != null) PlayerStunt.BankChain();
+
                 var order = _battle.FinalOrder;
                 RacerProgress player = null;
-                foreach (var p in order) if (p.IsPlayer) player = p;
-
-                bool unlockedNew = false;
-                if (player != null && player.Position <= 2)
-                    unlockedNew = Levels.UnlockNext(CurrentLevel);
-                bool showNext = CurrentLevel + 1 < Levels.All.Length && Levels.IsUnlocked(CurrentLevel + 1);
-
-                int earned = 0;
-                if (player != null)
+                for (int i = 0; i < order.Count; i++)
                 {
-                    earned = Wallet.RaceReward(player.Position, 0, unlockedNew);
-                    Wallet.Add(earned);
+                    var p = order[i];
+                    if (p == null) continue;
+                    if (p.IsPlayer) player = p;
+                    if (p.Car != null) p.Car.SetFinishMood(p.Position);
                 }
 
-                _ui.ShowResults(order, player, unlockedNew, showNext, earned);
-                if (_camera != null && Arena != null)
+                bool automated = IsAutomatedRun();
+                bool unlockedNew = false;
+                if (!automated && player != null && player.Position <= 2)
+                    unlockedNew = Levels.UnlockNext(CurrentLevel);
+
+                RaceReport report = BuildAndRecordReport(
+                    order, player, isBattle: true, playerFinished: true,
+                    playerTime: player != null ? player.FinishTime : 0f,
+                    coins: 0, unlockedNew: unlockedNew,
+                    evaluateStars: false, out _);
+
+                bool showNext = Mode == RaceMode.Cup
+                    ? (Cups.Active && !Cups.IsFinished)
+                    : (CurrentLevel + 1 < Levels.All.Length && Levels.IsUnlocked(CurrentLevel + 1));
+                report.CanAdvanceLevel = showNext;
+
+                if (ShouldShowResultsPodium(report))
+                    ShowResultsPodium(report);
+                else if (_camera != null && Arena != null)
                     _camera.StartOrbit(Arena.Center + Vector3.up * 2f, 22f, 12f);
+
+                PublishReport(report);
+                if (!_ui.IsShowingReport(report))
+                    _ui.ShowResults(report);
             };
         }
+
+        static AIPersonality PersonalityFromProfile(RivalProfile prof)
+        {
+            if (prof.Aggression >= 0.75f) return AIPersonality.Aggressive;
+            if (prof.CornerMargin >= 0.75f) return AIPersonality.Defensive;
+            if (prof.Consistency >= 0.65f) return AIPersonality.Speedy;
+            return AIPersonality.Beginner;
+        }
+
+        void HookPlayerTrackers(CarController car, PowerUpUser power)
+        {
+            UnhookPlayerTrackers();
+            _trackedPlayerCar = car;
+            _trackedPlayerPower = power;
+            if (_trackedPlayerCar != null) _trackedPlayerCar.OnRespawned += HandlePlayerRespawned;
+            if (_trackedPlayerPower != null) _trackedPlayerPower.OnPowerUsed += HandlePlayerPowerUsed;
+        }
+
+        void UnhookPlayerTrackers()
+        {
+            if (_trackedPlayerCar != null)
+            {
+                _trackedPlayerCar.OnRespawned -= HandlePlayerRespawned;
+                _trackedPlayerCar = null;
+            }
+            if (_trackedPlayerPower != null)
+            {
+                _trackedPlayerPower.OnPowerUsed -= HandlePlayerPowerUsed;
+                _trackedPlayerPower = null;
+            }
+        }
+
+        void HandlePlayerRespawned() { _playerRespawns++; }
+        void HandlePlayerPowerUsed(PowerUpType _) { _playerPowerUpsUsed++; }
 
         int NextFreeColor(List<int> used)
         {
             for (int i = 0; i < Palette.CarBody.Length; i++)
                 if (!used.Contains(i)) return i;
-            return Random.Range(0, Palette.CarBody.Length);
+            return UnityEngine.Random.Range(0, Palette.CarBody.Length);
         }
 
         void ClearCars()
         {
+            UnhookPlayerTrackers();
             for (int i = 0; i < _cars.Count; i++)
                 if (_cars[i] != null) Build.SafeDestroy(_cars[i]);
             _cars.Clear();
             PlayerCar = null;
+            PlayerStunt = null;
         }
 
         // ==============================================================================
@@ -465,51 +934,359 @@ namespace CartoonRacer
             _race.OnCountdownTick += value => _ui.PlayCountdown(value);
             _race.OnOutOfBounds += racer =>
             {
-                if (racer.IsPlayer) _ui.Toast("RETURN TO THE TRACK!", new Color(1f, 0.45f, 0.35f), 2f);
+                if (racer.IsPlayer) _ui.Toast("Return to the track!", UiKit.Red, 2f);
             };
-            _race.OnRaceStarted += () => _ui.SetHint("");
+            _race.OnRaceStarted += () =>
+            {
+                _ui.OnRaceGo();
+            };
             _race.OnLapCompleted += racer =>
             {
                 if (!racer.IsPlayer) return;
                 if (racer.Lap >= _race.TotalLaps && _race.TotalLaps > 1)
                     _ui.ShowFinalLapBanner();
                 else
-                    _ui.Toast("LAP " + racer.Lap + " OF " + _race.TotalLaps, new Color(1f, 0.85f, 0.3f));
+                    _ui.Toast("Lap " + racer.Lap + " of " + _race.TotalLaps, UiKit.Yellow);
                 AudioManager.Play(SfxId.Lap);
             };
             _race.OnRacerFinished += racer =>
             {
                 if (!racer.IsPlayer) return;
-                _ui.ShowFinishBanner(racer.Position);
+                _playerCrossedFinish = true;
+                if (PlayerStunt != null) PlayerStunt.BankChain();
                 AudioManager.Play(SfxId.Finish);
                 if (Track != null)
                     FX.Confetti(Track.Waypoints.Point(0) + Vector3.up * 2f,
                                 new Color(1f, 0.8f, 0.2f), new Color(0.4f, 0.8f, 1f));
+
+                if (!IsAutomatedRun() && _replay != null && PlayerCar != null && _camera != null)
+                {
+                    _race.DeferFinish();
+                    _ui.ShowFinishReplayOverlay(racer.Position, () =>
+                    {
+                        if (_replay != null) _replay.Skip();
+                    });
+                    _replay.Play(PlayerCar, _camera, () =>
+                    {
+                        if (_ui != null) _ui.HideFinishReplayOverlay();
+                        if (_race != null) _race.CompleteDeferredFinish();
+                    });
+                }
+                else
+                {
+                    _ui.ShowFinishBanner(racer.Position);
+                }
             };
             _race.OnRaceEnded += () =>
             {
+                if (_reportRaisedThisRace) return;
+                _reportRaisedThisRace = true;
+
+                _ui.SetPaused(false);
+                _ui.HideFinishReplayOverlay();
+                if (_replay != null && _replay.IsPlaying) _replay.Cancel();
+                Time.timeScale = 1f;
+                Weather.End();
+
                 Screen = GameScreen.Results;
+                if (PlayerStunt != null) PlayerStunt.BankChain();
 
-                // Finishing on the podium's top two steps opens the next level.
-                bool unlockedNew = false;
-                var player = _race.PlayerProgress;
-                if (player != null && player.Position <= 2)
-                    unlockedNew = Levels.UnlockNext(CurrentLevel);
-                bool showNext = CurrentLevel + 1 < Levels.All.Length && Levels.IsUnlocked(CurrentLevel + 1);
-
-                // Pay out points: podium bonus + collected coins + first-time unlock bonus.
-                int earned = 0;
-                if (player != null)
+                var finishOrder = _race.FinishOrder;
+                for (int i = 0; i < finishOrder.Count; i++)
                 {
-                    var powerUser = player.GetComponent<PowerUpUser>();
-                    earned = Wallet.RaceReward(player.Position, powerUser != null ? powerUser.Coins : 0, unlockedNew);
-                    Wallet.Add(earned);
+                    var r = finishOrder[i];
+                    if (r != null && r.Car != null)
+                        r.Car.SetFinishMood(r.Position);
                 }
 
-                _ui.ShowResults(_race.FinishOrder, player, unlockedNew, showNext, earned);
-                if (_camera != null && PlayerCar != null)
+                bool automated = IsAutomatedRun();
+                var player = _race.PlayerProgress;
+                bool unlockedNew = false;
+                if (!automated && player != null && player.Position <= 2)
+                    unlockedNew = Levels.UnlockNext(CurrentLevel);
+
+                var powerUser = player != null ? player.GetComponent<PowerUpUser>() : null;
+                int coins = powerUser != null ? powerUser.Coins : 0;
+                bool finished = _playerCrossedFinish && player != null && player.FinishTime > 0.01f;
+                float playerTime = finished ? player.FinishTime : _race.RaceTime;
+
+                ResultsStars starResults;
+                RaceReport report = BuildAndRecordReport(
+                    finishOrder, player, isBattle: false, playerFinished: finished,
+                    playerTime: playerTime, coins: coins, unlockedNew: unlockedNew,
+                    evaluateStars: true, out starResults);
+
+                bool showNext = Mode == RaceMode.Cup
+                    ? (Cups.Active && !Cups.IsFinished)
+                    : (CurrentLevel + 1 < Levels.All.Length && Levels.IsUnlocked(CurrentLevel + 1));
+                report.CanAdvanceLevel = showNext;
+
+                if (ShouldShowResultsPodium(report))
+                    ShowResultsPodium(report);
+                else if (_camera != null && PlayerCar != null)
                     _camera.StartOrbit(PlayerCar.transform.position, 14f);
+
+                PublishReport(report);
+                if (!_ui.IsShowingReport(report))
+                    _ui.ShowResults(report);
             };
+        }
+
+        RaceReport BuildAndRecordReport(
+            List<RacerProgress> order,
+            RacerProgress player,
+            bool isBattle,
+            bool playerFinished,
+            float playerTime,
+            int coins,
+            bool unlockedNew,
+            bool evaluateStars,
+            out ResultsStars starResults)
+        {
+            bool automated = IsAutomatedRun();
+            int stuntScore = PlayerStunt != null ? PlayerStunt.TotalScore : 0;
+            LevelGoal goal = LevelGoals.For(CurrentLevel);
+
+            float bestLap = (!isBattle && player != null
+                && player.BestLapTime > 0.01f && player.BestLapTime < float.MaxValue * 0.5f)
+                ? player.BestLapTime
+                : 0f;
+
+            var report = new RaceReport
+            {
+                Mode = Mode,
+                LevelIndex = CurrentLevel,
+                IsBattle = isBattle,
+                PlayerPlace = player != null ? player.Position : 0,
+                PlayerFinished = playerFinished,
+                PlayerTime = playerTime,
+                BestLap = bestLap,
+                CoinsCollected = coins,
+                UnlockedNextLevel = unlockedNew,
+                Goal = goal,
+                StuntScore = stuntScore
+            };
+
+            if (order != null)
+            {
+                for (int i = 0; i < order.Count; i++)
+                {
+                    var r = order[i];
+                    if (r == null) continue;
+                    report.Order.Add(new RaceFinishEntry
+                    {
+                        Place = r.Position > 0 ? r.Position : (i + 1),
+                        RiderId = string.IsNullOrEmpty(r.RiderId) ? (r.IsPlayer ? _activePlayerRiderId : "") : r.RiderId,
+                        Name = r.RacerName,
+                        Time = r.FinishTime,
+                        IsPlayer = r.IsPlayer,
+                        PaintIndex = r.CarIndex
+                    });
+                }
+            }
+
+            // 1. Base points (place + coins + first-time level unlock)
+            int placePts = 0;
+            int coinPts = 0;
+            int unlockPts = 0;
+            if (player != null)
+            {
+                placePts = Wallet.RaceReward(player.Position, 0, false);
+                coinPts = coins * 5;
+                unlockPts = unlockedNew ? 100 : 0;
+                int baseEarned = Wallet.RaceReward(player.Position, coins, unlockedNew);
+                if (!automated) Wallet.Add(baseEarned);
+            }
+
+            // 2. Stars (win, time, stunts)
+            int starsBefore = Stars.Get(CurrentLevel);
+            int earnedMask = 0;
+            int newMask = 0;
+            int starsAfter = starsBefore;
+
+            if (evaluateStars)
+            {
+                bool won = player != null && player.Position == 1;
+                bool beatTime = playerFinished && playerTime <= goal.TargetTime;
+                bool hitStunt = stuntScore >= goal.TargetStunts;
+                earnedMask = Stars.MakeMask(won, beatTime, hitStunt);
+                newMask = automated ? (earnedMask & ~starsBefore) : Stars.Record(CurrentLevel, earnedMask);
+                starsAfter = automated ? (starsBefore | earnedMask) : Stars.Get(CurrentLevel);
+            }
+
+            report.StarsBeforeMask = starsBefore;
+            report.StarsEarnedMask = earnedMask;
+            report.StarsNewMask = newMask;
+            report.StarsAfterMask = starsAfter;
+            report.StarsEarnedCount = Stars.CountBits(earnedMask);
+            report.StarsNewCount = Stars.CountBits(newMask);
+            report.TotalStars = Stars.Total;
+            report.MaxStars = Stars.MaxTotal;
+
+            starResults = evaluateStars
+                ? new ResultsStars
+                {
+                    Show = true,
+                    LevelIndex = CurrentLevel,
+                    Goal = goal,
+                    EarnedMask = earnedMask,
+                    SavedMask = starsAfter,
+                    NewMask = newMask,
+                    PlayerPosition = report.PlayerPlace,
+                    PlayerTime = playerTime,
+                    PlayerFinished = playerFinished,
+                    StuntScore = stuntScore,
+                    TotalStars = report.TotalStars,
+                    MaxStars = report.MaxStars
+                }
+                : default(ResultsStars);
+
+            // 3. Rival duel
+            int duelPts = 0;
+            string duelId = RivalProfiles.DuelRival(CurrentLevel, _activePlayerRiderId);
+            if (!string.IsNullOrEmpty(duelId))
+            {
+                int duelPlace = 0;
+                for (int i = 0; i < report.Order.Count; i++)
+                {
+                    if (string.Equals(report.Order[i].RiderId, duelId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        duelPlace = report.Order[i].Place;
+                        break;
+                    }
+                }
+                if (duelPlace > 0 && report.PlayerPlace > 0)
+                {
+                    bool duelWon = report.PlayerPlace < duelPlace;
+                    duelPts = automated ? 0 : RivalProfiles.RecordDuel(duelId, duelWon);
+                    report.HasDuel = true;
+                    report.DuelRivalId = duelId;
+                    report.DuelRivalName = RivalProfiles.For(duelId).DisplayName;
+                    report.DuelRivalPlace = duelPlace;
+                    report.DuelWon = duelWon;
+                    report.DuelRewardPoints = duelPts;
+                    report.DuelTotalWins = RivalProfiles.DuelsWon(duelId);
+                    report.DuelTotalLosses = RivalProfiles.DuelsLost(duelId);
+                }
+            }
+
+            // 4. Daily challenge evaluation
+            int dailyPts = 0;
+            if (Mode == RaceMode.Daily && !automated)
+            {
+                DailyChallengeInfo today = DailyChallenge.Today;
+                var dailyInput = new DailyResult
+                {
+                    LevelIndex = CurrentLevel,
+                    Finished = playerFinished,
+                    Position = report.PlayerPlace,
+                    FinishTime = playerTime,
+                    CoinsCollected = coins,
+                    StuntScore = stuntScore,
+                    PowerUpsUsed = _playerPowerUpsUsed,
+                    Respawns = _playerRespawns
+                };
+                DailyEvaluation eval = DailyChallenge.Evaluate(in dailyInput);
+                report.HasDailyEvaluation = true;
+                report.DailyChallenge = today;
+                report.DailyEvaluation = eval;
+                dailyPts = eval.NewlyClaimed ? eval.RewardPoints : 0;
+            }
+
+            // 5. Cup standings & finish
+            int cupPts = 0;
+            if (Mode == RaceMode.Cup && Cups.Active && !_cupRaceRecorded && !automated)
+            {
+                int cupIdx = Cups.ActiveCupIndex;
+                int raceIdx = Cups.CurrentRaceIndex;
+                CupDef cupDef = (cupIdx >= 0 && cupIdx < Cups.All.Length) ? Cups.All[cupIdx] : null;
+
+                IReadOnlyList<CupStanding> before = Cups.Standings();
+                for (int i = 0; i < before.Count; i++)
+                    report.CupStandingsBefore.Add(before[i]);
+
+                var idOrder = new List<string>(report.Order.Count);
+                for (int i = 0; i < report.Order.Count; i++)
+                    if (!string.IsNullOrEmpty(report.Order[i].RiderId))
+                        idOrder.Add(report.Order[i].RiderId);
+
+                Cups.RecordRace(idOrder);
+                _cupRaceRecorded = true;
+
+                // Snapshot standings BEFORE Cups.Finish() clears active in-memory cup state.
+                IReadOnlyList<CupStanding> after = Cups.Standings();
+                for (int i = 0; i < after.Count; i++)
+                    report.CupStandingsAfter.Add(after[i]);
+
+                report.IsCupRace = true;
+                report.CupIndex = cupIdx;
+                report.CupName = cupDef != null ? cupDef.Name : "";
+                report.CupRaceIndex = raceIdx;
+                report.CupRaceCount = cupDef != null ? cupDef.RaceCount : Cups.RacesPerCup;
+
+                if (Cups.IsFinished)
+                {
+                    CupFinishResult cupRes = Cups.Finish();
+                    report.CupFinished = true;
+                    report.CupResult = cupRes;
+                    cupPts = cupRes.RewardPoints;
+                }
+            }
+
+            report.Points = new RacePointsBreakdown
+            {
+                Place = placePts,
+                Coins = coinPts,
+                Unlock = unlockPts,
+                Stars = 0,
+                Duel = duelPts,
+                Daily = dailyPts,
+                Cup = cupPts
+            };
+
+            return report;
+        }
+
+        void PublishReport(RaceReport report)
+        {
+            LastReport = report;
+            Action<RaceReport> handler = OnReport;
+            if (handler != null) handler(report);
+        }
+
+        bool ShouldShowResultsPodium(RaceReport report)
+        {
+            return report != null
+                && !IsAutomatedRun()
+                && _podium != null;
+        }
+
+        void ShowResultsPodium(RaceReport report)
+        {
+            if (_stage != null && _stage.IsVisible) _stage.Hide();
+
+            string[] topIds;
+            if (report.IsCupRace && report.CupFinished && report.CupStandingsAfter.Count > 0)
+            {
+                int count = Mathf.Min(3, report.CupStandingsAfter.Count);
+                topIds = new string[count];
+                for (int i = 0; i < count; i++)
+                    topIds[i] = report.CupStandingsAfter[i].RacerId;
+            }
+            else
+            {
+                int count = Mathf.Min(3, report.Order.Count);
+                topIds = new string[count];
+                for (int i = 0; i < count; i++)
+                    topIds[i] = report.Order[i].RiderId;
+            }
+
+            VehicleType vehicle = Levels.All[CurrentLevel].Vehicle;
+            _podium.Show(topIds, vehicle, _playerCarIndex, _activePlayerRiderId, _currentDef);
+
+            Camera cam = _camera != null ? _camera.GetComponent<Camera>() : null;
+            if (cam == null) cam = Camera.main;
+            _podium.ApplyToCamera(cam, _camera);
         }
 
         // ==============================================================================
@@ -518,6 +1295,23 @@ namespace CartoonRacer
         void Update()
         {
             HandleHotkeys();
+
+            if (Screen == GameScreen.Racing && _race != null && _race.State == RaceState.Racing)
+            {
+                float totalGates = Mathf.Max(1f, _race.TotalLaps * Mathf.Max(1, Track != null ? Track.Checkpoints.Count : 1));
+                float progress01 = _race.PlayerProgress != null
+                    ? Mathf.Clamp01(_race.PlayerProgress.CheckpointsPassed / totalGates)
+                    : 0f;
+                Weather.Tick(progress01, Time.deltaTime);
+            }
+            else if (Screen == GameScreen.Racing && _battle != null && _battle.Fighting)
+            {
+                float battleProgress = Mathf.Clamp01(1f - _battle.TimeLeft / 150f);
+                Weather.Tick(battleProgress, Time.deltaTime);
+            }
+
+            if (_ghost != null && _ghost.IsActive)
+                _ghost.Tick(Time.deltaTime);
 
             // Battle HUD: health, fighters alive and the clock.
             if (Screen == GameScreen.Racing && _battle != null && _battle.Fighting && PlayerCar != null)
@@ -547,20 +1341,43 @@ namespace CartoonRacer
 
         void HandleHotkeys()
         {
+            bool restartPressed = false;
+            bool backPressed = false;
+
 #if ENABLE_INPUT_SYSTEM
             var kb = Keyboard.current;
-            if (kb == null) return;
-
-            if (kb.rKey.wasPressedThisFrame && Screen != GameScreen.MainMenu) StartRace();
-            if (kb.escapeKey.wasPressedThisFrame)
+            if (kb != null)
             {
-                if (Screen == GameScreen.MainMenu) return;
-                GoToMenu();
+                restartPressed = kb.rKey.wasPressedThisFrame;
+                backPressed = kb.escapeKey.wasPressedThisFrame;
             }
 #else
-            if (UnityEngine.Input.GetKeyDown(KeyCode.R) && Screen != GameScreen.MainMenu) StartRace();
-            if (UnityEngine.Input.GetKeyDown(KeyCode.Escape) && Screen != GameScreen.MainMenu) GoToMenu();
+            restartPressed = UnityEngine.Input.GetKeyDown(KeyCode.R);
+            backPressed = UnityEngine.Input.GetKeyDown(KeyCode.Escape);
 #endif
+
+            if (restartPressed && Screen != GameScreen.MainMenu && CanRestartCurrentRace)
+            {
+                RestartRace();
+                return;
+            }
+
+            if (backPressed)
+            {
+                if (Screen == GameScreen.MainMenu)
+                {
+                    if (_ui != null) _ui.HandleBack();
+                }
+                else if (Screen == GameScreen.Racing)
+                {
+                    if (_ui != null && (_replay == null || !_replay.IsPlaying))
+                        _ui.TogglePause();
+                }
+                else
+                {
+                    GoToMenu();
+                }
+            }
         }
     }
 }

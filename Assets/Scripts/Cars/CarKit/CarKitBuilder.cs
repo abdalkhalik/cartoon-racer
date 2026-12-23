@@ -13,7 +13,18 @@ namespace CartoonRacer
     public static class CarKitBuilder
     {
         public const float StandardWheelRadius = CarVisualBuilder.WheelRadius; // 0.62 m
-        public const float BuggyWheelRadius = 0.66f;
+        public const float BuggyWheelRadius = 0.62f;
+
+        // Crafted car steering & suspension tuning constants.
+        public const float CraftedBuggySteerRadius = 0.19f;
+        public const float CraftedOpenCarSteerRadius = 0.185f;
+        public const float CraftedBuggySteerTiltDeg = 30f;
+        public const float CraftedOpenCarSteerTiltDeg = 30f;
+        public const float CraftedBuggySteerMaxDeg = 110f;
+        public const float CraftedOpenCarSteerMaxDeg = 110f;
+        public const float CraftedBuggySuspensionTravel = 0.16f;
+        public const float CraftedOpenCarSuspensionTravel = 0.10f;
+        public const float StreetCarSuspensionTravel = 0.11f;
 
         const float KitPaintSmoothness = 0.80f;
         const float KitPaintMetallic = 0.10f;
@@ -51,6 +62,7 @@ namespace CartoonRacer
             public Vector3 SmokeAnchor;
             public Vector3 SeatPos;
             public float DriverScale;
+            public bool OpenSideWindows;
         }
 
         struct GreenhouseSpec
@@ -89,12 +101,21 @@ namespace CartoonRacer
 
         public static CarVisual Create(Transform parent, Color bodyColor, CarArchetype archetype, string name = "Visual")
         {
+            bool isPlayer = DriverVisualBuilder.NextRiderHi;
+            if (LookSettings.Current != LookTier.Classic)
+            {
+                CarVisual craftedCar = CreateCraftedCar(parent, bodyColor, archetype, isPlayer, name);
+                if (craftedCar != null)
+                    return craftedCar;
+            }
+
             var root = Build.Empty(name, parent);
             var visual = root.AddComponent<CarVisual>();
             visual.Root = root.transform;
             visual.BaseScale = Vector3.one;
             visual.PaintSmoothness = KitPaintSmoothness;
             visual.PaintMetallic = KitPaintMetallic;
+            visual.CurrentPaintColor = bodyColor;
 
             var mats = CreateMaterials(bodyColor, archetype);
             var ctx = new BuildContext
@@ -106,7 +127,8 @@ namespace CartoonRacer
                 TailLights = new List<MeshRenderer>(4),
                 SmokeAnchor = new Vector3(0.14f, 1.18f, 1.24f),
                 SeatPos = new Vector3(0f, 0.78f, -0.32f),
-                DriverScale = 0.80f
+                DriverScale = 0.80f,
+                OpenSideWindows = isPlayer && LookSettings.Current != LookTier.Classic
             };
 
             switch (archetype)
@@ -133,6 +155,8 @@ namespace CartoonRacer
             // Steering wheel + Cartoon driver from DriverVisuals.
             visual.SteeringWheel = BuildSteeringWheel(ctx.Root, ctx.SeatPos, ctx.DriverScale, mats.Dark, mats.Chrome);
 
+            if (!DriverVisualBuilder.NextVehicleType.HasValue)
+                DriverVisualBuilder.NextVehicleType = VehicleType.Car;
             Transform head;
             Transform[] arms;
             visual.Driver = DriverVisualBuilder.Create(
@@ -140,9 +164,21 @@ namespace CartoonRacer
                 ctx.DriverScale, out head, out arms);
             visual.DriverHead = head;
             visual.DriverArms = arms;
+            visual.Rider = visual.Driver != null ? visual.Driver.GetComponent<RiderRig>() : null;
+            if (visual.Rider != null)
+            {
+                if (archetype != CarArchetype.RallyBuggy)
+                    visual.Rider.Seat(DriverVisualBuilder.SeatForCarArchetype(ctx.Root, archetype));
+                if (visual.SteeringWheel != null)
+                    visual.Rider.BindSteeringWheel(visual.SteeringWheel, 0.20f);
+            }
 
             visual.Wheels = allWheels;
             visual.FrontWheels = frontWheels;
+            visual.WheelSpringIndices = new[] { 0, 1, 2, 3 };
+            visual.WheelSuspensionTravel = archetype == CarArchetype.RallyBuggy
+                ? CraftedBuggySuspensionTravel
+                : StreetCarSuspensionTravel;
             visual.Spoiler = ctx.Spoiler;
             visual.Antenna = ctx.Antenna;
             visual.BodyRenderers = ctx.BodyRenderers.ToArray();
@@ -156,6 +192,99 @@ namespace CartoonRacer
                 mats.Headlight,
                 mats.HeadlightDark,
                 ctx.SmokeAnchor);
+
+            return visual;
+        }
+
+        static string CraftedMachineNameFor(CarArchetype archetype)
+        {
+            switch (archetype)
+            {
+                case CarArchetype.RallyBuggy:  return "buggy";
+                case CarArchetype.MuscleCoupe: return "cruiser";
+                case CarArchetype.CityHatch:   return "pip";
+                default:                       return "roadster"; // ClassicGT
+            }
+        }
+
+        static CarVisual CreateCraftedCar(Transform parent, Color bodyColor, CarArchetype archetype, bool hi, string name)
+        {
+            string machineName = CraftedMachineNameFor(archetype);
+            CraftedAsset asset = MachineKit.LoadMachine(machineName, hi);
+            if (asset == null)
+                return null;
+
+            var root = Build.Empty(name, parent);
+            var visual = root.AddComponent<CarVisual>();
+            visual.Root = root.transform;
+            visual.BaseScale = Vector3.one;
+            var t = root.transform;
+
+            MachineInstance built = MachineKit.Build(asset, t, bodyColor, hi);
+            if (built == null)
+            {
+                Build.SafeDestroy(root);
+                return null;
+            }
+
+            bool isBuggy = archetype == CarArchetype.RallyBuggy;
+            float steerRadius = isBuggy ? CraftedBuggySteerRadius : CraftedOpenCarSteerRadius;
+            float steerTiltDeg = isBuggy ? CraftedBuggySteerTiltDeg : CraftedOpenCarSteerTiltDeg;
+            float steerMaxDeg = isBuggy ? CraftedBuggySteerMaxDeg : CraftedOpenCarSteerMaxDeg;
+            float suspensionTravel = isBuggy ? CraftedBuggySuspensionTravel : CraftedOpenCarSuspensionTravel;
+
+            Transform steerNode = built.Node("steer");
+            Transform wheelFL = built.Node("wheelFL");
+            Transform wheelFR = built.Node("wheelFR");
+            Transform wheelRL = built.Node("wheelRL");
+            Transform wheelRR = built.Node("wheelRR");
+
+            var wheels = new List<Transform>(4);
+            var front = new List<Transform>(2);
+            var springIndices = new List<int>(4);
+            if (wheelFL != null) { wheels.Add(wheelFL); front.Add(wheelFL); springIndices.Add(0); }
+            if (wheelFR != null) { wheels.Add(wheelFR); front.Add(wheelFR); springIndices.Add(1); }
+            if (wheelRL != null) { wheels.Add(wheelRL); springIndices.Add(2); }
+            if (wheelRR != null) { wheels.Add(wheelRR); springIndices.Add(3); }
+
+            visual.Wheels = wheels.ToArray();
+            visual.FrontWheels = front.ToArray();
+            visual.CraftedWheels = true;
+            visual.CraftedWheelRadius = isBuggy ? BuggyWheelRadius : StandardWheelRadius;
+            visual.WheelSpringIndices = springIndices.ToArray();
+            visual.WheelSuspensionTravel = suspensionTravel;
+
+            Transform gripL, gripR;
+            Vector3 steerAxis;
+            MachineKit.CreateSteeringGrips(steerNode, steerRadius, steerTiltDeg,
+                out gripL, out gripR, out steerAxis);
+            visual.SteeringWheel = steerNode;
+            visual.CraftedSteeringWheel = steerNode != null;
+            visual.SteeringWheelAxis = steerAxis;
+            visual.SteeringWheelMaxDeg = steerMaxDeg;
+
+            MachineKit.BindVisualRenderers(visual, built, machineName, bodyColor, hi);
+            visual.CacheCraftedRestPose();
+
+            RiderSeat seat = DriverVisualBuilder.SeatForCraftedCar(t, archetype, gripL, gripR);
+            if (!DriverVisualBuilder.NextVehicleType.HasValue)
+                DriverVisualBuilder.NextVehicleType = VehicleType.Car;
+            Transform head;
+            Transform[] arms;
+            visual.Driver = DriverVisualBuilder.Create(
+                t, seat.HipsPos, DriverStyle.For(bodyColor), DriverPose.Wheel,
+                0.90f, out head, out arms);
+            visual.DriverHead = head;
+            visual.DriverArms = arms;
+            visual.Rider = visual.Driver != null ? visual.Driver.GetComponent<RiderRig>() : null;
+            if (visual.Rider != null)
+                visual.Rider.Seat(seat);
+
+            Vector3 smokeAnchor = isBuggy
+                ? new Vector3(0.12f, 1.18f, 1.12f)
+                : new Vector3(0.12f, 1.05f, 1.15f);
+            var damage = root.AddComponent<CarDamage>();
+            damage.Configure(null, null, null, null, null, smokeAnchor);
 
             return visual;
         }
@@ -1015,27 +1144,30 @@ namespace CartoonRacer
                 Vector3.back, s.RearWindowBow, 0f, 4, 2));
             AddMeshPart("RearWindow", ctx.Root, rearGlassMesh, ctx.Mats.Glass, Vector3.zero, Vector3.zero, false);
 
-            // Right & left side windows (inset ~2.5 cm inside A, B and C pillars; B-pillar bisects cleanly).
-            float xSideABot = s.OuterHwABot - glassInset;
-            float xSideATop = s.OuterHwATop - glassInset;
-            float xSideCBot = s.OuterHwCBot - glassInset;
-            float xSideCTop = s.OuterHwCTop - glassInset;
+            // Right & left side windows (omitted on the player's closed-cabin car so the rider reads clearly).
+            if (!ctx.OpenSideWindows)
+            {
+                float xSideABot = s.OuterHwABot - glassInset;
+                float xSideATop = s.OuterHwATop - glassInset;
+                float xSideCBot = s.OuterHwCBot - glassInset;
+                float xSideCTop = s.OuterHwCTop - glassInset;
 
-            Mesh sideGlassR = MeshKit.GetOrCreate(ctx.Archetype, "SideWindow_R", () => MeshKit.CurvedPanel(
-                new Vector3(xSideABot, s.BeltY - 0.02f,     s.ZABot),
-                new Vector3(xSideCBot, s.RearBeltY - 0.02f, s.ZCBot),
-                new Vector3(xSideCTop, glassTopY,           s.ZCTop),
-                new Vector3(xSideATop, glassTopY,           s.ZATop),
-                Vector3.right, s.SidePlanBow, s.SideBowV, 4, 2));
-            AddMeshPart("SideWindow_R", ctx.Root, sideGlassR, ctx.Mats.Glass, Vector3.zero, Vector3.zero, false);
+                Mesh sideGlassR = MeshKit.GetOrCreate(ctx.Archetype, "SideWindow_R", () => MeshKit.CurvedPanel(
+                    new Vector3(xSideABot, s.BeltY - 0.02f,     s.ZABot),
+                    new Vector3(xSideCBot, s.RearBeltY - 0.02f, s.ZCBot),
+                    new Vector3(xSideCTop, glassTopY,           s.ZCTop),
+                    new Vector3(xSideATop, glassTopY,           s.ZATop),
+                    Vector3.right, s.SidePlanBow, s.SideBowV, 4, 2));
+                AddMeshPart("SideWindow_R", ctx.Root, sideGlassR, ctx.Mats.Glass, Vector3.zero, Vector3.zero, false);
 
-            Mesh sideGlassL = MeshKit.GetOrCreate(ctx.Archetype, "SideWindow_L", () => MeshKit.CurvedPanel(
-                new Vector3(-xSideCBot, s.RearBeltY - 0.02f, s.ZCBot),
-                new Vector3(-xSideABot, s.BeltY - 0.02f,     s.ZABot),
-                new Vector3(-xSideATop, glassTopY,           s.ZATop),
-                new Vector3(-xSideCTop, glassTopY,           s.ZCTop),
-                Vector3.left, s.SidePlanBow, s.SideBowV, 4, 2));
-            AddMeshPart("SideWindow_L", ctx.Root, sideGlassL, ctx.Mats.Glass, Vector3.zero, Vector3.zero, false);
+                Mesh sideGlassL = MeshKit.GetOrCreate(ctx.Archetype, "SideWindow_L", () => MeshKit.CurvedPanel(
+                    new Vector3(-xSideCBot, s.RearBeltY - 0.02f, s.ZCBot),
+                    new Vector3(-xSideABot, s.BeltY - 0.02f,     s.ZABot),
+                    new Vector3(-xSideATop, glassTopY,           s.ZATop),
+                    new Vector3(-xSideCTop, glassTopY,           s.ZCTop),
+                    Vector3.left, s.SidePlanBow, s.SideBowV, 4, 2));
+                AddMeshPart("SideWindow_L", ctx.Root, sideGlassL, ctx.Mats.Glass, Vector3.zero, Vector3.zero, false);
+            }
 
             // Dark interior cabin shelf covering the body top inside the greenhouse so looking through
             // tinted windows shows a recessed dark cabin rather than bright exterior paint.

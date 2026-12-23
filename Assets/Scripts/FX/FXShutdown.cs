@@ -27,6 +27,7 @@ namespace CartoonRacer
             FX.ReleaseSharedMeshes();
             FXTextures.ReleaseAll();
             WaterSkyDecorator.ReleaseCachedMaterials();
+            WeatherFX.Cleanup();
             MatFactory.ReleaseCachedMaterials();
         }
     }

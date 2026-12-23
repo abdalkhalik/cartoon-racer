@@ -17,6 +17,7 @@ namespace CartoonRacer
 
         public static void Add(int amount)
         {
+            if (AutoShot.Active || AutoShot.SuppressSaves) return;
 #if UNITY_STANDALONE || UNITY_EDITOR
             if (PromoShot.Active) return;
 #endif
@@ -27,6 +28,7 @@ namespace CartoonRacer
 
         public static bool Spend(int amount)
         {
+            if (AutoShot.Active || AutoShot.SuppressSaves) return false;
 #if UNITY_STANDALONE || UNITY_EDITOR
             if (PromoShot.Active) return false;
 #endif
@@ -69,6 +71,7 @@ namespace CartoonRacer
 
         public static void Own(int index)
         {
+            if (AutoShot.Active || AutoShot.SuppressSaves) return;
 #if UNITY_STANDALONE || UNITY_EDITOR
             if (PromoShot.Active) return;
 #endif

@@ -179,30 +179,6 @@ namespace CartoonRacer
             new Color(0.788f, 0.612f, 0.427f)  // #C99C6D buff-tan sandstone accent
         };
 
-        /// <summary>
-        /// Crisp stepped geological strata sampler (used for arch and horizontal bands by height).
-        /// Returns deep red-brown base with sharp cream, orange and thin dark bedding seams.
-        /// </summary>
-        static Color SampleCrispStrata(float h, float variantShift)
-        {
-            float t = Mathf.Clamp01(h);
-            Color c;
-            if (t < 0.16f)      c = Color.Lerp(RockTalusToe, RockTalusMid, t / 0.16f);
-            else if (t < 0.32f) c = RockDeepA;
-            else if (t < 0.345f) c = RockDarkSeam;
-            else if (t < 0.44f) c = RockCreamBand;
-            else if (t < 0.465f) c = RockDarkSeam;
-            else if (t < 0.63f) c = RockDeepB;
-            else if (t < 0.655f) c = RockDarkSeam;
-            else if (t < 0.75f) c = RockOrangeBnd;
-            else if (t < 0.775f) c = RockDarkSeam;
-            else if (t < 0.87f) c = RockCreamBand;
-            else if (t < 0.90f) c = RockDarkSeam;
-            else                c = RockCapRim;
-
-            return TintVariant(c, variantShift);
-        }
-
         static Color TintVariant(Color c, float shift)
         {
             return new Color(
@@ -340,14 +316,16 @@ namespace CartoonRacer
                 p.y += liftY;
                 verts[i] = p + offset;
 
-                float baseAO = Mathf.Lerp(0.56f, 1.04f, SceneryNoise.SmoothStep(0.0f, 0.48f, hNorm));
-                float band = SceneryNoise.SmoothStep(0.42f, 0.62f, Mathf.Sin(hNorm * 11f + seed * 0.37f) * 0.5f + 0.5f);
-                Color c = Color.Lerp(baseCol, RockCreamBand, band * strataStrength);
+                // Cohesive weathered sandstone gradient from shadowed base to sunlit upper facets
+                // (avoids per-vertex sine banding blotches on coarse icosphere triangles).
+                float baseAO = Mathf.Lerp(0.58f, 1.02f, SceneryNoise.SmoothStep(0.0f, 0.52f, hNorm));
+                float sunWarm = SceneryNoise.SmoothStep(0.55f, 0.98f, hNorm) * strataStrength * 0.45f;
+                Color c = Color.Lerp(baseCol, RockCapTop, sunWarm);
                 c = Color.Lerp(creviceCol, c, baseAO);
                 cols[i] = c;
             }
 
-            b.AddFlatIndexed(verts, cols, sphereTris, topHighlight: 0.14f, facetJitter: 0.035f, seed: seed);
+            b.AddFlatIndexed(verts, cols, sphereTris, topHighlight: 0.14f, facetJitter: 0f, seed: seed);
         }
 
         static void CreateIcosphere(int subdivisions, out Vector3[] vertices, out int[] triangles)
@@ -1052,8 +1030,93 @@ namespace CartoonRacer
         }
 
         // =====================================================================================
-        //  3. NATURAL STONE ARCH — hero landmark (~30 m span, ~21 m tall, stratified red rock)
+        //  3. NATURAL STONE ARCH — hero landmark (~30 m span, ~21 m tall, crisp horizontal strata)
         // =====================================================================================
+
+        struct ArchVert
+        {
+            public Vector3 Pos;
+            public Vector3 Norm;
+            public Vector3 HorizOut;
+        }
+
+        struct ArchTri
+        {
+            public ArchVert A;
+            public ArchVert B;
+            public ArchVert C;
+        }
+
+        struct ArchCutEdge
+        {
+            public ArchVert P0;
+            public ArchVert P1;
+            public int PlaneIdx;
+        }
+
+        static ArchVert LerpArchVert(ArchVert a, ArchVert b, float t)
+        {
+            Vector3 pos = Vector3.Lerp(a.Pos, b.Pos, t);
+            Vector3 nrm = Vector3.Lerp(a.Norm, b.Norm, t);
+            nrm = nrm.sqrMagnitude > 1e-8f ? nrm.normalized : Vector3.up;
+            Vector3 hOut = Vector3.Lerp(a.HorizOut, b.HorizOut, t);
+            return new ArchVert { Pos = pos, Norm = nrm, HorizOut = hOut };
+        }
+
+        static void SplitArchTrisAtY(List<ArchTri> src, float cutY, int planeIdx,
+                                     List<ArchTri> dst, List<ArchCutEdge> cutEdges)
+        {
+            for (int i = 0; i < src.Count; i++)
+            {
+                ArchTri tri = src[i];
+                float d0 = tri.A.Pos.y - cutY;
+                float d1 = tri.B.Pos.y - cutY;
+                float d2 = tri.C.Pos.y - cutY;
+
+                bool s0 = d0 >= 0f;
+                bool s1 = d1 >= 0f;
+                bool s2 = d2 >= 0f;
+
+                if ((s0 && s1 && s2) || (!s0 && !s1 && !s2))
+                {
+                    dst.Add(tri);
+                    continue;
+                }
+
+                // Isolate the lone vertex on one side while preserving cyclic winding (vL, v1, v2).
+                ArchVert vL, v1, v2;
+                float dL, d1v, d2v;
+                if (s0 != s1 && s0 != s2)
+                {
+                    vL = tri.A; dL = d0; v1 = tri.B; d1v = d1; v2 = tri.C; d2v = d2;
+                }
+                else if (s1 != s0 && s1 != s2)
+                {
+                    vL = tri.B; dL = d1; v1 = tri.C; d1v = d2; v2 = tri.A; d2v = d0;
+                }
+                else
+                {
+                    vL = tri.C; dL = d2; v1 = tri.A; d1v = d0; v2 = tri.B; d2v = d1;
+                }
+
+                float t1 = Mathf.Clamp01(dL / (dL - d1v));
+                float t2 = Mathf.Clamp01(dL / (dL - d2v));
+                ArchVert m1 = LerpArchVert(vL, v1, t1);
+                ArchVert m2 = LerpArchVert(vL, v2, t2);
+                m1.Pos.y = cutY;
+                m2.Pos.y = cutY;
+
+                if (Vector3.Cross(m1.Pos - vL.Pos, m2.Pos - vL.Pos).sqrMagnitude > 1e-8f)
+                    dst.Add(new ArchTri { A = vL, B = m1, C = m2 });
+                if (Vector3.Cross(v1.Pos - m1.Pos, v2.Pos - m1.Pos).sqrMagnitude > 1e-8f)
+                    dst.Add(new ArchTri { A = m1, B = v1, C = v2 });
+                if (Vector3.Cross(v2.Pos - m1.Pos, m2.Pos - m1.Pos).sqrMagnitude > 1e-8f)
+                    dst.Add(new ArchTri { A = m1, B = v2, C = m2 });
+
+                if ((m2.Pos - m1.Pos).sqrMagnitude > 1e-6f)
+                    cutEdges.Add(new ArchCutEdge { P0 = m1, P1 = m2, PlaneIdx = planeIdx });
+            }
+        }
 
         static Mesh BuildStoneArch()
         {
@@ -1061,8 +1124,8 @@ namespace CartoonRacer
             const int seed = 7717;
             var rng = new System.Random(seed);
 
-            const int stations = 21;
-            const int radial = 12;
+            const int stations = 28;
+            const int radial = 14;
             const float spanHalf = 14.8f;
             const float peakY = 20.5f;
 
@@ -1074,24 +1137,31 @@ namespace CartoonRacer
             {
                 float u = i / (float)(stations - 1);
                 float s = u * 2f - 1f;
-                float archY = (1f - s * s);
-                float x = s * spanHalf + Mathf.Sin(u * Mathf.PI * 2f) * 0.90f;
-                float y = -2.2f + Mathf.Pow(Mathf.Max(0f, archY), 0.78f) * (peakY + 2.2f)
-                        + Mathf.Sin(u * Mathf.PI * 3f) * 0.40f;
-                float z = Mathf.Sin(s * Mathf.PI) * 1.10f;
+                float absS = Mathf.Abs(s);
+                float archY = 1f - s * s;
+
+                float x = s * spanHalf + Mathf.Sin(u * Mathf.PI * 2f) * 0.85f;
+                float y = -2.4f + Mathf.Pow(Mathf.Max(0f, archY), 0.78f) * (peakY + 2.4f)
+                        + Mathf.Sin(u * Mathf.PI * 3f) * 0.34f;
+                float z = Mathf.Sin(s * Mathf.PI) * 1.05f;
                 spine[i] = new Vector3(x, y, z);
 
-                float footFlare = Mathf.Pow(Mathf.Abs(s), 2.1f);
-                float shoulderBulge = Mathf.Exp(-Mathf.Pow((s + 0.45f) * 3.5f, 2f)) * 1.05f;
-                radN[i] = 2.55f + footFlare * 2.85f + shoulderBulge;
-                radB[i] = 2.95f + footFlare * 2.45f + shoulderBulge * 0.6f;
+                // Wide sturdy flared feet tapering smoothly into a rounded sculpted sandstone span.
+                float footFlare = Mathf.Pow(absS, 2.2f);
+                float wideFoot = SceneryNoise.SmoothStep(0.66f, 1.0f, absS);
+                float shoulderBulge = Mathf.Exp(-Mathf.Pow((s + 0.42f) * 3.2f, 2f)) * 0.92f;
+                radN[i] = 2.42f + footFlare * 3.05f + wideFoot * 1.15f + shoulderBulge;
+                radB[i] = 2.82f + footFlare * 2.50f + wideFoot * 0.95f + shoulderBulge * 0.55f;
             }
 
             Vector3[] tangents, normals, binormals;
             ComputeFrames(spine, Vector3.forward, out tangents, out normals, out binormals);
 
-            var verts = new Vector3[stations * radial];
-            var cols = new Color[stations * radial];
+            // Build smooth unclipped tube positions first to compute silky rounded vertex normals.
+            int gridCount = stations * radial;
+            var gridPos = new Vector3[gridCount];
+            var gridNorm = new Vector3[gridCount];
+            var gridHoriz = new Vector3[gridCount];
 
             for (int i = 0; i < stations; i++)
             {
@@ -1107,27 +1177,14 @@ namespace CartoonRacer
                     Vector3 dir = n * Mathf.Cos(a) + bn * Mathf.Sin(a);
                     Vector3 rawPos = c + n * (Mathf.Cos(a) * rn) + bn * (Mathf.Sin(a) * rb);
 
-                    // Keep surface smoothly sculpted (no noisy facet blotches).
-                    float noise = SceneryNoise.Fbm3D(rawPos.x * 0.09f, rawPos.y * 0.10f, rawPos.z * 0.09f, 2, seed) * 2f - 1f;
-                    float shelf = Mathf.Sin(rawPos.y * 0.85f) * 0.16f;
-                    Vector3 pos = rawPos + dir * (noise * 0.42f + shelf);
-
-                    int idx = i * radial + j;
-                    verts[idx] = pos;
-
-                    // Crisp world-Y sandstone strata aligned cleanly across both legs of the arch.
-                    float hNorm = Mathf.Clamp01((pos.y + 1.5f) / (peakY + 3.5f));
-                    Color col = SampleCrispStrata(hNorm, -0.15f);
-
-                    float underAO = dir.y < 0f ? Mathf.Lerp(1.0f, 0.56f, -dir.y) : 1.0f;
-                    float baseAO = Mathf.Lerp(0.68f, 1.0f, SceneryNoise.SmoothStep(-1.0f, 3.5f, pos.y));
-                    float mul = Mathf.Clamp(underAO * baseAO, 0.42f, 1.10f);
-                    cols[idx] = ScaleColor(col, mul);
+                    // Low-frequency sculpted sandstone roundness (no high-frequency blotches).
+                    float noise = SceneryNoise.Fbm3D(rawPos.x * 0.08f, rawPos.y * 0.08f, rawPos.z * 0.08f, 2, seed) * 2f - 1f;
+                    gridPos[i * radial + j] = rawPos + dir * (noise * 0.30f);
                 }
             }
 
-            var tris = new int[(stations - 1) * radial * 6];
-            int t = 0;
+            // Accumulate area-weighted smooth normals across the continuous tube.
+            var baseTris = new List<ArchTri>((stations - 1) * radial * 2);
             for (int i = 0; i < stations - 1; i++)
             {
                 int r0 = i * radial;
@@ -1140,15 +1197,149 @@ namespace CartoonRacer
                     int p10 = r1 + j;
                     int p11 = r1 + jNext;
 
-                    tris[t++] = p00; tris[t++] = p01; tris[t++] = p11;
-                    tris[t++] = p00; tris[t++] = p11; tris[t++] = p10;
+                    Vector3 fn0 = Vector3.Cross(gridPos[p01] - gridPos[p00], gridPos[p11] - gridPos[p00]);
+                    gridNorm[p00] += fn0; gridNorm[p01] += fn0; gridNorm[p11] += fn0;
+
+                    Vector3 fn1 = Vector3.Cross(gridPos[p11] - gridPos[p00], gridPos[p10] - gridPos[p00]);
+                    gridNorm[p00] += fn1; gridNorm[p11] += fn1; gridNorm[p10] += fn1;
                 }
             }
 
-            // Smooth normals remove diagonal checker facets across the curved sandstone span.
-            b.AddSmoothIndexed(verts, cols, tris);
+            for (int k = 0; k < gridCount; k++)
+            {
+                Vector3 n = gridNorm[k].sqrMagnitude > 1e-8f ? gridNorm[k].normalized : Vector3.up;
+                gridNorm[k] = n;
+                Vector3 h = new Vector3(n.x, 0f, n.z);
+                float hLen = h.magnitude;
+                if (hLen > 0.15f)
+                    gridHoriz[k] = (h / hLen) * SceneryNoise.SmoothStep(0.15f, 0.55f, hLen);
+                else
+                    gridHoriz[k] = Vector3.zero;
+            }
 
-            // Chunky rocky talus boulders piled around both feet of the arch.
+            for (int i = 0; i < stations - 1; i++)
+            {
+                int r0 = i * radial;
+                int r1 = (i + 1) * radial;
+                for (int j = 0; j < radial; j++)
+                {
+                    int jNext = (j + 1) % radial;
+                    int p00 = r0 + j;
+                    int p01 = r0 + jNext;
+                    int p10 = r1 + j;
+                    int p11 = r1 + jNext;
+
+                    ArchVert v00 = new ArchVert { Pos = gridPos[p00], Norm = gridNorm[p00], HorizOut = gridHoriz[p00] };
+                    ArchVert v01 = new ArchVert { Pos = gridPos[p01], Norm = gridNorm[p01], HorizOut = gridHoriz[p01] };
+                    ArchVert v10 = new ArchVert { Pos = gridPos[p10], Norm = gridNorm[p10], HorizOut = gridHoriz[p10] };
+                    ArchVert v11 = new ArchVert { Pos = gridPos[p11], Norm = gridNorm[p11], HorizOut = gridHoriz[p11] };
+
+                    baseTris.Add(new ArchTri { A = v00, B = v01, C = v11 });
+                    baseTris.Add(new ArchTri { A = v00, B = v11, C = v10 });
+                }
+            }
+
+            // 5 exact horizontal band cut heights -> 6 crisp geological sandstone bands of varied widths
+            // with 3 to 4.2 cm physical in/out ledges and doubled vertices at every band transition.
+            // Warm red-brown / terracotta / ochre-buff palette matching the Mesa (zero white blotches).
+            float[] cutYs = { 3.2f, 7.6f, 10.8f, 15.6f, 19.1f };
+            float[] bandLedge = { +0.022f, -0.014f, +0.018f, -0.016f, +0.012f, +0.038f };
+            Color warmOchreBand = new Color(0.792f, 0.558f, 0.352f); // warm sunlit ochre-buff, never stark white
+            Color[] bandCols =
+            {
+                Color.Lerp(RockTalusMid, RockDeepA, 0.55f), // Band 0: flared talus-red foot
+                RockDeepA,                                   // Band 1: deep red-brown cliff
+                warmOchreBand,                               // Band 2: narrower warm ochre stratum
+                RockDeepB,                                   // Band 3: rich dark terracotta
+                RockOrangeBnd,                               // Band 4: warm orange sandstone
+                RockCapRim                                   // Band 5: crown caprock
+            };
+
+            var curTris = baseTris;
+            var nextTris = new List<ArchTri>(baseTris.Count + 512);
+            var cutEdges = new List<ArchCutEdge>(256);
+
+            for (int p = 0; p < cutYs.Length; p++)
+            {
+                nextTris.Clear();
+                SplitArchTrisAtY(curTris, cutYs[p], p, nextTris, cutEdges);
+                var swap = curTris;
+                curTris = nextTris;
+                nextTris = swap;
+            }
+
+            // Emit all clipped band triangles with doubled vertices at band boundaries and smooth normals within each band.
+            int triCount = curTris.Count;
+            var outVerts = new Vector3[triCount * 3];
+            var outNorms = new Vector3[triCount * 3];
+            var outCols = new Color[triCount * 3];
+            var outTris = new int[triCount * 3];
+
+            for (int ti = 0; ti < triCount; ti++)
+            {
+                ArchTri tri = curTris[ti];
+                float midY = (tri.A.Pos.y + tri.B.Pos.y + tri.C.Pos.y) * (1f / 3f);
+                int band = 0;
+                while (band < cutYs.Length && midY > cutYs[band]) band++;
+
+                float ledge = bandLedge[band];
+                Color baseCol = bandCols[band];
+
+                for (int k = 0; k < 3; k++)
+                {
+                    ArchVert v = k == 0 ? tri.A : (k == 1 ? tri.B : tri.C);
+                    int vi = ti * 3 + k;
+
+                    outVerts[vi] = v.Pos + v.HorizOut * ledge;
+                    outNorms[vi] = v.Norm;
+
+                    Color col = baseCol;
+                    if (band == bandCols.Length - 1 && v.Norm.y > 0.30f)
+                    {
+                        float topT = SceneryNoise.SmoothStep(0.30f, 0.85f, v.Norm.y);
+                        col = Color.Lerp(col, RockCapTop, topT * 0.80f);
+                    }
+
+                    float underAO = v.Norm.y < 0f ? Mathf.Lerp(1.0f, 0.62f, -v.Norm.y) : 1.0f;
+                    float baseAO = band == 0
+                        ? Mathf.Lerp(0.76f, 1.0f, SceneryNoise.SmoothStep(-1.4f, 2.4f, v.Pos.y))
+                        : 1.0f;
+                    outCols[vi] = ScaleColor(col, Mathf.Clamp(underAO * baseAO, 0.48f, 1.06f));
+                    outTris[vi] = vi;
+                }
+            }
+            b.AddSmoothWithNormals(outVerts, outNorms, outCols, outTris);
+
+            // Seal every 3-4 cm horizontal ledge step with a crisp bevel lip quad (watertight, catches sun & seam shadow).
+            for (int e = 0; e < cutEdges.Count; e++)
+            {
+                ArchCutEdge edge = cutEdges[e];
+                int lo = edge.PlaneIdx;
+                int hi = lo + 1;
+                float lLo = bandLedge[lo];
+                float lHi = bandLedge[hi];
+                float step = lHi - lLo;
+                if (Mathf.Abs(step) < 1e-4f) continue;
+
+                Vector3 aLo = edge.P0.Pos + edge.P0.HorizOut * lLo;
+                Vector3 bLo = edge.P1.Pos + edge.P1.HorizOut * lLo;
+                Vector3 aHi = edge.P0.Pos + edge.P0.HorizOut * lHi;
+                Vector3 bHi = edge.P1.Pos + edge.P1.HorizOut * lHi;
+
+                Vector3 nMid = (edge.P0.Norm + edge.P1.Norm) * 0.5f;
+                Vector3 lipHint = (step > 0f ? Vector3.down : Vector3.up)
+                                + new Vector3(nMid.x, 0f, nMid.z) * 0.25f;
+                Color lipCol = step > 0f
+                    ? RockDarkSeam
+                    : Color.Lerp(bandCols[lo], RockCapTop, 0.42f);
+
+                if (Vector3.Dot(Vector3.Cross(bLo - aLo, bHi - aLo), lipHint) >= 0f)
+                    b.AddFlatQuad(aLo, bLo, bHi, aHi, lipCol, lipCol, lipCol, lipCol);
+                else
+                    b.AddFlatQuad(aLo, aHi, bHi, bLo, lipCol, lipCol, lipCol, lipCol);
+            }
+
+            // Compact sandstone talus boulders grounding both wide feet of the arch (keeps total arch < 2,500 tris).
             Color baseRock = RockTints[0];
             Color darkRock = Palette.Darker(baseRock, 0.45f);
             for (int leg = -1; leg <= 1; leg += 2)
@@ -1158,18 +1349,18 @@ namespace CartoonRacer
                 for (int k = 0; k < 4; k++)
                 {
                     float ang = (k / 4f) * (Mathf.PI * 2f) + SceneryNoise.Range(rng, -0.4f, 0.4f);
-                    float dist = SceneryNoise.Range(rng, 4.2f, 7.6f);
+                    float dist = SceneryNoise.Range(rng, 4.6f, 7.8f);
                     Vector3 bp = foot + new Vector3(Mathf.Cos(ang) * dist, -0.3f, Mathf.Sin(ang) * dist);
                     Vector3 bs = new Vector3(
-                        SceneryNoise.Range(rng, 2.0f, 3.8f),
-                        SceneryNoise.Range(rng, 1.4f, 2.8f),
-                        SceneryNoise.Range(rng, 1.8f, 3.4f));
+                        SceneryNoise.Range(rng, 2.0f, 3.6f),
+                        SceneryNoise.Range(rng, 1.3f, 2.6f),
+                        SceneryNoise.Range(rng, 1.8f, 3.2f));
                     Quaternion br = Quaternion.Euler(
                         SceneryNoise.Range(rng, -12f, 12f),
                         SceneryNoise.Range(rng, 0f, 360f),
                         SceneryNoise.Range(rng, -12f, 12f));
-                    AddFacetedRock(b, bp, bs, br, subdiv: 1, seed: seed + leg * 100 + k * 37,
-                        Color.Lerp(baseRock, RockTints[1], (float)rng.NextDouble() * 0.5f), darkRock, 0.18f);
+                    AddFacetedRock(b, bp, bs, br, subdiv: k == 0 ? 1 : 0, seed: seed + leg * 100 + k * 37,
+                        Color.Lerp(baseRock, RockTints[1], (float)rng.NextDouble() * 0.5f), darkRock, 0.16f);
                 }
             }
 
@@ -1510,47 +1701,31 @@ namespace CartoonRacer
             Color tipCol = Palette.Lighter(leafCol, 0.18f);
             Color coreDark = new Color(leafCol.r * 0.42f, leafCol.g * 0.44f, leafCol.b * 0.36f);
 
-            // 4-5 overlapping chunky organic lobes -> 80-100 tris per shrub (reads lush & bushy at scale).
+            // 4-5 overlapping varied-size smooth sagebrush lobes (176 / 208 tris) with crown-centred normals & sway!
             int lobes = 4 + (variant & 1);
-            Vector3[] unitVerts;
-            int[] unitTris;
-            CreateIcosphere(0, out unitVerts, out unitTris);
+            Vector3 bushCenter = new Vector3(0f, 0.42f, 0f);
+            Vector3 bushRadii = new Vector3(1.12f, 0.78f, 1.12f);
 
             for (int l = 0; l < lobes; l++)
             {
                 bool centerLobe = l == 0;
                 float ang = centerLobe ? 0f : ((l - 1) / (float)(lobes - 1)) * (Mathf.PI * 2f) + SceneryNoise.Range(rng, -0.35f, 0.35f);
                 float dist = centerLobe ? 0f : SceneryNoise.Range(rng, 0.34f, 0.62f);
-                float rXZ = centerLobe ? SceneryNoise.Range(rng, 0.54f, 0.68f) : SceneryNoise.Range(rng, 0.38f, 0.56f);
+                float rXZ = centerLobe ? SceneryNoise.Range(rng, 0.56f, 0.70f) : SceneryNoise.Range(rng, 0.38f, 0.56f);
                 float rY = rXZ * SceneryNoise.Range(rng, 0.58f, 0.84f);
 
                 Vector3 lobePos = new Vector3(
                     Mathf.Cos(ang) * dist,
                     (centerLobe ? rY * 0.72f : rY * 0.56f) + SceneryNoise.Range(rng, -0.04f, 0.08f),
                     Mathf.Sin(ang) * dist);
-
+                Vector3 rad = new Vector3(rXZ, rY, rXZ * SceneryNoise.Range(rng, 0.90f, 1.12f));
                 Color lobeBase = SceneryNoise.JitterColor(leafCol, 0.045f, rng);
-                var verts = new Vector3[unitVerts.Length];
-                var cols = new Color[unitVerts.Length];
 
-                for (int i = 0; i < unitVerts.Length; i++)
-                {
-                    Vector3 d = unitVerts[i];
-                    float n = SceneryNoise.Value3D(d.x * 2.4f + l * 3.1f, d.y * 2.4f, d.z * 2.4f, seed + l * 43);
-                    float amp = 0.78f + n * 0.46f;
-                    Vector3 p = new Vector3(d.x * rXZ * amp, d.y * rY * amp, d.z * rXZ * amp) + lobePos;
-                    if (p.y < -0.06f) p.y = -0.06f;
-                    verts[i] = p;
-
-                    float heightT = SceneryNoise.SmoothStep(0.0f, 0.85f, p.y);
-                    float outerT = SceneryNoise.SmoothStep(0.18f, 0.88f, new Vector2(p.x, p.z).magnitude);
-                    float ao = Mathf.Lerp(0.48f, 1.0f, Mathf.Clamp01(heightT * 0.72f + outerT * 0.42f));
-                    Color c = Color.Lerp(lobeBase, tipCol, heightT * 0.48f);
-                    cols[i] = Color.Lerp(coreDark, c, ao);
-                }
-
-                b.AddFlatIndexed(verts, cols, unitTris, topHighlight: 0.12f, facetJitter: 0.03f,
-                    seed: seed + l * 31, normalUpBias: 0.52f);
+                FoliageMeshes.AddSmoothCrownLobe(b, lobePos, rad,
+                    highDetail: centerLobe, scallopAmp: 0.17f, seed: seed + l * 43,
+                    bushCenter, bushRadii, minY: -0.05f, maxY: 1.12f,
+                    swayMinY: 0.06f, swayMaxY: 1.12f, maxSwayWeight: 0.44f,
+                    coreDark, lobeBase, tipCol);
             }
 
             return b.ToMesh("Shrub_" + variant);
@@ -1587,19 +1762,19 @@ namespace CartoonRacer
                 Vector3 p0R = root + sideDir * wBase;
                 Vector3 tip = root + outDir * lean + Vector3.up * h;
 
-                Color cBase = Color.Lerp(rootCol, midCol, 0.35f);
-                Color cTip = SceneryNoise.JitterColor(tipCol, 0.035f, rng);
+                Color cBase = FoliageMeshes.WithFoliageAlpha(Color.Lerp(rootCol, midCol, 0.35f), 0f);
+                Color cMid  = FoliageMeshes.WithFoliageAlpha(midCol, 0.28f);
+                Color cTip  = FoliageMeshes.WithFoliageAlpha(SceneryNoise.JitterColor(tipCol, 0.035f, rng), 0.54f);
 
-                // Double-sided arched triangle blade + slight mid bend via quad?
-                // 1 quad + 0 cap = 2 tris per side = 4 tris/blade -> 24 tris/tuft.
+                // Double-sided arched triangle blade + slight mid bend: 4 tris/blade -> 24 tris/tuft.
                 Vector3 midCenter = root + outDir * (lean * 0.42f) + Vector3.up * (h * 0.54f);
                 Vector3 p1L = midCenter - sideDir * (wBase * 0.48f);
 
-                b.AddFlatTriangle(p0L, p1L, p0R, cBase, midCol, cBase, normalUpBias: 0.72f);
-                b.AddFlatTriangle(p1L, tip, p0R, midCol, cTip, cBase, normalUpBias: 0.72f);
+                b.AddFlatTriangle(p0L, p1L, p0R, cBase, cMid, cBase, normalUpBias: 0.72f);
+                b.AddFlatTriangle(p1L, tip, p0R, cMid, cTip, cBase, normalUpBias: 0.72f);
 
-                b.AddFlatTriangle(p0R, p1L, p0L, cBase, midCol, cBase, normalUpBias: 0.72f);
-                b.AddFlatTriangle(p0R, tip, p1L, cBase, cTip, midCol, normalUpBias: 0.72f);
+                b.AddFlatTriangle(p0R, p1L, p0L, cBase, cMid, cBase, normalUpBias: 0.72f);
+                b.AddFlatTriangle(p0R, tip, p1L, cBase, cTip, cMid, normalUpBias: 0.72f);
             }
 
             return b.ToMesh("GrassTuft_" + variant);

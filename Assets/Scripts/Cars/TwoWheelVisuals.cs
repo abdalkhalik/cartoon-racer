@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -7,6 +8,27 @@ namespace CartoonRacer
     public static class BikeVisualBuilder
     {
         public const float WheelRadius = 0.62f;
+
+        // Tunable bike rider seat & scrambler control anchors in vehicle space at rest.
+        public const float RiderScale = 1.45f;
+        public static readonly Vector3 RiderHipsPos      = new Vector3( 0.00f, 1.40f, -0.44f);
+        public static readonly Vector3 RiderHandLeftPos  = new Vector3(-0.475f, 1.560f, 0.625f);
+        public static readonly Vector3 RiderHandRightPos = new Vector3( 0.475f, 1.560f, 0.625f);
+        public static readonly Vector3 RiderFootLeftPos  = new Vector3(-0.29f,  0.483f, 0.02f);
+        public static readonly Vector3 RiderFootRightPos = new Vector3( 0.29f,  0.483f, 0.02f);
+        public const float RiderHipsPitchDeg     = 20f;
+        public const float RiderChestPitchDeg    = 18f;
+        public const float RiderGripPitchDeg     = 20f;
+        public const float RiderGripBacksweepDeg = 12f;
+        public const float RiderFootToeOutDeg    = 8f;
+
+        // Tunable crafted scrambler steering & suspension constants.
+        public static readonly Vector3 ScramblerSteerAxis = new Vector3(0f, 0.8867f, -0.4623f).normalized;
+        public const float ScramblerSteerMaxDeg    = 26f;
+        public const float ScramblerSteerMinDeg    = 5f;
+        public const float ScramblerSteerWalkSpeed = 2f;
+        public const float ScramblerForkTravel     = 0.10f;
+        public const float ScramblerSwingMaxDeg    = 7f;
 
         public static CarVisual Create(Transform parent, Color bodyColor, string name = "Visual")
         {
@@ -64,23 +86,27 @@ namespace CartoonRacer
                 new Vector3(0.28f, 0.62f, -0.95f), new Vector3(0.15f, 0.55f, 0.15f), chrome,
                 new Vector3(100f, 0f, 0f));
 
-            // Rider: the shared cartoon character, hunched over the tank, plus legs on the pegs.
+            // Rider: crafted RiderRig when available, otherwise primitive torso + legs on pegs.
             Transform head; Transform[] arms;
             visual.Driver = DriverVisualBuilder.Create(t, new Vector3(0f, 1.28f, -0.34f),
                 DriverStyle.For(bodyColor), DriverPose.Handlebars, 1f, out head, out arms);
             visual.DriverHead = head;
             visual.DriverArms = arms;
+            ConfigureBikeRider(visual, t);
 
-            Build.Part("Leg_L", PrimitiveType.Capsule, t,
-                new Vector3(-0.30f, 0.92f, -0.34f), new Vector3(0.19f, 0.34f, 0.19f), suit,
-                new Vector3(-20f, 0f, 8f));
-            Build.Part("Leg_R", PrimitiveType.Capsule, t,
-                new Vector3(0.30f, 0.92f, -0.34f), new Vector3(0.19f, 0.34f, 0.19f), suit,
-                new Vector3(-20f, 0f, -8f));
-            Build.Part("Boot_L", PrimitiveType.Cube, t,
-                new Vector3(-0.32f, 0.58f, -0.12f), new Vector3(0.18f, 0.14f, 0.34f), trim);
-            Build.Part("Boot_R", PrimitiveType.Cube, t,
-                new Vector3(0.32f, 0.58f, -0.12f), new Vector3(0.18f, 0.14f, 0.34f), trim);
+            if (visual.Rider == null)
+            {
+                Build.Part("Leg_L", PrimitiveType.Capsule, t,
+                    new Vector3(-0.30f, 0.92f, -0.34f), new Vector3(0.19f, 0.34f, 0.19f), suit,
+                    new Vector3(-20f, 0f, 8f));
+                Build.Part("Leg_R", PrimitiveType.Capsule, t,
+                    new Vector3(0.30f, 0.92f, -0.34f), new Vector3(0.19f, 0.34f, 0.19f), suit,
+                    new Vector3(-20f, 0f, -8f));
+                Build.Part("Boot_L", PrimitiveType.Cube, t,
+                    new Vector3(-0.32f, 0.58f, -0.12f), new Vector3(0.18f, 0.14f, 0.34f), trim);
+                Build.Part("Boot_R", PrimitiveType.Cube, t,
+                    new Vector3(0.32f, 0.58f, -0.12f), new Vector3(0.18f, 0.14f, 0.34f), trim);
+            }
 
             // Two inline wheels, front steers.
             var wheels = new List<Transform>();
@@ -97,6 +123,10 @@ namespace CartoonRacer
 
         static CarVisual CreateCrafted(Transform parent, Color bodyColor, string name)
         {
+            CarVisual scrambler = CreateCraftedScrambler(parent, bodyColor, name);
+            if (scrambler != null)
+                return scrambler;
+
             var root = Build.Empty(name, parent);
             var visual = root.AddComponent<CarVisual>();
             visual.Root = root.transform;
@@ -373,27 +403,31 @@ namespace CartoonRacer
                 rearTyre, rearRim, wheelHub, spokesMesh, brakeRotor, rearSprocket,
                 tyre, frameMat, chrome, dark);
 
-            // ---- 8. Rider leaning forward over the tank + bent legs & motocross boots -------
+            // ---- 8. Rider leaning forward over the tank + fallback legs & motocross boots ---
             Transform head; Transform[] arms;
             visual.Driver = DriverVisualBuilder.Create(t, new Vector3(0f, 1.24f, -0.30f),
                 DriverStyle.For(bodyColor), DriverPose.Handlebars, 0.96f, out head, out arms);
             visual.DriverHead = head;
             visual.DriverArms = arms;
+            ConfigureBikeRider(visual, t);
 
-            Mesh legL = MeshKit.GetOrCreateShared("Bike_RiderLegL", () => BuildRiderLeg(-1f));
-            Mesh legR = MeshKit.GetOrCreateShared("Bike_RiderLegR", () => BuildRiderLeg( 1f));
-            Mesh kneePad = MeshKit.GetOrCreateShared("Bike_KneePad", () => MeshKit.Sphere(0.095f, 8));
-            Mesh bootMesh = MeshKit.GetOrCreateShared("Bike_Boot",
-                () => MeshKit.RoundedBox(new Vector3(0.16f, 0.14f, 0.34f), 0.042f, 1));
-
-            for (int side = -1; side <= 1; side += 2)
+            if (visual.Rider == null)
             {
-                string tag = side < 0 ? "L" : "R";
-                VehicleKitUtil.AddMeshPart("RiderLeg_" + tag, t, side < 0 ? legL : legR, suit, Vector3.zero, Vector3.zero, false);
-                VehicleKitUtil.AddMeshPart("KneePad_" + tag, t, kneePad, dark,
-                    new Vector3(side * 0.29f, 0.94f, -0.02f), Vector3.zero, false);
-                VehicleKitUtil.AddMeshPart("Boot_" + tag, t, bootMesh, trim,
-                    new Vector3(side * 0.30f, 0.56f, -0.08f), Vector3.zero, false);
+                Mesh legL = MeshKit.GetOrCreateShared("Bike_RiderLegL", () => BuildRiderLeg(-1f));
+                Mesh legR = MeshKit.GetOrCreateShared("Bike_RiderLegR", () => BuildRiderLeg( 1f));
+                Mesh kneePad = MeshKit.GetOrCreateShared("Bike_KneePad", () => MeshKit.Sphere(0.095f, 8));
+                Mesh bootMesh = MeshKit.GetOrCreateShared("Bike_Boot",
+                    () => MeshKit.RoundedBox(new Vector3(0.16f, 0.14f, 0.34f), 0.042f, 1));
+
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    string tag = side < 0 ? "L" : "R";
+                    VehicleKitUtil.AddMeshPart("RiderLeg_" + tag, t, side < 0 ? legL : legR, suit, Vector3.zero, Vector3.zero, false);
+                    VehicleKitUtil.AddMeshPart("KneePad_" + tag, t, kneePad, dark,
+                        new Vector3(side * 0.29f, 0.94f, -0.02f), Vector3.zero, false);
+                    VehicleKitUtil.AddMeshPart("Boot_" + tag, t, bootMesh, trim,
+                        new Vector3(side * 0.30f, 0.56f, -0.08f), Vector3.zero, false);
+                }
             }
 
             visual.Wheels = new[] { wheelF, wheelR };
@@ -401,6 +435,143 @@ namespace CartoonRacer
             visual.BodyRenderers = bodyRenderers.ToArray();
             visual.TailLights = new[] { tailMr };
             return visual;
+        }
+
+        static CarVisual CreateCraftedScrambler(Transform parent, Color bodyColor, string name)
+        {
+            bool hi = DriverVisualBuilder.NextRiderHi;
+            CraftedAsset machineAsset = MachineKit.LoadMachine("scrambler", hi);
+            if (machineAsset == null)
+                return null;
+
+            var root = Build.Empty(name, parent);
+            var visual = root.AddComponent<CarVisual>();
+            visual.Root = root.transform;
+            visual.BaseScale = Vector3.one;
+            var t = root.transform;
+
+            MachineInstance built = MachineKit.Build(machineAsset, t, bodyColor, hi);
+            if (built == null)
+            {
+                Build.SafeDestroy(root);
+                return null;
+            }
+
+            Transform bodyNode = built.Node("body");
+            Transform swingNode = built.Node("swing");
+            Transform forkNode = built.Node("fork");
+            Transform wheelF = built.Node("wheelF");
+            Transform wheelR = built.Node("wheelR");
+
+            var wheels = new List<Transform>(2);
+            if (wheelF != null) wheels.Add(wheelF);
+            if (wheelR != null) wheels.Add(wheelR);
+
+            visual.Wheels = wheels.ToArray();
+            visual.FrontWheels = wheelF != null ? new[] { wheelF } : new Transform[0];
+            visual.CraftedWheels = true;
+            visual.CraftedWheelRadius = WheelRadius;
+            visual.SteerFork = forkNode;
+            visual.SteerAxis = ScramblerSteerAxis;
+            visual.SteerMaxDeg = ScramblerSteerMaxDeg;
+            visual.SteerMinDeg = ScramblerSteerMinDeg;
+            visual.SteerWalkSpeed = ScramblerSteerWalkSpeed;
+            visual.ForkCompressionTravel = ScramblerForkTravel;
+            visual.RearSwing = swingNode;
+            visual.SwingCompressionMaxDeg = ScramblerSwingMaxDeg;
+            visual.CacheCraftedRestPose();
+
+            MachineKit.BindVisualRenderers(visual, built, "scrambler", bodyColor, hi);
+
+            // Handlebar grips sit under the fork node so hands stay locked onto the bars while steering.
+            Transform gripParent = forkNode != null ? forkNode : t;
+            Vector3 gripLPos = gripParent.InverseTransformPoint(t.TransformPoint(RiderHandLeftPos));
+            Vector3 gripRPos = gripParent.InverseTransformPoint(t.TransformPoint(RiderHandRightPos));
+            var gripL = Build.Empty("RiderHand_L", gripParent, gripLPos).transform;
+            gripL.localRotation = Quaternion.Euler(RiderGripPitchDeg, -RiderGripBacksweepDeg, 0f);
+            var gripR = Build.Empty("RiderHand_R", gripParent, gripRPos).transform;
+            gripR.localRotation = Quaternion.Euler(RiderGripPitchDeg,  RiderGripBacksweepDeg, 0f);
+
+            // Foot pegs sit on the bike frame; toes point forward and 8 degrees out.
+            Transform pegParent = bodyNode != null ? bodyNode : t;
+            Vector3 pegLPos = pegParent.InverseTransformPoint(t.TransformPoint(RiderFootLeftPos));
+            Vector3 pegRPos = pegParent.InverseTransformPoint(t.TransformPoint(RiderFootRightPos));
+            var pegL = Build.Empty("RiderFoot_L", pegParent, pegLPos).transform;
+            pegL.localRotation = Quaternion.Euler(0f, -RiderFootToeOutDeg, 0f);
+            var pegR = Build.Empty("RiderFoot_R", pegParent, pegRPos).transform;
+            pegR.localRotation = Quaternion.Euler(0f,  RiderFootToeOutDeg, 0f);
+
+            if (!DriverVisualBuilder.NextVehicleType.HasValue)
+                DriverVisualBuilder.NextVehicleType = VehicleType.Bike;
+            Transform head; Transform[] arms;
+            visual.Driver = DriverVisualBuilder.Create(t, new Vector3(0f, 1.24f, -0.30f),
+                DriverStyle.For(bodyColor), DriverPose.Handlebars, 0.96f, out head, out arms);
+            visual.DriverHead = head;
+            visual.DriverArms = arms;
+            ConfigureBikeRider(visual, t, gripL, gripR, pegL, pegR);
+
+            return visual;
+        }
+
+        static void ConfigureBikeRider(CarVisual visual, Transform visualRoot,
+                                       Transform handL = null, Transform handR = null,
+                                       Transform footL = null, Transform footR = null)
+        {
+            var rig = visual.Driver != null ? visual.Driver.GetComponent<RiderRig>() : null;
+            if (rig == null) return;
+
+            visual.Rider = rig;
+
+            if (handL == null)
+            {
+                handL = Build.Empty("RiderHand_L", visualRoot, RiderHandLeftPos).transform;
+                handL.localRotation = Quaternion.Euler(RiderGripPitchDeg, -RiderGripBacksweepDeg, 0f);
+            }
+            if (handR == null)
+            {
+                handR = Build.Empty("RiderHand_R", visualRoot, RiderHandRightPos).transform;
+                handR.localRotation = Quaternion.Euler(RiderGripPitchDeg,  RiderGripBacksweepDeg, 0f);
+            }
+
+            if (footL == null)
+            {
+                footL = Build.Empty("RiderFoot_L", visualRoot, RiderFootLeftPos).transform;
+                footL.localRotation = Quaternion.Euler(0f, -RiderFootToeOutDeg, 0f);
+            }
+            if (footR == null)
+            {
+                footR = Build.Empty("RiderFoot_R", visualRoot, RiderFootRightPos).transform;
+                footR.localRotation = Quaternion.Euler(0f,  RiderFootToeOutDeg, 0f);
+            }
+
+            rig.Seat(new RiderSeat
+            {
+                Space = visualRoot,
+                Scale = RiderScale,
+                HipsPos = RiderHipsPos,
+                HipsPitchDeg = RiderHipsPitchDeg,
+                ChestPitchDeg = RiderChestPitchDeg,
+                HandLeftTarget = handL,
+                HandLeftPos = Vector3.zero,
+                HandLeftRot = Quaternion.identity,
+                HandRightTarget = handR,
+                HandRightPos = Vector3.zero,
+                HandRightRot = Quaternion.identity,
+                FootLeftTarget = footL,
+                FootLeftPos = Vector3.zero,
+                FootLeftRot = Quaternion.identity,
+                FootRightTarget = footR,
+                FootRightPos = Vector3.zero,
+                FootRightRot = Quaternion.identity,
+                KneeLeftDir = new Vector3(-0.32f, 0.08f, 1.00f).normalized,
+                KneeRightDir = new Vector3(0.32f, 0.08f, 1.00f).normalized,
+                ElbowLeftDir = new Vector3(-0.78f, -0.58f, -0.24f).normalized,
+                ElbowRightDir = new Vector3(0.78f, -0.58f, -0.24f).normalized,
+                UseArmIK = true,
+                UseLegIK = true,
+                Standing = false,
+                DefaultVehicle = VehicleType.Bike
+            });
         }
 
         static Transform BuildCraftedWheel(Transform parent, string name, Vector3 pos,

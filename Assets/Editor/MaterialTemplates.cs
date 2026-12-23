@@ -23,6 +23,9 @@ namespace CartoonRacerEditor
             Shader lit = Find("Universal Render Pipeline/Lit", "Universal Render Pipeline/Simple Lit", "Standard");
             Shader unlit = Find("Universal Render Pipeline/Unlit", "Unlit/Color");
             Shader particle = Find("Universal Render Pipeline/Particles/Unlit", "Particles/Standard Unlit");
+            Shader crafted = Find("CartoonRacer/Crafted", "Universal Render Pipeline/Lit", "Standard");
+            Shader scenery = Find("CartoonRacer/SceneryLit", "Universal Render Pipeline/Lit", "Standard");
+            Shader trackSurface = Find("CartoonRacer/TrackSurface", "Universal Render Pipeline/Lit", "Standard");
 
             Make("CR_Lit", lit, null);
 
@@ -57,6 +60,70 @@ namespace CartoonRacerEditor
                 m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
                 m.SetOverrideTag("RenderType", "Transparent");
                 m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            });
+
+            Make("CR_Crafted", crafted, m =>
+            {
+                if (m.HasProperty("_PaintColor")) m.SetColor("_PaintColor", Color.white);
+                if (m.HasProperty("_IsGlass")) m.SetFloat("_IsGlass", 0f);
+                if (m.HasProperty("_SrcBlend")) m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.One);
+                if (m.HasProperty("_DstBlend")) m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.Zero);
+                if (m.HasProperty("_ZWrite")) m.SetFloat("_ZWrite", 1f);
+                m.DisableKeyword("_CRAFTED_GLASS");
+            });
+
+            Make("CR_CraftedGlass", crafted, m =>
+            {
+                if (m.HasProperty("_IsGlass")) m.SetFloat("_IsGlass", 1f);
+                if (m.HasProperty("_SrcBlend")) m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                if (m.HasProperty("_DstBlend")) m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                if (m.HasProperty("_ZWrite")) m.SetFloat("_ZWrite", 0f);
+                m.EnableKeyword("_CRAFTED_GLASS");
+                m.SetOverrideTag("RenderType", "Transparent");
+                m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+                m.SetShaderPassEnabled("ShadowCaster", false);
+                m.SetShaderPassEnabled("DepthOnly", false);
+                m.SetShaderPassEnabled("DepthNormals", false);
+            });
+
+            Make("CR_TrackSurface", trackSurface, m =>
+            {
+                m.enableInstancing = true;
+                if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", new Color(0.36f, 0.37f, 0.40f, 1f));
+                if (m.HasProperty("_SecondaryColor")) m.SetColor("_SecondaryColor", new Color(0.45f, 0.44f, 0.38f, 1f));
+                if (m.HasProperty("_SurfaceKind")) m.SetFloat("_SurfaceKind", 0f);
+                if (m.HasProperty("_HasRoadUV")) m.SetFloat("_HasRoadUV", 1f);
+                m.DisableKeyword("_CR_RICH");
+            });
+
+            // Pins the _CR_RICH shader keyword variant so device builds never strip Best-tier surface detail.
+            Make("CR_TrackSurface_Rich", trackSurface, m =>
+            {
+                m.enableInstancing = true;
+                if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", new Color(0.36f, 0.37f, 0.40f, 1f));
+                if (m.HasProperty("_SecondaryColor")) m.SetColor("_SecondaryColor", new Color(0.45f, 0.44f, 0.38f, 1f));
+                if (m.HasProperty("_SurfaceKind")) m.SetFloat("_SurfaceKind", 0f);
+                if (m.HasProperty("_HasRoadUV")) m.SetFloat("_HasRoadUV", 1f);
+                m.EnableKeyword("_CR_RICH");
+            });
+
+            // Pins SceneryLit (base + _CR_RICH foliage variant) so device builds never strip Best-tier leaf detail.
+            Make("CR_Scenery", scenery, m =>
+            {
+                m.enableInstancing = true;
+                if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", Color.white);
+                if (m.HasProperty("_NoiseScale")) m.SetFloat("_NoiseScale", 0.055f);
+                if (m.HasProperty("_NoiseStrength")) m.SetFloat("_NoiseStrength", 0f);
+                m.DisableKeyword("_CR_RICH");
+            });
+
+            Make("CR_Scenery_Rich", scenery, m =>
+            {
+                m.enableInstancing = true;
+                if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", Color.white);
+                if (m.HasProperty("_NoiseScale")) m.SetFloat("_NoiseScale", 0.055f);
+                if (m.HasProperty("_NoiseStrength")) m.SetFloat("_NoiseStrength", 0f);
+                m.EnableKeyword("_CR_RICH");
             });
 
             AssetDatabase.SaveAssets();

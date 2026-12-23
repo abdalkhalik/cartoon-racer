@@ -13,6 +13,10 @@ Shader "CartoonRacer/GradientSky"
         _CloudCover ("Cloud Cover", Range(0.0, 1.0)) = 0.32
         _CloudScale ("Cloud Scale", Range(0.5, 12.0)) = 2.6
         _CloudSpeed ("Cloud Speed", Range(0.0, 1.0)) = 0.03
+        _Overcast ("Weather Overcast", Range(0.0, 1.0)) = 0.0
+        _LightningFlash ("Lightning Cloud Glow", Range(0.0, 1.0)) = 0.0
+        _BelowDetail ("Below-Horizon Sea/Land Detail", Range(0.0, 1.0)) = 0.0
+        _BelowAccentColor ("Below-Horizon Sea/Land Accent", Color) = (0.14, 0.54, 0.84, 1)
     }
 
     SubShader
@@ -51,6 +55,10 @@ Shader "CartoonRacer/GradientSky"
                 float _CloudCover;
                 float _CloudScale;
                 float _CloudSpeed;
+                float _Overcast;
+                float _LightningFlash;
+                float _BelowDetail;
+                half4 _BelowAccentColor;
             CBUFFER_END
 
             struct Attributes
@@ -123,6 +131,9 @@ Shader "CartoonRacer/GradientSky"
 
                 float3 dir = normalize(input.viewDirWS);
                 float sharpness = max(_HorizonSharpness, 0.25);
+                float3 sunDir = normalize(_SunDirection.xyz + float3(0.0, 0.0001, 0.0));
+                float sunDot = max(0.0, dot(dir, sunDir));
+                float overcast = saturate(_Overcast);
 
                 half3 col;
                 if (dir.y >= 0.0)
@@ -132,22 +143,41 @@ Shader "CartoonRacer/GradientSky"
                 }
                 else
                 {
-                    float groundT = 1.0 - pow(1.0 - saturate(-dir.y), max(sharpness * 0.75, 1.0));
-                    col = lerp(_HorizonColor.rgb, _BottomColor.rgb, (half)groundT);
+                    float down = saturate(-dir.y);
+                    float groundT = 1.0 - pow(1.0 - down, max(sharpness * 0.75, 1.0));
+                    half3 belowCol = _BottomColor.rgb;
+
+                    // Visible distant sea & sunlit land patchwork below plane levels.
+                    if (_BelowDetail > 0.001)
+                    {
+                        float2 groundUV = dir.xz / (down + 0.14) * 1.15;
+                        float landNoise = ValueNoise(groundUV * 1.1 + float2(7.3, 19.1)) * 0.65
+                                        + ValueNoise(groundUV * 2.9 + float2(31.4, 5.7)) * 0.35;
+                        float coastMask = smoothstep(0.42, 0.60, landNoise);
+                        half3 seaCol = _BelowAccentColor.rgb;
+                        half3 landCol = _BottomColor.rgb * (half)lerp(0.86, 1.12, ValueNoise(groundUV * 5.2 + float2(11.0, 23.0)));
+                        // Soft sun shimmer on the sea far below.
+                        float seaGlint = pow(saturate(dot(normalize(float3(dir.x, -dir.y, dir.z)), sunDir)), 24.0) * (1.0 - coastMask) * (1.0 - overcast);
+                        half3 surfaceCol = lerp(seaCol, landCol, (half)coastMask) + _SunColor.rgb * (half)(seaGlint * 0.35);
+                        // Gentle aerial perspective blends far sea/land smoothly into the horizon.
+                        float detailFade = smoothstep(0.015, 0.22, down) * saturate(_BelowDetail);
+                        belowCol = lerp(belowCol, surfaceCol, (half)detailFade);
+                    }
+
+                    col = lerp(_HorizonColor.rgb, belowCol, (half)groundT);
                 }
 
-                // Sun disc and warm atmospheric halo
-                float3 sunDir = normalize(_SunDirection.xyz + float3(0.0, 0.0001, 0.0));
-                float sunDot = max(0.0, dot(dir, sunDir));
+                // Sun disc and warm atmospheric halo (softened naturally by overcast weather).
                 float sunDist = length(dir - sunDir);
                 float sunSize = max(_SunSize, 0.005);
 
                 float halo = pow(sunDot, 10.0) * 0.30 + pow(sunDot, 48.0) * 0.45;
                 float disc = 1.0 - smoothstep(sunSize * 0.75, sunSize * 1.15, sunDist);
                 float aboveHorizon = smoothstep(-0.06, 0.06, dir.y);
-                col += _SunColor.rgb * (half)((halo * 0.65 + disc * 1.45) * aboveHorizon);
+                float sunVis = (1.0 - overcast * 0.82);
+                col += _SunColor.rgb * (half)((halo * 0.65 * (1.0 - overcast * 0.55) + disc * 1.45 * sunVis) * aboveHorizon);
 
-                // Soft scrolling FBM clouds projected onto a dome above the horizon
+                // Soft scrolling FBM clouds projected onto a dome above the horizon with sunlit tops.
                 if (dir.y > 0.01 && _CloudCover > 0.001)
                 {
                     float2 uv = dir.xz / (dir.y + 0.25) * _CloudScale;
@@ -159,9 +189,21 @@ Shader "CartoonRacer/GradientSky"
                     float cloudMask = smoothstep(cover - 0.15, cover + 0.15, n);
                     float horizonFade = smoothstep(0.02, 0.25, dir.y);
 
-                    half sunTint = (half)lerp(0.90, 1.10, saturate(sunDot * 0.6 + 0.4));
-                    half3 cloudCol = _CloudColor.rgb * sunTint;
-                    half blend = (half)(cloudMask * horizonFade * lerp(0.55, 0.85, coverage));
+                    // Sculpted lighting: bright sunlit crests, softer cool-tinted undersides.
+                    float core = smoothstep(cover, min(1.0, cover + 0.36), n);
+                    half sunTint = (half)lerp(0.92, 1.12, saturate(sunDot * 0.55 + 0.45) * (1.0 - overcast * 0.55));
+                    half3 cloudBase = lerp(_CloudColor.rgb * half3(0.76h, 0.83h, 0.94h), _CloudColor.rgb * half3(0.56h, 0.62h, 0.72h), (half)overcast);
+                    half3 cloudLit = _CloudColor.rgb * sunTint;
+                    half3 cloudCol = lerp(cloudBase, cloudLit, (half)lerp(0.32, 1.0, core));
+
+                    // Soft non-strobing sheet-lightning illumination inside storm clouds.
+                    if (_LightningFlash > 0.001)
+                    {
+                        float flashZone = smoothstep(0.25, 0.85, n) * smoothstep(0.08, 0.55, dir.y);
+                        cloudCol += half3(0.62h, 0.74h, 0.96h) * (half)(_LightningFlash * flashZone * 0.95);
+                    }
+
+                    half blend = (half)(cloudMask * horizonFade * lerp(0.58, 0.92, coverage));
                     col = lerp(col, cloudCol, blend);
                 }
 

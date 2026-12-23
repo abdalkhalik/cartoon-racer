@@ -11,6 +11,10 @@ namespace CartoonRacer
         public bool Handbrake;   // drift
         public bool UsePower;    // fire the held power-up
         public bool Fire;        // tanks only: fire the main gun
+        public bool RollLeft;    // planes: barrel roll left (one-shot)
+        public bool RollRight;   // planes: barrel roll right (one-shot)
+        public bool Loop;        // planes: loop-the-loop (one-shot)
+        public bool Boost;       // fire stunt boost (one-shot)
 
         public void Clear()
         {
@@ -19,6 +23,10 @@ namespace CartoonRacer
             Handbrake = false;
             UsePower = false;
             Fire = false;
+            RollLeft = false;
+            RollRight = false;
+            Loop = false;
+            Boost = false;
         }
     }
 
@@ -28,7 +36,7 @@ namespace CartoonRacer
     /// to fake grip, and the handbrake lowers that grip to drift.
     /// </summary>
     [RequireComponent(typeof(Rigidbody))]
-    public class CarController : MonoBehaviour
+    public partial class CarController : MonoBehaviour
     {
         [Header("Identity")]
         public string DisplayName = "Racer";
@@ -58,25 +66,51 @@ namespace CartoonRacer
         public float DriftChargeRate = 0.45f;
         public float SeparationForce = 18f;
         public float SpinStrength = 2.2f;
-        public float FlightClimbRate = 3.5f;
-        public float FlightMaxClimb = 3.2f;
 
         [Header("Tyre model")]
-        public float TyreMaxSteerDeg = 30f;
-        public float TyreSteerFalloff = 14f;
-        public float TyreSteerRate = 4f;
+        public float TyreMaxSteerDeg = 32f;
+        public float TyreSteerFalloff = 21f;
+        public float TyreSteerRate = 6.5f;
         public float TyreB = 12f;
         public float TyreC = 1.45f;
-        public float TyreGripScale = 1.5f;
+        public float TyrePeakSlipAsphaltDeg = 7f;
+        public float TyrePeakSlipLooseDeg = 12f;
+        public float TyreGripScale = 0.90f;
+        public float TyreLongGripRatio = 1.50f;
+        public float TyreLoadSensitivity = 0.25f;
+        public float TyreRelaxLength = 0.75f;
+        public float TyreRearGripBias = 1.03f;
         public float TyreDriveFront = 0.35f;
-        // Handbrake response is steep between 0.55 and 0.65, so change these in small steps.
-        public float TyreHandbrakeGrip = 0.60f;
+        // Handbrake response is steep between 0.45 and 0.60, so change these in small steps.
+        public float TyreHandbrakeGrip = 0.55f;
         public float TyreHandbrakeLock = 0.30f;
+        public float TyreDriftTargetDeg = 31f;
+        public float TyreDriftHoldGain = 18f;
+        public float TyreDriftYawDamping = 6.0f;
+        public float TyreCasterAlign = 0.88f;
         public float TyreAngularDamping = 0.6f;
-        public float TyreRollPitchDamping = 3.5f;
-        public float TyreAntiRoll = 60f;
-        public float TyreRollAssist = 14f;
-        public float TyreLateralStability = 0.5f;
+        public float TyreRollPitchDamping = 5.5f;
+        public float TyreSpringStrength = 58f;
+        public float TyreSpringDamper = 10.5f;
+        public float TyreComHeight = 0.08f;
+        public float TyreRollTransferHeight = 1.25f;
+        public float TyrePitchTransferHeight = 0.70f;
+        public float TyreAntiRoll = 22f;
+        public float TyreAntiRollHard = 95f;
+        public float TyreRollAssist = 30f;
+        public float TyreLateralStability = 0.65f;
+        public float TyreAirMaxSteerDeg = 10f;
+        public float TyreAirSpinRateRad = 5.5f;
+        public float TyreAirFlipRateRad = 5.2f;
+        public float TyreTouchdownAbsorbDeg = 12f;
+        public float TyreTouchdownAbsorbSec = 0.26f;
+        public float TyreTouchdownAbsorbRate = 18f;
+        public float TyreAirProbeDist = 20f;
+        public float TyreLowGripTcThreshold = 0.65f;
+        public float TyreLowGripTcPeakSlip = 1.06f;
+        public float TyreLowGripTcCornerSlip = 0.62f;
+        public float TyreLowGripDriveBoost = 1.20f;
+        public float TyreLowGripVisualSpin = 6.0f;
 
         /// <summary>Set at spawn; planes use it to stay near the course.</summary>
         public WaypointTrack TrackRef;
@@ -97,8 +131,15 @@ namespace CartoonRacer
         public float SpeedKmh { get { return Body != null ? Body.linearVelocity.magnitude * 3.6f : 0f; } }
         public float SpeedFactor { get { return Mathf.Clamp01(Mathf.Abs(ForwardSpeed) / Mathf.Max(1f, TopSpeed)); } }
         public float AirTime { get; private set; }
-        /// <summary>How far a plane is rolled into its turn, -1..1. Drives the visual bank.</summary>
-        public float BankFraction { get { return _bankFraction; } }
+        public float LeanDeg { get; private set; }
+        public float PitchDeg { get; private set; }
+        public bool IsTumbling { get; private set; }
+        public float TumbleTime { get; private set; }
+        public bool IsPlaning { get; private set; }
+        public float StallAmount { get; private set; }
+        public float WaterContact { get; private set; }
+        public float FrontCompression { get; private set; }
+        public float RearCompression { get; private set; }
 
         // ---- tyre model debug telemetry (read-only) ------------------------------------
         public float SlipFrontDeg { get; private set; }
@@ -110,9 +151,47 @@ namespace CartoonRacer
         public Vector3[] WheelPoint { get { return _wheelPoint; } }
         public Vector3[] WheelNormal { get { return _wheelNormal; } }
         public bool[] WheelOffRoad { get { return _wheelOffRoad; } }
+        public float[] WheelCompression { get { return _wheelCompression01; } }
         public Vector3 GroundNormal { get { return _groundNormal; } }
         public float AssistStrength { get { return IsPlayer ? PhysicsSettings.PlayerAssist : 1f; } }
         bool UseTyreModel { get { return Vehicle == VehicleType.Car && PhysicsSettings.UseTyreModel; } }
+        public bool OwnsDynamics
+        {
+            get
+            {
+                switch (Vehicle)
+                {
+                    case VehicleType.Bike: return BikeOwnsDynamics;
+                    case VehicleType.Boat:
+                    case VehicleType.Speedboat: return WaterOwnsDynamics;
+                    case VehicleType.Plane: return FlightOwnsDynamics;
+                    default: return false;
+                }
+            }
+        }
+        bool OwnsSuspension
+        {
+            get
+            {
+                if (Vehicle.IsWater()) return WaterOwnsSuspension();
+                if (Vehicle == VehicleType.Plane) return FlightOwnsSuspension();
+                return false;
+            }
+        }
+        bool OwnsUprighting
+        {
+            get
+            {
+                switch (Vehicle)
+                {
+                    case VehicleType.Bike: return BikeOwnsUprighting();
+                    case VehicleType.Boat:
+                    case VehicleType.Speedboat: return WaterOwnsUprighting();
+                    case VehicleType.Plane: return FlightOwnsUprighting();
+                    default: return false;
+                }
+            }
+        }
 
         // ---- status effects (driven by power-ups and obstacles) -------------------------
         public float BoostTimer;
@@ -129,6 +208,9 @@ namespace CartoonRacer
 
         /// <summary>The road this level is made of. Set by GameDirector right after spawn.</summary>
         public SurfaceProfile Surface = SurfaceProfile.For(SurfaceType.Asphalt);
+
+        /// <summary>Upgrade multipliers applied to physics; defaults to neutral for audits and un-upgraded rides.</summary>
+        public UpgradeEffects UpgradeEffects = UpgradeEffects.Neutral;
         public bool ShieldActive { get { return ShieldTimer > 0f; } }
         public bool Frozen { get { return FreezeTimer > 0f; } }
 
@@ -142,12 +224,7 @@ namespace CartoonRacer
         Vector3[] _springPoints;
         Vector3 _groundNormal = Vector3.up;
         float _bobPhase;
-        float _flightOffset;
-        float _climbRate;      // metres/sec of climb, with inertia
-        float _airEnergy;      // -1 climbing hard .. +1 diving hard
-        float _bankFraction;   // -1..1, how far the plane is rolled into its turn
         float _carContactTimer;
-        float _minHoverDist = 99f;
         float _spinDirection = 1f;
         bool _offRoad;
         float _offRoadSpeed = 1f;
@@ -160,6 +237,12 @@ namespace CartoonRacer
         Vector3 _respawnPos;
         Quaternion _respawnRot;
         float _respawnCooldown;
+        RiderState _riderState;
+        float _riderSteer;
+        float _landImpact;
+        Vector3 _hitLocal;
+        bool _celebrate;
+        bool _dejected;
 
         // Preallocated per-wheel contact buffers for the tyre model (0,1 = front, 2,3 = rear).
         readonly bool[] _wheelGrounded = new bool[4];
@@ -169,10 +252,21 @@ namespace CartoonRacer
         readonly float[] _wheelLoadN = new float[4];
         readonly float[] _wheelGrip = new float[4];
         readonly float[] _wheelCompression = new float[4];
+        readonly float[] _wheelCompression01 = new float[4];
+        readonly float[] _wheelSlipAlpha = new float[4];
+        readonly RaycastHit[] _tyreAirHits = new RaycastHit[4];
         float _steerDelta;
+        float _steerMemory;
+        float _flickTimer;
+        float _flickDir;
         float _wheelbase = 2.64f;
         float _classicAngularDamping = 3.5f;
         bool _slipDrifting;
+        bool _tyreWasGrounded = true;
+        float _tyreAirTime;
+        float _tyreTouchdownTimer;
+        bool _tyreAirStunt;
+        float _tyreWheelSpinBonus;
         bool _overlayChecked;
 
         void Awake()
@@ -205,17 +299,14 @@ namespace CartoonRacer
 
         void BuildSprings()
         {
-            if (Vehicle == VehicleType.Speedboat)
+            if (Vehicle.IsWater())
             {
-                // Long narrow planing hull: weight on the transom so the bow lifts under power.
-                _springPoints = new[]
+                Vector3[] waterSprings = BuildWaterSprings();
+                if (waterSprings != null)
                 {
-                    new Vector3(-0.55f, RideHeight,  1.95f),
-                    new Vector3( 0.55f, RideHeight,  1.95f),
-                    new Vector3(-0.58f, RideHeight, -1.75f),
-                    new Vector3( 0.58f, RideHeight, -1.75f)
-                };
-                return;
+                    _springPoints = waterSprings;
+                    return;
+                }
             }
 
             if (Vehicle == VehicleType.Tank)
@@ -233,15 +324,7 @@ namespace CartoonRacer
 
             if (Vehicle == VehicleType.Bike)
             {
-                // Two-wheelers ride on a narrow diamond: front/rear carry the weight, small
-                // side outriggers stop physics roll (the lean is done cosmetically in the visual).
-                _springPoints = new[]
-                {
-                    new Vector3( 0.00f, RideHeight,  1.20f),
-                    new Vector3( 0.00f, RideHeight, -1.10f),
-                    new Vector3(-0.42f, RideHeight,  0.05f),
-                    new Vector3( 0.42f, RideHeight,  0.05f)
-                };
+                _springPoints = BuildBikeSprings();
                 return;
             }
             _springPoints = new[]
@@ -263,66 +346,16 @@ namespace CartoonRacer
             switch (vehicle)
             {
                 case VehicleType.Plane:
-                    // Floats well above the course on soft springs; slidey, no downforce.
-                    RideHeight = 4.6f;
-                    SuspensionTravel = 2.6f;
-                    SpringStrength = 55f;
-                    SpringDamper = 9f;
-                    DownForce = 0f;
-                    Grip = 2.8f;
-                    DriftGrip = 1.8f;
-                    TurnSpeed = 72f;   // wide, committed arcs — a plane, not a car
-                    TopSpeed = 32f;
-                    EnginePower = 24f;
-                    RollingDrag = 0.7f;
+                    ConfigureFlight();
                     break;
 
                 case VehicleType.Boat:
-                    // Heavy in the water: winds up slowly, slides wide, leans into the swell.
-                    RideHeight = 1.15f;
-                    SuspensionTravel = 0.9f;
-                    SpringStrength = 85f;
-                    SpringDamper = 8f;
-                    DownForce = 5f;
-                    Grip = 2.6f;
-                    DriftGrip = 1.4f;
-                    TurnSpeed = 84f;
-                    TopSpeed = 26f;
-                    EnginePower = 18f;
-                    RollingDrag = 2.4f;
+                case VehicleType.Speedboat:
+                    ConfigureWater(vehicle);
                     break;
 
                 case VehicleType.Bike:
-                    // Motorbike: quick, twitchy, a touch slidey — rewards late braking.
-                    RideHeight = 0.85f;
-                    SuspensionTravel = 0.45f;
-                    SpringStrength = 130f;
-                    SpringDamper = 11f;
-                    DownForce = 14f;
-                    Grip = 9f;
-                    DriftGrip = 2.4f;
-                    TurnSpeed = 128f;
-                    TopSpeed = 30f;
-                    EnginePower = 26f;
-                    RollingDrag = 1.4f;
-                    break;
-
-                case VehicleType.Speedboat:
-                    // Planing race hull: the fastest thing on water. Rides high and light, carries
-                    // huge speed down the straights, and washes wide unless you lift for the turn.
-                    RideHeight = 1.05f;
-                    SuspensionTravel = 0.8f;
-                    SpringStrength = 105f;
-                    SpringDamper = 7.5f;
-                    DownForce = 7f;
-                    Grip = 3.4f;
-                    DriftGrip = 1.6f;
-                    TurnSpeed = 96f;
-                    TopSpeed = 38f;
-                    EnginePower = 30f;
-                    RollingDrag = 1.5f;
-                    BrakePower = 17f;         // no brakes on water — you coast it off
-                    ReversePower = 7f;
+                    ConfigureBike();
                     break;
 
                 case VehicleType.Tank:
@@ -379,9 +412,13 @@ namespace CartoonRacer
                     gameObject.AddComponent<TyreDebugOverlay>();
             }
 
-            float targetAngularDamping = UseTyreModel ? 0f : _classicAngularDamping;
-            if (Body.angularDamping != targetAngularDamping)
-                Body.angularDamping = targetAngularDamping;
+            bool ownsDynamics = OwnsDynamics;
+            if (!ownsDynamics)
+            {
+                float targetAngularDamping = UseTyreModel ? 0f : _classicAngularDamping;
+                if (Body.angularDamping != targetAngularDamping)
+                    Body.angularDamping = targetAngularDamping;
+            }
 
             TickTimers(dt);
 
@@ -389,54 +426,164 @@ namespace CartoonRacer
             ForwardSpeed = Vector3.Dot(vel, transform.forward);
             LateralSpeed = Vector3.Dot(vel, transform.right);
 
-            ApplySuspension(dt);
+            if (!OwnsSuspension)
+                ApplySuspension(dt);
             ApplyWeightTransfer(dt);
-            ApplyDrive(dt);
-            if (UseTyreModel)
+            if (ownsDynamics)
             {
-                ApplyTyreForces(dt);
+                StepOwnDynamics(dt);
             }
             else
             {
-                ApplySteering(dt);
-                ApplyGripAndDrag(dt);
+                ApplyDrive(dt);
+                if (UseTyreModel)
+                {
+                    ApplyTyreForces(dt);
+                }
+                else
+                {
+                    ApplySteering(dt);
+                    ApplyGripAndDrag(dt);
+                }
+                ApplySelfLeveling(dt);
+                if (UseTyreModel) ApplyTyreAngularDamping();
+                if (Vehicle == VehicleType.Plane) StepFlight(dt);
+                else if (Vehicle == VehicleType.Bike) StepBike(dt);
+                else if (Vehicle.IsWater()) StepWater(dt);
             }
-            ApplySelfLeveling(dt);
-            if (UseTyreModel) ApplyTyreAngularDamping();
-            if (Vehicle == VehicleType.Plane) ApplyFlightCentering();
+            if (Weather.Active && ControlsEnabled && !Frozen)
+            {
+                if (Vehicle == VehicleType.Plane && !IsInManoeuvre)
+                    Body.AddForce(Weather.WindVector * 0.35f, ForceMode.Acceleration);
+                else if (Vehicle.IsWater())
+                    Body.AddForce(Weather.WindVector * 0.18f, ForceMode.Acceleration);
+            }
             CheckFlipped(dt);
 
             _lastVelocity = Body.linearVelocity;
+            ClearOneShotInputs();
+        }
+
+        void StepOwnDynamics(float dt)
+        {
+            switch (Vehicle)
+            {
+                case VehicleType.Bike: StepBikeDynamics(dt); break;
+                case VehicleType.Boat:
+                case VehicleType.Speedboat: StepWaterDynamics(dt); break;
+                case VehicleType.Plane: StepFlightDynamics(dt); break;
+            }
+        }
+
+        void ClearOneShotInputs()
+        {
+            Input.RollLeft = false;
+            Input.RollRight = false;
+            Input.Loop = false;
+            Input.Boost = false;
+        }
+
+        /// <summary>
+        /// Sets the rider's post-race mood from finishing position:
+        /// 1..3 celebrate, 4..5 dejected, 0 (or anything else) clears both.
+        /// </summary>
+        public void SetFinishMood(int position)
+        {
+            _celebrate = position >= 1 && position <= 3;
+            _dejected = position >= 4 && position <= 5;
         }
 
         void Update()
         {
             float dt = Time.deltaTime;
+
+            float bankSteer;
+            float bankRollDeg;
+            float bankVertVel = 0f;
+            if (Vehicle == VehicleType.Plane)
+                GetFlightBank(out bankSteer, out bankVertVel, out bankRollDeg);
+            else if (Vehicle.IsWater())
+                GetWaterBank(out bankSteer, out bankRollDeg);
+            else if (Vehicle == VehicleType.Bike)
+                GetBikeBank(out bankSteer, out bankRollDeg);
+            else if (UseTyreModel)
+            {
+                // Tyre cars lean and pitch physically on their springs — skip cosmetic roll bank.
+                bankSteer = 0f;
+                bankRollDeg = 0f;
+            }
+            else
+            {
+                bankSteer = Input.Steer * SpeedFactor;
+                bankRollDeg = 8f;    // cars lean a little too
+            }
+
+            // Matches the cosmetic bank shown by Visual.ApplyBank, right positive per spec.
+            if (!OwnsDynamics)
+            {
+                if (UseTyreModel)
+                {
+                    float upDot = Vector3.Dot(transform.up, Vector3.up);
+                    float rightDot = Vector3.Dot(transform.right, Vector3.up);
+                    float physRollDeg = (upDot * upDot + rightDot * rightDot > 1e-6f)
+                        ? -Mathf.Atan2(rightDot, upDot) * Mathf.Rad2Deg
+                        : 0f;
+                    LeanDeg = Mathf.Lerp(LeanDeg, physRollDeg, 12f * dt);
+                    float physPitchDeg = Mathf.Asin(Mathf.Clamp(transform.forward.y, -1f, 1f)) * Mathf.Rad2Deg;
+                    PitchDeg = Mathf.Lerp(PitchDeg, physPitchDeg, 12f * dt);
+                }
+                else
+                {
+                    LeanDeg = Mathf.Lerp(LeanDeg, bankSteer * bankRollDeg, 5f * dt);
+                }
+            }
+
+            float rawSteer = ControlsEnabled && !Frozen ? Mathf.Clamp(Input.Steer, -1f, 1f) : 0f;
+            float rawThrottle = ControlsEnabled && !Frozen ? Mathf.Clamp(Input.Throttle, -1f, 1f) : 0f;
+            _riderSteer = Mathf.Lerp(_riderSteer, rawSteer, 10f * dt);
+
+            if (_landImpact > 0f || _hitLocal.sqrMagnitude > 0f)
+            {
+                float decay = Mathf.Exp(-7.5f * dt);
+                _landImpact *= decay;
+                if (_landImpact < 0.001f) _landImpact = 0f;
+                _hitLocal *= decay;
+                if (_hitLocal.sqrMagnitude < 1e-6f) _hitLocal = Vector3.zero;
+            }
+
+            _riderState.Vehicle = Vehicle;
+            _riderState.Steer = _riderSteer;
+            _riderState.Throttle = rawThrottle;
+            _riderState.SpeedFactor = SpeedFactor;
+            _riderState.LeanDeg = LeanDeg;
+            _riderState.PitchDeg = PitchDeg;
+            _riderState.Airborne = !IsGrounded;
+            _riderState.AirTime = AirTime;
+            _riderState.LandImpact = _landImpact;
+            _riderState.HitLocal = _hitLocal;
+            _riderState.Drifting = IsDrifting;
+            _riderState.Boosting = BoostTimer > 0f;
+            _riderState.Tumbling = IsTumbling;
+            _riderState.TumbleTime = TumbleTime;
+            _riderState.Celebrate = _celebrate;
+            _riderState.Dejected = _dejected;
+
             if (Visual != null)
             {
-                float wheelSteer = UseTyreModel
-                    ? Mathf.Clamp(_steerDelta / Mathf.Max(0.01f, TyreMaxSteerDeg * Mathf.Deg2Rad), -1f, 1f)
-                    : (IsDrifting ? Input.Steer * 1.6f : Input.Steer);
-                Visual.UpdateWheels(ForwardSpeed, wheelSteer, dt);
+                float wheelSteer = Vehicle == VehicleType.Bike && BikeOwnsDynamics
+                    ? Mathf.Clamp(BarAngleDeg / 26f, -1f, 1f)
+                    : (UseTyreModel
+                        ? Mathf.Clamp(_steerDelta / Mathf.Max(0.01f, TyreMaxSteerDeg * Mathf.Deg2Rad), -1f, 1f)
+                        : (IsDrifting ? Input.Steer * 1.6f : Input.Steer));
+                float visualWheelSpeed = UseTyreModel ? ForwardSpeed + _tyreWheelSpinBonus : ForwardSpeed;
+                Visual.UpdateWheels(visualWheelSpeed, wheelSteer, dt);
                 _stretch = Mathf.Lerp(_stretch, Mathf.Clamp01(Input.Throttle) * SpeedFactor, 5f * dt);
                 _landSquash = Mathf.Lerp(_landSquash, 0f, 6f * dt);
                 Visual.ApplySquash(_stretch, _landSquash, dt);
                 Visual.WobbleAntenna(SpeedFactor, dt);
                 Visual.SetBrakeLights(Input.Throttle < -0.05f || Input.Handbrake);
-
-                if (Vehicle == VehicleType.Plane)
-                    // Bank follows the real roll state, so the wings match what the plane does.
-                    Visual.ApplyBank(_bankFraction, Body.linearVelocity.y, 34f, dt);
-                else if (Vehicle == VehicleType.Boat)
-                    Visual.ApplyBank(Input.Steer, 0f, 12f, dt);
-                else if (Vehicle == VehicleType.Bike)
-                    Visual.ApplyBank(Input.Steer * SpeedFactor, 0f, 30f, dt);   // hangs off in corners
-                else if (Vehicle == VehicleType.Speedboat)
-                    Visual.ApplyBank(Input.Steer * SpeedFactor, 0f, 22f, dt);   // heels hard into the turn
-                else
-                    Visual.ApplyBank(Input.Steer * SpeedFactor, 0f, 8f, dt);    // cars lean a little too
-
-                Visual.UpdateDriver(Input.Steer, SpeedFactor, dt);
+                Visual.ApplyBank(bankSteer, bankVertVel, bankRollDeg, dt);
+                Visual.UpdateDriver(in _riderState, dt);
             }
         }
 
@@ -499,28 +646,28 @@ namespace CartoonRacer
         void ApplySuspension(float dt)
         {
             int grounded = 0;
-            _minHoverDist = 99f;
+            if (Vehicle == VehicleType.Plane) ResetFlightHoverDist();
 
             // Boats ride a gentle swell; planes add the player's climb/dive offset.
             float targetRide = RideHeight;
-            if (Vehicle == VehicleType.Boat)
-                // Wallows at rest, lifts and settles as it gets up on the plane.
-                targetRide += Mathf.Sin(Time.time * 1.6f + _bobPhase) * (0.30f - 0.16f * SpeedFactor)
-                            + SpeedFactor * 0.18f;
-            else if (Vehicle == VehicleType.Speedboat)
-                // Barely bobs at rest; climbs onto the plane as the speed comes up.
-                targetRide += Mathf.Sin(Time.time * 2.4f + _bobPhase) * 0.12f + SpeedFactor * 0.35f;
+            if (Vehicle.IsWater())
+                targetRide += WaterRideHeightOffset();
             else if (Vehicle == VehicleType.Plane)
-                targetRide += _flightOffset;
+                targetRide += FlightRideHeightOffset();
             else if (Surface.Rumble > 0f)
                 // Road texture: rock and gravel hammer the suspension, ice is glass.
                 targetRide += Mathf.Sin(Time.time * Surface.RumbleRate + _bobPhase) *
                               Surface.Rumble * (0.35f + SpeedFactor);
 
-            float maxDist = targetRide + SuspensionTravel;
+            bool useTyre = UseTyreModel;
+            float springRide = useTyre ? targetRide + 0.05f : targetRide;
+            float springK = useTyre ? TyreSpringStrength : SpringStrength;
+            float damperC = useTyre ? TyreSpringDamper : SpringDamper;
+            float maxDist = springRide + SuspensionTravel;
+            float weatherGrip = Mathf.Max(0.15f, Weather.GripFor(Surface.Type, Vehicle));
+            float upgradeGrip = UpgradeEffects.Grip > 0f ? UpgradeEffects.Grip : 1f;
 
             Vector3 normalSum = Vector3.zero;
-            bool useTyre = UseTyreModel;
 
             for (int i = 0; i < _springPoints.Length; i++)
             {
@@ -531,6 +678,7 @@ namespace CartoonRacer
                     _wheelLoadN[i] = 0f;
                     _wheelGrip[i] = 1f;
                     _wheelCompression[i] = 0f;
+                    _wheelCompression01[i] = 0f;
                 }
 
                 Vector3 world = transform.TransformPoint(_springPoints[i]);
@@ -541,8 +689,8 @@ namespace CartoonRacer
 
                 grounded++;
                 normalSum += hit.normal;
-                if (Vehicle == VehicleType.Plane && hit.distance < _minHoverDist)
-                    _minHoverDist = hit.distance;
+                if (Vehicle == VehicleType.Plane)
+                    RecordFlightHoverDist(hit.distance);
 
                 OffRoadSurface offRoad = null;
                 if (grounded == 1 && Vehicle != VehicleType.Plane)
@@ -560,10 +708,10 @@ namespace CartoonRacer
                     hit.collider.TryGetComponent(out offRoad);
                 }
 
-                float compression = (targetRide - hit.distance) / targetRide;
+                float compression = (springRide - hit.distance) / springRide;
                 Vector3 pointVel = Body.GetPointVelocity(world);
                 float upVel = Vector3.Dot(pointVel, transform.up);
-                float force = (compression * SpringStrength) - (upVel * SpringDamper);
+                float force = (compression * springK) - (upVel * damperC);
                 if (force < 0f) force = 0f;
                 Body.AddForceAtPosition(transform.up * force, world, ForceMode.Acceleration);
 
@@ -581,12 +729,15 @@ namespace CartoonRacer
                     _wheelOffRoad[i] = wheelOffRoad;
                     _wheelLoadN[i] = force * Body.mass;
                     _wheelCompression[i] = compression;
+                    _wheelCompression01[i] = Mathf.Clamp01(compression);
                     float offRoadGrip = offRoad != null ? offRoad.Grip : 1f;
-                    _wheelGrip[i] = Surface.Grip * SurfaceGripBias() * offRoadGrip;
+                    _wheelGrip[i] = Surface.Grip * SurfaceGripBias() * offRoadGrip * weatherGrip * upgradeGrip;
                 }
             }
 
             if (useTyre) ApplyAntiRollBars();
+
+            UpdateSpringCompressionVisuals(dt);
 
             // Track the surface slope so drive forces follow hills instead of ploughing into them.
             _groundNormal = grounded > 0
@@ -594,19 +745,60 @@ namespace CartoonRacer
                 : Vector3.Slerp(_groundNormal, Vector3.up, 2f * dt);
 
             GroundedWheels = grounded;
-            bool wasGrounded = IsGrounded;
-            IsGrounded = grounded > 0;
-            if (grounded == 0) { _offRoad = false; _offRoadSpeed = 1f; _offRoadDrag = 0f; }
+            SetGroundContact(grounded > 0, dt);
+        }
 
-            if (!IsGrounded)
+        void UpdateSpringCompressionVisuals(float dt)
+        {
+            float frontSum = 0f;
+            int frontCount = 0;
+            float rearSum = 0f;
+            int rearCount = 0;
+            int count = Mathf.Min(_springPoints.Length, 4);
+            for (int i = 0; i < count; i++)
             {
+                float c = _wheelCompression01[i];
+                if (_springPoints[i].z > 0.25f)
+                {
+                    frontSum += c;
+                    frontCount++;
+                }
+                else if (_springPoints[i].z < -0.25f)
+                {
+                    rearSum += c;
+                    rearCount++;
+                }
+            }
+
+            float targetFront = frontCount > 0 ? frontSum / frontCount : 0f;
+            float targetRear = rearCount > 0 ? rearSum / rearCount : 0f;
+            float blend = Mathf.Clamp01(12f * dt);
+            FrontCompression = Mathf.Lerp(FrontCompression, targetFront, blend);
+            RearCompression = Mathf.Lerp(RearCompression, targetRear, blend);
+        }
+
+        /// <summary>
+        /// Updates grounded state, air time and touchdown events. Shared by raycast suspension
+        /// and custom dynamics partials that skip the ray springs.
+        /// </summary>
+        void SetGroundContact(bool grounded, float dt)
+        {
+            bool wasGrounded = IsGrounded;
+            IsGrounded = grounded;
+            if (!grounded)
+            {
+                _offRoad = false;
+                _offRoadSpeed = 1f;
+                _offRoadDrag = 0f;
                 AirTime += dt;
             }
             else
             {
                 if (!wasGrounded && AirTime > 0.25f)
                 {
-                    _landSquash = Mathf.Clamp01(AirTime * 0.9f);
+                    float landScale = UpgradeEffects.Landing > 0f ? UpgradeEffects.Landing : 1f;
+                    _landSquash = Mathf.Clamp01(AirTime * 0.9f * landScale);
+                    _landImpact = _landSquash;
                     if (OnLanded != null) OnLanded();
                 }
                 _lastAirTime = AirTime;
@@ -629,16 +821,27 @@ namespace CartoonRacer
 
         void ApplyAntiRollAxle(int left, int right)
         {
-            if (!_wheelGrounded[left] || !_wheelGrounded[right]) return;
+            bool gL = _wheelGrounded[left];
+            bool gR = _wheelGrounded[right];
+            if (!gL && !gR) return;
 
-            float antiRoll = (_wheelCompression[left] - _wheelCompression[right]) * TyreAntiRoll;
-            if (Mathf.Abs(antiRoll) < 1e-5f) return;
+            // Keep resisting roll even when the inside wheel lifts in a kerb or side knock.
+            float cL = gL ? _wheelCompression[left] : -0.15f;
+            float cR = gR ? _wheelCompression[right] : -0.15f;
+            float diff = cL - cR;
+            float absDiff = Mathf.Abs(diff);
+            if (absDiff < 1e-5f) return;
+
+            // Soft bar in the 0..5 deg cornering lean range; ramps stiffly beyond it.
+            const float softWindow = 0.16f;
+            float excess = Mathf.Max(0f, absDiff - softWindow);
+            float antiRoll = Mathf.Sign(diff) * (Mathf.Min(absDiff, softWindow) * TyreAntiRoll + excess * TyreAntiRollHard);
 
             Vector3 up = transform.up;
             Vector3 leftWorld = transform.TransformPoint(_springPoints[left]);
             Vector3 rightWorld = transform.TransformPoint(_springPoints[right]);
-            Body.AddForceAtPosition(up * antiRoll, leftWorld, ForceMode.Acceleration);
-            Body.AddForceAtPosition(-up * antiRoll, rightWorld, ForceMode.Acceleration);
+            if (gL) Body.AddForceAtPosition(up * antiRoll, leftWorld, ForceMode.Acceleration);
+            if (gR) Body.AddForceAtPosition(-up * antiRoll, rightWorld, ForceMode.Acceleration);
         }
 
         void ApplyDrive(float dt)
@@ -647,31 +850,7 @@ namespace CartoonRacer
 
             // Planes cruise on their own; the throttle input steers altitude instead.
             if (Vehicle == VehicleType.Plane)
-            {
-                // Climb rate has inertia: the nose takes a moment to come up and a moment to
-                // settle, instead of the altitude snapping to the button like a lift.
-                float wantClimb = Mathf.Abs(throttle) > 0.05f ? throttle * FlightClimbRate : 0f;
-                _climbRate = Mathf.MoveTowards(_climbRate, wantClimb, FlightClimbRate * 2.2f * dt);
-
-                if (Mathf.Abs(wantClimb) < 0.001f)
-                {
-                    // Hands off: ease back to cruise height rather than holding the last altitude.
-                    _climbRate = Mathf.MoveTowards(_climbRate, -_flightOffset * 1.4f, FlightClimbRate * 1.6f * dt);
-                }
-
-                // Max climb stays below the course walls — cresting them perched planes on the
-                // wall's top edge, stuck until something knocked them off.
-                _flightOffset = Mathf.Clamp(_flightOffset + _climbRate * dt, -1.6f, FlightMaxClimb);
-                if ((_flightOffset <= -1.6f && _climbRate < 0f) ||
-                    (_flightOffset >= FlightMaxClimb && _climbRate > 0f)) _climbRate = 0f;
-
-                // Energy trade — the heart of flying: haul the nose up and you bleed airspeed,
-                // push it down and you convert height back into speed.
-                _airEnergy = Mathf.Clamp(-_climbRate / Mathf.Max(0.01f, FlightClimbRate), -1f, 1f);
-
-                // DRIFT doubles as an air brake in the sky.
-                throttle = ControlsEnabled && !Frozen ? (Input.Handbrake ? 0.25f : 0.9f) : 0f;
-            }
+                throttle = StepFlightClimbAndEnergy(throttle, dt);
 
             float speedCap = TopSpeed * SpeedMultiplier();
 
@@ -716,7 +895,7 @@ namespace CartoonRacer
                 // A plane that loses the course under it glides instead of dropping like a car;
                 // the out-of-bounds warden brings it home.
                 if (Vehicle == VehicleType.Plane)
-                    Body.AddForce(Vector3.up * 7.5f, ForceMode.Acceleration);
+                    ApplyFlightGlide();
             }
         }
 
@@ -730,7 +909,7 @@ namespace CartoonRacer
 
             // Planes roll into a turn before the nose comes round, and roll back out of it.
             if (Vehicle == VehicleType.Plane)
-                _bankFraction = Mathf.MoveTowards(_bankFraction, steer, 1.9f * dt);
+                UpdateFlightBank(steer, dt);
 
             if (IsDrifting)
             {
@@ -749,28 +928,14 @@ namespace CartoonRacer
             switch (Vehicle)
             {
                 case VehicleType.Plane:
-                    // A plane does not yaw flat like a car: it rolls, and the roll drags the
-                    // nose round. Bank builds and washes out gradually, so turns have to be
-                    // committed to and flown out of — and a fast plane turns harder than a slow one.
-                    authority = 0.55f + 0.65f * Mathf.Abs(_bankFraction) * (0.5f + 0.5f * SpeedFactor);
-                    response = 2.4f;
+                    GetFlightSteeringAuthority(out authority, out response);
                     break;
                 case VehicleType.Boat:
-                    // A rudder only bites when water is moving past it, and a boat's own prop
-                    // wash supplies most of that — so steering goes vague the moment you coast.
-                    authority = Mathf.Clamp01(Mathf.Abs(ForwardSpeed) / 9f)
-                                * (0.45f + 0.55f * Mathf.Clamp01(Input.Throttle));
-                    response = 4.5f;
+                case VehicleType.Speedboat:
+                    GetWaterSteeringAuthority(out authority, out response);
                     break;
                 case VehicleType.Bike:
-                    // Flickable: full lock arrives almost instantly once rolling.
-                    authority = Mathf.Clamp01(Mathf.Abs(ForwardSpeed) / 4f);
-                    response = 14f;
-                    break;
-                case VehicleType.Speedboat:
-                    // Needs water flowing past the rudder, but bites harder than the tug once it has it.
-                    authority = Mathf.Clamp01(Mathf.Abs(ForwardSpeed) / 12f);
-                    response = 5.5f;
+                    GetBikeSteeringAuthority(out authority, out response);
                     break;
                 case VehicleType.Tank:
                     // Tracks let it turn almost on the spot, but the mass answers slowly.
@@ -812,6 +977,16 @@ namespace CartoonRacer
         {
             if (Vehicle == VehicleType.Plane) return;
 
+            if (UseTyreModel)
+            {
+                // Low, fixed CoM resists impact rollovers; corner lean, dive and squat come
+                // directly from the tyre forces in ApplyTyreForces acting on the four springs.
+                Vector3 lowCom = new Vector3(0f, TyreComHeight, 0f);
+                if ((Body.centerOfMass - lowCom).sqrMagnitude > 1e-6f)
+                    Body.centerOfMass = lowCom;
+                return;
+            }
+
             float throttle = ControlsEnabled && !Frozen ? Input.Throttle : 0f;
             float braking = throttle < 0f ? -throttle : 0f;
 
@@ -830,8 +1005,10 @@ namespace CartoonRacer
             if (!IsGrounded) return;
 
             // The road surface is the first thing that touches grip: ice lets go, mud grabs.
+            float weatherGrip = Mathf.Max(0.15f, Weather.GripFor(Surface.Type, Vehicle));
+            float upgradeGrip = UpgradeEffects.Grip > 0f ? UpgradeEffects.Grip : 1f;
             float grip = (IsDrifting ? DriftGrip * Surface.DriftEase : Grip * Surface.Grip)
-                         * SurfaceGripBias();
+                         * SurfaceGripBias() * weatherGrip * upgradeGrip;
 
             // Scrubbing sideways velocity is what makes the car feel like it has tyres — but it
             // also cancels the impulse that pushes two touching cars apart, which glued rivals
@@ -843,11 +1020,7 @@ namespace CartoonRacer
 
             // Hulls shove water sideways through a turn and pay for it in speed.
             if (Vehicle.IsWater())
-            {
-                float bite = Mathf.Abs(Input.Steer) * Mathf.Clamp01(Mathf.Abs(ForwardSpeed) / 8f);
-                if (bite > 0.05f)
-                    local.z = Mathf.MoveTowards(local.z, 0f, bite * 2.4f * dt);
-            }
+                ApplyWaterTurnDrag(ref local, dt);
 
             bool coasting = Mathf.Abs(Input.Throttle) < 0.01f || Frozen;
             if (coasting) local.z = Mathf.MoveTowards(local.z, 0f, RollingDrag * Surface.Drag * dt);
@@ -861,10 +1034,57 @@ namespace CartoonRacer
         }
 
         /// <summary>
+        /// Peak lateral slip angle (degrees) per surface: crisp 7 deg peak on asphalt,
+        /// looser 12 deg peak on dirt, sand and off-road shoulders.
+        /// </summary>
+        float PeakSlipDegFor(SurfaceType type, bool offRoad)
+        {
+            if (offRoad) return TyrePeakSlipLooseDeg;
+            switch (type)
+            {
+                case SurfaceType.Asphalt: return TyrePeakSlipAsphaltDeg;
+                case SurfaceType.Metal: return TyrePeakSlipAsphaltDeg + 0.5f;
+                case SurfaceType.Rock: return Mathf.Lerp(TyrePeakSlipAsphaltDeg, TyrePeakSlipLooseDeg, 0.3f);
+                case SurfaceType.Ice: return Mathf.Lerp(TyrePeakSlipAsphaltDeg, TyrePeakSlipLooseDeg, 0.4f);
+                case SurfaceType.Grass: return Mathf.Lerp(TyrePeakSlipAsphaltDeg, TyrePeakSlipLooseDeg, 0.7f);
+                case SurfaceType.Gravel:
+                case SurfaceType.Snow: return Mathf.Lerp(TyrePeakSlipAsphaltDeg, TyrePeakSlipLooseDeg, 0.9f);
+                case SurfaceType.Dirt:
+                case SurfaceType.Sand:
+                case SurfaceType.Mud: return TyrePeakSlipLooseDeg;
+                default: return TyrePeakSlipAsphaltDeg;
+            }
+        }
+
+        /// <summary>Rounded Pacejka curve normalised so peak = 1.0 at s = 1.0, gentle post-peak fall-off.</summary>
+        static float PacejkaNorm(float s, float c)
+        {
+            float cc = Mathf.Clamp(c, 1.05f, 1.85f);
+            float bNorm = Mathf.Tan(Mathf.PI * 0.5f / cc);
+            return Mathf.Sin(cc * Mathf.Atan(bNorm * s));
+        }
+
+        /// <summary>
+        /// Inverts the rising branch of PacejkaNorm for longitudinal demand ratio (|FxDemand| / FmaxLong)
+        /// and continues smoothly past the peak for wheelspin / lockup combined-slip interaction.
+        /// </summary>
+        static float DemandToNormSlip(float absRatio, float c)
+        {
+            if (absRatio <= 0.0001f) return 0f;
+            float cc = Mathf.Clamp(c, 1.05f, 1.85f);
+            float bNorm = Mathf.Max(0.01f, Mathf.Tan(Mathf.PI * 0.5f / cc));
+            if (absRatio < 0.985f)
+                return Mathf.Tan(Mathf.Asin(absRatio) / cc) / bNorm;
+
+            float peakEdge = Mathf.Tan(Mathf.Asin(0.985f) / cc) / bNorm;
+            return peakEdge + (absRatio - 0.985f) * 2.2f;
+        }
+
+        /// <summary>
         /// Per-wheel tyre handling for cars when <see cref="PhysicsSettings.UseTyreModel"/> is on.
-        /// Drive, braking and cornering all flow through the four contact patches and share a
-        /// friction circle, so weight transfer, surfaces and throttle naturally create understeer,
-        /// oversteer and drifts.
+        /// Combined slip with surface-dependent peak slip angle, load sensitivity, relaxation length
+        /// and dynamic weight transfer naturally create braking tuck-in, FWD exit understeer,
+        /// RWD exit rotation and catchable drifts.
         /// </summary>
         void ApplyTyreForces(float dt)
         {
@@ -873,17 +1093,67 @@ namespace CartoonRacer
             float throttle = canSteer ? Input.Throttle : 0f;
             bool handbrake = canSteer && Input.Handbrake;
 
-            // Front wheel angle falls off with the square of speed so kinematic yaw rate
-            // (v * tan(delta) / wheelbase) matches Classic across speeds instead of cornering
-            // harder as speed climbs. Reverse works naturally from the slip angle sign.
+            float speed = Body.linearVelocity.magnitude;
+            float beta = speed > 1.5f ? Mathf.Atan2(LateralSpeed, Mathf.Max(Mathf.Abs(ForwardSpeed), 2f)) : 0f;
+            float yawRate = Vector3.Dot(Body.angularVelocity, transform.up);
+            float assist = Mathf.Clamp01(AssistStrength);
+
+            // Detect a quick steering flick to break rear traction into a drift without handbrake.
+            _steerMemory = Mathf.Lerp(_steerMemory, steer, 1f - Mathf.Exp(-3.5f * dt));
+            if (canSteer && IsGrounded && ForwardSpeed > 12f && Mathf.Abs(steer) > 0.6f && Mathf.Abs(steer - _steerMemory) > 1.05f)
+            {
+                _flickTimer = 0.35f;
+                _flickDir = Mathf.Sign(steer);
+            }
+            if (_flickTimer > 0f) _flickTimer = Mathf.Max(0f, _flickTimer - dt);
+
+            // Front wheel angle tapers with speed for turn-in precision, but unlocks full lock when
+            // countersteering so 25..40 deg slides remain genuinely catchable at any speed.
             float maxSteerRad = TyreMaxSteerDeg * Mathf.Deg2Rad;
-            float falloff = Mathf.Max(0.01f, TyreSteerFalloff);
+            float counterMaxRad = maxSteerRad * 1.18f;
+            float falloff = Mathf.Max(1f, TyreSteerFalloff);
             float speedRatio = Mathf.Abs(ForwardSpeed) / falloff;
-            float targetDelta = steer * maxSteerRad / (1f + speedRatio * speedRatio);
+            float turnCapRad = maxSteerRad / (1f + speedRatio * speedRatio);
+            float counterBlend = (ForwardSpeed > 2f && beta * steer > 0f)
+                ? Mathf.Clamp01((Mathf.Abs(beta) - 0.08f) / 0.24f)
+                : 0f;
+            float allowedRad = Mathf.Lerp(turnCapRad, counterMaxRad, counterBlend);
+            float targetDelta = steer * allowedRad;
+
+            float frontAxleAngle = ForwardSpeed > 2.5f
+                ? Mathf.Clamp(Mathf.Atan2(LateralSpeed + yawRate * 1.30f, Mathf.Max(ForwardSpeed, 2f)), -counterMaxRad, counterMaxRad)
+                : 0f;
+
+            if (handbrake && assist > 0f && ForwardSpeed > 5f)
+            {
+                // Under assist, feather virtual countersteer once the tail reaches drift angle so
+                // holding the button settles smoothly at 25..40 deg instead of spinning out.
+                float targetMagRad = TyreDriftTargetDeg * Mathf.Deg2Rad;
+                float startRad = targetMagRad * 0.62f;
+                float csBlend = assist * Mathf.Clamp01((Mathf.Abs(beta) - startRad) / Mathf.Max(0.15f, targetMagRad * 0.55f));
+                if (steer * beta <= 0f)
+                    targetDelta = Mathf.Lerp(targetDelta, frontAxleAngle * 0.92f, csBlend);
+            }
+            else if (!handbrake && ForwardSpeed > 2.5f)
+            {
+                // Natural caster self-aligning when steering is released lets the rear tyres pull
+                // the car straight in roughly half a second without oscillation.
+                float handsOff = Mathf.Clamp01(1f - Mathf.Abs(steer) / 0.12f);
+                if (handsOff > 0f && Mathf.Abs(frontAxleAngle) > 0.01f)
+                    targetDelta = Mathf.Lerp(targetDelta, frontAxleAngle * TyreCasterAlign, handsOff);
+            }
+
             _steerDelta = Mathf.MoveTowards(_steerDelta, targetDelta, TyreSteerRate * dt);
 
             if (!IsGrounded)
             {
+                _tyreAirTime += dt;
+                _tyreWasGrounded = false;
+                _tyreWheelSpinBonus = Mathf.MoveTowards(_tyreWheelSpinBonus, 0f, 18f * dt);
+
+                float airDecay = Mathf.Exp(-10f * dt);
+                for (int i = 0; i < 4; i++) _wheelSlipAlpha[i] *= airDecay;
+
                 SlipFrontDeg = 0f;
                 SlipRearDeg = 0f;
                 GripUseFront = 0f;
@@ -891,16 +1161,65 @@ namespace CartoonRacer
                 IsDrifting = false;
                 _slipDrifting = false;
 
-                // Keep today's playful air control while airborne.
-                Vector3 airAv = Body.angularVelocity;
-                airAv.y = Mathf.Lerp(airAv.y, steer * 1.4f, 2f * dt);
-                airAv.x = Mathf.Lerp(airAv.x, 0f, 2f * dt);
-                airAv.z = Mathf.Lerp(airAv.z, 0f, 2f * dt);
-                Body.angularVelocity = airAv;
+                // Players can deliberately spin (handbrake + steer) or flip (handbrake + throttle)
+                // in the air for stunts; normal jumps and all rivals align gently to flight direction.
+                bool wantsSpin = IsPlayer && canSteer && handbrake && Mathf.Abs(steer) > 0.25f;
+                bool wantsFlip = IsPlayer && canSteer && handbrake && Mathf.Abs(throttle) > 0.35f;
+                _tyreAirStunt = wantsSpin || wantsFlip;
+
+                if (_tyreAirStunt)
+                {
+                    Vector3 rightFlat = new Vector3(transform.right.x, 0f, transform.right.z);
+                    if (rightFlat.sqrMagnitude < 1e-4f)
+                    {
+                        Vector3 fFlat = new Vector3(transform.forward.x, 0f, transform.forward.z);
+                        if (fFlat.sqrMagnitude < 1e-4f) fFlat = Vector3.forward;
+                        rightFlat = Vector3.Cross(Vector3.up, fFlat.normalized);
+                    }
+                    rightFlat.Normalize();
+
+                    Vector3 av = Body.angularVelocity;
+                    float curYaw = Vector3.Dot(av, Vector3.up);
+                    float curPitch = Vector3.Dot(av, rightFlat);
+                    float curRoll = Vector3.Dot(av, transform.forward);
+
+                    float newYaw = Mathf.Lerp(curYaw, wantsSpin ? steer * TyreAirSpinRateRad : 0f, Mathf.Clamp01(6f * dt));
+                    float newPitch = Mathf.Lerp(curPitch, wantsFlip ? -throttle * TyreAirFlipRateRad : 0f, Mathf.Clamp01(6f * dt));
+                    float newRoll = Mathf.Lerp(curRoll, 0f, Mathf.Clamp01(4f * dt));
+                    Body.angularVelocity = Vector3.up * newYaw + rightFlat * newPitch + transform.forward * newRoll;
+                }
+                else
+                {
+                    ApplyTyreAirAlignment(dt, canSteer ? steer : 0f);
+                }
                 return;
             }
 
-            float speed = Body.linearVelocity.magnitude;
+            _tyreAirStunt = false;
+            if (!_tyreWasGrounded)
+            {
+                if (_tyreAirTime >= 0.08f)
+                {
+                    _tyreTouchdownTimer = TyreTouchdownAbsorbSec;
+                    if (!handbrake && SpinTimer <= 0f && Mathf.Abs(beta) <= TyreTouchdownAbsorbDeg * Mathf.Deg2Rad)
+                    {
+                        for (int i = 0; i < 4; i++) _wheelSlipAlpha[i] = 0f;
+                        _slipDrifting = false;
+                    }
+                }
+                _tyreWasGrounded = true;
+                _tyreAirTime = 0f;
+            }
+
+            float touchdownAbsorb = 0f;
+            if (_tyreTouchdownTimer > 0f)
+            {
+                _tyreTouchdownTimer = Mathf.Max(0f, _tyreTouchdownTimer - dt);
+                float absBetaDeg = Mathf.Abs(beta) * Mathf.Rad2Deg;
+                if (!handbrake && SpinTimer <= 0f && ForwardSpeed > 2.5f && absBetaDeg <= TyreTouchdownAbsorbDeg + 3f)
+                    touchdownAbsorb = Mathf.Clamp01((TyreTouchdownAbsorbDeg + 3f - absBetaDeg) / 3f);
+            }
+
             float speedCap = TopSpeed * SpeedMultiplier();
             float mass = Body.mass;
             Vector3 com = Body.worldCenterOfMass;
@@ -908,6 +1227,13 @@ namespace CartoonRacer
             // Precompute axle share sums across grounded wheels so drive and brake forces
             // re-normalise cleanly when a wheel lifts over a curb or crest.
             float frontShare = Mathf.Clamp01(TyreDriveFront);
+            float weatherGripNow = Mathf.Max(0.15f, Weather.GripFor(Surface.Type, Vehicle));
+            float upgradeGripNow = UpgradeEffects.Grip > 0f ? UpgradeEffects.Grip : 1f;
+            float baseSurfaceGrip = Surface.Grip * SurfaceGripBias() * weatherGripNow * upgradeGripNow
+                                  * (SlipperyTimer > 0f ? 0.35f : 1f);
+            float carLowGripT = Mathf.Clamp01((TyreLowGripTcThreshold - baseSurfaceGrip) / 0.20f);
+            if (!Frozen && throttle > 0.01f && !handbrake && carLowGripT > 0f)
+                frontShare = Mathf.Lerp(frontShare, Mathf.Clamp(frontShare, 0.32f, 0.62f), carLowGripT);
             float frontDriveHalf = frontShare * 0.5f;
             float rearDriveHalf = (1f - frontShare) * 0.5f;
             float driveWeightSum = 0f;
@@ -926,7 +1252,6 @@ namespace CartoonRacer
             float totalBrakeForce = 0f;
             if (Frozen)
             {
-                // Frozen cars lose drive and clamp the brakes hard.
                 totalBrakeForce = BrakePower * mass;
             }
             else if (throttle > 0.01f)
@@ -943,7 +1268,8 @@ namespace CartoonRacer
             }
 
             Vector3 frontHeading = Quaternion.AngleAxis(_steerDelta * Mathf.Rad2Deg, transform.up) * transform.forward;
-            float assist = Mathf.Clamp01(AssistStrength);
+            float fz0 = Mathf.Max(1f, mass * 4.65f);
+            float airWheelDecay = Mathf.Exp(-10f * dt);
 
             float frontSlipSum = 0f;
             int frontCount = 0;
@@ -952,11 +1278,18 @@ namespace CartoonRacer
             int rearCount = 0;
             float gripUseFront = 0f;
             float gripUseRear = 0f;
-            float surfaceGripSum = 0f;
+            float totalLocalFx = 0f;
+            float totalLocalFy = 0f;
+            float totalMuLatFz = 0f;
+            float maxSpinExcess = 0f;
 
             for (int i = 0; i < 4; i++)
             {
-                if (!_wheelGrounded[i]) continue;
+                if (!_wheelGrounded[i])
+                {
+                    _wheelSlipAlpha[i] *= airWheelDecay;
+                    continue;
+                }
 
                 bool isFront = i < 2;
                 Vector3 point = _wheelPoint[i];
@@ -975,59 +1308,120 @@ namespace CartoonRacer
                 Vector3 contactVel = Body.GetPointVelocity(point);
                 float vx = Vector3.Dot(contactVel, wheelFwd);
                 float vy = Vector3.Dot(contactVel, wheelSide);
-                float alpha = TyreModel.SlipAngle(vx, vy, 2f);
+                float rawAlpha = TyreModel.SlipAngle(vx, vy, 2f);
 
-                float mu = _wheelGrip[i] * TyreGripScale;
-                if (SlipperyTimer > 0f) mu *= 0.35f;
-                if (handbrake && !isFront) mu *= TyreHandbrakeGrip;
+                // First-order relaxation length gives steering a short, natural build-up.
+                float effSpeed = Mathf.Max(Mathf.Abs(vx), 4f);
+                float relaxTau = Mathf.Max(0.005f, TyreRelaxLength / effSpeed);
+                float relaxBlend = 1f - Mathf.Exp(-dt / relaxTau);
+                _wheelSlipAlpha[i] = Mathf.Lerp(_wheelSlipAlpha[i], rawAlpha, relaxBlend);
+                float alpha = _wheelSlipAlpha[i] * (1f - 0.65f * touchdownAbsorb);
 
-                // Cap lateral grip while touching another car so rivals still separate instead of welding.
-                float muLat = _carContactTimer > 0f ? Mathf.Min(mu, 0.6f) : mu;
-                float fy = -muLat * fz * TyreModel.Lateral(alpha, TyreB, TyreC);
+                // Load sensitivity: friction coefficient drops slightly as vertical load rises.
+                float loadRatio = Mathf.Clamp(fz / fz0, 0.20f, 3.50f);
+                float loadSens = Mathf.Pow(loadRatio, -TyreLoadSensitivity);
+                float axleBias = isFront ? (2f - TyreRearGripBias) : TyreRearGripBias;
 
-                // A tyre must never push harder than it takes to stop its own sideways slide within
-                // one physics step, or the slide overshoots and builds a wobble at low speed.
+                float muBase = _wheelGrip[i] * TyreGripScale * loadSens * axleBias;
+                if (SlipperyTimer > 0f) muBase *= 0.35f;
+                if (!isFront && handbrake) muBase *= TyreHandbrakeGrip;
+                else if (!isFront && _flickTimer > 0f && steer * _flickDir > 0.2f) muBase *= 0.86f;
+
+                // Cap lateral grip briefly during car-on-car contact so rivals separate cleanly.
+                float muLat = _carContactTimer > 0f ? Mathf.Min(muBase, 0.55f) : muBase;
+                float muLong = muBase * TyreLongGripRatio;
+
+                float fMaxLat = muLat * fz;
+                float fMaxLong = muLong * fz;
+
+                float fxDemand = 0f;
+                if (handbrake && !isFront)
+                {
+                    float vxDir = Mathf.Abs(vx) > 0.1f ? Mathf.Sign(vx) : vx / 0.1f;
+                    fxDemand = -vxDir * fMaxLong * TyreHandbrakeLock;
+                }
+                else if (totalBrakeForce > 0f && brakeWeightSum > 1e-4f)
+                {
+                    float share = (isFront ? 0.30f : 0.20f) / brakeWeightSum;
+                    float vxDir = Mathf.Abs(vx) > 0.1f ? Mathf.Sign(vx) : vx / 0.1f;
+                    fxDemand = -vxDir * totalBrakeForce * share;
+                }
+                else if (totalDriveForce != 0f && driveWeightSum > 1e-4f)
+                {
+                    float share = (isFront ? frontDriveHalf : rearDriveHalf) / driveWeightSum;
+                    fxDemand = totalDriveForce * share;
+
+                    // Gentle spin-prevention TC only if the rear is already slipping hard unintentionally;
+                    // leaves straight launches, normal corners and intentional drifts unrestricted.
+                    if (assist > 0f && !isFront && !handbrake && !_slipDrifting)
+                    {
+                        float excessRearSlip = Mathf.Abs(alpha) - 13f * Mathf.Deg2Rad;
+                        if (excessRearSlip > 0f)
+                            fxDemand *= 1f - assist * 0.45f * Mathf.Clamp01(excessRearSlip / (15f * Mathf.Deg2Rad));
+                    }
+                }
+
+                float peakSlipRad = Mathf.Max(2f, PeakSlipDegFor(Surface.Type, _wheelOffRoad[i])) * Mathf.Deg2Rad;
+                float fx = 0f;
+                float fy = 0f;
+                float usage = 0f;
+
+                if (fMaxLat > 1e-3f && fMaxLong > 1e-3f)
+                {
+                    float effWheelGrip = _wheelGrip[i] * (SlipperyTimer > 0f ? 0.35f : 1f);
+                    float tcBlend = Mathf.Clamp01((TyreLowGripTcThreshold - effWheelGrip) / 0.20f);
+                    bool lowGripDrive = tcBlend > 0f && totalDriveForce > 0f && fxDemand > 0f && !handbrake;
+                    float effMaxLong = lowGripDrive
+                        ? fMaxLong * Mathf.Lerp(1f, TyreLowGripDriveBoost, tcBlend)
+                        : fMaxLong;
+
+                    float sy = Mathf.Clamp(alpha / peakSlipRad, -12f, 12f);
+                    float ratio = Mathf.Min(Mathf.Abs(fxDemand) / effMaxLong, 6f);
+                    float rawSx = DemandToNormSlip(ratio, TyreC);
+                    float sxMag = rawSx;
+
+                    // Low-grip traction control (ice / snow / slippery puddles, never dry asphalt):
+                    // cuts excess drive slip back to the peak so driven wheels do not eat the
+                    // friction circle, while keeping visible wheel spin and ice/snow spray.
+                    if (lowGripDrive)
+                    {
+                        float latReserve = Mathf.Clamp01(Mathf.Abs(sy) * 0.60f);
+                        float tcMaxSx = Mathf.Lerp(TyreLowGripTcPeakSlip, TyreLowGripTcCornerSlip, latReserve);
+                        if (sxMag > tcMaxSx)
+                        {
+                            sxMag = Mathf.Lerp(rawSx, tcMaxSx, tcBlend);
+                            float excess = (rawSx - sxMag) * tcBlend;
+                            if (excess > maxSpinExcess) maxSpinExcess = excess;
+                        }
+                    }
+
+                    float sx = sxMag * (fxDemand >= 0f ? 1f : -1f);
+                    float sComb = Mathf.Sqrt(sx * sx + sy * sy);
+                    if (sComb > 1e-5f)
+                    {
+                        float fNorm = PacejkaNorm(sComb, TyreC);
+                        fx = (sx / sComb) * fNorm * effMaxLong;
+                        fy = -(sy / sComb) * fNorm * fMaxLat;
+                        usage = sComb >= 1f ? 1f : Mathf.Clamp01(fNorm);
+                    }
+                }
+
+                // Never push harder than it takes to cancel sideways velocity in one physics step.
                 if (groundedWheelCount > 0 && dt > 1e-6f)
                 {
                     float cap = TyreLateralStability * (mass / groundedWheelCount) * Mathf.Abs(vy) / dt;
                     fy = Mathf.Clamp(fy, -cap, cap);
                 }
 
-                float maxForce = mu * fz;
-                float fx = 0f;
-                if (handbrake && !isFront)
-                {
-                    float vxDir = Mathf.Abs(vx) > 0.1f ? Mathf.Sign(vx) : vx / 0.1f;
-                    fx = -vxDir * maxForce * TyreHandbrakeLock;
-                }
-                else if (totalBrakeForce > 0f && brakeWeightSum > 1e-4f)
-                {
-                    float share = (isFront ? 0.30f : 0.20f) / brakeWeightSum;
-                    // Smooth sign ramp near standstill prevents brake chatter around zero speed.
-                    float vxDir = Mathf.Abs(vx) > 0.1f ? Mathf.Sign(vx) : vx / 0.1f;
-                    fx = -vxDir * totalBrakeForce * share;
-                }
-                else if (totalDriveForce != 0f && driveWeightSum > 1e-4f)
-                {
-                    float share = (isFront ? frontDriveHalf : rearDriveHalf) / driveWeightSum;
-                    fx = totalDriveForce * share;
-
-                    // Traction control reserves part of the friction circle for lateral grip only
-                    // while cornering, so straight launches keep full traction while corners stay stable.
-                    float available = Mathf.Sqrt(Mathf.Max(0f, maxForce * maxForce - fy * fy));
-                    float corner = maxForce > 1e-4f ? Mathf.Clamp01(Mathf.Abs(fy) / maxForce * 3f) : 0f;
-                    float driveLimit = available * (1f - 0.6f * assist * corner) + maxForce * 0.15f * (1f - assist);
-                    fx = Mathf.Sign(fx) * Mathf.Min(Mathf.Abs(fx), driveLimit);
-                }
-
-                float usage = TyreModel.ClampFrictionCircle(ref fx, ref fy, maxForce);
-
-                // Applying at ground level would roll the car over on the hover springs; raise
-                // the application point to CoM height so lateral forces generate pure yaw.
+                // Project application point to CoM height along the road normal (not tilted body up)
+                // so lateral forces generate pure yaw without positive-feedback overturning torque.
                 Vector3 force = wheelFwd * fx + wheelSide * fy;
-                Vector3 applyPoint = point + transform.up * Vector3.Dot(com - point, transform.up);
+                Vector3 applyPoint = point + normal * Vector3.Dot(com - point, normal);
                 Body.AddForceAtPosition(force, applyPoint, ForceMode.Force);
-                surfaceGripSum += _wheelGrip[i];
+
+                totalLocalFx += Vector3.Dot(force, transform.forward);
+                totalLocalFy += Vector3.Dot(force, transform.right);
+                totalMuLatFz += fMaxLat;
 
                 if (isFront)
                 {
@@ -1044,13 +1438,35 @@ namespace CartoonRacer
                 }
             }
 
+            // Bounded roll and pitch weight-transfer torques produce real 3..5 deg cornering lean,
+            // braking dive (loading the front for turn-in) and acceleration squat (FWD push / RWD rotate),
+            // fading cleanly to zero past 14 deg so they never assist rollovers.
+            if (groundedWheelCount >= 2)
+            {
+                float upDotW = Vector3.Dot(transform.up, Vector3.up);
+                float rightDotW = Vector3.Dot(transform.right, Vector3.up);
+                float absRollDeg = (upDotW * upDotW + rightDotW * rightDotW > 1e-6f)
+                    ? Mathf.Abs(Mathf.Atan2(rightDotW, upDotW)) * Mathf.Rad2Deg
+                    : 0f;
+                float absPitchDeg = Mathf.Abs(Mathf.Asin(Mathf.Clamp(transform.forward.y, -1f, 1f))) * Mathf.Rad2Deg;
+                float tiltFade = Mathf.Clamp01(1f - (Mathf.Max(absRollDeg, absPitchDeg) - 8f) / 6f);
+                if (tiltFade > 0f)
+                {
+                    float rollTorque = totalLocalFy * TyreRollTransferHeight * tiltFade;
+                    float pitchTorque = -totalLocalFx * TyrePitchTransferHeight * tiltFade;
+                    Body.AddTorque(transform.forward * rollTorque + transform.right * pitchTorque, ForceMode.Force);
+                }
+            }
+
             SlipFrontDeg = frontCount > 0 ? (frontSlipSum / frontCount) * Mathf.Rad2Deg : 0f;
             SlipRearDeg = rearCount > 0 ? (rearSlipSum / rearCount) * Mathf.Rad2Deg : 0f;
             GripUseFront = gripUseFront;
             GripUseRear = gripUseRear;
+            float targetSpinBonus = Mathf.Clamp01(maxSpinExcess / 2.5f) * TyreLowGripVisualSpin;
+            _tyreWheelSpinBonus = Mathf.Lerp(_tyreWheelSpinBonus, targetSpinBonus, 1f - Mathf.Exp(-12f * dt));
 
             float rearAbsSlipRad = rearCount > 0 ? rearAbsSlipSum / rearCount : 0f;
-            bool wasDrifting = IsDrifting;
+            float absBeta = Mathf.Abs(beta);
             bool handbrakeDrift = canSteer && Input.Handbrake && IsGrounded &&
                                   Mathf.Abs(ForwardSpeed) > 6f && Mathf.Abs(steer) > 0.15f;
             if (!canSteer || !IsGrounded || speed < 6f)
@@ -1059,13 +1475,16 @@ namespace CartoonRacer
             }
             else if (_slipDrifting)
             {
-                if (rearAbsSlipRad < 8f * Mathf.Deg2Rad)
+                if (rearAbsSlipRad < 8f * Mathf.Deg2Rad && absBeta < 9f * Mathf.Deg2Rad)
                     _slipDrifting = false;
             }
-            else if (speed > 8f && rearAbsSlipRad > 12f * Mathf.Deg2Rad)
+            else if (speed > 8f && (rearAbsSlipRad > 12f * Mathf.Deg2Rad || absBeta > 14f * Mathf.Deg2Rad))
             {
                 _slipDrifting = true;
             }
+            if (touchdownAbsorb > 0.5f)
+                _slipDrifting = false;
+
             bool slipDrift = _slipDrifting;
             IsDrifting = handbrakeDrift || slipDrift;
 
@@ -1073,11 +1492,6 @@ namespace CartoonRacer
             {
                 DriftCharge = Mathf.Clamp01(DriftCharge + DriftChargeRate * dt);
                 if (OnDriftSparks != null) OnDriftSparks();
-            }
-            else if (IsPlayer && wasDrifting && !Input.Handbrake)
-            {
-                // Natural tyre slides (without holding handbrake) also pay out when straightening up.
-                ReleaseDriftBoost();
             }
 
             // Keep today's forward-axis rolling, surface and off-road drag terms.
@@ -1093,6 +1507,19 @@ namespace CartoonRacer
             bool lowSpeedRest = speed < 1.5f && Mathf.Abs(throttle) < 0.05f;
             if (lowSpeedRest)
                 local.x = Mathf.Lerp(local.x, 0f, Mathf.Clamp01(6f * dt));
+            else if (touchdownAbsorb > 0.01f)
+            {
+                // Absorb up to 12 deg of landing heading error cleanly into forward travel without a slide.
+                float planarSq = local.x * local.x + local.z * local.z;
+                if (planarSq > 4f && Mathf.Abs(local.x) > 0.02f)
+                {
+                    float keep = Mathf.Exp(-TyreTouchdownAbsorbRate * touchdownAbsorb * dt);
+                    float newX = local.x * keep;
+                    float newZ = Mathf.Sign(local.z) * Mathf.Sqrt(Mathf.Max(0f, planarSq - newX * newX));
+                    local.x = newX;
+                    local.z = newZ;
+                }
+            }
 
             Body.linearVelocity = transform.TransformDirection(local);
 
@@ -1111,21 +1538,39 @@ namespace CartoonRacer
                 float spinAccel = _spinDirection * SpinStrength * Mathf.Clamp01(SpinTimer / 0.8f) * 6f;
                 Body.AddTorque(transform.up * spinAccel, ForceMode.Acceleration);
             }
-            else if (speed > 5f)
+            else if (speed > 4f && assist > 0f)
             {
-                // Stability assist calms runaway spins while still leaving room for slides.
-                if (assist > 0f)
-                {
-                    int groundedCount = frontCount + rearCount;
-                    float avgSurfaceGrip = groundedCount > 0 ? surfaceGripSum / groundedCount : 1f;
-                    float excessGain = 10f / Mathf.Max(0.35f, avgSurfaceGrip);
+                // Grip-clamped reference yaw rate keeps assist aligned with real surface traction.
+                float maxPhysYaw = (totalMuLatFz / Mathf.Max(1f, mass)) / Mathf.Max(speed, 2f);
+                float wKin = ForwardSpeed * Mathf.Tan(_steerDelta) / _wheelbase;
+                float wRef = Mathf.Clamp(wKin, -maxPhysYaw, maxPhysYaw);
 
-                    float beta = Mathf.Atan2(LateralSpeed, Mathf.Max(Mathf.Abs(ForwardSpeed), 1f));
-                    float wRef = ForwardSpeed * Mathf.Tan(_steerDelta) / _wheelbase;
-                    float yawRate = Vector3.Dot(Body.angularVelocity, transform.up);
-                    float betaLimit = IsDrifting ? 0.35f : 0.30f;
-                    float excessBeta = Mathf.Max(0f, Mathf.Abs(beta) - betaLimit);
-                    float yawAccel = -assist * (yawRate - wRef) * (2.5f + excessGain * excessBeta);
+                bool holdingHandbrakeDrift = handbrake && Mathf.Abs(steer) > 0.15f && ForwardSpeed > 5f;
+                bool throttleHoldDrift = !handbrake && _slipDrifting && throttle > 0.35f && (steer * beta <= 0.05f);
+
+                if (holdingHandbrakeDrift)
+                {
+                    float targetMag = Mathf.Lerp(TyreDriftTargetDeg * 0.72f, TyreDriftTargetDeg, Mathf.Abs(steer)) * Mathf.Deg2Rad;
+                    float betaTarget = -Mathf.Sign(steer) * targetMag;
+                    float betaErr = beta - betaTarget;
+                    float wDriftRef = Mathf.Sign(steer) * Mathf.Min(Mathf.Abs(wKin), maxPhysYaw * 0.85f);
+                    float yawAccel = assist * (betaErr * TyreDriftHoldGain - (yawRate - wDriftRef) * TyreDriftYawDamping);
+                    Body.AddTorque(transform.up * yawAccel, ForceMode.Acceleration);
+                }
+                else if (throttleHoldDrift)
+                {
+                    float maxSlideRad = 36f * Mathf.Deg2Rad;
+                    float excess = Mathf.Max(0f, absBeta - maxSlideRad);
+                    float catchAccel = excess > 0f ? Mathf.Sign(beta) * excess * (TyreDriftHoldGain * 1.3f) : 0f;
+                    float yawAccel = assist * (catchAccel - (yawRate - wRef) * (TyreDriftYawDamping * 0.45f));
+                    Body.AddTorque(transform.up * yawAccel, ForceMode.Acceleration);
+                }
+                else
+                {
+                    float deadzone = Mathf.Abs(steer) > 0.15f ? 0.10f : 0.01f;
+                    float excessBeta = Mathf.Max(0f, absBeta - deadzone);
+                    float straightenAccel = excessBeta > 0f ? Mathf.Sign(beta) * excessBeta * TyreDriftHoldGain : 0f;
+                    float yawAccel = assist * (straightenAccel - (yawRate - wRef) * TyreDriftYawDamping);
                     Body.AddTorque(transform.up * yawAccel, ForceMode.Acceleration);
                 }
             }
@@ -1149,9 +1594,10 @@ namespace CartoonRacer
             float strength;
             switch (Vehicle)
             {
-                case VehicleType.Plane: strength = 7f; break;
-                case VehicleType.Bike: strength = 9f; break;
-                case VehicleType.Speedboat: strength = 4f; break;
+                case VehicleType.Plane: strength = FlightSelfLevelStrength(); break;
+                case VehicleType.Bike: strength = BikeSelfLevelStrength(); break;
+                case VehicleType.Boat:
+                case VehicleType.Speedboat: strength = WaterSelfLevelStrength(); break;
                 case VehicleType.Tank: strength = 6f; break;
                 default: strength = 2.5f; break;
             }
@@ -1166,83 +1612,151 @@ namespace CartoonRacer
 
         /// <summary>
         /// Replaces Rigidbody.angularDamping under the tyre model so yaw stays loose enough for
-        /// slides while roll and pitch keep Classic's damping against kerb and contact impulses.
+        /// slides while roll and pitch damp kerb and contact impulses firmly.
         /// </summary>
         void ApplyTyreAngularDamping()
         {
+            if (!IsGrounded && _tyreAirStunt) return;
+
             Vector3 av = Body.angularVelocity;
             Vector3 up = transform.up;
             Vector3 fwd = transform.forward;
             Vector3 right = transform.right;
 
-            Body.AddTorque(-up * (Vector3.Dot(av, up) * TyreAngularDamping), ForceMode.Acceleration);
-            Body.AddTorque(-fwd * (Vector3.Dot(av, fwd) * TyreRollPitchDamping), ForceMode.Acceleration);
+            float upDot = Vector3.Dot(up, Vector3.up);
+            float rightDot = Vector3.Dot(right, Vector3.up);
+            float absRollDeg = (upDot * upDot + rightDot * rightDot > 1e-6f)
+                ? Mathf.Abs(Mathf.Atan2(rightDot, upDot)) * Mathf.Rad2Deg
+                : 0f;
+            float rollDamp = TyreRollPitchDamping + (absRollDeg > 12f ? 4.0f : 0f);
+
+            if (IsGrounded)
+                Body.AddTorque(-up * (Vector3.Dot(av, up) * TyreAngularDamping), ForceMode.Acceleration);
+            Body.AddTorque(-fwd * (Vector3.Dot(av, fwd) * rollDamp), ForceMode.Acceleration);
             Body.AddTorque(-right * (Vector3.Dot(av, right) * TyreRollPitchDamping), ForceMode.Acceleration);
         }
 
         /// <summary>
-        /// Arcade roll stabiliser for the tyre model: when at least two wheels are on the ground
-        /// and roll exceeds 18 degrees, adds a righting torque and clamps roll rate so kerbs, bumps
-        /// and rival taps tilt the car without rolling it over. Airborne cars keep today's air levelling.
+        /// Critically damped mid-air nose alignment for tyre-model cars: turns the nose gently
+        /// toward the horizontal direction of flight before touchdown, capped to +/-10 deg for
+        /// plain steering input so jumps never land sideways.
+        /// </summary>
+        void ApplyTyreAirAlignment(float dt, float steer)
+        {
+            Vector3 airAv = Body.angularVelocity;
+            airAv.x = Mathf.Lerp(airAv.x, 0f, Mathf.Clamp01(3.5f * dt));
+            airAv.z = Mathf.Lerp(airAv.z, 0f, Mathf.Clamp01(3.5f * dt));
+
+            Vector3 horizVel = new Vector3(Body.linearVelocity.x, 0f, Body.linearVelocity.z);
+            float horizSpeed = horizVel.magnitude;
+
+            if (horizSpeed > 3.5f && SpinTimer <= 0f)
+            {
+                Vector3 fwdFlat = new Vector3(transform.forward.x, 0f, transform.forward.z);
+                if (fwdFlat.sqrMagnitude < 1e-4f) fwdFlat = Vector3.forward;
+                fwdFlat.Normalize();
+                Vector3 rightFlat = Vector3.Cross(Vector3.up, fwdFlat);
+
+                float errToFlight = Mathf.Atan2(Vector3.Dot(horizVel, rightFlat), Vector3.Dot(horizVel, fwdFlat));
+                float steerOffsetRad = steer * (TyreAirMaxSteerDeg * Mathf.Deg2Rad);
+                float targetErr = errToFlight + steerOffsetRad;
+                if (targetErr > Mathf.PI) targetErr -= 2f * Mathf.PI;
+                else if (targetErr < -Mathf.PI) targetErr += 2f * Mathf.PI;
+
+                bool hasGround = ProbeTyreGroundBelow(out float heightBelow);
+                float estLand = 0.75f;
+                if (hasGround)
+                {
+                    float h = Mathf.Max(0f, heightBelow - RideHeight * 0.7f);
+                    float vy = Body.linearVelocity.y;
+                    float g = Mathf.Max(1f, -Physics.gravity.y);
+                    float disc = vy * vy + 2f * g * h;
+                    estLand = (vy + Mathf.Sqrt(Mathf.Max(0f, disc))) / g;
+                }
+
+                float settleT = Mathf.Clamp(estLand * 0.72f, 0.14f, 0.90f);
+                float omega = Mathf.Clamp(4.2f / settleT, 4.5f, 14.0f);
+                float yawAccel = Mathf.Clamp(omega * omega * targetErr - 2f * omega * airAv.y, -35f, 35f);
+                airAv.y = Mathf.Clamp(airAv.y + yawAccel * dt, -5.5f, 5.5f);
+            }
+            else if (SpinTimer <= 0f)
+            {
+                airAv.y = Mathf.Lerp(airAv.y, 0f, Mathf.Clamp01(4f * dt));
+            }
+
+            Body.angularVelocity = airAv;
+        }
+
+        bool ProbeTyreGroundBelow(out float heightAboveGround)
+        {
+            Vector3 origin = transform.position + Vector3.up * 0.5f;
+            int hits = Physics.RaycastNonAlloc(
+                origin, Vector3.down, _tyreAirHits, TyreAirProbeDist,
+                GroundMask, QueryTriggerInteraction.Ignore);
+
+            float bestDist = float.MaxValue;
+            bool found = false;
+            for (int i = 0; i < hits; i++)
+            {
+                RaycastHit h = _tyreAirHits[i];
+                if (h.collider == null || h.rigidbody == Body) continue;
+                if (h.distance < bestDist)
+                {
+                    bestDist = h.distance;
+                    found = true;
+                }
+            }
+
+            heightAboveGround = found ? Mathf.Max(0f, bestDist - 0.5f) : TyreAirProbeDist;
+            return found;
+        }
+
+        /// <summary>
+        /// Progressive roll guard for the tyre model: leaves 0..10 deg cornering lean untouched,
+        /// then caps outward roll velocity and applies progressive righting torque so knocks,
+        /// kerbs and rival taps cannot tip the car past 60 degrees.
         /// </summary>
         void ApplyTyreRollStabiliser()
         {
-            if (GroundedWheels < 2) return;
-
-            float assist = Mathf.Clamp01(AssistStrength);
-            if (assist <= 0f) return;
-
+            if (!IsGrounded && _tyreAirStunt) return;
             float upDot = Vector3.Dot(transform.up, Vector3.up);
             float rightDot = Vector3.Dot(transform.right, Vector3.up);
             if (upDot * upDot + rightDot * rightDot <= 1e-6f) return;
 
-            float thresholdRad = 18f * Mathf.Deg2Rad;
             float roll = Mathf.Atan2(rightDot, upDot);
-            float excess = Mathf.Abs(roll) - thresholdRad;
+            float absRoll = Mathf.Abs(roll);
+            float assist = Mathf.Clamp01(AssistStrength);
+            float thresholdRad = Mathf.Lerp(18f, 10f, assist) * Mathf.Deg2Rad;
+            float excess = absRoll - thresholdRad;
             if (excess <= 0f) return;
 
             Vector3 fwd = transform.forward;
-
-            // Cap roll rate around the forward axis so kerb/contact spikes cannot throw the car over.
-            const float maxRollRate = 2.0f;
             Vector3 av = Body.angularVelocity;
             float rollRate = Vector3.Dot(av, fwd);
-            float clampedRollRate = Mathf.Clamp(rollRate, -maxRollRate, maxRollRate);
-            float targetRollRate = Mathf.Lerp(rollRate, clampedRollRate, assist);
-            if (targetRollRate != rollRate)
+
+            // Cap only outward roll rate (moving further from upright); recovery runs freely.
+            float limitAngleRad = 46f * Mathf.Deg2Rad;
+            float guardT = Mathf.Clamp01(excess / Mathf.Max(0.05f, limitAngleRad - thresholdRad));
+            float maxOutwardRate = Mathf.Lerp(1.6f, 0f, guardT);
+            if (roll * rollRate > 0f && Mathf.Abs(rollRate) > maxOutwardRate)
             {
-                av += fwd * (targetRollRate - rollRate);
+                float clamped = Mathf.Sign(rollRate) * maxOutwardRate;
+                av += fwd * (clamped - rollRate);
                 Body.angularVelocity = av;
             }
 
-            float rightingAccel = -Mathf.Sign(roll) * excess * TyreRollAssist * assist;
+            float groundScale = GroundedWheels >= 1 ? 1f : 0.75f;
+            float rightingAccel = -Mathf.Sign(roll) * (excess * TyreRollAssist + excess * excess * 110f) * groundScale;
             Body.AddTorque(fwd * rightingAccel, ForceMode.Acceleration);
-        }
-
-        /// <summary>
-        /// A gentle crosswind that leans drifting planes back toward the flight lane — they were
-        /// wandering far outside the course, and hard walls alone feel bad in the air.
-        /// </summary>
-        void ApplyFlightCentering()
-        {
-            if (TrackRef == null || TrackRef.Count == 0) return;
-
-            _wpHint = TrackRef.NearestIndex(transform.position, _wpHint, 16);
-            Vector3 c = TrackRef.Point(_wpHint);
-            Vector3 right = TrackRef.Right(_wpHint);
-            float lateral = Vector3.Dot(transform.position - c, right);
-            float edge = TrackRef.Width * 0.5f - 1.5f;
-
-            float excess = Mathf.Abs(lateral) - edge;
-            if (excess <= 0f) return;
-
-            Body.AddForce(-right * Mathf.Sign(lateral) * Mathf.Min(excess + 1f, 6f) * 3.5f,
-                ForceMode.Acceleration);
         }
 
         void CheckFlipped(float dt)
         {
-            if (Vector3.Dot(transform.up, Vector3.up) < 0.15f && Body.linearVelocity.magnitude < 4f)
+            if (OwnsUprighting)
+            {
+                _flipTimer = 0f;
+            }
+            else if (Vector3.Dot(transform.up, Vector3.up) < 0.15f && Body.linearVelocity.magnitude < 4f)
             {
                 _flipTimer += dt;
                 if (_flipTimer > 2.2f) RespawnAtLastSafePoint();
@@ -1258,14 +1772,9 @@ namespace CartoonRacer
         // -------------------------------------------------------------------------------
         float SpeedMultiplier()
         {
-            float m = _offRoadSpeed * Surface.TopSpeed;
+            float m = _offRoadSpeed * Surface.TopSpeed * (UpgradeEffects.TopSpeed > 0f ? UpgradeEffects.TopSpeed : 1f);
 
-            // Diving buys speed, climbing spends it (see the energy trade in ApplyDrive).
-            if (Vehicle == VehicleType.Plane) m *= 1f + _airEnergy * 0.22f;
-
-            // A plane dragging along the ground is not flying — skimming the floor costs speed,
-            // so climbing back up is always the right move.
-            if (Vehicle == VehicleType.Plane && _minHoverDist < 2.1f) m *= 0.55f;
+            if (Vehicle == VehicleType.Plane) m = ApplyFlightSpeedMultiplier(m);
             if (BoostTimer > 0f) m *= BoostMultiplier;
             if (SlowTimer > 0f) m *= SlowMultiplier;
             if (GiantTimer > 0f) m *= 1.15f;
@@ -1277,7 +1786,7 @@ namespace CartoonRacer
 
         float PowerMultiplier()
         {
-            float m = Surface.Power;   // loose ground robs drive before anything else
+            float m = Surface.Power * (UpgradeEffects.Power > 0f ? UpgradeEffects.Power : 1f);   // loose ground robs drive before anything else
             if (BoostTimer > 0f) m *= 2.4f;
             if (SlowTimer > 0f) m *= 0.5f;
             return m;
@@ -1291,7 +1800,7 @@ namespace CartoonRacer
         {
             switch (Vehicle)
             {
-                case VehicleType.Bike: return 0.88f;      // loses grip soonest
+                case VehicleType.Bike: return BikeSurfaceGripBias();
                 case VehicleType.Plane: return 1f;
                 case VehicleType.Boat:
                 case VehicleType.Speedboat: return 1f;
@@ -1334,7 +1843,21 @@ namespace CartoonRacer
             _flipTimer = 0f;
             _carContactTimer = 0f;
             _steerDelta = 0f;
+            _steerMemory = 0f;
+            _flickTimer = 0f;
+            _flickDir = 0f;
+            for (int i = 0; i < 4; i++) _wheelSlipAlpha[i] = 0f;
             _slipDrifting = false;
+            _tyreWasGrounded = true;
+            _tyreAirTime = 0f;
+            _tyreTouchdownTimer = 0f;
+            _tyreAirStunt = false;
+            _tyreWheelSpinBonus = 0f;
+            _landImpact = 0f;
+            _hitLocal = Vector3.zero;
+            FrontCompression = 0f;
+            RearCompression = 0f;
+            ResetVehicleState();
             if (OnRespawned != null) OnRespawned();
         }
 
@@ -1396,7 +1919,28 @@ namespace CartoonRacer
             Body.angularVelocity = Vector3.zero;
             transform.SetPositionAndRotation(pos, rot);
             _steerDelta = 0f;
+            _steerMemory = 0f;
+            _flickTimer = 0f;
+            _flickDir = 0f;
+            for (int i = 0; i < 4; i++) _wheelSlipAlpha[i] = 0f;
             _slipDrifting = false;
+            _tyreWasGrounded = true;
+            _tyreAirTime = 0f;
+            _tyreTouchdownTimer = 0f;
+            _tyreAirStunt = false;
+            _tyreWheelSpinBonus = 0f;
+            _landImpact = 0f;
+            _hitLocal = Vector3.zero;
+            FrontCompression = 0f;
+            RearCompression = 0f;
+            ResetVehicleState();
+        }
+
+        void ResetVehicleState()
+        {
+            if (Vehicle == VehicleType.Bike) ResetBikeState();
+            else if (Vehicle.IsWater()) ResetWaterState();
+            else if (Vehicle == VehicleType.Plane) ResetFlightState();
         }
 
         /// <summary>Consumes the drift charge as a short boost. Returns true if a boost fired.</summary>
@@ -1416,10 +1960,15 @@ namespace CartoonRacer
         public void ApplyKnock(Vector3 direction, float force, bool spin = false)
         {
             if (ShieldActive) return;
+            float knockScale = UpgradeEffects.Knock > 0f ? UpgradeEffects.Knock : 1f;
+            float effForce = force * knockScale;
             direction.y = Mathf.Max(direction.y, 0.25f);
-            Body.AddForce(direction.normalized * force, ForceMode.VelocityChange);
+            Vector3 normDir = direction.normalized;
+            Body.AddForce(normDir * effForce, ForceMode.VelocityChange);
             if (spin) SpinTimer = 1.1f;
-            if (OnCrash != null) OnCrash(Mathf.Clamp01(force / 14f));
+            float strength = Mathf.Clamp01(effForce / 14f);
+            RecordHitLocal(normDir, strength);
+            if (OnCrash != null) OnCrash(strength);
         }
 
         public void ApplySlow(float seconds, float multiplier = 0.45f)
@@ -1457,10 +2006,37 @@ namespace CartoonRacer
             return true;
         }
 
+        void RecordHitLocal(Vector3 worldPushDir, float strength)
+        {
+            if (worldPushDir.sqrMagnitude < 1e-6f || strength <= 0f) return;
+            Vector3 localHit = transform.InverseTransformDirection(worldPushDir.normalized) * Mathf.Clamp01(strength);
+            if (localHit.sqrMagnitude >= _hitLocal.sqrMagnitude * 0.25f)
+                _hitLocal = localHit;
+        }
+
         void OnCollisionEnter(Collision collision)
         {
             float impact = collision.relativeVelocity.magnitude;
             if (impact > 6f && OnCrash != null) OnCrash(Mathf.Clamp01(impact / 22f));
+
+            if (impact > 2f)
+            {
+                Vector3 pushDir;
+                float hitSpeed;
+                if (collision.contactCount > 0)
+                {
+                    pushDir = collision.GetContact(0).normal;
+                    hitSpeed = Mathf.Abs(Vector3.Dot(collision.relativeVelocity, pushDir));
+                }
+                else
+                {
+                    pushDir = collision.relativeVelocity / impact;
+                    hitSpeed = impact;
+                }
+                float hitStrength = Mathf.Clamp01(hitSpeed / 18f);
+                if (hitStrength > 0.05f)
+                    RecordHitLocal(pushDir, hitStrength);
+            }
 
             // Car-on-car contact throws sparks so a bump reads as a bump.
             var otherCar = collision.rigidbody != null ? collision.rigidbody.GetComponent<CarController>() : null;
@@ -1475,6 +2051,10 @@ namespace CartoonRacer
             }
 
             HandleCarContact(collision);
+
+            if (Vehicle == VehicleType.Bike) OnBikeCollision(collision);
+            else if (Vehicle.IsWater()) OnWaterCollision(collision);
+            else if (Vehicle == VehicleType.Plane) OnFlightCollision(collision);
         }
 
         void OnCollisionStay(Collision collision)

@@ -45,3 +45,7 @@ crashlytics-build.properties
 
 # Native build intermediates from the Android/IL2CPP toolchain.
 /.utmp/
+
+# Crafted art tool: three.js is only used for previews (npm install)
+/Tools/CraftedArt/node_modules/
+/Tools/CraftedArt/out/

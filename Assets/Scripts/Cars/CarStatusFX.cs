@@ -383,7 +383,10 @@ namespace CartoonRacer
 
             if (_engine != null)
             {
-                float target = 0.55f + _car.SpeedFactor * 1.55f + (boosting ? 0.35f : 0f);
+                float airRev = (_car.Vehicle.IsWater() && !_car.IsGrounded && _car.Input.Throttle > 0.1f)
+                    ? 0.28f * Mathf.Clamp01(_car.AirTime * 3f)
+                    : 0f;
+                float target = 0.55f + _car.SpeedFactor * 1.55f + (boosting ? 0.35f : 0f) + airRev;
                 _engine.pitch = Mathf.Lerp(_engine.pitch, target, 6f * dt);
                 _engine.volume = Mathf.Lerp(_engine.volume, _car.ControlsEnabled ? 0.16f : 0.05f, 3f * dt);
             }

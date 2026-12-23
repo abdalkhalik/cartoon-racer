@@ -1,20 +1,136 @@
+using System;
 using UnityEngine;
 
 namespace CartoonRacer
 {
     /// <summary>
-    /// Bouncy third-person chase camera: sits behind the car, leans out in corners, widens its FOV
-    /// with speed, and shakes on impacts. Also handles the pre-race fly-around of the start grid.
+    /// Third-person chase camera with zero longitudinal speed-lag: anchors to the interpolated
+    /// vehicle transform in a smoothly yawing level frame so the real distance to vehicle centre
+    /// matches the per-vehicle table at standing and top speed across 30 / 60 / 120 fps.
+    /// Also handles pre-race / results orbits, boost surges, landing dips, bend look-in,
+    /// bike/plane roll, scenery collision avoidance and narrow-screen FOV widening.
     /// </summary>
     public class CameraFollow : MonoBehaviour
     {
+        struct VehicleCamProfile
+        {
+            public float DistStand;         // m: real 3D distance from camera to vehicle centre at rest
+            public float DistTop;           // m: real 3D distance from camera to vehicle centre at top speed
+            public float Height;            // m: camera height above vehicle ground/base reference
+            public float FovStand;          // deg: vertical FOV at rest (16:9+ screens)
+            public float FovTop;            // deg: vertical FOV at top speed (16:9+ screens)
+            public float CenterY;           // m: visual centre height above vehicle transform origin
+            public float UpperHalfY;        // m: upper-half occlusion ray origin above vehicle origin
+            public float FrameRefY;         // m: vertical point (centre or roof/turret top) framed to TargetRefScreenY
+            public float FrameRefZ;         // m: longitudinal station of FrameRefY relative to vehicle origin
+            public float TargetRefScreenY;  // fraction from top where FrameRefY lands on screen
+            public float MaxHorizonScreenY; // upper bound on level horizon screen-Y from top
+        }
+
+        // ---- Per-vehicle distance, height and vertical FOV table -----------------------
+        static readonly VehicleCamProfile BikeProfile = new VehicleCamProfile
+        {
+            DistStand = 5.0f, DistTop = 6.2f, Height = 2.95f, FovStand = 56f, FovTop = 66f,
+            CenterY = 1.15f, UpperHalfY = 1.75f,
+            FrameRefY = 1.15f, FrameRefZ = 0f, TargetRefScreenY = 0.61f, MaxHorizonScreenY = 0.42f
+        };
+        static readonly VehicleCamProfile CarProfile = new VehicleCamProfile
+        {
+            DistStand = 7.2f, DistTop = 8.6f, Height = 3.3f, FovStand = 56f, FovTop = 66f,
+            CenterY = 1.05f, UpperHalfY = 1.55f,
+            FrameRefY = 2.05f, FrameRefZ = -0.35f, TargetRefScreenY = 0.58f, MaxHorizonScreenY = 0.465f
+        };
+        static readonly VehicleCamProfile BoatProfile = new VehicleCamProfile
+        {
+            DistStand = 6.8f, DistTop = 8.0f, Height = 3.4f, FovStand = 56f, FovTop = 66f,
+            CenterY = 1.05f, UpperHalfY = 1.60f,
+            FrameRefY = 1.05f, FrameRefZ = 0f, TargetRefScreenY = 0.595f, MaxHorizonScreenY = 0.42f
+        };
+        static readonly VehicleCamProfile SpeedboatProfile = new VehicleCamProfile
+        {
+            DistStand = 6.8f, DistTop = 8.4f, Height = 3.2f, FovStand = 56f, FovTop = 68f,
+            CenterY = 0.90f, UpperHalfY = 1.35f,
+            FrameRefY = 0.90f, FrameRefZ = 0f, TargetRefScreenY = 0.595f, MaxHorizonScreenY = 0.42f
+        };
+        static readonly VehicleCamProfile PlaneProfile = new VehicleCamProfile
+        {
+            DistStand = 7.5f, DistTop = 9.0f, Height = 2.9f, FovStand = 56f, FovTop = 68f,
+            CenterY = 1.05f, UpperHalfY = 1.50f,
+            FrameRefY = 1.05f, FrameRefZ = 0f, TargetRefScreenY = 0.595f, MaxHorizonScreenY = 0.42f
+        };
+        static readonly VehicleCamProfile TankProfile = new VehicleCamProfile
+        {
+            DistStand = 7.8f, DistTop = 8.6f, Height = 3.9f, FovStand = 56f, FovTop = 60f,
+            CenterY = 1.35f, UpperHalfY = 1.85f,
+            FrameRefY = 2.32f, FrameRefZ = -0.15f, TargetRefScreenY = 0.58f, MaxHorizonScreenY = 0.45f
+        };
+
+        // ---- Framing, smoothing, boost, landing, bend & roll constants -----------------
+        const float MinHorizonScreenY = 0.36f;        // fraction from top (horizon upper-screen bound)
+        const float LookAheadDist = 12.0f;            // m: forward projection distance for look point
+        const float MaxBendLookMeters = 1.2f;         // m: max sideways shift at look point into bends
+        const float BendLookMoveSpeed = 6.0f;         // m/s: speed where full bend look-in unlocks
+        const float MinCamClearanceY = 1.2f;          // m: minimum camera height above road/ground/water
+
+        const float MinBlockerHeightAboveRoad = 1.2f; // m: scenery shorter than this above road never pulls camera in
+        const float OcclusionDelaySeconds = 0.15f;    // s: continuous real blocking required before pull-in
+        const float MinOcclusionFraction = 0.70f;     // fraction: never pull closer than 70% unless inside geometry
+        const float OcclusionPullInRate = 18.0f;      // 1/s: brisk pull-in once blocking is confirmed
+        const float MaxOcclusionEaseOutSec = 0.48f;   // s: guaranteed ease-back-out within 0.5 s once clear
+        const float InsideCheckRadius = 0.22f;        // m: overlap radius testing if camera sits inside geometry
+        const float GroundNormalFloorY = 0.60f;       // normal.y above which a hit is treated as ground/slope
+        const float GroundProbeAbove = 4.0f;          // m: downward ground probe start offset above camera
+        const float GroundProbeDistance = 10.0f;      // m: downward ground probe reach
+        const float GroundProbeMaxStepUp = 2.5f;      // m: ignores overhead roofs above camera in ground probe
+
+        const float BoostFovAdd = 6.0f;               // deg: vertical FOV punch during boost
+        const float BoostDistAdd = 0.50f;             // m: camera fallback during boost
+        const float BoostInRate = 14.0f;              // 1/s: fast boost punch-in (~0.16 s to 90%)
+        const float BoostOutRate = 2.4f;              // 1/s: slow lingering boost fade-out (~0.95 s)
+
+        const float MaxLandingDip = 0.25f;            // m: max short vertical dip on hard landing
+        const float LandingDipPeakTime = 0.085f;      // s: time to peak downward dip (impulse response)
+        const float LandingDipMaxDuration = 0.65f;    // s: cutoff where residual dip snaps cleanly to 0
+
+        const float BikeRollFraction = 0.18f;         // unitless: bike camera roll share of LeanDeg
+        const float BikeMaxRollDeg = 5.0f;            // deg: bike camera roll cap
+        const float PlaneRollScale = 10.0f / 62.0f;   // unitless: plane camera roll share of LeanDeg
+        const float PlaneMaxRollDeg = 12.0f;          // deg: plane camera roll cap
+
+        const float NarrowAspectThreshold = 1.6f;     // aspect below which vFOV widens to keep 16:9 hFOV
+        const float RefAspect16By9 = 16f / 9f;        // 16:9 reference aspect for horizontal FOV floor
+        const float MinSafeAspect = 0.5f;             // floor guarding extreme narrow viewports
+        const float MaxWideFov = 115.0f;              // deg: upper safety clamp on widened vFOV
+
+        const float HeadingRateLand = 7.5f;           // 1/s: soft horizontal yaw follow in turns
+        const float HeadingRatePlane = 8.5f;          // 1/s: smooth level heading follow for planes
+        const float HeadingCatchupDeg = 22.0f;        // deg: yaw lag above which follow tightens
+        const float VerticalRateLand = 10.0f;         // 1/s: bump absorber vertical tracking (cars/bikes/tanks)
+        const float VerticalRateWater = 7.5f;         // 1/s: wave-chop vertical cushion (boats)
+        const float VerticalRatePlane = 18.0f;        // 1/s: tight altitude tracking for planes
+        const float MaxBumpLagLand = 0.40f;           // m: max vertical lag on hills/ramps/waves
+        const float MaxBumpLagPlane = 0.25f;          // m: max vertical lag on steep climbs/loops
+        const float DriftLateralMax = 0.45f;          // m: subtle local-frame swing when drifting
+        const float DriftLateralRate = 5.5f;          // 1/s: drift swing smoothing rate
+        const float SpeedBlendRate = 6.0f;            // 1/s: speed-factor smoothing for dist & FOV
+        const float BendLookRate = 6.5f;              // 1/s: bend look-in smoothing rate
+        const float SlopeSmoothRate = 4.0f;           // 1/s: road-grade pitch smoothing rate
+        const float RoadSlopePitchShare = 0.55f;      // unitless: fraction of road slope applied to gaze
+        const float MaxRoadSlopeSin = 0.28f;          // sin(~16 deg): cap on road-grade gaze tilt
+        const float RotPolishRate = 20.0f;            // 1/s: high-rate framerate-independent gaze polish
+        const float BikeRollRate = 8.0f;              // 1/s: bike camera roll smoothing rate
+        const float PlaneRollRate = 6.0f;             // 1/s: plane camera roll smoothing rate
+        const float TeleportSnapDistSq = 25.0f;       // m^2: >5 m single-frame jump triggers instant snap
+        const float MaxStepDt = 0.05f;                // s: frame hitch clamp for integration stability
+
+        // ---- Public fields (preserved for Inspector & external callers) ----------------
         public Transform Target;
         public Vector3 Offset = new Vector3(0f, 3.4f, -8.2f);
         public float FollowLag = 6.5f;
         public float RotationLag = 7.5f;
         public float LookAheadHeight = 1.6f;
-        public float BaseFov = 62f;
-        public float SpeedFov = 16f;
+        public float BaseFov = 56f;
+        public float SpeedFov = 10f;
 
         [Header("Scenery collision")]
         public float CollisionRadius = 0.3f;
@@ -23,14 +139,35 @@ namespace CartoonRacer
         public float CollisionReturnSpeed = 5f;
 
         readonly RaycastHit[] _castHits = new RaycastHit[24];
+        readonly RaycastHit[] _groundHits = new RaycastHit[12];
+        readonly Collider[] _overlapCols = new Collider[16];
 
         CarController _car;
+        CarController _hookedCar;
+        Action _onCarLanded;
         Camera _cam;
+
         float _shake;
         float _shakeDecay = 2.4f;
-        Vector3 _velocity;
-        Vector3 _followPos;
+
+        Vector3 _headingFwd = Vector3.forward;
+        Vector3 _lastTargetPos;
+        float _smoothY;
+        float _speedT;
+        float _boostT;
+        float _driftLateral;
+        float _lookSide;
+        float _slopeRad;
+        float _camRollDeg;
         float _armFraction = 1f;
+        float _blockTimer;
+        float _unblockedTimer;
+        float _easeOutStart = 1f;
+        int _wpHint = -1;
+
+        float _landDipPeak;
+        float _landDipTimer = -1f;
+
         bool _followInitialized;
         bool _orbiting;
         float _orbitAngle;
@@ -42,13 +179,21 @@ namespace CartoonRacer
         {
             _cam = GetComponent<Camera>();
             if (_cam == null) _cam = GetComponentInChildren<Camera>();
+            _onCarLanded = HandleCarLanded;
+        }
+
+        void OnDestroy()
+        {
+            UnhookCar();
         }
 
         public void SetTarget(Transform target)
         {
             Target = target;
             _car = target != null ? target.GetComponentInParent<CarController>() : null;
+            SyncCarHook();
             _orbiting = false;
+            _camRollDeg = 0f;
             if (target != null) SnapBehindTarget();
         }
 
@@ -57,6 +202,9 @@ namespace CartoonRacer
         {
             _orbiting = true;
             _followInitialized = false;
+            _camRollDeg = 0f;
+            _landDipPeak = 0f;
+            _landDipTimer = -1f;
             _orbitCenter = center;
             _orbitRadius = radius;
             _orbitHeight = height;
@@ -65,19 +213,69 @@ namespace CartoonRacer
         public void SnapBehindTarget()
         {
             if (Target == null) return;
-            Vector3 desiredPos = Target.TransformPoint(Offset);
-            if (desiredPos.y < Target.position.y + 1.2f) desiredPos.y = Target.position.y + 1.2f;
+            if (_cam == null)
+            {
+                _cam = GetComponent<Camera>();
+                if (_cam == null) _cam = GetComponentInChildren<Camera>();
+            }
+            if (_car == null || _car.transform != Target)
+            {
+                _car = Target.GetComponentInParent<CarController>();
+                SyncCarHook();
+            }
 
-            _followPos = desiredPos;
-            _velocity = Vector3.zero;
+            VehicleCamProfile profile = ProfileFor(_car);
+            VehicleType vehicle = _car != null ? _car.Vehicle : VehicleType.Car;
+            bool isPlane = vehicle == VehicleType.Plane;
+            bool isWater = vehicle.IsWater();
+
+            UpdateHeadingForward(0f, true, isPlane);
+
+            Vector3 targetPos = Target.position;
+            _lastTargetPos = targetPos;
+            _smoothY = targetPos.y;
+            _speedT = _car != null ? Mathf.Clamp01(_car.SpeedFactor) : 0f;
+            _boostT = (!FinishReplay.ReducedEffects && _car != null && _car.BoostTimer > 0f) ? 1f : 0f;
+            _driftLateral = 0f;
+            _lookSide = 0f;
+            _slopeRad = 0f;
+            _camRollDeg = 0f;
+            _landDipPeak = 0f;
+            _landDipTimer = -1f;
+            _blockTimer = 0f;
+            _unblockedTimer = 0f;
+            _easeOutStart = 1f;
+            _wpHint = -1;
             _followInitialized = true;
 
-            Vector3 origin = Target.position + Vector3.up * LookAheadHeight;
-            _armFraction = ComputeAllowedArmFraction(origin, _followPos);
-            transform.position = Vector3.Lerp(origin, _followPos, _armFraction);
+            float baseFov = Mathf.Lerp(profile.FovStand, profile.FovTop, _speedT) + _boostT * BoostFovAdd;
+            float effectiveFov = AdjustFovForAspect(baseFov);
+            if (_cam != null) _cam.fieldOfView = effectiveFov;
 
-            Vector3 lookDir = origin - transform.position;
-            if (lookDir.sqrMagnitude < 0.0001f) lookDir = Target.forward;
+            float dist = Mathf.Lerp(profile.DistStand, profile.DistTop, _speedT) + _boostT * BoostDistAdd;
+            float nominalDy = Mathf.Max(0.1f, profile.Height - profile.CenterY);
+            float back = Mathf.Sqrt(Mathf.Max(0.25f, dist * dist - nominalDy * nominalDy));
+
+            Vector3 desiredCamPos = new Vector3(
+                targetPos.x - _headingFwd.x * back,
+                _smoothY + profile.Height,
+                targetPos.z - _headingFwd.z * back);
+            desiredCamPos.y = ApplyMinGroundHeight(desiredCamPos, targetPos.y, isPlane, isWater);
+
+            Vector3 upperOrigin = targetPos + Vector3.up * profile.UpperHalfY;
+            float trackWallHeight = ActiveTrackWallHeight();
+            if (IsInsideSolidScenery(desiredCamPos, isPlane, trackWallHeight))
+                _armFraction = ComputeInsideClearanceFraction(upperOrigin, desiredCamPos, isPlane, trackWallHeight);
+            else
+                _armFraction = 1f;
+
+            Vector3 placedPos = Vector3.Lerp(upperOrigin, desiredCamPos, _armFraction);
+            placedPos.y = ApplyMinGroundHeight(placedPos, targetPos.y, isPlane, isWater);
+            transform.position = placedPos;
+
+            Vector3 lookPoint = ComputeLookPoint(targetPos, desiredCamPos.y, _headingFwd, profile, back, effectiveFov, 0f, 0f);
+            Vector3 lookDir = lookPoint - transform.position;
+            if (lookDir.sqrMagnitude < 0.0001f) lookDir = _headingFwd;
             transform.rotation = Quaternion.LookRotation(lookDir, Vector3.up);
         }
 
@@ -86,10 +284,51 @@ namespace CartoonRacer
             _shake = Mathf.Clamp01(Mathf.Max(_shake, amount));
         }
 
+        void SyncCarHook()
+        {
+            if (_hookedCar == _car) return;
+            UnhookCar();
+            if (_car != null)
+            {
+                if (_onCarLanded == null) _onCarLanded = HandleCarLanded;
+                _car.OnLanded += _onCarLanded;
+                _hookedCar = _car;
+            }
+        }
+
+        void UnhookCar()
+        {
+            if (_hookedCar != null && _onCarLanded != null)
+                _hookedCar.OnLanded -= _onCarLanded;
+            _hookedCar = null;
+        }
+
+        void HandleCarLanded()
+        {
+            if (FinishReplay.ReducedEffects || _car == null) return;
+            float landScale = _car.UpgradeEffects.Landing > 0f ? _car.UpgradeEffects.Landing : 1f;
+            float impact = Mathf.Clamp01(_car.AirTime * 0.9f * landScale);
+            if (impact <= 0.01f) return;
+
+            float currentDip = EvaluateLandingDip();
+            float newPeak = impact * MaxLandingDip;
+            _landDipPeak = Mathf.Max(currentDip, newPeak);
+            _landDipTimer = 0f;
+        }
+
+        float EvaluateLandingDip()
+        {
+            if (_landDipTimer < 0f || _landDipPeak <= 0.0001f) return 0f;
+            float u = _landDipTimer / LandingDipPeakTime;
+            // Critically damped impulse response: 0 at t=0, exact _landDipPeak at t=tPeak, smooth recovery.
+            return _landDipPeak * 2.7182818f * u * Mathf.Exp(-u);
+        }
+
         void LateUpdate()
         {
-            float dt = Time.deltaTime;
-            if (dt <= 0f) return;
+            float rawDt = Time.deltaTime;
+            if (rawDt <= 0f) return;
+            float dt = Mathf.Min(rawDt, MaxStepDt);
 
             if (_orbiting || Target == null)
             {
@@ -97,74 +336,373 @@ namespace CartoonRacer
                 return;
             }
 
-            if (!_followInitialized)
+            if (_car == null || _car.transform != Target)
             {
-                _followPos = transform.position;
-                _velocity = Vector3.zero;
-                _armFraction = 1f;
-                _followInitialized = true;
+                _car = Target.GetComponentInParent<CarController>();
+                SyncCarHook();
             }
 
-            float speedFactor = _car != null ? _car.SpeedFactor : 0f;
-            float drift = _car != null && _car.IsDrifting ? _car.Input.Steer : 0f;
-
-            // Pull the camera back and sideways when going fast or sliding.
-            Vector3 desiredOffset = Offset;
-            desiredOffset.z -= speedFactor * 1.8f;
-            desiredOffset.x += drift * 1.6f;
-            desiredOffset.y += speedFactor * 0.4f;
-
-            Vector3 desiredPos = Target.TransformPoint(desiredOffset);
-            if (desiredPos.y < Target.position.y + 1.2f) desiredPos.y = Target.position.y + 1.2f;
-
-            _followPos = Vector3.SmoothDamp(_followPos, desiredPos, ref _velocity, 1f / Mathf.Max(0.01f, FollowLag));
-
-            // Keep the race chase camera out of solid scenery (walls, boulders, rocks, trees).
-            Vector3 origin = Target.position + Vector3.up * LookAheadHeight;
-            float allowedFraction = ComputeAllowedArmFraction(origin, _followPos);
-            if (allowedFraction < _armFraction)
+            Vector3 targetPos = Target.position;
+            if (!_followInitialized || (targetPos - _lastTargetPos).sqrMagnitude > TeleportSnapDistSq)
             {
-                // Blocked: pull in immediately so the camera never sits inside scenery.
-                _armFraction = allowedFraction;
+                SnapBehindTarget();
+                return;
             }
-            else if (allowedFraction > _armFraction)
+            _lastTargetPos = targetPos;
+
+            VehicleCamProfile profile = ProfileFor(_car);
+            VehicleType vehicle = _car != null ? _car.Vehicle : VehicleType.Car;
+            bool isPlane = vehicle == VehicleType.Plane;
+            bool isWater = vehicle.IsWater();
+            bool isBike = vehicle == VehicleType.Bike;
+            bool reduced = FinishReplay.ReducedEffects;
+
+            // 1. Smooth horizontal chase heading (turns feel soft while radius stays exact).
+            UpdateHeadingForward(dt, false, isPlane);
+            Vector3 headingRight = new Vector3(_headingFwd.z, 0f, -_headingFwd.x);
+
+            // 2. Smooth speed factor & boost surge (fast in, slow out; disabled under ReducedEffects).
+            float rawSpeed = _car != null ? Mathf.Clamp01(_car.SpeedFactor) : 0f;
+            _speedT = Mathf.Lerp(_speedT, rawSpeed, ExpBlend(SpeedBlendRate, dt));
+
+            float boostTarget = (!reduced && _car != null && _car.BoostTimer > 0f) ? 1f : 0f;
+            float boostRate = boostTarget > _boostT ? BoostInRate : BoostOutRate;
+            _boostT = Mathf.Lerp(_boostT, boostTarget, ExpBlend(boostRate, dt));
+            if (_boostT < 0.0005f && boostTarget == 0f) _boostT = 0f;
+
+            // 3. Landing dip impulse (up to 0.25 m from LandImpact; disabled under ReducedEffects).
+            float landDip = 0f;
+            if (reduced)
             {
-                // Clear: ease back out smoothly.
-                float ease = 1f - Mathf.Exp(-CollisionReturnSpeed * dt);
-                _armFraction = Mathf.Lerp(_armFraction, allowedFraction, ease);
-                if (allowedFraction - _armFraction < 0.001f) _armFraction = allowedFraction;
+                _landDipPeak = 0f;
+                _landDipTimer = -1f;
+            }
+            else if (_landDipTimer >= 0f)
+            {
+                _landDipTimer += dt;
+                if (_landDipTimer >= LandingDipMaxDuration)
+                {
+                    _landDipPeak = 0f;
+                    _landDipTimer = -1f;
+                }
+                else
+                {
+                    landDip = EvaluateLandingDip();
+                }
             }
 
-            transform.position = Vector3.Lerp(origin, _followPos, _armFraction);
+            // 4. Vertical bump cushion (soft over ripples/kerbs, bounded so hills/jumps stay framed).
+            float vertRate = isPlane ? VerticalRatePlane : (isWater ? VerticalRateWater : VerticalRateLand);
+            float maxBumpLag = isPlane ? MaxBumpLagPlane : MaxBumpLagLand;
+            _smoothY = Mathf.Lerp(_smoothY, targetPos.y, ExpBlend(vertRate, dt));
+            _smoothY = Mathf.Clamp(_smoothY, targetPos.y - maxBumpLag, targetPos.y + maxBumpLag);
 
-            Vector3 lookPoint = origin + Target.forward * (2f + speedFactor * 5f);
+            // 5. Subtle outward drift lateral swing in vehicle frame while preserving exact 3D distance.
+            float targetDriftLat = (!isPlane && _car != null && _car.IsDrifting)
+                ? -Mathf.Clamp(_car.Input.Steer, -1f, 1f) * DriftLateralMax
+                : 0f;
+            _driftLateral = Mathf.Lerp(_driftLateral, targetDriftLat, ExpBlend(DriftLateralRate, dt));
+
+            // 6. Exact camera position from the per-vehicle table (zero longitudinal speed-lag).
+            float dist = Mathf.Lerp(profile.DistStand, profile.DistTop, _speedT) + _boostT * BoostDistAdd;
+            float nominalDy = Mathf.Max(0.1f, profile.Height - profile.CenterY);
+            float horizDistSq = Mathf.Max(0.25f, dist * dist - nominalDy * nominalDy);
+            float clampedLat = Mathf.Clamp(_driftLateral, -Mathf.Sqrt(horizDistSq) * 0.4f, Mathf.Sqrt(horizDistSq) * 0.4f);
+            float back = Mathf.Sqrt(Mathf.Max(0.25f, horizDistSq - clampedLat * clampedLat));
+
+            Vector3 desiredCamPos = new Vector3(
+                targetPos.x - _headingFwd.x * back + headingRight.x * clampedLat,
+                _smoothY + profile.Height - landDip,
+                targetPos.z - _headingFwd.z * back + headingRight.z * clampedLat);
+            desiredCamPos.y = ApplyMinGroundHeight(desiredCamPos, targetPos.y, isPlane, isWater);
+
+            // 7. Scenery occlusion from vehicle upper half (0.15 s delay, 70% floor unless inside geometry, <=0.5 s ease-out).
+            Vector3 upperOrigin = targetPos + Vector3.up * profile.UpperHalfY;
+            UpdateOcclusionArm(upperOrigin, desiredCamPos, isPlane, dt);
+
+            Vector3 placedPos = Vector3.Lerp(upperOrigin, desiredCamPos, _armFraction);
+            placedPos.y = ApplyMinGroundHeight(placedPos, targetPos.y, isPlane, isWater);
+            transform.position = placedPos;
+
+            // 8. Effective vertical FOV (standing..top + boost, widened on aspects < 1.6).
+            float baseFov = Mathf.Lerp(profile.FovStand, profile.FovTop, _speedT) + _boostT * BoostFovAdd;
+            float effectiveFov = AdjustFovForAspect(baseFov);
+            if (_cam != null) _cam.fieldOfView = effectiveFov;
+
+            // 9. Bend look-in (up to 1.2 m sideways from Steer + LeanDeg) & smooth road slope.
+            float targetLookSide = ComputeTargetBendLookSide(vehicle);
+            _lookSide = Mathf.Lerp(_lookSide, targetLookSide, ExpBlend(BendLookRate, dt));
+
+            float targetSlopeRad = 0f;
+            if (!isPlane && !isWater && _car != null && _car.IsGrounded)
+            {
+                Vector3 roadFwd = Vector3.ProjectOnPlane(_headingFwd, _car.GroundNormal);
+                if (roadFwd.sqrMagnitude > 0.01f)
+                {
+                    roadFwd.Normalize();
+                    targetSlopeRad = Mathf.Asin(Mathf.Clamp(roadFwd.y, -MaxRoadSlopeSin, MaxRoadSlopeSin))
+                                     * RoadSlopePitchShare;
+                }
+            }
+            _slopeRad = Mathf.Lerp(_slopeRad, targetSlopeRad, ExpBlend(SlopeSmoothRate, dt));
+
+            // 10. Framing gaze (per-vehicle roof/centre reference + horizon bounds) + bike/plane camera roll.
+            Vector3 lookPoint = ComputeLookPoint(
+                targetPos, desiredCamPos.y, _headingFwd, profile, back, effectiveFov, _lookSide, _slopeRad);
             Vector3 lookDir = lookPoint - transform.position;
             if (lookDir.sqrMagnitude > 0.0001f)
             {
                 Quaternion desiredRot = Quaternion.LookRotation(lookDir, Vector3.up);
-                transform.rotation = Quaternion.Slerp(transform.rotation, desiredRot, RotationLag * dt);
+                float targetRoll = 0f;
+                float rollRate = BikeRollRate;
+                if (isBike && _car != null)
+                {
+                    targetRoll = _car.IsTumbling
+                        ? 0f
+                        : Mathf.Clamp(_car.LeanDeg * BikeRollFraction, -BikeMaxRollDeg, BikeMaxRollDeg);
+                    rollRate = BikeRollRate;
+                }
+                else if (isPlane && _car != null)
+                {
+                    targetRoll = _car.IsInManoeuvre
+                        ? 0f
+                        : Mathf.Clamp(_car.LeanDeg * PlaneRollScale, -PlaneMaxRollDeg, PlaneMaxRollDeg);
+                    rollRate = PlaneRollRate;
+                }
+
+                _camRollDeg = Mathf.Lerp(_camRollDeg, targetRoll, ExpBlend(rollRate, dt));
+                if (Mathf.Abs(_camRollDeg) > 0.001f)
+                    desiredRot = desiredRot * Quaternion.Euler(0f, 0f, -_camRollDeg);
+
+                transform.rotation = Quaternion.Slerp(transform.rotation, desiredRot, ExpBlend(RotPolishRate, dt));
             }
 
+            // 11. Impact camera shake.
             if (_shake > 0.001f)
             {
-                transform.position += Random.insideUnitSphere * (_shake * 0.35f);
-                transform.rotation = transform.rotation * Quaternion.Euler(Random.insideUnitSphere * (_shake * 2.2f));
+                transform.position += UnityEngine.Random.insideUnitSphere * (_shake * 0.35f);
+                transform.rotation = transform.rotation * Quaternion.Euler(UnityEngine.Random.insideUnitSphere * (_shake * 2.2f));
                 _shake = Mathf.MoveTowards(_shake, 0f, _shakeDecay * dt);
             }
-
-            if (_cam != null)
-                _cam.fieldOfView = Mathf.Lerp(_cam.fieldOfView, BaseFov + speedFactor * SpeedFov, 3f * dt);
         }
 
-        float ComputeAllowedArmFraction(Vector3 origin, Vector3 desiredPos)
+        void UpdateHeadingForward(float dt, bool snap, bool isPlane)
         {
-            Vector3 toCam = desiredPos - origin;
+            if (Target == null) return;
+            if (isPlane && !snap && _car != null && _car.IsInManoeuvre) return;
+
+            Vector3 flat = Vector3.zero;
+            if (isPlane && _car != null && _car.Body != null)
+            {
+                Vector3 v = _car.Body.linearVelocity;
+                flat = new Vector3(v.x, 0f, v.z);
+            }
+            if (flat.sqrMagnitude < 1f)
+            {
+                Vector3 f = Target.forward;
+                flat = new Vector3(f.x, 0f, f.z);
+            }
+            if (flat.sqrMagnitude < 0.01f)
+            {
+                if (snap) _headingFwd = Vector3.forward;
+                return;
+            }
+
+            Vector3 candidate = flat.normalized;
+            if (snap || _headingFwd.sqrMagnitude < 0.01f)
+            {
+                _headingFwd = candidate;
+                return;
+            }
+
+            float baseRate = isPlane ? HeadingRatePlane : HeadingRateLand;
+            float angleDeg = Vector3.Angle(_headingFwd, candidate);
+            if (!isPlane && angleDeg > HeadingCatchupDeg)
+                baseRate += (angleDeg - HeadingCatchupDeg) * 0.25f;
+
+            _headingFwd = Vector3.Slerp(_headingFwd, candidate, ExpBlend(baseRate, dt)).normalized;
+        }
+
+        float ComputeTargetBendLookSide(VehicleType vehicle)
+        {
+            if (_car == null) return 0f;
+            if (vehicle == VehicleType.Plane && _car.IsInManoeuvre) return 0f;
+            if (vehicle == VehicleType.Bike && _car.IsTumbling) return 0f;
+
+            float moveGate = Mathf.Clamp01(Mathf.Abs(_car.ForwardSpeed) / BendLookMoveSpeed);
+            if (moveGate <= 0.001f) return 0f;
+
+            float steer = Mathf.Clamp(_car.Input.Steer, -1f, 1f);
+            float bend;
+            switch (vehicle)
+            {
+                case VehicleType.Bike:
+                    bend = 0.65f * Mathf.Clamp(_car.LeanDeg / 38f, -1f, 1f) + 0.35f * steer;
+                    break;
+                case VehicleType.Boat:
+                case VehicleType.Speedboat:
+                    bend = 0.55f * Mathf.Clamp(_car.LeanDeg / 18f, -1f, 1f) + 0.45f * steer;
+                    break;
+                case VehicleType.Plane:
+                    bend = 0.70f * Mathf.Clamp(_car.LeanDeg / 45f, -1f, 1f) + 0.30f * steer;
+                    break;
+                default:
+                    // Cars (tyre model rolls outward) and tanks drive bend look-in from steering.
+                    bend = steer;
+                    break;
+            }
+
+            return Mathf.Clamp(bend, -1f, 1f) * MaxBendLookMeters * moveGate;
+        }
+
+        static Vector3 ComputeLookPoint(
+            Vector3 targetPos,
+            float camY,
+            Vector3 headingFwd,
+            VehicleCamProfile profile,
+            float back,
+            float effectiveFovDeg,
+            float bendLookSide,
+            float roadSlopeRad)
+        {
+            float tanHalf = Mathf.Tan(effectiveFovDeg * 0.5f * Mathf.Deg2Rad);
+            float refDy = Mathf.Max(0.1f, profile.Height - profile.FrameRefY);
+            float refHoriz = Mathf.Max(0.5f, back + profile.FrameRefZ);
+            float alphaRefRad = Mathf.Atan2(refDy, refHoriz);
+
+            // Solve downward pitch so the profile's reference height (roof/turret top or vehicle centre)
+            // sits at TargetRefScreenY while keeping the level horizon within [MinHorizonScreenY, MaxHorizonScreenY].
+            float thetaRef = alphaRefRad - Mathf.Atan((2f * profile.TargetRefScreenY - 1f) * tanHalf);
+            float thetaMinHor = Mathf.Atan((1f - 2f * profile.MaxHorizonScreenY) * tanHalf);
+            float thetaMaxHor = Mathf.Atan((1f - 2f * MinHorizonScreenY) * tanHalf);
+            float pitchDownRad = Mathf.Clamp(thetaRef, thetaMinHor, thetaMaxHor) - roadSlopeRad;
+            pitchDownRad = Mathf.Clamp(pitchDownRad, -0.35f, 0.55f);
+
+            float totalAhead = back + LookAheadDist;
+            Vector3 right = new Vector3(headingFwd.z, 0f, -headingFwd.x);
+            return new Vector3(
+                targetPos.x + headingFwd.x * LookAheadDist + right.x * bendLookSide,
+                camY - totalAhead * Mathf.Tan(pitchDownRad),
+                targetPos.z + headingFwd.z * LookAheadDist + right.z * bendLookSide);
+        }
+
+        float AdjustFovForAspect(float baseVFovDeg)
+        {
+            float aspect = _cam != null && _cam.aspect > 0.01f
+                ? _cam.aspect
+                : (float)Screen.width / Mathf.Max(1, Screen.height);
+            if (aspect >= NarrowAspectThreshold) return baseVFovDeg;
+
+            float safeAspect = Mathf.Max(aspect, MinSafeAspect);
+            float tanHalfH16By9 = Mathf.Tan(baseVFovDeg * 0.5f * Mathf.Deg2Rad) * RefAspect16By9;
+            float widenedDeg = 2f * Mathf.Atan(tanHalfH16By9 / safeAspect) * Mathf.Rad2Deg;
+            return Mathf.Clamp(Mathf.Max(baseVFovDeg, widenedDeg), baseVFovDeg, MaxWideFov);
+        }
+
+        static VehicleCamProfile ProfileFor(CarController car)
+        {
+            if (car == null) return CarProfile;
+            switch (car.Vehicle)
+            {
+                case VehicleType.Bike: return BikeProfile;
+                case VehicleType.Boat: return BoatProfile;
+                case VehicleType.Speedboat: return SpeedboatProfile;
+                case VehicleType.Plane: return PlaneProfile;
+                case VehicleType.Tank: return TankProfile;
+                default: return CarProfile;
+            }
+        }
+
+        static float ExpBlend(float rate, float dt)
+        {
+            return 1f - Mathf.Exp(-rate * dt);
+        }
+
+        void UpdateOcclusionArm(Vector3 upperOrigin, Vector3 desiredCamPos, bool isPlane, float dt)
+        {
+            float trackWallHeight = ActiveTrackWallHeight();
+
+            // 1. Inside-geometry safety check: pull immediately so the camera never sits inside solid scenery.
+            if (IsInsideSolidScenery(desiredCamPos, isPlane, trackWallHeight))
+            {
+                float clearFrac = ComputeInsideClearanceFraction(upperOrigin, desiredCamPos, isPlane, trackWallHeight);
+                _armFraction = Mathf.Min(_armFraction, clearFrac);
+                _blockTimer = OcclusionDelaySeconds;
+                _unblockedTimer = 0f;
+                return;
+            }
+
+            // 2. Line-of-sight check from vehicle upper half to camera (tall solid scenery only).
+            float sightFrac = ComputeSightlineFraction(upperOrigin, desiredCamPos, isPlane, trackWallHeight);
+            if (sightFrac < 0.999f)
+            {
+                _blockTimer += dt;
+
+                if (_blockTimer >= OcclusionDelaySeconds)
+                {
+                    _unblockedTimer = 0f;
+                    if (sightFrac < _armFraction)
+                    {
+                        _armFraction = Mathf.Lerp(_armFraction, sightFrac, ExpBlend(OcclusionPullInRate, dt));
+                        if (_armFraction < MinOcclusionFraction) _armFraction = MinOcclusionFraction;
+                    }
+                    else
+                    {
+                        _armFraction = Mathf.Lerp(_armFraction, sightFrac, ExpBlend(10f, dt));
+                    }
+                }
+                else if (_armFraction < 1f)
+                {
+                    EaseArmOut(dt);
+                }
+            }
+            else
+            {
+                _blockTimer = 0f;
+                if (_armFraction < 1f)
+                    EaseArmOut(dt);
+            }
+
+            // 3. Guard intermediate arm position in case easing passes into solid geometry.
+            if (_armFraction < 1f)
+            {
+                Vector3 candidatePos = Vector3.Lerp(upperOrigin, desiredCamPos, _armFraction);
+                if (IsInsideSolidScenery(candidatePos, isPlane, trackWallHeight))
+                {
+                    float clearFrac = ComputeInsideClearanceFraction(upperOrigin, desiredCamPos, isPlane, trackWallHeight);
+                    _armFraction = Mathf.Min(_armFraction, clearFrac);
+                    _unblockedTimer = 0f;
+                }
+            }
+        }
+
+        void EaseArmOut(float dt)
+        {
+            if (_unblockedTimer <= 0f)
+                _easeOutStart = _armFraction;
+
+            _unblockedTimer += dt;
+            float easeDuration = Mathf.Clamp(2.25f / Mathf.Max(0.5f, CollisionReturnSpeed), 0.10f, MaxOcclusionEaseOutSec);
+            float u = Mathf.Clamp01(_unblockedTimer / easeDuration);
+            float inv = 1f - u;
+            float smooth = 1f - inv * inv * inv;
+            _armFraction = Mathf.Lerp(_easeOutStart, 1f, smooth);
+            if (u >= 1f || 1f - _armFraction < 0.001f)
+            {
+                _armFraction = 1f;
+                _unblockedTimer = 0f;
+            }
+        }
+
+        float ComputeSightlineFraction(Vector3 upperOrigin, Vector3 desiredPos, bool isPlane, float trackWallHeight)
+        {
+            Vector3 toCam = desiredPos - upperOrigin;
             float desiredDist = toCam.magnitude;
-            if (desiredDist <= 0.001f) return 1f;
+            if (desiredDist <= 0.05f) return 1f;
 
             Vector3 dir = toCam / desiredDist;
-            int hitCount = Physics.SphereCastNonAlloc(
-                origin, CollisionRadius, dir, _castHits, desiredDist, ~0, QueryTriggerInteraction.Ignore);
+            int hitCount = Physics.RaycastNonAlloc(
+                upperOrigin, dir, _castHits, desiredDist, ~0, QueryTriggerInteraction.Ignore);
 
             float closestDist = desiredDist;
             bool blocked = false;
@@ -172,7 +710,8 @@ namespace CartoonRacer
             for (int i = 0; i < hitCount; i++)
             {
                 RaycastHit hit = _castHits[i];
-                if (IsIgnoredSceneryHit(hit.collider, hit.rigidbody)) continue;
+                if (hit.distance <= 0.05f) continue;
+                if (!IsRealSceneryBlocker(hit, desiredPos.y, isPlane, trackWallHeight)) continue;
 
                 if (hit.distance < closestDist)
                 {
@@ -183,18 +722,263 @@ namespace CartoonRacer
 
             if (!blocked) return 1f;
 
+            float safeDist = Mathf.Max(closestDist - CollisionMargin, desiredDist * MinOcclusionFraction);
+            return Mathf.Clamp(safeDist / desiredDist, MinOcclusionFraction, 1f);
+        }
+
+        float ComputeInsideClearanceFraction(Vector3 upperOrigin, Vector3 desiredPos, bool isPlane, float trackWallHeight)
+        {
+            Vector3 toCam = desiredPos - upperOrigin;
+            float desiredDist = toCam.magnitude;
+            if (desiredDist <= 0.05f) return 1f;
+
+            Vector3 dir = toCam / desiredDist;
+            int hitCount = Physics.SphereCastNonAlloc(
+                upperOrigin, InsideCheckRadius, dir, _castHits, desiredDist, ~0, QueryTriggerInteraction.Ignore);
+
+            float closestDist = desiredDist;
+            bool hitSolid = false;
+
+            for (int i = 0; i < hitCount; i++)
+            {
+                RaycastHit hit = _castHits[i];
+                if (hit.distance <= 0.05f) continue;
+                if (IsIgnoredNonScenery(hit.collider, hit.rigidbody, isPlane)) continue;
+                if (hit.normal.y > GroundNormalFloorY) continue;
+
+                float roadY = RoadHeightAt(hit.point);
+                float topY = SceneryTopY(hit.collider, roadY, trackWallHeight);
+                if (topY < roadY + MinBlockerHeightAboveRoad) continue;
+                if (desiredPos.y >= topY + InsideCheckRadius * 0.5f) continue;
+
+                if (hit.distance < closestDist)
+                {
+                    closestDist = hit.distance;
+                    hitSolid = true;
+                }
+            }
+
+            if (!hitSolid) return MinOcclusionFraction;
+
             float minDist = Mathf.Min(MinCollisionDistance, desiredDist);
             float safeDist = Mathf.Clamp(closestDist - CollisionMargin, minDist, desiredDist);
             return Mathf.Clamp01(safeDist / desiredDist);
         }
 
-        bool IsIgnoredSceneryHit(Collider col, Rigidbody rb)
+        bool IsInsideSolidScenery(Vector3 camPos, bool isPlane, float trackWallHeight)
         {
-            if (col == null) return true;
+            int count = Physics.OverlapSphereNonAlloc(
+                camPos, InsideCheckRadius, _overlapCols, ~0, QueryTriggerInteraction.Ignore);
+
+            for (int i = 0; i < count; i++)
+            {
+                Collider col = _overlapCols[i];
+                if (IsIgnoredNonScenery(col, col != null ? col.attachedRigidbody : null, isPlane))
+                    continue;
+
+                float roadY = RoadHeightAt(camPos);
+                float topY = SceneryTopY(col, roadY, trackWallHeight);
+                if (topY < roadY + MinBlockerHeightAboveRoad) continue;
+                if (camPos.y >= topY + InsideCheckRadius * 0.5f) continue;
+
+                return true;
+            }
+            return false;
+        }
+
+        bool IsRealSceneryBlocker(RaycastHit hit, float desiredCamY, bool isPlane, float trackWallHeight)
+        {
+            Collider col = hit.collider;
+            if (IsIgnoredNonScenery(col, hit.rigidbody, isPlane)) return false;
+
+            // Upward-facing slopes/hills/ground are handled by minimum camera height, never pull-in.
+            if (hit.normal.y > GroundNormalFloorY) return false;
+
+            float roadY = RoadHeightAt(hit.point);
+            float topY = SceneryTopY(col, roadY, trackWallHeight);
+
+            // Ignore anything lower than 1.2 m above the road next to the camera's path.
+            if (topY < roadY + MinBlockerHeightAboveRoad) return false;
+
+            // When the camera sits above the wall's top edge, it sees over the wall with no blocking.
+            if (desiredCamY >= topY) return false;
+
+            return true;
+        }
+
+        bool IsIgnoredNonScenery(Collider col, Rigidbody rb, bool isPlane)
+        {
+            if (col == null || col.isTrigger) return true;
+
             Transform t = col.transform;
             if (Target != null && (t == Target || t.IsChildOf(Target))) return true;
-            if (rb != null && rb.TryGetComponent(out CarController _)) return true;
-            if (col.TryGetComponent(out CarController _)) return true;
+
+            // Ignore all racers (player and AI rivals).
+            if (rb != null)
+            {
+                if (rb.TryGetComponent(out CarController _) || rb.GetComponentInParent<CarController>() != null)
+                    return true;
+                // Dynamic props (traffic cones, flying breakable chunks, debris) are not solid scenery.
+                if (!rb.isKinematic) return true;
+                if (rb.TryGetComponent(out MovingObstacle _)
+                    || rb.TryGetComponent(out RotatingObstacle _)
+                    || rb.TryGetComponent(out FallingObject _)
+                    || rb.TryGetComponent(out HazardImpulse _)
+                    || rb.TryGetComponent(out BreakableBarrier _))
+                    return true;
+            }
+            if (col.TryGetComponent(out CarController _) || col.GetComponentInParent<CarController>() != null)
+                return true;
+
+            // Ignore pickups, pads, zones and transient gameplay hazards.
+            if (col.TryGetComponent(out PowerUpBox _)
+                || col.TryGetComponent(out Coin _)
+                || col.TryGetComponent(out BoostPad _)
+                || col.TryGetComponent(out SlowZone _)
+                || col.TryGetComponent(out BreakableBarrier _)
+                || col.TryGetComponent(out MovingObstacle _)
+                || col.TryGetComponent(out RotatingObstacle _)
+                || col.TryGetComponent(out FallingObject _)
+                || col.TryGetComponent(out HazardImpulse _))
+                return true;
+
+            // Ground, road, shoulders, shortcuts and ramps are handled by minimum height instead.
+            if (IsGroundSurface(col)) return true;
+
+            // Invisible physics-only track boundary walls (stylized tracks disable Wall_L/Wall_R renderers)
+            // and translucent plane sky-lane / sky-cage walls never visually hide the vehicle.
+            if (IsTrackBoundaryWall(col))
+            {
+                if (isPlane) return true;
+                MeshRenderer wallMr;
+                if (col.TryGetComponent(out wallMr) && !wallMr.enabled) return true;
+            }
+            if (isPlane)
+            {
+                string n = col.gameObject.name;
+                if (n.StartsWith("Wall") || n == "Lid") return true;
+            }
+
+            return false;
+        }
+
+        float ApplyMinGroundHeight(Vector3 camPos, float targetY, bool isPlane, bool isWater)
+        {
+            float minY = targetY + MinCamClearanceY;
+            if (!isPlane)
+            {
+                if (isWater && WaterSurface.HasTrackField)
+                {
+                    float waterY = WaterSurface.BaseHeight(camPos.x, camPos.z)
+                                 + WaterSurface.Height(camPos.x, camPos.z);
+                    minY = Mathf.Max(minY, waterY + MinCamClearanceY);
+                }
+                else
+                {
+                    float groundY;
+                    if (TrySampleGroundHeightAt(camPos, out groundY))
+                        minY = Mathf.Max(minY, groundY + MinCamClearanceY);
+                }
+            }
+            return Mathf.Max(camPos.y, minY);
+        }
+
+        bool TrySampleGroundHeightAt(Vector3 camPos, out float groundY)
+        {
+            Vector3 probeOrigin = new Vector3(camPos.x, camPos.y + GroundProbeAbove, camPos.z);
+            int hits = Physics.RaycastNonAlloc(
+                probeOrigin, Vector3.down, _groundHits, GroundProbeDistance, ~0, QueryTriggerInteraction.Ignore);
+
+            float bestY = float.MinValue;
+            bool found = false;
+            float maxAllowedY = camPos.y + GroundProbeMaxStepUp;
+
+            for (int i = 0; i < hits; i++)
+            {
+                RaycastHit h = _groundHits[i];
+                if (h.collider == null || h.normal.y <= 0.50f) continue;
+                if (!IsGroundSurface(h.collider)) continue;
+                if (h.point.y > maxAllowedY) continue;
+
+                if (h.point.y > bestY)
+                {
+                    bestY = h.point.y;
+                    found = true;
+                }
+            }
+
+            groundY = found ? bestY : camPos.y;
+            return found;
+        }
+
+        float RoadHeightAt(Vector3 worldPos)
+        {
+            WaypointTrack wp = null;
+            if (_car != null && _car.TrackRef != null)
+                wp = _car.TrackRef;
+            else if (RaceManager.Instance != null && RaceManager.Instance.Track != null)
+                wp = RaceManager.Instance.Track.Waypoints;
+
+            if (wp != null && wp.Count > 0)
+            {
+                int idx = wp.NearestIndex(worldPos, _wpHint, 24);
+                if (_wpHint >= 0 && (wp.Point(idx) - worldPos).sqrMagnitude > 900f)
+                    idx = wp.NearestIndex(worldPos, -1, 0);
+                _wpHint = idx;
+                return wp.Point(idx).y;
+            }
+
+            if (BattleManager.Instance != null && BattleManager.Instance.Arena != null)
+                return BattleManager.Instance.Arena.Center.y;
+
+            return Target != null ? Target.position.y : worldPos.y;
+        }
+
+        static float ActiveTrackWallHeight()
+        {
+            if (RaceManager.Instance != null && RaceManager.Instance.Track != null
+                && RaceManager.Instance.Track.Definition != null)
+                return RaceManager.Instance.Track.Definition.WallHeight;
+            if (BattleManager.Instance != null && BattleManager.Instance.Arena != null)
+                return BattleManager.Instance.Arena.WallHeight;
+            return 1.0f;
+        }
+
+        static float SceneryTopY(Collider col, float roadY, float trackWallHeight)
+        {
+            // Continuous track walls (Wall_L / Wall_R) span the whole loop's elevation in AABB bounds,
+            // so compute their local top edge from the nearby road height + TrackDefinition.WallHeight.
+            if (IsTrackBoundaryWall(col))
+                return roadY + trackWallHeight;
+            return col.bounds.max.y;
+        }
+
+        static bool IsTrackBoundaryWall(Collider col)
+        {
+            if (col == null) return false;
+            string n = col.gameObject.name;
+            if (n == "Wall_L" || n == "Wall_R") return true;
+            Transform p = col.transform.parent;
+            return p != null && p.name == "Walls";
+        }
+
+        static bool IsGroundSurface(Collider col)
+        {
+            if (col == null) return false;
+            if (col.TryGetComponent(out OffRoadSurface _)) return true;
+
+            string n = col.gameObject.name;
+            if (n == "Road" || n == "Ground" || n == "Floor" || n == "DirtPath"
+                || n == "Shoulder_L" || n == "Shoulder_R")
+                return true;
+
+            Transform p = col.transform.parent;
+            if (p != null)
+            {
+                string pn = p.name;
+                if (pn == "Surfaces" || pn == "Shortcut" || pn == "Ramp")
+                    return true;
+            }
             return false;
         }
 
@@ -203,10 +987,11 @@ namespace CartoonRacer
             _orbitAngle += dt * 9f;
             float rad = _orbitAngle * Mathf.Deg2Rad;
             Vector3 pos = _orbitCenter + new Vector3(Mathf.Cos(rad), 0f, Mathf.Sin(rad)) * _orbitRadius + Vector3.up * _orbitHeight;
-            transform.position = Vector3.Lerp(transform.position, pos, 2.5f * dt);
+            transform.position = Vector3.Lerp(transform.position, pos, ExpBlend(2.5f, dt));
             Quaternion rot = Quaternion.LookRotation(_orbitCenter + Vector3.up * 1.2f - transform.position, Vector3.up);
-            transform.rotation = Quaternion.Slerp(transform.rotation, rot, 2.5f * dt);
-            if (_cam != null) _cam.fieldOfView = Mathf.Lerp(_cam.fieldOfView, BaseFov, 2f * dt);
+            transform.rotation = Quaternion.Slerp(transform.rotation, rot, ExpBlend(2.5f, dt));
+            if (_cam != null)
+                _cam.fieldOfView = Mathf.Lerp(_cam.fieldOfView, AdjustFovForAspect(BaseFov), ExpBlend(2f, dt));
         }
     }
 }

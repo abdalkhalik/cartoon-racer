@@ -9,6 +9,14 @@ namespace CartoonRacer
     /// </summary>
     public static class TankVisualBuilder
     {
+        // Crafted tank road-wheel radii (w0 and w5 are elevated sprockets/idlers at 0.30 m; w1..w4 are 0.27 m).
+        public static readonly float[] CraftedWheelRadii = { 0.30f, 0.27f, 0.27f, 0.27f, 0.27f, 0.30f };
+        // Distance from crafted barrel pivot (0, 1.56, 0.66) to muzzle tip (0, 1.56, 1.93).
+        public const float CraftedBarrelMuzzleOffsetZ = 1.27f;
+        // Existing TankGun.Fire() spawn offset along Barrel.forward.
+        public const float TankGunShellForwardOffset = 2.40f;
+        public const float CraftedBarrelRecoilDist = 0.28f;
+
         public static CarVisual Create(Transform parent, Color bodyColor, string name = "Visual")
         {
             if (LookSettings.Current != LookTier.Classic)
@@ -146,6 +154,10 @@ namespace CartoonRacer
 
         static CarVisual CreateCrafted(Transform parent, Color bodyColor, string name)
         {
+            CarVisual craftedTank = CreateCraftedTank(parent, bodyColor, name);
+            if (craftedTank != null)
+                return craftedTank;
+
             var root = Build.Empty(name, parent);
             var visual = root.AddComponent<CarVisual>();
             visual.Root = root.transform;
@@ -451,6 +463,79 @@ namespace CartoonRacer
             visual.TailLights = tailRenderers.ToArray();
             return visual;
         }
+
+        static CarVisual CreateCraftedTank(Transform parent, Color bodyColor, string name)
+        {
+            bool hi = DriverVisualBuilder.NextRiderHi;
+            CraftedAsset asset = MachineKit.LoadMachine("tank", hi);
+            if (asset == null)
+                return null;
+
+            var root = Build.Empty(name, parent);
+            var visual = root.AddComponent<CarVisual>();
+            visual.Root = root.transform;
+            visual.BaseScale = Vector3.one;
+            var t = root.transform;
+
+            MachineInstance built = MachineKit.Build(asset, t, bodyColor, hi);
+            if (built == null)
+            {
+                Build.SafeDestroy(root);
+                return null;
+            }
+
+            Transform turretNode = built.Node("turret");
+            Transform barrelNode = built.Node("barrel");
+
+            var wheels = new List<Transform>(6);
+            var radii = new List<float>(6);
+            for (int i = 0; i < CraftedWheelRadii.Length; i++)
+            {
+                Transform w = built.Node("w" + i);
+                if (w == null) continue;
+                wheels.Add(w);
+                radii.Add(CraftedWheelRadii[i]);
+            }
+
+            visual.Wheels = wheels.ToArray();
+            visual.FrontWheels = System.Array.Empty<Transform>();
+            visual.CraftedWheels = true;
+            visual.CraftedWheelRadius = 0.27f;
+            visual.CraftedWheelRadii = radii.ToArray();
+
+            visual.Turret = turretNode;
+            visual.RecoilBarrel = barrelNode;
+            visual.BarrelRecoilDist = CraftedBarrelRecoilDist;
+
+            // TankGun spawns shells at visual.Barrel.position + visual.Barrel.forward * 2.4f.
+            // Anchor a child under the barrel node so shells emerge cleanly at the crafted muzzle (0, 1.56, 1.93).
+            Transform barrelHost = barrelNode != null ? barrelNode : (turretNode != null ? turretNode : t);
+            float anchorLocalZ = barrelNode != null
+                ? (CraftedBarrelMuzzleOffsetZ - TankGunShellForwardOffset)
+                : 0f;
+            var muzzleAnchor = Build.Empty("BarrelMuzzleAnchor", barrelHost, new Vector3(0f, 0f, anchorLocalZ)).transform;
+            visual.Barrel = muzzleAnchor;
+
+            MachineKit.BindVisualRenderers(visual, built, "tank", bodyColor, hi);
+            visual.CacheCraftedRestPose();
+
+            // Commander stands waist-up in the turret hatch and turns with the turret.
+            Transform driverParent = turretNode != null ? turretNode : t;
+            if (!DriverVisualBuilder.NextVehicleType.HasValue)
+                DriverVisualBuilder.NextVehicleType = VehicleType.Tank;
+            Transform head;
+            Transform[] arms;
+            visual.Driver = DriverVisualBuilder.Create(
+                driverParent, DriverVisualBuilder.TankHatchHipsLocal, DriverStyle.For(bodyColor),
+                DriverPose.Helm, 0.88f, out head, out arms);
+            visual.DriverHead = head;
+            visual.DriverArms = arms;
+            visual.Rider = visual.Driver != null ? visual.Driver.GetComponent<RiderRig>() : null;
+            if (visual.Rider != null)
+                visual.Rider.Seat(DriverVisualBuilder.SeatForTank(driverParent));
+
+            return visual;
+        }
     }
 
     /// <summary>
@@ -511,6 +596,19 @@ namespace CartoonRacer
             }
             _turretYaw = Mathf.MoveTowardsAngle(_turretYaw, desired, 130f * dt);
             _car.Visual.Turret.localRotation = Quaternion.Euler(0f, _turretYaw, 0f);
+
+            if (_car.Visual.RecoilBarrel != null)
+            {
+                float desiredPitch = 0f;
+                if (target != null)
+                {
+                    Vector3 toTarget = (target.transform.position + Vector3.up * 0.9f) - _car.Visual.RecoilBarrel.position;
+                    Vector3 localTo = _car.Visual.Turret.InverseTransformDirection(toTarget);
+                    float horiz = Mathf.Sqrt(localTo.x * localTo.x + localTo.z * localTo.z);
+                    desiredPitch = Mathf.Atan2(localTo.y, Mathf.Max(2f, horiz)) * Mathf.Rad2Deg;
+                }
+                _car.Visual.SetBarrelPitch(desiredPitch, dt);
+            }
         }
 
         void Fire()
@@ -521,6 +619,9 @@ namespace CartoonRacer
                 ? _car.Visual.Barrel : transform;
             Vector3 dir = muzzle.forward;
             Vector3 origin = muzzle.position + dir * 2.4f;
+
+            if (_car.Visual != null)
+                _car.Visual.TriggerBarrelRecoil();
 
             TankShell.Spawn(origin, dir, _car);
 
@@ -585,7 +686,7 @@ namespace CartoonRacer
                 if (car != null)
                 {
                     if (car == Owner) return;          // never our own barrel
-                    if (car.IsGhost) return;
+                    if (car.IsGhost || car.IsInManoeuvre) return;
                     Burst(true, car);
                     return;
                 }

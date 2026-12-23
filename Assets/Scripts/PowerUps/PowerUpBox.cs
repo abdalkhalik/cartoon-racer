@@ -201,29 +201,37 @@ namespace CartoonRacer
             var rb = other.attachedRigidbody;
             if (rb == null) return;
             var user = rb.GetComponent<PowerUpUser>();
-            if (user == null || user.HasPower) return;
+            if (user == null) return;
 
-            var progress = rb.GetComponent<RacerProgress>();
+            Color fxColor = Palette.Gold;
+            if (!user.IsFull)
+            {
+                var progress = rb.GetComponent<RacerProgress>();
+                PowerUpType rolled;
 
-            // Arena battles roll from the combat arsenal; races keep the position-weighted table.
-            if (BattleManager.Instance != null && BattleManager.Instance.Fighters.Count > 0)
-            {
-                user.Grant(PowerUpTable.RollBattle());
-            }
-            else
-            {
-                VehicleType vehicle = RaceManager.Instance != null && RaceManager.Instance.Track != null
-                    ? RaceManager.Instance.Track.Definition.Vehicle
-                    : VehicleType.Car;
-                user.Grant(PowerUpTable.Roll(progress != null ? progress.Position : 1,
-                                             RaceManager.Instance != null ? RaceManager.Instance.Racers.Count : 5,
-                                             vehicle));
+                // Arena battles roll from the combat arsenal; races keep the position-weighted table.
+                if (BattleManager.Instance != null && BattleManager.Instance.Fighters.Count > 0)
+                {
+                    rolled = PowerUpTable.RollBattle();
+                }
+                else
+                {
+                    VehicleType vehicle = RaceManager.Instance != null && RaceManager.Instance.Track != null
+                        ? RaceManager.Instance.Track.Definition.Vehicle
+                        : VehicleType.Car;
+                    rolled = PowerUpTable.Roll(progress != null ? progress.Position : 1,
+                                               RaceManager.Instance != null ? RaceManager.Instance.Racers.Count : 5,
+                                               vehicle);
+                }
+
+                if (user.TryPickup(rolled))
+                    fxColor = PowerUpUser.DisplayColor(rolled);
             }
 
             if (LookSettings.Current == LookTier.Classic)
-                FX.Burst(transform.position, PowerUpUser.DisplayColor(user.Held), 26, 6f, 0.45f, 0.5f);
+                FX.Burst(transform.position, fxColor, 26, 6f, 0.45f, 0.5f);
             else
-                PowerUpVFX.BoxCollectPop(transform.position, PowerUpUser.DisplayColor(user.Held));
+                PowerUpVFX.BoxCollectPop(transform.position, fxColor);
 
             AudioManager.Play(SfxId.Pickup, transform.position);
             Hide();

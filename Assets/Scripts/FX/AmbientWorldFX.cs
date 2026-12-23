@@ -326,6 +326,24 @@ namespace CartoonRacer
 
             bool isBest = currentTier == LookTier.Best;
             int cap = isBest ? BestMaxLive : BalancedMaxLive;
+            float weatherScale = 1f;
+            if (Weather.ReducedEffects)
+            {
+                cap = Mathf.Min(cap, 18);
+                weatherScale *= 0.35f;
+            }
+            if (Weather.Active && Weather.Intensity > 0.05f)
+            {
+                // Yield smoothly to WeatherFX during active rain, storm, snow, dust or fog so
+                // particles never stack overdraw or clash visually (e.g. petals in a downpour).
+                float wi = Weather.Intensity;
+                if (Weather.Kind == WeatherKind.Fog)
+                    weatherScale *= Mathf.Lerp(1f, 0.50f, wi);
+                else if (Weather.Kind != WeatherKind.Clear)
+                    weatherScale *= Mathf.Clamp01(1f - wi * 1.25f);
+            }
+            if (weatherScale <= 0.01f) return;
+
             int live = _primary.particleCount + (_secondarySpec.Enabled && _secondary != null ? _secondary.particleCount : 0);
             if (live >= cap) return;
 
@@ -335,7 +353,7 @@ namespace CartoonRacer
             // Emit primary ambient channel
             if (_primarySpec.Enabled)
             {
-                float rate = isBest ? _primarySpec.RateBest : _primarySpec.RateBalanced;
+                float rate = (isBest ? _primarySpec.RateBest : _primarySpec.RateBalanced) * weatherScale;
                 _accumPrimary += rate * dt;
                 int count = (int)_accumPrimary;
                 if (count > 3) count = 3;
@@ -353,7 +371,7 @@ namespace CartoonRacer
             // Emit secondary ambient channel (Swamp fireflies, Volcano embers)
             if (_secondarySpec.Enabled && _secondary != null && live < cap)
             {
-                float rate = isBest ? _secondarySpec.RateBest : _secondarySpec.RateBalanced;
+                float rate = (isBest ? _secondarySpec.RateBest : _secondarySpec.RateBalanced) * weatherScale;
                 _accumSecondary += rate * dt;
                 int count = (int)_accumSecondary;
                 if (count > 2) count = 2;
@@ -411,6 +429,8 @@ namespace CartoonRacer
                 Random.Range(spec.VelMin.x, spec.VelMax.x),
                 Random.Range(spec.VelMin.y, spec.VelMax.y),
                 Random.Range(spec.VelMin.z, spec.VelMax.z));
+            if (Weather.Active)
+                vel += Weather.WindVector * 0.25f;
 
             float pick = Random.value;
             Color col = pick < 0.34f ? spec.ColorA : (pick < 0.68f ? spec.ColorB : spec.ColorC);

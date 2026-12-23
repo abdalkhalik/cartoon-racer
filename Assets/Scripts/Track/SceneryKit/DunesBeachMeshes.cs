@@ -785,7 +785,7 @@ namespace CartoonRacer
             Vector3 leanDir = Vector3.forward;
 
             const int rings = 7;
-            const int segs = 5;
+            const int segs = 6;
             Vector3 crownPos = Vector3.zero;
             for (int r = 0; r < rings; r++)
             {
@@ -802,80 +802,46 @@ namespace CartoonRacer
                 Color cBot = Color.Lerp(barkDark, barkSun, u0 * 0.35f);
                 Color cTop = Color.Lerp(barkSun, new Color(0.82f, 0.73f, 0.55f), 0.14f);
 
-                FoliageMeshes.AddCylinder(b, p0, p1, baseR * 0.90f, baseR * 1.08f, segs, cBot, cTop, r == rings - 1, false);
+                FoliageMeshes.AddSmoothCylinder(b, p0, p1, baseR * 0.90f, baseR * 1.08f, segs, cBot, cTop, r == rings - 1, false);
                 crownPos = p1;
             }
 
-            // Coconuts (Beach) or hanging golden date clusters (Dunes oasis).
+            // Smooth rounded coconuts (Beach) or hanging golden date clusters (Dunes oasis) (60 tris).
             for (int cIdx = 0; cIdx < 3; cIdx++)
             {
                 float a = cIdx * 2.1f + variant * 0.6f;
                 Vector3 cp = crownPos + new Vector3(Mathf.Cos(a) * 0.42f, -0.36f, Mathf.Sin(a) * 0.42f);
-                Vector3 cr = tropicalBeach ? new Vector3(0.22f, 0.26f, 0.22f) : new Vector3(0.24f, 0.38f, 0.24f);
-                FoliageMeshes.AddDiamondPuff(b, cp, cr, nutCol, Palette.Darker(nutCol, 0.35f), Palette.Lighter(nutCol, 0.18f));
+                Vector3 cr = tropicalBeach ? new Vector3(0.23f, 0.27f, 0.23f) : new Vector3(0.25f, 0.39f, 0.25f);
+                FoliageMeshes.AddSmoothBerryOrNut(b, cp, cr,
+                    Palette.Darker(nutCol, 0.35f), nutCol, Palette.Lighter(nutCol, 0.18f), sway01: 0.14f);
             }
 
-            // Crown of 9 lush arching notched fronds (double-sided for full sky & ground silhouettes!).
-            const int upperCount = 4;
-            const int lowerCount = 5;
+            // Crown of 11 smooth 5-segment arching ribbed fronds (440 tris -> 590 tris total <= 900)!
+            const int upperCount = 5;
+            const int lowerCount = 6;
+            Vector3 crownCenter = crownPos + Vector3.up * 0.40f;
+            Color underDark = Palette.Darker(leafDark, 0.22f);
+
             for (int f = 0; f < upperCount; f++)
             {
-                float az = (f / (float)upperCount) * (Mathf.PI * 2f) + SceneryNoise.Range(rng, -0.22f, 0.22f);
-                AddPalmFrond(b, crownPos + Vector3.up * 0.20f, az,
-                    SceneryNoise.Range(rng, 2.9f, 3.6f), SceneryNoise.Range(rng, 1.25f, 1.75f),
-                    SceneryNoise.Range(rng, -0.20f, 0.25f), 0.78f, leafMid, leafSun, Palette.Darker(leafDark, 0.18f));
+                float az = (f / (float)upperCount) * (Mathf.PI * 2f) + SceneryNoise.Range(rng, -0.20f, 0.20f);
+                FoliageMeshes.AddSmoothPalmFrond(b, crownPos + Vector3.up * 0.20f, az,
+                    SceneryNoise.Range(rng, 2.95f, 3.65f), SceneryNoise.Range(rng, 1.30f, 1.78f),
+                    SceneryNoise.Range(rng, -0.18f, 0.25f), 0.78f,
+                    segs: 5, baseSway: 0.14f, tipSway: 0.88f,
+                    leafMid, leafSun, Palette.Darker(leafDark, 0.16f), crownCenter);
             }
             for (int f = 0; f < lowerCount; f++)
             {
-                float az = (f / (float)lowerCount) * (Mathf.PI * 2f) + 0.40f + SceneryNoise.Range(rng, -0.18f, 0.18f);
-                AddPalmFrond(b, crownPos + Vector3.up * 0.05f, az,
-                    SceneryNoise.Range(rng, 3.5f, 4.4f), SceneryNoise.Range(rng, 0.70f, 1.10f),
-                    SceneryNoise.Range(rng, -1.35f, -0.75f), 0.92f, leafDark, leafMid, Palette.Darker(leafDark, 0.24f));
+                float az = (f / (float)lowerCount) * (Mathf.PI * 2f) + 0.35f + SceneryNoise.Range(rng, -0.18f, 0.18f);
+                FoliageMeshes.AddSmoothPalmFrond(b, crownPos + Vector3.up * 0.05f, az,
+                    SceneryNoise.Range(rng, 3.55f, 4.45f), SceneryNoise.Range(rng, 0.72f, 1.12f),
+                    SceneryNoise.Range(rng, -1.35f, -0.75f), 0.92f,
+                    segs: 5, baseSway: 0.14f, tipSway: 0.92f,
+                    leafDark, leafMid, underDark, crownCenter);
             }
 
             return b.ToMesh((tropicalBeach ? "BeachPalm_" : "OasisPalm_") + variant);
-        }
-
-        static void AddPalmFrond(SceneryMeshBuilder b, Vector3 origin, float azimuth,
-                                 float length, float midLift, float tipDrop, float maxHalfW,
-                                 Color baseCol, Color tipCol, Color underCol)
-        {
-            Vector3 fwd = new Vector3(Mathf.Cos(azimuth), 0f, Mathf.Sin(azimuth));
-            Vector3 side = new Vector3(-fwd.z, 0f, fwd.x);
-
-            const int segs = 3;
-            var spine = new Vector3[segs + 1];
-            for (int i = 0; i <= segs; i++)
-            {
-                float u = i / (float)segs;
-                float y = 4f * midLift * u * (1f - u) + tipDrop * u * u;
-                spine[i] = origin + fwd * (length * u) + Vector3.up * y;
-            }
-
-            for (int i = 0; i < segs; i++)
-            {
-                float u0 = i / (float)segs;
-                float uMid = (i + 0.56f) / segs;
-                float u1 = (i + 1) / (float)segs;
-
-                Vector3 p0 = spine[i];
-                Vector3 p1 = spine[i + 1];
-                Vector3 pMid = Vector3.Lerp(p0, p1, 0.55f);
-
-                float wEnv = Mathf.Sin(Mathf.Clamp01(uMid) * Mathf.PI) * maxHalfW * (i == segs - 1 ? 0.65f : 1.0f);
-                float vDroop = wEnv * 0.42f;
-                Vector3 tipL = pMid - side * wEnv + fwd * (length * 0.08f) - Vector3.up * vDroop;
-                Vector3 tipR = pMid + side * wEnv + fwd * (length * 0.08f) - Vector3.up * vDroop;
-
-                Color c0 = Color.Lerp(baseCol, tipCol, u0);
-                Color c1 = Color.Lerp(baseCol, tipCol, u1);
-                Color cLeaf = Color.Lerp(c0, tipCol, 0.55f);
-
-                b.AddFlatTriangle(p0, p1, tipL, c0, c1, cLeaf, normalUpBias: 0.45f);
-                b.AddFlatTriangle(p0, tipR, p1, c0, cLeaf, c1, normalUpBias: 0.45f);
-                b.AddFlatTriangle(p0, tipL, p1, underCol, underCol, underCol, normalUpBias: 0f);
-                b.AddFlatTriangle(p0, p1, tipR, underCol, underCol, underCol, normalUpBias: 0f);
-            }
         }
 
         // =====================================================================================
@@ -1447,11 +1413,13 @@ namespace CartoonRacer
                 Vector3 p1L = midCenter - sideDir * (wBase * 0.48f);
                 Vector3 tip = root + outDir * lean + Vector3.up * h;
 
-                Color cTip = SceneryNoise.JitterColor(tipCol, 0.03f, rng);
-                b.AddFlatTriangle(p0L, p1L, p0R, rootCol, midCol, rootCol, normalUpBias: 0.70f);
-                b.AddFlatTriangle(p1L, tip, p0R, midCol, cTip, rootCol, normalUpBias: 0.70f);
-                b.AddFlatTriangle(p0R, p1L, p0L, rootCol, midCol, rootCol, normalUpBias: 0.70f);
-                b.AddFlatTriangle(p0R, tip, p1L, rootCol, cTip, midCol, normalUpBias: 0.70f);
+                Color cRoot = FoliageMeshes.WithFoliageAlpha(rootCol, 0f);
+                Color cMid  = FoliageMeshes.WithFoliageAlpha(midCol, 0.28f);
+                Color cTip  = FoliageMeshes.WithFoliageAlpha(SceneryNoise.JitterColor(tipCol, 0.03f, rng), 0.56f);
+                b.AddFlatTriangle(p0L, p1L, p0R, cRoot, cMid, cRoot, normalUpBias: 0.70f);
+                b.AddFlatTriangle(p1L, tip, p0R, cMid, cTip, cRoot, normalUpBias: 0.70f);
+                b.AddFlatTriangle(p0R, p1L, p0L, cRoot, cMid, cRoot, normalUpBias: 0.70f);
+                b.AddFlatTriangle(p0R, tip, p1L, cRoot, cTip, cMid, normalUpBias: 0.70f);
             }
 
             return b.ToMesh("DuneGrass_" + variant);
@@ -1600,9 +1568,12 @@ namespace CartoonRacer
                 Vector3 in1  = BasinPoint(oasis, cosY, sinY, Mathf.Cos(a1) * oasis.RadiusX * 0.74f * w1, Mathf.Sin(a1) * oasis.RadiusZ * 0.74f * w1, y);
                 Vector3 out1 = BasinPoint(oasis, cosY, sinY, Mathf.Cos(a1) * oasis.RadiusX * 1.06f * w1, Mathf.Sin(a1) * oasis.RadiusZ * 1.06f * w1, y);
 
-                // Upward +Y winding: (in0, in1, out1, out0).
-                Color rimC = (j & 1) == 0 ? foamSoft : shallowAqua;
-                b.AddFlatQuad(in0, in1, out1, out0, deepFade, deepFade, rimC, rimC);
+                // Upward +Y winding: (in0, in1, out1, out0). Connected soft foam arcs along shore.
+                float foam0 = SceneryNoise.SmoothStep(-0.18f, 0.52f, Mathf.Sin(a0 * 2f + seed * 0.29f));
+                float foam1 = SceneryNoise.SmoothStep(-0.18f, 0.52f, Mathf.Sin(a1 * 2f + seed * 0.29f));
+                Color rim0 = Color.Lerp(shallowAqua, foamSoft, foam0);
+                Color rim1 = Color.Lerp(shallowAqua, foamSoft, foam1);
+                b.AddFlatQuad(in0, in1, out1, out0, deepFade, deepFade, rim1, rim0);
             }
 
             return b.ToMesh("OasisShoreDetails");

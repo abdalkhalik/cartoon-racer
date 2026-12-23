@@ -229,7 +229,7 @@ namespace CartoonRacer
                 Vector3 to = car.transform.position - owner.transform.position;
                 float dist = to.magnitude;
                 if (dist > radius) continue;
-                if (car.IsGhost) continue;
+                if (car.IsGhost || car.IsInManoeuvre) continue;
                 if (car.ConsumeShield()) continue;
                 float falloff = 1f - dist / radius;
                 car.ApplyKnock(to.normalized + Vector3.up * 0.4f, force * falloff, true);
@@ -487,6 +487,30 @@ namespace CartoonRacer
         public float Damage = 20f;
         public Transform SpinVisual;
 
+        static readonly System.Collections.Generic.List<RocketProjectile> Active =
+            new System.Collections.Generic.List<RocketProjectile>();
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ClearActive() { Active.Clear(); }
+
+        void OnEnable() { Active.Add(this); }
+        void OnDisable() { Active.Remove(this); }
+
+        public static bool IsThreatening(CarController car, float maxDist = 28f)
+        {
+            if (car == null) return false;
+            float maxSq = maxDist * maxDist;
+            Vector3 carPos = car.transform.position;
+            for (int i = 0; i < Active.Count; i++)
+            {
+                var r = Active[i];
+                if (r != null && r.Target == car &&
+                    (r.transform.position - carPos).sqrMagnitude <= maxSq)
+                    return true;
+            }
+            return false;
+        }
+
         float _age;
 
         void Update()
@@ -498,7 +522,7 @@ namespace CartoonRacer
             if (SpinVisual != null)
                 SpinVisual.Rotate(0f, 0f, 320f * dt, Space.Self);
 
-            if (Target != null)
+            if (Target != null && !Target.IsInManoeuvre)
             {
                 Vector3 desired = (Target.transform.position + Vector3.up * 0.7f) - transform.position;
                 if (desired.sqrMagnitude > 0.01f)
@@ -519,7 +543,7 @@ namespace CartoonRacer
             {
                 var car = rb.GetComponent<CarController>();
                 if (car != null && car == Owner && _age < 0.4f) return;
-                if (car != null && car.IsGhost) return;   // sails straight through a ghost
+                if (car != null && (car.IsGhost || car.IsInManoeuvre)) return;   // sails straight through a ghost or rolling plane
                 if (car != null) { Explode(true, car); return; }
             }
             if (other.isTrigger) return;
@@ -541,7 +565,7 @@ namespace CartoonRacer
                 if (car == null) continue;
                 float dist = Vector3.Distance(car.transform.position, transform.position);
                 if (dist > 6.5f) continue;
-                if (car.IsGhost) continue;
+                if (car.IsGhost || car.IsInManoeuvre) continue;
                 if (car.ConsumeShield()) continue;
                 Vector3 dir = (car.transform.position - transform.position).normalized;
                 car.ApplyKnock(dir + Vector3.up * 0.6f, car == victim ? 11f : 7f, true);
@@ -601,7 +625,7 @@ namespace CartoonRacer
             var car = rb.GetComponent<CarController>();
             if (car == null) return;
             if (car == Owner && _age < 1.4f) return;   // grace so you don't eat your own drop
-            if (car.IsGhost) return;
+            if (car.IsGhost || car.IsInManoeuvre) return;
 
             if (LookSettings.Current == LookTier.Classic)
                 FX.Burst(transform.position + Vector3.up * 0.5f, new Color(1f, 0.5f, 0.15f), 70, 14f, 1.2f, 0.8f);
@@ -616,7 +640,7 @@ namespace CartoonRacer
                 if (victim == null) continue;
                 float dist = Vector3.Distance(victim.transform.position, transform.position);
                 if (dist > 7f) continue;
-                if (victim.IsGhost) continue;
+                if (victim.IsGhost || victim.IsInManoeuvre) continue;
                 if (victim.ConsumeShield()) continue;
 
                 float falloff = 1f - dist / 7f;
@@ -705,7 +729,7 @@ namespace CartoonRacer
             var car = rb.GetComponent<CarController>();
             if (car == null) return;
             if (car == Owner && _age < 0.6f) return;
-            if (car.IsGhost) return;
+            if (car.IsGhost || car.IsInManoeuvre) return;
             if (car.ConsumeShield()) return;
 
             // Fling, spin, and in battle: hurt.
@@ -766,7 +790,7 @@ namespace CartoonRacer
             var car = rb.GetComponent<CarController>();
             if (car == null) return;
             if (car == Owner && _age < 1.2f) return;
-            if (car.IsGhost) return;
+            if (car.IsGhost || car.IsInManoeuvre) return;
             if (car.ConsumeShield()) return;
 
             if (Type == PowerUpType.Banana)

@@ -36,13 +36,21 @@ namespace CartoonRacer
 
         public static GameObject Spawn(int colorIndex, string displayName, bool isPlayer,
                                        AIPersonality personality, Pose pose, Transform parent,
-                                       VehicleType vehicle = VehicleType.Car)
+                                       VehicleType vehicle = VehicleType.Car, string riderId = null,
+                                       int engineUpgrade = 0, int tyresUpgrade = 0,
+                                       int springsUpgrade = 0, int bodyUpgrade = 0)
         {
             var go = new GameObject((isPlayer ? "PlayerCar_" : "AICar_") + displayName.Replace(" ", ""));
             if (parent != null) go.transform.SetParent(parent, false);
             go.transform.SetPositionAndRotation(pose.position, pose.rotation);
 
             Color color = Palette.BodyColor(colorIndex);
+
+            DriverVisualBuilder.NextRiderId = string.IsNullOrEmpty(riderId)
+                ? (isPlayer ? RiderCatalog.Selected : RiderCatalog.RivalFor(colorIndex))
+                : riderId;
+            DriverVisualBuilder.NextRiderHi = isPlayer;
+            DriverVisualBuilder.NextVehicleType = vehicle;
 
             CarArchetype archetype = CarArchetypes.ForIndex(colorIndex);
             CarVisual visual;
@@ -58,6 +66,19 @@ namespace CartoonRacer
                         ? CarVisualBuilder.Create(go.transform, color)
                         : CarKitBuilder.Create(go.transform, color, archetype);
                     break;
+            }
+
+            DriverVisualBuilder.NextRiderId = null;
+            DriverVisualBuilder.NextRiderHi = true;
+            DriverVisualBuilder.NextVehicleType = null;
+
+            if (visual != null)
+            {
+                if (visual.Rider == null && visual.Driver != null)
+                    visual.Rider = visual.Driver.GetComponent<RiderRig>();
+                if (visual.Rider != null && visual.SteeringWheel != null && !visual.CraftedSteeringWheel)
+                    visual.Rider.BindSteeringWheel(visual.SteeringWheel);
+                UpgradeParts.Apply(visual, engineUpgrade, tyresUpgrade, springsUpgrade, bodyUpgrade);
             }
 
             // Compound colliders hug the silhouette, so contacts land where the bodywork actually

@@ -90,6 +90,8 @@ namespace CartoonRacer
         static Shader _unlit;
         static Shader _scenery;
         static Shader _particle;
+        static Shader _crafted;
+        static Shader _trackSurface;
 
         static Shader Lit
         {
@@ -132,6 +134,26 @@ namespace CartoonRacer
                 if (_particle == null) _particle = Shader.Find("Particles/Standard Unlit");
                 if (_particle == null) _particle = Unlit;
                 return _particle;
+            }
+        }
+
+        static Shader CraftedShader
+        {
+            get
+            {
+                if (_crafted == null) _crafted = Shader.Find("CartoonRacer/Crafted");
+                if (_crafted == null) _crafted = Lit;
+                return _crafted;
+            }
+        }
+
+        static Shader TrackSurfaceShader
+        {
+            get
+            {
+                if (_trackSurface == null) _trackSurface = Shader.Find("CartoonRacer/TrackSurface");
+                if (_trackSurface == null) _trackSurface = Lit;
+                return _trackSurface;
             }
         }
 
@@ -447,6 +469,374 @@ namespace CartoonRacer
             SetColor(m, tint);
             if (m.HasProperty("_NoiseStrength")) m.SetFloat("_NoiseStrength", noise);
             if (m.HasProperty("_NoiseScale")) m.SetFloat("_NoiseScale", 0.055f);
+            Cache[key] = m;
+            return m;
+        }
+
+        /// <summary>
+        /// Opaque crafted mesh material (vertex-colour albedo, smoothness/metallic/AO, paint-mask tint).
+        /// Cloned from <c>CRMats/CR_Crafted</c> and cached by paint colour.
+        /// </summary>
+        public static Material Crafted(Color paint)
+        {
+            string key = string.Format("CR|{0:F3}|{1:F3}|{2:F3}", paint.r, paint.g, paint.b);
+            Material cached;
+            if (Cache.TryGetValue(key, out cached) && cached != null) return cached;
+
+            var m = FromTemplate("CR_Crafted", CraftedShader);
+            m.name = "CR_Crafted";
+            if (m.HasProperty("_PaintColor")) m.SetColor("_PaintColor", paint);
+            if (m.HasProperty("_IsGlass")) m.SetFloat("_IsGlass", 0f);
+            if (m.HasProperty("_SrcBlend")) m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.One);
+            if (m.HasProperty("_DstBlend")) m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.Zero);
+            if (m.HasProperty("_ZWrite")) m.SetFloat("_ZWrite", 1f);
+            m.DisableKeyword("_CRAFTED_GLASS");
+            Cache[key] = m;
+            return m;
+        }
+
+        /// <summary>
+        /// Transparent crafted glass material (dark tint, strong Fresnel reflection) for visors,
+        /// goggles and canopies. Cloned from <c>CRMats/CR_CraftedGlass</c> and cached.
+        /// </summary>
+        public static Material CraftedGlass()
+        {
+            const string key = "CRG";
+            Material cached;
+            if (Cache.TryGetValue(key, out cached) && cached != null) return cached;
+
+            var m = FromTemplate("CR_CraftedGlass", CraftedShader);
+            m.name = "CR_CraftedGlass";
+            if (m.HasProperty("_IsGlass")) m.SetFloat("_IsGlass", 1f);
+            if (m.HasProperty("_SrcBlend")) m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            if (m.HasProperty("_DstBlend")) m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            if (m.HasProperty("_ZWrite")) m.SetFloat("_ZWrite", 0f);
+            m.EnableKeyword("_CRAFTED_GLASS");
+            m.SetOverrideTag("RenderType", "Transparent");
+            m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            m.SetShaderPassEnabled("ShadowCaster", false);
+            m.SetShaderPassEnabled("DepthOnly", false);
+            m.SetShaderPassEnabled("DepthNormals", false);
+            Cache[key] = m;
+            return m;
+        }
+
+        /// <summary>Procedural road and ground surface flavours supported by <c>CartoonRacer/TrackSurface</c>.</summary>
+        public enum TrackSurfaceKind
+        {
+            Asphalt = 0,
+            CityAsphalt = 1,
+            Dirt = 2,
+            Sand = 3,
+            Snow = 4,
+            Ice = 5,
+            Grass = 6,
+            Cloud = 7,
+            Rock = 8,
+            Paint = 9
+        }
+
+        /// <summary>Selects the TrackSurface kind for a track's driving road ribbon.</summary>
+        public static TrackSurfaceKind RoadKindFor(TrackDefinition def)
+        {
+            if (def == null) return TrackSurfaceKind.Asphalt;
+            if (def.Vehicle == VehicleType.Plane || def.Surface == SurfaceType.Cloud)
+                return TrackSurfaceKind.Cloud;
+
+            switch (def.Surface)
+            {
+                case SurfaceType.Ice:
+                    return TrackSurfaceKind.Ice;
+                case SurfaceType.Snow:
+                    return TrackSurfaceKind.Snow;
+                case SurfaceType.Sand:
+                    return TrackSurfaceKind.Sand;
+                case SurfaceType.Grass:
+                    return TrackSurfaceKind.Grass;
+                case SurfaceType.Rock:
+                    return TrackSurfaceKind.Rock;
+                case SurfaceType.Dirt:
+                case SurfaceType.Mud:
+                case SurfaceType.Gravel:
+                    return TrackSurfaceKind.Dirt;
+                case SurfaceType.Metal:
+                    return TrackSurfaceKind.CityAsphalt;
+                default:
+                    if (def.Theme == TrackTheme.NeonCity || def.Theme == TrackTheme.RobotFactory)
+                        return TrackSurfaceKind.CityAsphalt;
+                    return TrackSurfaceKind.Asphalt;
+            }
+        }
+
+        /// <summary>Selects the TrackSurface kind for a track's surrounding ground or shoulders.</summary>
+        public static TrackSurfaceKind GroundKindFor(TrackDefinition def)
+        {
+            if (def == null) return TrackSurfaceKind.Grass;
+            if (def.Vehicle == VehicleType.Plane) return TrackSurfaceKind.Cloud;
+
+            switch (def.Theme)
+            {
+                case TrackTheme.Glacier:
+                    return TrackSurfaceKind.Snow;
+                case TrackTheme.Dunes:
+                case TrackTheme.Beach:
+                    return TrackSurfaceKind.Sand;
+                case TrackTheme.Volcano:
+                case TrackTheme.Mine:
+                case TrackTheme.Mesa:
+                    return TrackSurfaceKind.Rock;
+                case TrackTheme.NeonCity:
+                case TrackTheme.RobotFactory:
+                    return TrackSurfaceKind.CityAsphalt;
+                case TrackTheme.CandyCanyon:
+                case TrackTheme.Riverside:
+                    return TrackSurfaceKind.Dirt;
+                default:
+                    return TrackSurfaceKind.Grass;
+            }
+        }
+
+        static float DefaultSurfaceSmoothness(TrackSurfaceKind kind)
+        {
+            switch (kind)
+            {
+                case TrackSurfaceKind.CityAsphalt: return 0.32f;
+                case TrackSurfaceKind.Dirt:        return 0.12f;
+                case TrackSurfaceKind.Sand:        return 0.10f;
+                case TrackSurfaceKind.Snow:        return 0.26f;
+                case TrackSurfaceKind.Ice:         return 0.86f;
+                case TrackSurfaceKind.Grass:       return 0.14f;
+                case TrackSurfaceKind.Cloud:       return 0.06f;
+                case TrackSurfaceKind.Rock:        return 0.16f;
+                case TrackSurfaceKind.Paint:       return 0.26f;
+                default:                           return 0.24f;
+            }
+        }
+
+        /// <summary>
+        /// Procedural texture-free surface material backed by <c>CRMats/CR_TrackSurface</c>
+        /// (<c>CartoonRacer/TrackSurface</c>). Colours come from the track palette so every world
+        /// keeps its own character while gaining grain, tyre wear, puddles and snow cover.
+        /// </summary>
+        public static Material TrackSurface(TrackSurfaceKind kind, Color baseColor, Color secondaryColor,
+                                            Color accentColor, bool hasRoadUV = true,
+                                            float smoothness = -1f, float metallic = 0f,
+                                            float wetResponse = 1f, float snowResponse = 1f)
+        {
+            float sm = smoothness >= 0f ? smoothness : DefaultSurfaceSmoothness(kind);
+            string key = string.Format("TSF|{0}|{1:F3},{2:F3},{3:F3}|{4:F3},{5:F3},{6:F3}|{7:F3},{8:F3},{9:F3}|{10}|{11:F2}|{12:F2}|{13:F2}|{14:F2}",
+                (int)kind,
+                baseColor.r, baseColor.g, baseColor.b,
+                secondaryColor.r, secondaryColor.g, secondaryColor.b,
+                accentColor.r, accentColor.g, accentColor.b,
+                hasRoadUV ? 1 : 0, sm, metallic, wetResponse, snowResponse);
+            Material cached;
+            if (Cache.TryGetValue(key, out cached) && cached != null) return cached;
+
+            var m = FromTemplate("CR_TrackSurface", TrackSurfaceShader);
+            m.name = "CR_TrackSurface_" + kind;
+            m.enableInstancing = true;
+            SetColor(m, baseColor);
+            if (m.HasProperty("_SecondaryColor")) m.SetColor("_SecondaryColor", secondaryColor);
+            if (m.HasProperty("_AccentColor")) m.SetColor("_AccentColor", accentColor);
+            if (m.HasProperty("_SurfaceKind")) m.SetFloat("_SurfaceKind", (float)kind);
+            if (m.HasProperty("_HasRoadUV")) m.SetFloat("_HasRoadUV", hasRoadUV ? 1f : 0f);
+            if (m.HasProperty("_UseVertexColor")) m.SetFloat("_UseVertexColor", 0f);
+            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", sm);
+            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic);
+            if (m.HasProperty("_WetResponse")) m.SetFloat("_WetResponse", wetResponse);
+            if (m.HasProperty("_SnowResponse")) m.SetFloat("_SnowResponse", snowResponse);
+            Cache[key] = m;
+            return m;
+        }
+
+        /// <summary>
+        /// Builds the road material for a track definition. Preserves <see cref="Solid"/> verbatim
+        /// on <see cref="LookTier.Classic"/> and uses <c>CartoonRacer/TrackSurface</c> on Balanced/Best.
+        /// </summary>
+        public static Material TrackRoad(TrackDefinition def)
+        {
+            if (def == null) return Solid(Palette.Road, 0.18f);
+            bool sky = def.Vehicle == VehicleType.Plane;
+            if (LookSettings.Current == LookTier.Classic)
+                return sky ? Solid(new Color(0.96f, 0.97f, 1f), 0.08f) : Solid(def.Road, 0.18f);
+
+            TrackSurfaceKind kind = RoadKindFor(def);
+            Color baseCol = sky ? new Color(0.96f, 0.97f, 1f) : def.Road;
+            Color edgeCol = sky ? new Color(0.90f, 0.94f, 1f) : def.Ground;
+            Color accentCol = def.DecorB;
+            float metallic = def.Surface == SurfaceType.Metal ? 0.24f : 0f;
+            float wetResp = kind == TrackSurfaceKind.Cloud ? 0f
+                          : def.Theme == TrackTheme.Mine ? 0.25f
+                          : kind == TrackSurfaceKind.Ice ? 0.45f : 1f;
+            float snowResp = (kind == TrackSurfaceKind.Cloud || def.Theme == TrackTheme.Mine || def.Theme == TrackTheme.Volcano)
+                           ? 0f
+                           : (kind == TrackSurfaceKind.Ice ? 0.35f : 1f);
+
+            return TrackSurface(kind, baseCol, edgeCol, accentCol, true, -1f, metallic, wetResp, snowResp);
+        }
+
+        /// <summary>
+        /// Builds the ground/shoulder surface material for a track definition. Preserves
+        /// <see cref="Solid"/> verbatim on <see cref="LookTier.Classic"/>.
+        /// </summary>
+        public static Material TrackGround(TrackDefinition def)
+        {
+            if (def == null) return Solid(Palette.Grass, 0.1f);
+            bool sky = def.Vehicle == VehicleType.Plane;
+            bool water = def.Vehicle.IsWater();
+            if (LookSettings.Current == LookTier.Classic || water)
+            {
+                if (sky) return Solid(new Color(0.93f, 0.95f, 1f), 0.06f);
+                if (water) return Solid(Palette.Darker(def.Road, 0.15f), 0.65f);
+                return Solid(def.Ground, 0.1f);
+            }
+
+            TrackSurfaceKind kind = GroundKindFor(def);
+            Color baseCol = sky ? new Color(0.94f, 0.96f, 1f) : def.Ground;
+            Color secCol = sky ? new Color(0.86f, 0.91f, 0.98f) : def.GroundAlt;
+            Color accentCol = def.DecorA;
+            float wetResp = kind == TrackSurfaceKind.Cloud ? 0f : (def.Theme == TrackTheme.Mine ? 0.25f : 1f);
+            float snowResp = (kind == TrackSurfaceKind.Cloud || def.Theme == TrackTheme.Mine || def.Theme == TrackTheme.Volcano) ? 0f : 1f;
+
+            return TrackSurface(kind, baseCol, secCol, accentCol, false, -1f, 0f, wetResp, snowResp);
+        }
+
+        /// <summary>
+        /// Painted road markings (edge lines, centre dashes) and curbs with slight tarmac wear
+        /// and tyre scuffs via <c>CartoonRacer/TrackSurface</c>. Preserves <see cref="Solid"/> on Classic.
+        /// </summary>
+        public static Material TrackPaint(TrackDefinition def, Color paintColor, bool isCurb = false)
+        {
+            float classicSmooth = isCurb ? 0.25f : 0.3f;
+            if (def == null || LookSettings.Current == LookTier.Classic
+                || def.Vehicle == VehicleType.Plane || def.Vehicle.IsWater())
+                return Solid(paintColor, classicSmooth);
+
+            Color underCol = isCurb ? Palette.Darker(def.Road, 0.12f) : def.Road;
+            float wetResp = def.Theme == TrackTheme.Mine ? 0.25f : 1f;
+            float snowResp = (def.Theme == TrackTheme.Mine || def.Theme == TrackTheme.Volcano) ? 0f : 1f;
+            float wear = isCurb ? 0.95f : 0.62f;
+            float sm = isCurb ? 0.22f : 0.28f;
+
+            string key = string.Format("TPT|{0:F3},{1:F3},{2:F3}|{3:F3},{4:F3},{5:F3}|{6}|{7:F2}|{8:F2}",
+                paintColor.r, paintColor.g, paintColor.b,
+                underCol.r, underCol.g, underCol.b,
+                isCurb ? 1 : 0, wetResp, snowResp);
+            Material cached;
+            if (Cache.TryGetValue(key, out cached) && cached != null) return cached;
+
+            var m = FromTemplate("CR_TrackSurface", TrackSurfaceShader);
+            m.name = isCurb ? "CR_TrackCurb" : "CR_TrackLine";
+            m.enableInstancing = true;
+            SetColor(m, paintColor);
+            if (m.HasProperty("_SecondaryColor")) m.SetColor("_SecondaryColor", underCol);
+            if (m.HasProperty("_AccentColor")) m.SetColor("_AccentColor", def.Ground);
+            if (m.HasProperty("_SurfaceKind")) m.SetFloat("_SurfaceKind", (float)TrackSurfaceKind.Paint);
+            if (m.HasProperty("_HasRoadUV")) m.SetFloat("_HasRoadUV", 0f);
+            if (m.HasProperty("_UseVertexColor")) m.SetFloat("_UseVertexColor", 0f);
+            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", sm);
+            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0f);
+            if (m.HasProperty("_DetailScale")) m.SetFloat("_DetailScale", 1.15f);
+            if (m.HasProperty("_DetailStrength")) m.SetFloat("_DetailStrength", 0.95f);
+            if (m.HasProperty("_WearStrength")) m.SetFloat("_WearStrength", wear);
+            if (m.HasProperty("_WetResponse")) m.SetFloat("_WetResponse", wetResp);
+            if (m.HasProperty("_SnowResponse")) m.SetFloat("_SnowResponse", snowResp);
+            Cache[key] = m;
+            return m;
+        }
+
+        /// <summary>
+        /// Vertex-coloured procedural ground material for <see cref="TrackTerrain"/> chunks.
+        /// Keeps TrackTerrain's painted vertex colours faithful far away while adding crisp
+        /// near-camera grass blades/clumps/flowers, sand ripples, snow sparkle and rock grain.
+        /// </summary>
+        public static Material TrackTerrainSurface(TrackDefinition def)
+        {
+            if (def == null) return Scenery(Color.white, 0.072f);
+
+            TrackSurfaceKind kind = GroundKindFor(def);
+            Color secTint = new Color(0.84f, 0.88f, 0.80f, 1f);
+            Color accentCol = new Color(0.98f, 0.86f, 0.26f, 0f); // alpha gates meadow flower/clover density
+            float detailStr = 1.0f;
+            float smooth = DefaultSurfaceSmoothness(kind);
+            float wetResp = def.Theme == TrackTheme.Mine ? 0.25f : 1f;
+            float snowResp = (def.Theme == TrackTheme.Mine || def.Theme == TrackTheme.Volcano) ? 0f : 1f;
+
+            switch (def.Theme)
+            {
+                case TrackTheme.SunnyMeadow:
+                    accentCol = new Color(0.98f, 0.84f, 0.24f, 1.0f);
+                    detailStr = 1.08f;
+                    smooth = 0.14f;
+                    break;
+                case TrackTheme.Farm:
+                    accentCol = new Color(0.98f, 0.88f, 0.34f, 0.28f);
+                    detailStr = 0.98f;
+                    smooth = 0.14f;
+                    break;
+                case TrackTheme.Forest:
+                case TrackTheme.Swamp:
+                    accentCol = new Color(0.96f, 0.94f, 0.84f, 0.0f);
+                    detailStr = 0.95f;
+                    smooth = def.Theme == TrackTheme.Swamp ? 0.22f : 0.14f;
+                    break;
+                case TrackTheme.Dunes:
+                case TrackTheme.Beach:
+                    secTint = new Color(0.88f, 0.84f, 0.78f, 1f);
+                    detailStr = 1.05f;
+                    smooth = def.Theme == TrackTheme.Beach ? 0.14f : 0.11f;
+                    break;
+                case TrackTheme.Glacier:
+                    secTint = new Color(0.88f, 0.93f, 1.00f, 1f);
+                    detailStr = 1.02f;
+                    smooth = 0.28f;
+                    break;
+                case TrackTheme.Mesa:
+                case TrackTheme.Volcano:
+                case TrackTheme.Mine:
+                    secTint = new Color(0.84f, 0.84f, 0.86f, 1f);
+                    detailStr = 0.98f;
+                    smooth = 0.15f;
+                    break;
+                case TrackTheme.CandyCanyon:
+                    secTint = new Color(0.95f, 0.94f, 0.96f, 1f);
+                    detailStr = 0.42f;
+                    smooth = 0.16f;
+                    break;
+                case TrackTheme.Riverside:
+                    secTint = new Color(0.88f, 0.84f, 0.78f, 1f);
+                    detailStr = 0.88f;
+                    smooth = 0.12f;
+                    break;
+                case TrackTheme.NeonCity:
+                case TrackTheme.RobotFactory:
+                    secTint = new Color(0.86f, 0.88f, 0.92f, 1f);
+                    detailStr = 0.92f;
+                    smooth = def.Theme == TrackTheme.NeonCity ? 0.32f : 0.25f;
+                    break;
+            }
+
+            string key = string.Format("TTR|{0}|{1}", (int)def.Theme, (int)kind);
+            Material cached;
+            if (Cache.TryGetValue(key, out cached) && cached != null) return cached;
+
+            var m = FromTemplate("CR_TrackSurface", TrackSurfaceShader);
+            m.name = "CR_Terrain_" + def.Theme;
+            m.enableInstancing = true;
+            SetColor(m, Color.white);
+            if (m.HasProperty("_SecondaryColor")) m.SetColor("_SecondaryColor", secTint);
+            if (m.HasProperty("_AccentColor")) m.SetColor("_AccentColor", accentCol);
+            if (m.HasProperty("_SurfaceKind")) m.SetFloat("_SurfaceKind", (float)kind);
+            if (m.HasProperty("_HasRoadUV")) m.SetFloat("_HasRoadUV", 0f);
+            if (m.HasProperty("_UseVertexColor")) m.SetFloat("_UseVertexColor", 1f);
+            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smooth);
+            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0f);
+            if (m.HasProperty("_DetailScale")) m.SetFloat("_DetailScale", 1.0f);
+            if (m.HasProperty("_DetailStrength")) m.SetFloat("_DetailStrength", detailStr);
+            if (m.HasProperty("_WearStrength")) m.SetFloat("_WearStrength", 0f);
+            if (m.HasProperty("_WetResponse")) m.SetFloat("_WetResponse", wetResp);
+            if (m.HasProperty("_SnowResponse")) m.SetFloat("_SnowResponse", snowResp);
             Cache[key] = m;
             return m;
         }

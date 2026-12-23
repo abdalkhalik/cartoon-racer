@@ -36,6 +36,7 @@ namespace CartoonRacer
         float _positionTimer;
         float _stallTimer;
         bool _finishWindowOpen;
+        bool _finishDeferred;
 
         void Awake()
         {
@@ -57,6 +58,31 @@ namespace CartoonRacer
             RaceTime = 0f;
             State = RaceState.Idle;
             _finishWindowOpen = false;
+            _finishDeferred = false;
+        }
+
+        /// <summary>Holds the transition to Finished/OnRaceEnded while a finish replay plays.</summary>
+        public void DeferFinish()
+        {
+            _finishDeferred = true;
+        }
+
+        /// <summary>Completes a deferred race finish once the finish replay completes or skips.</summary>
+        public void CompleteDeferredFinish()
+        {
+            _finishDeferred = false;
+            if (State == RaceState.Finished || State == RaceState.Idle) return;
+            StopAllCoroutines();
+            FinalizeRace();
+        }
+
+        /// <summary>Aborts any running countdown or finish window when leaving a race early.</summary>
+        public void Cancel()
+        {
+            _finishDeferred = false;
+            _finishWindowOpen = false;
+            State = RaceState.Idle;
+            StopAllCoroutines();
         }
 
         public void Register(RacerProgress racer)
@@ -246,6 +272,52 @@ namespace CartoonRacer
             }
         }
 
+        /// <summary>
+        /// Finishes the active race for the player in their current running place at the current
+        /// race time, triggering the normal finish replay and results flow. Compiled in all builds
+        /// but only reachable while an <see cref="AutoShot"/> run is active.
+        /// </summary>
+        internal void FinishPlayerForAutoShot()
+        {
+            if (!AutoShot.SuppressSaves) return;
+            if (State != RaceState.Racing || PlayerProgress == null || PlayerProgress.Finished) return;
+
+            UpdatePositions();
+
+            // Classify anyone currently ahead of the player first so the player finishes in their
+            // actual current running place with realistic lead gaps.
+            var ahead = new List<RacerProgress>();
+            for (int i = 0; i < Racers.Count; i++)
+            {
+                var r = Racers[i];
+                if (r == null || r.Finished || r == PlayerProgress) continue;
+                if (r.SortKey > PlayerProgress.SortKey) ahead.Add(r);
+            }
+            ahead.Sort((a, b) => b.SortKey.CompareTo(a.SortKey));
+
+            float playerTime = Mathf.Max(0.5f, RaceTime);
+            for (int i = 0; i < ahead.Count; i++)
+            {
+                var r = ahead[i];
+                float gap = (ahead.Count - i) * 0.45f;
+                r.Finished = true;
+                r.FinishTime = Mathf.Max(0.1f, playerTime - gap);
+                FinishOrder.Add(r);
+                r.Position = FinishOrder.Count;
+                if (r.Car != null)
+                {
+                    r.Car.ControlsEnabled = false;
+                    r.Car.Input.Clear();
+                }
+            }
+
+            if (PlayerProgress.BestLapTime >= float.MaxValue * 0.5f && playerTime > 1f)
+                PlayerProgress.BestLapTime = playerTime;
+            PlayerProgress.Lap = TotalLaps;
+
+            FinishRacer(PlayerProgress);
+        }
+
         void FinishRacer(RacerProgress racer)
         {
             racer.Finished = true;
@@ -261,9 +333,15 @@ namespace CartoonRacer
 
             if (OnRacerFinished != null) OnRacerFinished(racer);
 
-            if (racer.IsPlayer || FinishOrder.Count >= Racers.Count)
+            if (racer.IsPlayer)
             {
-                StartCoroutine(EndRaceSoon(racer.IsPlayer ? 2.0f : 0f));
+                if (!_finishDeferred)
+                    StartCoroutine(EndRaceSoon(2.0f));
+            }
+            else if (FinishOrder.Count >= Racers.Count)
+            {
+                if (!_finishDeferred)
+                    StartCoroutine(EndRaceSoon(0f));
             }
             else if (!_finishWindowOpen)
             {
@@ -277,8 +355,14 @@ namespace CartoonRacer
         IEnumerator EndRaceSoon(float delay)
         {
             if (State == RaceState.Finished) yield break;
-            yield return new WaitForSeconds(delay);
-            if (State == RaceState.Finished) yield break;
+            if (delay > 0f) yield return new WaitForSeconds(delay);
+            if (State == RaceState.Finished || _finishDeferred) yield break;
+            FinalizeRace();
+        }
+
+        void FinalizeRace()
+        {
+            if (State == RaceState.Finished) return;
 
             // Anyone still driving gets classified in their current running order.
             UpdatePositions();

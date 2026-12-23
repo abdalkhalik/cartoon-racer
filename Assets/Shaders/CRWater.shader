@@ -2,20 +2,23 @@ Shader "CartoonRacer/Water"
 {
     Properties
     {
-        _ShallowColor ("Shallow Color", Color) = (0.16, 0.80, 0.82, 1)
-        _DeepColor ("Deep Color", Color) = (0.06, 0.32, 0.72, 1)
+        _ShallowColor ("Shallow Color", Color) = (0.14, 0.78, 0.78, 1)
+        _DeepColor ("Deep Color", Color) = (0.04, 0.28, 0.44, 1)
         _SkyTintColor ("Fresnel Sky Tint", Color) = (0.70, 0.89, 1.0, 1)
         _FoamColor ("Foam Color", Color) = (0.95, 0.98, 1.0, 1)
         _AccentColor ("River Mouth Accent", Color) = (0.30, 0.14, 0.06, 1)
         _SunGlintColor ("Sun Glint Color", Color) = (1.0, 0.97, 0.86, 1)
 
+        // Kept for MaterialTemplates / MatFactory / WaterSkyDecorator compatibility;
+        // surface ripples are computed procedurally in the fragment shader with zero texture reads.
         _RippleNormalMap ("Ripple Normal Map", 2D) = "bump" {}
         _RippleScale ("Ripple World Scale", Float) = 0.075
         _RippleStrength ("Ripple Strength", Range(0.0, 1.0)) = 0.34
         _RippleSpeedA ("Ripple Scroll A (xy)", Vector) = (0.042, 0.028, 0, 0)
         _RippleSpeedB ("Ripple Scroll B (xy)", Vector) = (-0.031, 0.039, 0, 0)
 
-        _WaveAmp ("Wave Amplitude (max 0.08)", Range(0.0, 0.08)) = 0.055
+        // Kept for material asset compatibility; actual displacement uses _CRWave0.._CRWave3 globals.
+        _WaveAmp ("Wave Amplitude", Range(0.0, 1.5)) = 0.055
         _WaveFreq ("Wave Frequency", Float) = 0.22
         _WaveSpeed ("Wave Speed", Float) = 1.65
 
@@ -41,6 +44,16 @@ Shader "CartoonRacer/Water"
 
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+
+        #define CR_WATER_GRAVITY 9.81
+        #define CR_WATER_TWO_PI  6.28318530718
+
+        // Shared globals uploaded by WaterSurface.PushToShader() (outside UnityPerMaterial for SRP Batcher).
+        float4 _CRWave0; // (dir.x, dir.z, amplitude, wavelength)
+        float4 _CRWave1;
+        float4 _CRWave2;
+        float4 _CRWave3;
+        float  _CRWaveTime;
 
         TEXTURE2D(_RippleNormalMap);
         SAMPLER(sampler_RippleNormalMap);
@@ -74,35 +87,58 @@ Shader "CartoonRacer/Water"
             half   _FoamStrength;
         CBUFFER_END
 
-        // World-space crossing wave trains capped strictly at <= 0.08 m so boats never sink or float.
-        void EvalWaterWave(float3 posWS, float waveMask, out float heightOffset, out float3 waveNormalWS)
+        void EvalCRSingleWave(float4 w, float2 xz, float t, inout float h, inout float dhdx, inout float dhdz)
         {
-            float amp = min(_WaveAmp, 0.08) * saturate(waveMask);
-            float t = _Time.y * _WaveSpeed;
+            if (w.z <= 0.00001 || w.w <= 0.001) return;
+            float k = CR_WATER_TWO_PI / w.w;
+            float speed = sqrt(CR_WATER_GRAVITY * w.w / CR_WATER_TWO_PI);
+            float phase = k * (xz.x * w.x + xz.y * w.y - speed * t);
+            float s, c;
+            sincos(phase, s, c);
+            h += w.z * s;
+            float akc = w.z * k * c;
+            dhdx += akc * w.x;
+            dhdz += akc * w.y;
+        }
 
-            float p1 = posWS.x * _WaveFreq + posWS.z * (_WaveFreq * 0.62) + t;
-            float p2 = posWS.x * (-_WaveFreq * 0.78) + posWS.z * (_WaveFreq * 1.12) - t * 0.83;
+        // Exact match to CPU WaterSurface.Height / WaterSurface.Normal, modulated by vertex-alpha calm factor.
+        void EvalCRWaterWave(float3 posWS, float calmMask,
+                             out float heightOffset, out float3 waveNormalWS,
+                             out float slopeMag, out float crestNorm)
+        {
+            float calm = saturate(calmMask);
+            float h = 0.0;
+            float dhdx = 0.0;
+            float dhdz = 0.0;
 
-            float s1 = sin(p1);
-            float c1 = cos(p1);
-            float s2 = sin(p2);
-            float c2 = cos(p2);
+            if (calm > 0.0001)
+            {
+                float2 xz = posWS.xz;
+                float t = _CRWaveTime;
+                EvalCRSingleWave(_CRWave0, xz, t, h, dhdx, dhdz);
+                EvalCRSingleWave(_CRWave1, xz, t, h, dhdx, dhdz);
+                EvalCRSingleWave(_CRWave2, xz, t, h, dhdx, dhdz);
+                EvalCRSingleWave(_CRWave3, xz, t, h, dhdx, dhdz);
+            }
 
-            heightOffset = amp * (0.62 * s1 + 0.38 * s2);
+            heightOffset = calm * h;
+            float gx = calm * dhdx;
+            float gz = calm * dhdz;
+            slopeMag = sqrt(gx * gx + gz * gz);
+            waveNormalWS = normalize(float3(-gx, 1.0, -gz));
 
-            float dHx = amp * (0.62 * c1 * _WaveFreq + 0.38 * c2 * (-_WaveFreq * 0.78));
-            float dHz = amp * (0.62 * c1 * (_WaveFreq * 0.62) + 0.38 * c2 * (_WaveFreq * 1.12));
-            waveNormalWS = normalize(float3(-dHx * 2.4, 1.0, -dHz * 2.4));
+            float peakAmp = max(0.05, _CRWave0.z + _CRWave1.z + _CRWave2.z + _CRWave3.z);
+            crestNorm = saturate(heightOffset / peakAmp);
         }
         ENDHLSL
 
         // =====================================================================
-        //  UNIVERSAL FORWARD — opaque stylized racing water & open sea
+        //  UNIVERSAL FORWARD — real-wave stylized racing water & open sea
         //  Vertex COLOR channels (raw 0..1 masks):
-        //    R = depth blend (0 shallow turquoise -> 1 deep blue)
-        //    G = edge / object foam mask (0 clear -> 1 foam rim)
-        //    B = vertex wave amplitude mask (0 calm -> 1 full <= 0.08 m wave)
-        //    A = optional river-mouth accent blend (e.g. chocolate inflow)
+        //    R = depth blend (0 shallow turquoise -> 1 deep teal/blue)
+        //    G = shore / object foam mask (0 clear -> 1 foam rim)
+        //    B = optional river-mouth accent blend (e.g. Choco Rapids inflow)
+        //    A = local calm factor baked from WaterSurface.Calm (0 calm -> 1 full waves)
         // =====================================================================
         Pass
         {
@@ -141,7 +177,7 @@ Shader "CartoonRacer/Water"
                 half3  normalWS    : TEXCOORD1;
                 half4  color       : TEXCOORD2;
                 half   fogFactor   : TEXCOORD3;
-                half   waveH       : TEXCOORD4;
+                half2  waveData    : TEXCOORD4; // x = crestNorm (0..1), y = slopeMag
             #if defined(REQUIRES_VERTEX_SHADOW_COORD_INTERPOLATOR)
                 float4 shadowCoord : TEXCOORD5;
             #endif
@@ -170,6 +206,32 @@ Shader "CartoonRacer/Water"
                 return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
             }
 
+            // Two scrolling procedural ripple normal layers (analytical crossing waves, zero texture reads).
+            void EvalProceduralRipples(float2 xz, float t, float scale, float2 speedA, float2 speedB,
+                                       out half2 gradA, out half2 gradB)
+            {
+                float kA = max(0.35, scale * 32.0);
+                float kB = max(0.55, scale * 58.0);
+                float2 pA = xz + t * (speedA * 22.0);
+                float2 pB = xz + t * (speedB * 24.0);
+
+                float phA0 = dot(pA, float2( 0.86,  0.51)) * kA + t * 1.45;
+                float phA1 = dot(pA, float2(-0.37,  0.93)) * (kA * 1.24) - t * 1.18;
+                float cA0 = cos(phA0);
+                float cA1 = cos(phA1);
+                gradA = half2(
+                    (half)(cA0 * 0.86 - cA1 * 0.37 * 0.78),
+                    (half)(cA0 * 0.51 + cA1 * 0.93 * 0.78));
+
+                float phB0 = dot(pB, float2(-0.82,  0.57)) * kB + t * 1.92;
+                float phB1 = dot(pB, float2( 0.49,  0.87)) * (kB * 1.19) + t * 1.64;
+                float cB0 = cos(phB0);
+                float cB1 = cos(phB1);
+                gradB = half2(
+                    (half)(-cB0 * 0.82 + cB1 * 0.49 * 0.75),
+                    (half)( cB0 * 0.57 + cB1 * 0.87 * 0.75));
+            }
+
             Varyings vert(Attributes input)
             {
                 Varyings output = (Varyings)0;
@@ -182,32 +244,26 @@ Shader "CartoonRacer/Water"
 
                 float waveOffset;
                 float3 waveNormWS;
-                EvalWaterWave(posWS, (float)input.color.b, waveOffset, waveNormWS);
+                float slopeMag;
+                float crestNorm;
+                EvalCRWaterWave(posWS, (float)input.color.a, waveOffset, waveNormWS, slopeMag, crestNorm);
                 posWS.y += waveOffset;
 
-                VertexPositionInputs posInputs = GetVertexPositionInputs(TransformWorldToObject(posWS));
-                float3 combinedNorm = normalize(lerp(baseNormWS, waveNormWS, 0.85));
+                float4 posCS = TransformWorldToHClip(posWS);
+                float3 combinedNorm = normalize(lerp(baseNormWS, waveNormWS, 0.92));
 
-                output.positionCS = posInputs.positionCS;
-                output.positionWS = posInputs.positionWS;
+                output.positionCS = posCS;
+                output.positionWS = posWS;
                 output.normalWS = half3(combinedNorm);
                 output.color = input.color;
-                output.fogFactor = (half)ComputeFogFactor(posInputs.positionCS.z);
-                output.waveH = (half)waveOffset;
+                output.fogFactor = (half)ComputeFogFactor(posCS.z);
+                output.waveData = half2((half)crestNorm, (half)slopeMag);
 
             #if defined(REQUIRES_VERTEX_SHADOW_COORD_INTERPOLATOR)
-                output.shadowCoord = GetShadowCoord(posInputs);
+                output.shadowCoord = TransformWorldToShadowCoord(posWS);
             #endif
 
                 return output;
-            }
-
-            half3 UnpackProceduralNormal(half4 packedVal, half strength)
-            {
-                half3 n;
-                n.xy = (packedVal.rg * 2.0h - 1.0h) * strength;
-                n.z = sqrt(max(0.04h, 1.0h - saturate(dot(n.xy, n.xy))));
-                return n;
             }
 
             half4 frag(Varyings input) : SV_Target
@@ -215,36 +271,48 @@ Shader "CartoonRacer/Water"
                 UNITY_SETUP_INSTANCE_ID(input);
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
 
-                // Two scrolling procedural ripple normal layers in world XZ.
-                float2 uvA = input.positionWS.xz * _RippleScale + _Time.y * _RippleSpeedA.xy;
-                float2 uvB = input.positionWS.xz * (_RippleScale * 1.47) + _Time.y * _RippleSpeedB.xy;
-                half3 nA = UnpackProceduralNormal(SAMPLE_TEXTURE2D(_RippleNormalMap, sampler_RippleNormalMap, uvA), _RippleStrength);
-                half3 nB = UnpackProceduralNormal(SAMPLE_TEXTURE2D(_RippleNormalMap, sampler_RippleNormalMap, uvB), _RippleStrength * 0.85h);
+                float3 toCam = _WorldSpaceCameraPos - input.positionWS;
+                float camDist = length(toCam);
+                half3 viewDirWS = half3(toCam / max(camDist, 0.0001));
 
+                // Fade micro-ripples smoothly into distance so horizon water stays crisp on phones.
+                half rippleFade = (half)saturate(1.0 - (camDist - 42.0) / 170.0);
+                float rippleTime = _CRWave0.w > 0.001 ? _CRWaveTime : _Time.y;
+
+                half2 gradA;
+                half2 gradB;
+                EvalProceduralRipples(input.positionWS.xz, rippleTime, _RippleScale,
+                                      _RippleSpeedA.xy, _RippleSpeedB.xy, gradA, gradB);
+
+                half2 ripGrad = (gradA + gradB * 0.82h) * (_RippleStrength * 0.24h * rippleFade);
                 half3 baseN = normalize(input.normalWS);
-                half3 tang = normalize(cross(half3(0.0h, 0.0h, 1.0h), baseN));
-                half3 bitang = cross(baseN, tang);
-                half3 rip = normalize(half3(nA.xy + nB.xy, max(0.15h, nA.z * nB.z)));
-                half3 normalWS = normalize(tang * rip.x + bitang * rip.y + baseN * rip.z);
+                half3 normalWS = normalize(half3(baseN.x - ripGrad.x, baseN.y, baseN.z - ripGrad.y));
 
-                // Depth-style colour blend from shallow turquoise near edges to deep blue in the middle.
+                half ndotv = saturate(dot(normalWS, viewDirWS));
                 half depthMask = saturate(input.color.r);
-                half rippleShift = (rip.x + rip.y) * 0.08h;
-                half3 waterAlbedo = lerp(_ShallowColor.rgb, _DeepColor.rgb, saturate(depthMask + rippleShift));
+                half crestNorm = saturate(input.waveData.x);
+                half slopeMag  = input.waveData.y;
 
-                // Gentle sunlit glow on wave crests in shallow and mid water.
-                half crestBoost = saturate(input.waveH * 7.5h + 0.15h) * (1.0h - depthMask * 0.45h);
-                waterAlbedo += _ShallowColor.rgb * (crestBoost * 0.11h);
+                // Deep teal to turquoise blend driven by both water depth and view angle.
+                half rippleTint = (ripGrad.x + ripGrad.y) * 0.14h;
+                half deepFactor = saturate(depthMask * 0.76h + (1.0h - ndotv) * 0.34h + rippleTint);
+                half3 tealDeep = lerp(_DeepColor.rgb, half3(0.03h, 0.30h, 0.42h), 0.32h);
+                half3 waterAlbedo = lerp(_ShallowColor.rgb, tealDeep, deepFactor);
 
-                // Optional river-mouth accent tint (used on Choco Rapids where the chocolate river meets the bay).
-                half accentMask = saturate(input.color.a);
+                // Sunlit turquoise scatter glowing through thin wave crests.
+                half crestGlow = crestNorm * (0.20h + 0.16h * (1.0h - depthMask));
+                waterAlbedo += _ShallowColor.rgb * crestGlow;
+
+                // Optional river-mouth accent tint (e.g. Choco Rapids chocolate inflow in vertex color B).
+                half accentMask = saturate(input.color.b);
                 waterAlbedo = lerp(waterAlbedo, _AccentColor.rgb, accentMask);
 
-                // Fresnel sky tint at grazing angles.
-                half3 viewDirWS = normalize(half3(GetWorldSpaceViewDir(input.positionWS)));
-                half ndotv = saturate(dot(normalWS, viewDirWS));
+                // Fresnel sky reflection at grazing angles.
+                half3 reflDir = reflect(-viewDirWS, normalWS);
+                half skyGrad = saturate(reflDir.y * 0.85h + 0.25h);
+                half3 skyRefl = lerp(_SkyTintColor.rgb * 0.92h, _SkyTintColor.rgb * 1.12h, skyGrad);
                 half fresnel = pow(1.0h - ndotv, _FresnelPower) * _FresnelStrength;
-                waterAlbedo = lerp(waterAlbedo, _SkyTintColor.rgb, saturate(fresnel * (1.0h - accentMask * 0.45h)));
+                half reflMask = saturate(fresnel * (1.0h - accentMask * 0.50h));
 
             #if defined(REQUIRES_VERTEX_SHADOW_COORD_INTERPOLATOR)
                 float4 shadowCoord = input.shadowCoord;
@@ -272,31 +340,48 @@ Shader "CartoonRacer/Water"
                 half3 direct = mainLight.color * (diff * atten * directAO);
                 half3 ambient = SampleSH(normalWS) * indirectAO;
 
-                half3 litWater = waterAlbedo * (direct + ambient * 0.92h + 0.10h);
+                half3 litBody = waterAlbedo * (direct + ambient * 0.92h + 0.10h);
+                half3 litWater = lerp(litBody, skyRefl * (0.55h + 0.45h * atten), reflMask);
 
-                // Moving sun glint (broad shimmering path + crisp animated sparkle glints).
+                // Sun glitter (broad shimmer path + tight specular + animated procedural sparkle).
                 half3 halfVec = normalize(mainLight.direction + viewDirWS);
                 half ndoth = saturate(dot(normalWS, halfVec));
-                half specBroad = pow(ndoth, max(12.0h, _GlintPower * 0.22h)) * 0.30h;
-                half specTight = pow(ndoth, _GlintPower) * 1.40h;
-                half sparkleNoise = saturate(pow(ndoth, max(16.0h, _GlintPower * 0.55h)) + abs(nA.x - nB.y) * 0.42h);
-                half specSpark = smoothstep(0.60h, 0.94h, sparkleNoise) * 0.65h;
+                half specBroad = pow(ndoth, max(12.0h, _GlintPower * 0.20h)) * 0.28h;
+                half specTight = pow(ndoth, _GlintPower) * 1.45h;
+                half sparklePattern = abs(gradA.x * gradB.y - gradA.y * gradB.x);
+                half sparkleCore = pow(ndoth, max(18.0h, _GlintPower * 0.52h));
+                half specSpark = smoothstep(0.56h, 0.94h, saturate(sparkleCore + sparklePattern * 0.34h * rippleFade)) * 0.72h;
                 half3 glint = _SunGlintColor.rgb * mainLight.color * ((specBroad + specTight + specSpark) * _GlintIntensity * atten);
 
-                // Animated edge & object foam lines driven by vertex color G.
-                half foamMask = saturate(input.color.g);
+                // Animated shore foam (vertex color G) + whitecap foam on steep wave crests.
+                half shoreMask = saturate(input.color.g);
+                half steepCrestMask = smoothstep(0.085h, 0.20h, slopeMag) * smoothstep(0.32h, 0.78h, crestNorm) * saturate(input.color.a);
                 half foam = 0.0h;
-                if (foamMask > 0.01h)
+
+                if (shoreMask > 0.01h || steepCrestMask > 0.01h)
                 {
                     float2 fUV = input.positionWS.xz * _FoamScale;
-                    float fn0 = ValueNoise2D(fUV + float2(_Time.y * _FoamSpeed, -_Time.y * _FoamSpeed * 0.63));
-                    float fn1 = ValueNoise2D(fUV * 2.15 - float2(_Time.y * _FoamSpeed * 0.71, _Time.y * _FoamSpeed * 0.89));
+                    float fn0 = ValueNoise2D(fUV + float2(rippleTime * _FoamSpeed, -rippleTime * _FoamSpeed * 0.63));
+                    float fn1 = ValueNoise2D(fUV * 2.15 - float2(rippleTime * _FoamSpeed * 0.71, rippleTime * _FoamSpeed * 0.89));
                     float fPat = fn0 * 0.60 + fn1 * 0.40;
 
-                    float lap = sin(foamMask * 14.0 - _Time.y * 2.5 + fPat * 4.0) * 0.5 + 0.5;
-                    float innerRim = smoothstep(0.56, 0.80, (float)foamMask + (fPat - 0.5) * 0.28);
-                    float outerLace = smoothstep(0.24, 0.58, (float)foamMask) * smoothstep(0.45, 0.78, lap * 0.52 + fPat * 0.58) * 0.80;
-                    foam = saturate((half)max(innerRim, outerLace) * _FoamStrength);
+                    half shoreFoam = 0.0h;
+                    if (shoreMask > 0.01h)
+                    {
+                        float lap = sin((float)shoreMask * 14.0 - rippleTime * 2.5 + fPat * 4.0) * 0.5 + 0.5;
+                        float innerRim = smoothstep(0.56, 0.80, (float)shoreMask + (fPat - 0.5) * 0.28);
+                        float outerLace = smoothstep(0.24, 0.58, (float)shoreMask) * smoothstep(0.45, 0.78, lap * 0.52 + fPat * 0.58) * 0.80;
+                        shoreFoam = (half)max(innerRim, outerLace);
+                    }
+
+                    half crestFoam = 0.0h;
+                    if (steepCrestMask > 0.01h)
+                    {
+                        float capNoise = smoothstep(0.34, 0.72, fPat + (float)steepCrestMask * 0.45);
+                        crestFoam = (half)(capNoise * (float)steepCrestMask * 0.95);
+                    }
+
+                    foam = saturate(max(shoreFoam, crestFoam) * _FoamStrength);
                 }
 
                 half3 foamLit = _FoamColor.rgb * (direct * 0.62h + ambient * 0.78h + 0.26h);
@@ -337,6 +422,7 @@ Shader "CartoonRacer/Water"
             {
                 float4 positionOS : POSITION;
                 float3 normalOS   : NORMAL;
+                half4  color      : COLOR;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -355,7 +441,12 @@ Shader "CartoonRacer/Water"
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
 
                 float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
-                float3 normalWS = TransformObjectToWorldNormal(input.normalOS);
+                float waveOffset;
+                float3 waveNormWS;
+                float dummySlope;
+                float dummyCrest;
+                EvalCRWaterWave(positionWS, (float)input.color.a, waveOffset, waveNormWS, dummySlope, dummyCrest);
+                positionWS.y += waveOffset;
 
             #if _CASTING_PUNCTUAL_LIGHT_SHADOW
                 float3 lightDirectionWS = normalize(_LightPosition - positionWS);
@@ -363,7 +454,7 @@ Shader "CartoonRacer/Water"
                 float3 lightDirectionWS = _LightDirection;
             #endif
 
-                float4 positionCS = TransformWorldToHClip(ApplyShadowBias(positionWS, normalWS, lightDirectionWS));
+                float4 positionCS = TransformWorldToHClip(ApplyShadowBias(positionWS, waveNormWS, lightDirectionWS));
             #if UNITY_REVERSED_Z
                 positionCS.z = min(positionCS.z, UNITY_NEAR_CLIP_VALUE);
             #else
@@ -425,7 +516,9 @@ Shader "CartoonRacer/Water"
                 float3 posWS = TransformObjectToWorld(input.positionOS.xyz);
                 float waveOffset;
                 float3 dummyN;
-                EvalWaterWave(posWS, (float)input.color.b, waveOffset, dummyN);
+                float dummySlope;
+                float dummyCrest;
+                EvalCRWaterWave(posWS, (float)input.color.a, waveOffset, dummyN, dummySlope, dummyCrest);
                 posWS.y += waveOffset;
 
                 output.positionCS = TransformWorldToHClip(posWS);
@@ -484,7 +577,9 @@ Shader "CartoonRacer/Water"
                 float3 posWS = TransformObjectToWorld(input.positionOS.xyz);
                 float waveOffset;
                 float3 waveNormWS;
-                EvalWaterWave(posWS, (float)input.color.b, waveOffset, waveNormWS);
+                float dummySlope;
+                float dummyCrest;
+                EvalCRWaterWave(posWS, (float)input.color.a, waveOffset, waveNormWS, dummySlope, dummyCrest);
                 posWS.y += waveOffset;
 
                 output.positionCS = TransformWorldToHClip(posWS);

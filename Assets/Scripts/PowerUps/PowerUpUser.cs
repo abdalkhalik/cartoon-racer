@@ -5,22 +5,30 @@ using UnityEngine;
 namespace CartoonRacer
 {
     /// <summary>
-    /// The power-up slot bolted to every car. Holds at most one power, fires it on request, and
-    /// tells the AI whether now is a sensible moment to press the button.
+    /// The power-up slots bolted to every car. Holds a current and a next item, promotes next to
+    /// current when fired, and tells the AI whether now is a sensible moment to press the button.
     /// </summary>
     [RequireComponent(typeof(CarController))]
     public class PowerUpUser : MonoBehaviour
     {
         public PowerUpType Held = PowerUpType.None;
-        public int Rounds;      // shots left on the held power (arena dumb-fire weapons get 5)
+        public int Rounds;      // shots left on the current power (arena dumb-fire weapons get 5)
         public int Coins;
 
         public event Action<PowerUpType> OnPowerChanged;
+        public event Action<PowerUpType, PowerUpType> OnChanged;
         public event Action<PowerUpType> OnPowerUsed;
         public event Action<int> OnCoinsChanged;
 
+        public PowerUpType Current { get { return Held; } }
+        public PowerUpType Next { get { return _next; } }
+        public int NextRounds { get { return _nextRounds; } }
         public bool HasPower { get { return Held != PowerUpType.None; } }
+        public bool HasNext { get { return _next != PowerUpType.None; } }
+        public bool IsFull { get { return Held != PowerUpType.None && _next != PowerUpType.None; } }
 
+        PowerUpType _next = PowerUpType.None;
+        int _nextRounds;
         CarController _car;
         RacerProgress _progress;
 
@@ -30,12 +38,48 @@ namespace CartoonRacer
             _progress = GetComponent<RacerProgress>();
         }
 
+        /// <summary>
+        /// Fills current if empty, else fills next if empty, else does nothing and returns false.
+        /// </summary>
+        public bool TryPickup(PowerUpType type)
+        {
+            if (type == PowerUpType.None) return false;
+            if (Held == PowerUpType.None)
+            {
+                Held = type;
+                Rounds = RoundsFor(type);
+                if (OnPowerChanged != null) OnPowerChanged(Held);
+                if (OnChanged != null) OnChanged(Held, _next);
+                return true;
+            }
+            if (_next == PowerUpType.None)
+            {
+                _next = type;
+                _nextRounds = RoundsFor(type);
+                if (OnChanged != null) OnChanged(Held, _next);
+                return true;
+            }
+            return false;
+        }
+
         public void Grant(PowerUpType type)
         {
             if (type == PowerUpType.None) return;
-            Held = type;
-            Rounds = RoundsFor(type);
-            if (OnPowerChanged != null) OnPowerChanged(Held);
+
+            bool showcaseOverride = AutoShot.Active;
+#if UNITY_STANDALONE || UNITY_EDITOR
+            if (PromoShot.Active) showcaseOverride = true;
+#endif
+            if (showcaseOverride)
+            {
+                Held = type;
+                Rounds = RoundsFor(type);
+                if (OnPowerChanged != null) OnPowerChanged(Held);
+                if (OnChanged != null) OnChanged(Held, _next);
+                return;
+            }
+
+            TryPickup(type);
         }
 
         /// <summary>
@@ -92,12 +136,27 @@ namespace CartoonRacer
 
             PowerUpType type = Held;
             Rounds--;
-            if (Rounds <= 0) Held = PowerUpType.None;
+            if (Rounds <= 0)
+            {
+                if (_next != PowerUpType.None)
+                {
+                    Held = _next;
+                    Rounds = _nextRounds;
+                    _next = PowerUpType.None;
+                    _nextRounds = 0;
+                }
+                else
+                {
+                    Held = PowerUpType.None;
+                    Rounds = 0;
+                }
+            }
 
             Activate(type);
 
             if (OnPowerUsed != null) OnPowerUsed(type);
             if (OnPowerChanged != null) OnPowerChanged(Held);
+            if (OnChanged != null) OnChanged(Held, _next);
             return true;
         }
 
@@ -139,7 +198,7 @@ namespace CartoonRacer
                 case PowerUpType.Freeze:
                     {
                         var victim = FindTargetAhead();
-                        if (victim != null && !victim.ConsumeShield()) victim.ApplyFreeze(1.9f);
+                        if (victim != null && !victim.IsInManoeuvre && !victim.ConsumeShield()) victim.ApplyFreeze(1.9f);
                         PowerUpEffects.FreezeFlash(victim != null ? victim : _car);
                         AudioManager.Play(SfxId.Freeze, transform.position);
                     }

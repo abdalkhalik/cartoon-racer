@@ -590,73 +590,35 @@ namespace CartoonRacer
                 float rad0 = Mathf.Lerp(0.42f, 0.21f, u0);
                 float rad1 = Mathf.Lerp(0.42f, 0.21f, u1);
                 Color ringCol = (r & 1) == 0 ? barkA : barkB;
-                FoliageMeshes.AddCylinder(b, p0, p1, rad0 * 0.94f, rad1 * 1.06f, 6, Palette.Darker(ringCol, 0.20f), ringCol, r == rings - 1, false);
+                FoliageMeshes.AddSmoothCylinder(b, p0, p1, rad0 * 0.94f, rad1 * 1.06f, 6, Palette.Darker(ringCol, 0.20f), ringCol, r == rings - 1, false);
                 crownPos = p1;
             }
 
-            // Three glossy candy-drop coconuts tucked beneath the fronds.
+            // Three glossy rounded candy-drop coconuts tucked beneath the fronds (60 tris).
             for (int c = 0; c < 3; c++)
             {
                 float a = c * 2.094f + variant * 0.5f;
                 Vector3 cp = crownPos + new Vector3(Mathf.Cos(a) * 0.44f, -0.34f, Mathf.Sin(a) * 0.44f);
-                FoliageMeshes.AddDiamondPuff(b, cp, new Vector3(0.28f, 0.30f, 0.28f), dropCol, Palette.Darker(dropCol, 0.28f), Palette.Lighter(dropCol, 0.20f));
+                FoliageMeshes.AddSmoothBerryOrNut(b, cp, new Vector3(0.28f, 0.30f, 0.28f),
+                    Palette.Darker(dropCol, 0.28f), dropCol, Palette.Lighter(dropCol, 0.20f), sway01: 0.14f);
             }
 
-            // 8 bright arching candy palm fronds (double-sided for clean aerial and water-level views!).
-            const int frondCount = 8;
+            // 10 lush smooth 5-segment arching candy palm fronds (400 tris -> 574 tris total <= 900)!
+            const int frondCount = 10;
+            Vector3 crownCenter = crownPos + Vector3.up * 0.35f;
             for (int f = 0; f < frondCount; f++)
             {
-                float az = (f / (float)frondCount) * (Mathf.PI * 2f) + variant * 0.35f;
+                float az = (f / (float)frondCount) * (Mathf.PI * 2f) + variant * 0.35f + SceneryNoise.Range(rng, -0.14f, 0.14f);
                 bool upper = (f & 1) == 0;
-                float len = upper ? SceneryNoise.Range(rng, 2.8f, 3.5f) : SceneryNoise.Range(rng, 3.3f, 4.1f);
-                float lift = upper ? 1.45f : 0.85f;
-                float drop = upper ? -0.25f : -1.25f;
-                AddCandyPalmFrond(b, crownPos + Vector3.up * (upper ? 0.18f : 0.04f), az, len, lift, drop, 0.84f, frondBase, frondTip, frondDark);
+                float len = upper ? SceneryNoise.Range(rng, 2.85f, 3.55f) : SceneryNoise.Range(rng, 3.35f, 4.15f);
+                float lift = upper ? 1.48f : 0.85f;
+                float drop = upper ? -0.22f : -1.28f;
+                FoliageMeshes.AddSmoothPalmFrond(b, crownPos + Vector3.up * (upper ? 0.18f : 0.04f), az,
+                    len, lift, drop, upper ? 0.78f : 0.88f, segs: 5, baseSway: 0.15f, tipSway: 0.88f,
+                    frondBase, frondTip, frondDark, crownCenter);
             }
 
             return b.ToMesh("LollipopPalm_" + variant);
-        }
-
-        static void AddCandyPalmFrond(SceneryMeshBuilder b, Vector3 origin, float az,
-                                      float length, float midLift, float tipDrop, float maxHalfW,
-                                      Color baseCol, Color tipCol, Color underCol)
-        {
-            Vector3 fwd = new Vector3(Mathf.Cos(az), 0f, Mathf.Sin(az));
-            Vector3 side = new Vector3(-fwd.z, 0f, fwd.x);
-
-            const int segs = 3;
-            var spine = new Vector3[segs + 1];
-            for (int i = 0; i <= segs; i++)
-            {
-                float u = i / (float)segs;
-                float y = 4f * midLift * u * (1f - u) + tipDrop * u * u;
-                spine[i] = origin + fwd * (length * u) + Vector3.up * y;
-            }
-
-            for (int i = 0; i < segs; i++)
-            {
-                float u0 = i / (float)segs;
-                float uMid = (i + 0.55f) / segs;
-                float u1 = (i + 1) / (float)segs;
-
-                Vector3 p0 = spine[i];
-                Vector3 p1 = spine[i + 1];
-                Vector3 pMid = Vector3.Lerp(p0, p1, 0.55f);
-
-                float wEnv = Mathf.Sin(Mathf.Clamp01(uMid) * Mathf.PI) * maxHalfW * (i == segs - 1 ? 0.65f : 1.0f);
-                float droop = wEnv * 0.36f;
-                Vector3 tipL = pMid - side * wEnv + fwd * (length * 0.08f) - Vector3.up * droop;
-                Vector3 tipR = pMid + side * wEnv + fwd * (length * 0.08f) - Vector3.up * droop;
-
-                Color c0 = Color.Lerp(baseCol, tipCol, u0);
-                Color c1 = Color.Lerp(baseCol, tipCol, u1);
-                Color cLeaf = Color.Lerp(c0, tipCol, 0.55f);
-
-                b.AddFlatTriangle(p0, p1, tipL, c0, c1, cLeaf, normalUpBias: 0.45f);
-                b.AddFlatTriangle(p0, tipR, p1, c0, cLeaf, c1, normalUpBias: 0.45f);
-                b.AddFlatTriangle(p0, tipL, p1, underCol, underCol, underCol, normalUpBias: 0f);
-                b.AddFlatTriangle(p0, p1, tipR, underCol, underCol, underCol, normalUpBias: 0f);
-            }
         }
 
         static Mesh BuildCandyBeachHut(int variant)
@@ -969,24 +931,66 @@ namespace CartoonRacer
             Color barkMid  = new Color(0.40f, 0.30f, 0.22f);
             Color leafDark = new Color(0.11f, 0.25f, 0.16f);
             Color leafMid  = new Color(0.18f, 0.38f, 0.22f);
-            Color leafSun  = new Color(0.28f, 0.50f, 0.28f);
+            Color leafSun  = new Color(0.29f, 0.52f, 0.29f);
 
             float h = variant == 0 ? 9.5f : (variant == 1 ? 11.4f : 8.2f);
             float leanX = variant == 1 ? 0.85f : (variant == 2 ? -0.65f : 0.45f);
-            FoliageMeshes.AddCylinder(b, new Vector3(0f, -0.5f, 0f), new Vector3(leanX, h * 0.78f, 0f),
-                0.38f, 0.14f, 6, barkDark, barkMid, false, false);
+            float leanZ = variant == 0 ? 0.32f : -0.28f;
 
-            // 4 wind-sculpted tiered conifer bough umbrellas!
-            int tiers = 4;
-            for (int t = 0; t < tiers; t++)
+            // Smooth curved wind-swept coastal pine trunk + 2 angled branches (68 tris, alpha = 1).
+            var trunkPts = new[]
             {
-                float u = t / (float)(tiers - 1);
-                float ty = Mathf.Lerp(h * 0.36f, h * 0.92f, u);
-                float rad = Mathf.Lerp(2.85f, 1.10f, u);
-                Vector3 c = new Vector3(leanX * (0.4f + u * 0.8f) + (t == 1 ? 0.35f : 0f), ty, (t % 2 == 0 ? 0.15f : -0.15f));
-                FoliageMeshes.AddOrganicCanopyLobe(b, c, new Vector3(rad, rad * 0.46f, rad * 0.92f),
-                    segs: 7, rings: 2, noiseAmp: 0.20f, seed: seed + t * 53,
-                    minY: ty - rad * 0.5f, maxY: ty + rad * 0.55f, leafDark, leafMid, leafSun);
+                new Vector3(0f, -0.50f, 0f),
+                new Vector3(leanX * 0.22f, h * 0.26f, leanZ * 0.22f),
+                new Vector3(leanX * 0.62f, h * 0.54f, leanZ * 0.62f),
+                new Vector3(leanX, h * 0.80f, leanZ)
+            };
+            var trunkRads = new[] { 0.46f, 0.34f, 0.24f, 0.13f };
+            FoliageMeshes.AddSmoothTaperedLimb(b, trunkPts, trunkRads, segs: 6, barkMid, barkDark, seed,
+                shadeTopUnderCanopy: true, capTip: false);
+
+            Vector3 fork = trunkPts[2];
+            FoliageMeshes.AddSmoothTaperedLimb(b,
+                new[] { fork, fork + new Vector3(leanX * 0.55f + 0.85f, h * 0.12f, 0.45f), fork + new Vector3(leanX * 0.85f + 1.55f, h * 0.18f, 0.72f) },
+                new[] { 0.18f, 0.12f, 0.06f }, segs: 4, barkMid, barkDark, seed + 41, shadeTopUnderCanopy: true, capTip: false);
+            FoliageMeshes.AddSmoothTaperedLimb(b,
+                new[] { fork + Vector3.up * 0.45f, fork + new Vector3(-0.75f, h * 0.16f, -0.55f), fork + new Vector3(-1.35f, h * 0.24f, -0.88f) },
+                new[] { 0.16f, 0.11f, 0.05f }, segs: 4, barkMid, barkDark, seed + 79, shadeTopUnderCanopy: true, capTip: false);
+
+            // 7 varied-size smooth wind-sculpted umbrella pine bough clusters (7 x 80 = 560 tris -> 628 tris total <= 900)!
+            Vector3 crownCenter = new Vector3(leanX * 0.82f, h * 0.72f, leanZ * 0.75f);
+            Vector3 crownRadii = new Vector3(3.8f, h * 0.36f, 3.6f);
+            float minY = h * 0.36f;
+            float maxY = h * 1.06f;
+
+            Vector3[] offsets =
+            {
+                new Vector3(leanX * 0.92f, h * 0.88f, leanZ * 0.82f),                         // high sunlit crown umbrella
+                new Vector3(leanX * 0.98f + 1.65f, h * 0.72f, leanZ * 0.65f + 0.85f),         // wind-pushed outer bough
+                new Vector3(leanX * 0.62f - 1.55f, h * 0.76f, leanZ * 0.60f - 0.95f),         // counter-shoulder bough
+                new Vector3(leanX * 0.78f + 0.45f, h * 0.66f, leanZ * 0.85f - 1.55f),         // mid back-side cushion
+                new Vector3(leanX * 0.72f - 0.55f, h * 0.62f, leanZ * 0.75f + 1.48f),         // mid front-side cushion
+                new Vector3(leanX * 0.50f + 1.40f, h * 0.48f, leanZ * 0.45f - 0.45f),         // low coastal wind-swept skirt
+                new Vector3(leanX * 0.88f - 0.35f, h * 0.96f, leanZ * 0.80f + 0.30f)          // top sunlit crest puff
+            };
+            Vector3[] rads =
+            {
+                new Vector3(2.45f, 1.15f, 2.30f),
+                new Vector3(1.95f, 0.92f, 1.82f),
+                new Vector3(1.78f, 0.88f, 1.72f),
+                new Vector3(1.65f, 0.84f, 1.58f),
+                new Vector3(1.58f, 0.82f, 1.52f),
+                new Vector3(1.82f, 0.78f, 1.68f),
+                new Vector3(1.32f, 0.72f, 1.28f)
+            };
+
+            for (int k = 0; k < offsets.Length; k++)
+            {
+                FoliageMeshes.AddSmoothCrownLobe(b, offsets[k], rads[k],
+                    highDetail: true, scallopAmp: 0.16f, seed: seed + k * 53,
+                    crownCenter, crownRadii, minY, maxY,
+                    swayMinY: h * 0.34f, swayMaxY: maxY, maxSwayWeight: 0.82f,
+                    leafDark, leafMid, leafSun);
             }
 
             return b.ToMesh("CoastalPine_" + variant);

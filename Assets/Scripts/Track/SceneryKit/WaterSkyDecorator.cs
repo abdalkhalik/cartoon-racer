@@ -34,7 +34,7 @@ namespace CartoonRacer
             WaterMaterials.Clear();
         }
 
-        static Material GetWaterMaterial(TrackDefinition def)
+        internal static Material GetWaterMaterial(TrackDefinition def)
         {
             string key = def != null ? def.Name : "WaterDefault";
             Material existing;
@@ -272,16 +272,8 @@ namespace CartoonRacer
             // 5. Outer horizon ring of sculpted islands & headlands so the sea horizon is never empty.
             BuildHorizonIslands(detailRoot, trackMid, trackMin, trackMax, isCandyWorld, sceneryMat, seed + 577);
 
-            // 6. Racing water channel & vast open sea surface (built after foamSpots so every shore/islet/buoy gets foam!).
-            Mesh channelMesh = WaterSkyMeshes.BuildWaterChannelMesh(lineL, lineR, centers, rights,
-                isChocoRapids, chocoMouthPos, chocoMouthRadius);
-            BiomePlaceUtil.PlaceSceneryMesh("WaterChannelSurface", surfaceRoot, channelMesh, waterMat,
-                Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
-
-            Mesh openSeaMesh = WaterSkyMeshes.BuildOpenSeaMesh(centers, half, trackMin, trackMax,
-                foamSpots, isChocoRapids, chocoMouthPos, chocoMouthRadius);
-            BiomePlaceUtil.PlaceSceneryMesh("OpenSeaSurface", surfaceRoot, openSeaMesh, waterMat,
-                Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
+            // 6. TrackBuilder.BuildWaterSurfaceAndField builds the unified real-wave water surface
+            //    directly using GetWaterMaterial(def), so skip building legacy WaterChannelSurface / OpenSeaSurface meshes.
 
             StaticBatchingUtility.Combine(shadowRoot.gameObject);
             StaticBatchingUtility.Combine(detailRoot.gameObject);

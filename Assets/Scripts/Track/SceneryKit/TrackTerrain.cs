@@ -555,9 +555,9 @@ namespace CartoonRacer
             var colors = new Color32[total];
             BuildVertexColors(def, xs, zs, dists, hills, normals, field.HalfWidth, hillAmp, seed, colors);
 
-            // 4. Split into <= 65k-vert chunks sharing one SceneryLit material with subtle world-space noise.
+            // 4. Split into <= 65k-vert chunks sharing one procedural TrackSurface terrain material.
             var terrainRoot = CartoonRacer.Build.Empty("VisualTerrain", surfacesRoot).transform;
-            Material mat = MatFactory.Scenery(Color.white, 0.072f);
+            Material mat = MatFactory.TrackTerrainSurface(def);
 
             int quadsX = nx - 1;
             int quadsZ = nz - 1;
@@ -1239,16 +1239,16 @@ namespace CartoonRacer
         static void PaintSwampColors(float[] xs, float[] zs, float[] dists, float[] hills,
                                      Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors)
         {
-            // Distinct mossy-green bayou islands surrounded by dark wet peat rims and murky dark water
-            // channel/pool beds so from the air the marsh reads as a labyrinth of green islands & dark water.
-            Color mossOlive  = new Color(0.225f, 0.355f, 0.155f);
-            Color peatMoss   = new Color(0.145f, 0.255f, 0.120f);
-            Color sedgeTop   = new Color(0.305f, 0.415f, 0.180f);
-            Color wetMud     = new Color(0.145f, 0.125f, 0.088f);
-            Color vergeMud   = new Color(0.225f, 0.190f, 0.132f);
-            Color algaeRim   = new Color(0.215f, 0.320f, 0.155f);
-            Color swampWater = new Color(0.075f, 0.155f, 0.118f);
-            Color deepWater  = new Color(0.052f, 0.112f, 0.092f);
+            // Distinct mossy-green bayou islands surrounded by wet peat rims and dark murky water
+            // channels — lifted slightly so the muddy road track reads clearly in the swamp gloom.
+            Color mossOlive  = new Color(0.305f, 0.455f, 0.225f);
+            Color peatMoss   = new Color(0.215f, 0.345f, 0.175f);
+            Color sedgeTop   = new Color(0.385f, 0.510f, 0.255f);
+            Color wetMud     = new Color(0.205f, 0.180f, 0.130f);
+            Color vergeMud   = new Color(0.305f, 0.268f, 0.195f);
+            Color algaeRim   = new Color(0.290f, 0.415f, 0.215f);
+            Color swampWater = new Color(0.105f, 0.205f, 0.160f);
+            Color deepWater  = new Color(0.075f, 0.150f, 0.122f);
 
             int nx = xs.Length;
             int nz = zs.Length;

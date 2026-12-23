@@ -1298,20 +1298,28 @@ namespace CartoonRacer
 
             if (def.Theme == TrackTheme.CandyCanyon)
             {
-                // Double-layer cotton-candy cloud horizon: fluffy pastel cloud domes & meringue banks
-                // in clearly separated blush-pink, peach-cream, sky-mint and soft lavender-lilac!
-                Color baseCream = new Color(0.99f, 0.91f, 0.84f);
-                Color basePink  = new Color(0.98f, 0.72f, 0.82f);
-                Color baseMint  = new Color(0.76f, 0.95f, 0.90f);
-                Color baseLav   = new Color(0.84f, 0.78f, 0.96f);
-                Color topWhite  = new Color(1.00f, 0.98f, 0.96f);
+                // Faceted rock-candy crystal gems ringing the skyline: hard shapes kept on purpose,
+                // shaded with a pink-violet foot grading up to pale sugar-white tops and soft highlights
+                // on select upper facets so the skyline reads crisp and finished.
+                Color ringFoot  = new Color(0.76f, 0.48f, 0.74f);
+                Color ringMid   = new Color(0.95f, 0.72f, 0.84f);
+                Color ringTop   = new Color(0.99f, 0.93f, 0.95f);
+
+                Color[] gemFeet =
+                {
+                    new Color(0.82f, 0.46f, 0.72f), // rose pink-violet
+                    new Color(0.73f, 0.46f, 0.78f), // soft lilac-violet
+                    new Color(0.80f, 0.44f, 0.68f), // berry pink-violet
+                    new Color(0.76f, 0.49f, 0.76f)  // pastel orchid-violet
+                };
+                Color topWhite = new Color(0.99f, 0.97f, 1.00f);
 
                 // Soft pastel meringue horizon base ring sealing the ground line cleanly.
                 AddSilhouetteRing(builder, mid, baseY, innerRx + 28f, innerRz + 28f,
                     segments: 60, minHeight: 16f, maxHeight: 42f, ridgeDepth: 56f,
-                    mesaPlateauBias: 0.0f, baseLav, basePink, baseCream, seed + 17);
+                    mesaPlateauBias: 0.0f, ringFoot, ringMid, ringTop, seed + 17);
 
-                // Billowing 3D cotton-candy cloud puffs all around the 360-degree skyline!
+                // Faceted rock-candy gem formations ringing the 360-degree skyline!
                 const int cloudBanks = 38;
                 for (int i = 0; i < cloudBanks; i++)
                 {
@@ -1326,20 +1334,20 @@ namespace CartoonRacer
 
                     float rH = Mathf.Lerp(34f, 64f, SceneryNoise.Hash(i, seed, 19));
                     float rV = Mathf.Lerp(22f, 44f, SceneryNoise.Hash(i, seed, 29));
-                    Color cBot = (i % 4 == 0) ? basePink : ((i % 4 == 1) ? baseMint : ((i % 4 == 2) ? baseLav : baseCream));
-                    Color cMid = Color.Lerp(cBot, topWhite, 0.45f);
-                    Color cTop = Color.Lerp(cBot, topWhite, 0.84f);
+                    Color cFoot = gemFeet[i % gemFeet.Length];
+                    Color cMid = Color.Lerp(cFoot, topWhite, 0.54f);
+                    Color cTop = Color.Lerp(cFoot, topWhite, 0.90f);
 
-                    FoliageMeshes.AddOrganicCanopyLobe(builder, pos, new Vector3(rH, rV, rH * 0.88f),
+                    AddCandyHorizonGem(builder, pos, new Vector3(rH, rV, rH * 0.88f),
                         segs: 7, rings: 3, noiseAmp: 0.16f, seed: seed + 200 + i * 31,
-                        minY: pos.y - rV, maxY: pos.y + rV, cBot, cMid, cTop);
+                        minY: pos.y - rV, maxY: pos.y + rV, cFoot, cMid, cTop);
 
-                    // Companion shoulder puff for fluffy cotton-candy silhouette.
+                    // Companion shoulder gem facet cluster for layered rock-candy silhouette.
                     Vector3 tang = new Vector3(-sa, 0f, ca);
                     Vector3 p2 = pos + tang * (rH * 0.62f) + Vector3.down * (rV * 0.22f);
-                    FoliageMeshes.AddOrganicCanopyLobe(builder, p2, new Vector3(rH * 0.72f, rV * 0.76f, rH * 0.70f),
+                    AddCandyHorizonGem(builder, p2, new Vector3(rH * 0.72f, rV * 0.76f, rH * 0.70f),
                         segs: 6, rings: 2, noiseAmp: 0.14f, seed: seed + 500 + i * 37,
-                        minY: p2.y - rV * 0.76f, maxY: p2.y + rV * 0.76f, cBot, cMid, cTop);
+                        minY: p2.y - rV * 0.76f, maxY: p2.y + rV * 0.76f, cFoot, cMid, cTop);
                 }
             }
             else if (def.Theme == TrackTheme.RobotFactory)
@@ -1549,6 +1557,144 @@ namespace CartoonRacer
             var mr = child.GetComponent<MeshRenderer>();
             if (mr != null)
                 mr.shadowCastingMode = ShadowCastingMode.Off;
+        }
+
+        /// <summary>
+        /// Builds a hard-faceted Candy Canyon horizon rock-candy gem with a smooth vertical gradient
+        /// (pink-violet at the foot rising to pale sugar-white at the crown) and select upper facets
+        /// catching a soft pearlescent highlight so the faceted skyline reads crisp and finished.
+        /// </summary>
+        static void AddCandyHorizonGem(SceneryMeshBuilder b, Vector3 center, Vector3 radii,
+                                       int segs, int rings, float noiseAmp, int seed,
+                                       float minY, float maxY,
+                                       Color footCol, Color midCol, Color topCol)
+        {
+            int totalVerts = rings * segs + 2;
+            var verts = new Vector3[totalVerts];
+            var cols = new Color[totalVerts];
+
+            int botIdx = 0;
+            int topIdx = totalVerts - 1;
+            float ySpan = Mathf.Max(0.25f, maxY - minY);
+
+            {
+                float n = SceneryNoise.Fbm3D(0f, -1.8f, 0f, 2, seed) * 2f - 1f;
+                verts[botIdx] = center + new Vector3(0f, -radii.y * (1f + n * noiseAmp * 0.6f), 0f);
+                cols[botIdx] = footCol;
+            }
+
+            for (int r = 0; r < rings; r++)
+            {
+                float elev = Mathf.Lerp(-Mathf.PI * 0.34f, Mathf.PI * 0.34f, rings == 1 ? 0.5f : r / (float)(rings - 1));
+                float ce = Mathf.Cos(elev);
+                float se = Mathf.Sin(elev);
+
+                for (int j = 0; j < segs; j++)
+                {
+                    float a = (j / (float)segs) * (Mathf.PI * 2f);
+                    Vector3 dir = new Vector3(Mathf.Cos(a) * ce, se, Mathf.Sin(a) * ce);
+                    float n = SceneryNoise.Fbm3D(dir.x * 2.1f + 3.7f, dir.y * 2.1f - 1.9f, dir.z * 2.1f + 5.3f, 2, seed);
+                    float disp = 1f + (n - 0.5f) * 2f * noiseAmp;
+
+                    Vector3 p = center + new Vector3(dir.x * radii.x * disp, dir.y * radii.y * disp, dir.z * radii.z * disp);
+                    int idx = 1 + r * segs + j;
+                    verts[idx] = p;
+
+                    float hNorm = Mathf.Clamp01((p.y - minY) / ySpan);
+                    float localUp = Mathf.Clamp01(dir.y * 0.50f + 0.50f);
+                    float gradT = Mathf.Clamp01(hNorm * 0.78f + localUp * 0.22f);
+
+                    cols[idx] = gradT < 0.48f
+                        ? Color.Lerp(footCol, midCol, gradT / 0.48f)
+                        : Color.Lerp(midCol, topCol, (gradT - 0.48f) / 0.52f);
+                }
+            }
+
+            {
+                float n = SceneryNoise.Fbm3D(0f, 1.8f, 0f, 2, seed) * 2f - 1f;
+                verts[topIdx] = center + new Vector3(0f, radii.y * (1f + n * noiseAmp * 0.7f), 0f);
+                cols[topIdx] = topCol;
+            }
+
+            var tris = new int[segs * 6 + (rings - 1) * segs * 6];
+            int ti = 0;
+            for (int j = 0; j < segs; j++)
+            {
+                int jNext = (j + 1) % segs;
+                tris[ti++] = botIdx; tris[ti++] = 1 + j; tris[ti++] = 1 + jNext;
+            }
+            for (int r = 0; r < rings - 1; r++)
+            {
+                int row0 = 1 + r * segs;
+                int row1 = 1 + (r + 1) * segs;
+                for (int j = 0; j < segs; j++)
+                {
+                    int jNext = (j + 1) % segs;
+                    int p00 = row0 + j;
+                    int p01 = row0 + jNext;
+                    int p10 = row1 + j;
+                    int p11 = row1 + jNext;
+                    tris[ti++] = p00; tris[ti++] = p10; tris[ti++] = p11;
+                    tris[ti++] = p00; tris[ti++] = p11; tris[ti++] = p01;
+                }
+            }
+            int lastRow = 1 + (rings - 1) * segs;
+            for (int j = 0; j < segs; j++)
+            {
+                int jNext = (j + 1) % segs;
+                tris[ti++] = topIdx; tris[ti++] = lastRow + jNext; tris[ti++] = lastRow + j;
+            }
+
+            Color highlightCol = new Color(1.00f, 0.99f, 1.00f);
+            Color shadeFootCol = new Color(footCol.r * 0.86f, footCol.g * 0.80f, footCol.b * 0.90f);
+
+            for (int t = 0; t < tris.Length; t += 3)
+            {
+                int i0 = tris[t];
+                int i1 = tris[t + 1];
+                int i2 = tris[t + 2];
+
+                Vector3 va = verts[i0];
+                Vector3 vb = verts[i1];
+                Vector3 vc = verts[i2];
+
+                Vector3 n = Vector3.Cross(vb - va, vc - va);
+                float mag = n.magnitude;
+                n = mag > 1e-7f ? n / mag : Vector3.up;
+
+                // Subtle per-facet variation so adjacent crystal planes read distinctly.
+                float facetRnd = SceneryNoise.Hash(t, i0 + i1 * 7, seed + 41);
+                float facetMul = 0.96f + facetRnd * 0.08f + Mathf.Max(0f, n.y) * 0.05f;
+
+                Color ca = ScaleGemRgb(cols[i0], facetMul);
+                Color cb = ScaleGemRgb(cols[i1], facetMul);
+                Color cc = ScaleGemRgb(cols[i2], facetMul);
+
+                // Select upper/angled facets catch a soft pearlescent highlight.
+                if (n.y > 0.10f && facetRnd > 0.72f)
+                {
+                    float sheen = Mathf.Lerp(0.40f, 0.62f, (facetRnd - 0.72f) / 0.28f);
+                    ca = Color.Lerp(ca, highlightCol, sheen);
+                    cb = Color.Lerp(cb, highlightCol, sheen);
+                    cc = Color.Lerp(cc, highlightCol, sheen);
+                }
+                else if (n.y < -0.05f)
+                {
+                    // Gentle cool pink-violet grounding on underside crystal planes.
+                    float under = Mathf.Clamp01(-n.y * 0.65f) * 0.34f;
+                    ca = Color.Lerp(ca, shadeFootCol, under);
+                    cb = Color.Lerp(cb, shadeFootCol, under);
+                    cc = Color.Lerp(cc, shadeFootCol, under);
+                }
+
+                // Modest normalUpBias (0.14 vs 0.44) preserves crisp faceted planes under sunlight.
+                b.AddFlatTriangle(va, vb, vc, ca, cb, cc, normalUpBias: 0.14f);
+            }
+        }
+
+        static Color ScaleGemRgb(Color c, float mul)
+        {
+            return new Color(Mathf.Clamp01(c.r * mul), Mathf.Clamp01(c.g * mul), Mathf.Clamp01(c.b * mul), 1f);
         }
     }
 }

@@ -33,20 +33,83 @@ namespace CartoonRacer
     }
 
     /// <summary>
-    /// One shared pooled ribbon mesh per water level for all boat and speedboat white foam wakes
-    /// (2,400-segment ring buffer, single draw call, zero per-frame allocations). Reuses the
-    /// <see cref="SkidMarks"/> ring-buffer approach and adds smooth time-based fading and gentle
-    /// lateral wake expansion over a few seconds so wakes fan out and dissolve naturally behind boats.
+    /// Shared pooled foam wake ribbon mesh AND deterministic static Kelvin wake height field for
+    /// boat physics. Visual foam ribbons ride the live <see cref="WaterSurface.Height"/> waves with
+    /// zero per-frame allocations; the static height field models two fading Kelvin wake arms
+    /// (up to 0.28 m high, 2.5 s fade) behind each racer so other boats feel crossing a wake as a
+    /// small physical ramp.
     /// </summary>
     [DefaultExecutionOrder(52)]
     public class WaterWakeMarks : MonoBehaviour
     {
-        public const int MaxSegments = 2400;
-        const float SurfaceLift = 0.115f;     // sits cleanly above <= 0.08 m water waves without clipping
-        const float MinSegmentLength = 0.35f;
-        const float MaxSegmentLength = 6.50f;
-        const float UVTileScale = 0.36f;
-        const int FadeInSegments = 2;
+        // ---- Visual foam ribbon constants ----------------------------------------------
+        public const int MaxSegments = 2400;        // quads: ring buffer capacity shared across all boats
+        const float SurfaceLift = 0.085f;           // m: small offset above live wave surface to prevent z-fighting
+        const float MinSegmentLength = 0.35f;       // m: minimum advance before adding a new ribbon quad
+        const float MaxSegmentLength = 6.50f;       // m: gap threshold that breaks a ribbon cleanly (teleports/jumps)
+        const float UVTileScale = 0.36f;            // 1/m: V-coordinate repeat rate along the wake foam texture
+        const int FadeInSegments = 2;               // quads: ramp-in segments at strip start to avoid hard square caps
+
+        // ---- Kelvin wake physics height-field constants --------------------------------
+        const int MaxWakeRacers = 8;                // boats: maximum simultaneous boats tracked in the wake field
+        const int SamplesPerRacer = 40;             // samples: per-boat trail ring buffer (covers > 2.5 s at top speed)
+        const float WakeMaxHeight = 0.28f;          // m: peak height of each Kelvin wake arm crest
+        const float WakeFadeSeconds = 2.50f;        // s: lifetime over which a Kelvin wake decays to zero
+        const float WakeRampInSeconds = 0.14f;      // s: short fade-in behind the transom to prevent sharp step edges
+        const float WakeMinSampleSpacing = 2.0f;    // m: minimum stern travel between recorded physics wake samples
+        const float WakeMaxSampleInterval = 0.08f;  // s: maximum time gap between samples while moving
+        const float WakeBreakDistance = 16.0f;      // m: jump/teleport gap that starts a fresh wake segment
+        const float WakeMinBoatSpeed = 4.0f;        // m/s: minimum forward speed required to leave a physical wake
+        const float WakeFullSpeed = 24.0f;          // m/s: speed at which wake amplitude reaches full strength
+        const float WakeInitialHalfBeam = 0.85f;    // m: initial lateral offset of the two arms at the transom
+        const float WakeBaseSpreadRate = 0.90f;     // m/s: baseline outward expansion speed of each Kelvin arm
+        const float WakeKelvinSlope = 0.22f;        // unitless: speed-scaled V-angle expansion (~12.5 deg half-angle)
+        const float WakeMaxArmHalfWidth = 9.5f;     // m: maximum half-width of the Kelvin V so arms stay in channel
+        const float WakeCrestHalfWidth = 1.65f;     // m: half-width of each smooth cosine wake crest profile
+
+        struct WakeTrailSample
+        {
+            public float X;
+            public float Z;
+            public float SpawnTime;
+            public float Speed;
+            public float Strength;
+            public bool BreakAfter;
+        }
+
+        sealed class RacerWakeTrail
+        {
+            public CarController Owner;
+            public readonly WakeTrailSample[] Samples = new WakeTrailSample[SamplesPerRacer];
+            public int Head;
+            public int Count;
+            public float LastX;
+            public float LastZ;
+            public float LastTime;
+            public float MinX;
+            public float MaxX;
+            public float MinZ;
+            public float MaxZ;
+
+            public void Clear()
+            {
+                Owner = null;
+                Head = 0;
+                Count = 0;
+                LastTime = float.NegativeInfinity;
+                MinX = MaxX = MinZ = MaxZ = 0f;
+            }
+        }
+
+        static readonly RacerWakeTrail[] _wakeTrails = CreateWakeTrails();
+
+        static RacerWakeTrail[] CreateWakeTrails()
+        {
+            var arr = new RacerWakeTrail[MaxWakeRacers];
+            for (int i = 0; i < MaxWakeRacers; i++)
+                arr[i] = new RacerWakeTrail();
+            return arr;
+        }
 
         static WaterWakeMarks _instance;
         static int _generation = 1;
@@ -58,6 +121,7 @@ namespace CartoonRacer
 
         Vector3[] _vertices;
         Vector3[] _baseVertices;
+        float[] _baseWaterY;
         Vector3[] _prevSideDir;
         Vector3[] _segSideDir;
         Vector3[] _normals;
@@ -85,6 +149,7 @@ namespace CartoonRacer
             _instance = null;
             _generation = 1;
             _activeWaterCarCount = 0;
+            ClearWakeField();
             if (_sceneHookRegistered)
             {
                 SceneManager.sceneLoaded -= HandleSceneLoaded;
@@ -121,9 +186,284 @@ namespace CartoonRacer
         {
             if (FXShutdown.Quitting) return;
             _generation++;
+            ClearWakeField();
             if (_instance != null)
                 _instance.ClearInternal();
         }
+
+        // =================================================================================
+        //  STATIC KELVIN WAKE HEIGHT FIELD (used by CarController.Water for OTHER boats)
+        // =================================================================================
+
+        /// <summary>Clears all recorded physics wake trails (called on track build / scene reset).</summary>
+        public static void ClearWakeField()
+        {
+            for (int i = 0; i < _wakeTrails.Length; i++)
+                _wakeTrails[i].Clear();
+        }
+
+        /// <summary>Clears one boat's wake trail (e.g. on teleport or respawn).</summary>
+        public static void ClearWakeFor(CarController owner)
+        {
+            if (owner == null) return;
+            for (int i = 0; i < _wakeTrails.Length; i++)
+            {
+                if (ReferenceEquals(_wakeTrails[i].Owner, owner))
+                {
+                    _wakeTrails[i].Clear();
+                    return;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Appends a deterministic Kelvin wake trail sample behind a wet moving boat.
+        /// Works identically in play mode and edit-mode audits using <see cref="WaterSurface.Now"/>.
+        /// </summary>
+        public static void RecordWake(CarController owner, Vector3 sternWorldPos, float forwardSpeed, float waterContact)
+        {
+            if (owner == null) return;
+
+            float now = WaterSurface.Now;
+            RacerWakeTrail trail = FindOrAllocateTrail(owner, now);
+            if (trail == null) return;
+
+            // If clock jumped backwards (e.g. new audit level), reset this trail cleanly.
+            if (trail.Count > 0 && now < trail.LastTime - 0.001f)
+            {
+                trail.Head = 0;
+                trail.Count = 0;
+            }
+
+            float absSpeed = Mathf.Abs(forwardSpeed);
+            if (absSpeed < WakeMinBoatSpeed || waterContact < 0.12f)
+            {
+                // Mark a clean break when the boat launches into air or slows to a crawl.
+                if (trail.Count > 0)
+                {
+                    int lastIdx = (trail.Head - 1 + SamplesPerRacer) % SamplesPerRacer;
+                    trail.Samples[lastIdx].BreakAfter = true;
+                }
+                return;
+            }
+
+            float sx = sternWorldPos.x;
+            float sz = sternWorldPos.z;
+
+            if (trail.Count > 0)
+            {
+                float dx = sx - trail.LastX;
+                float dz = sz - trail.LastZ;
+                float distSq = dx * dx + dz * dz;
+                float dt = now - trail.LastTime;
+
+                if (distSq > WakeBreakDistance * WakeBreakDistance)
+                {
+                    int lastIdx = (trail.Head - 1 + SamplesPerRacer) % SamplesPerRacer;
+                    trail.Samples[lastIdx].BreakAfter = true;
+                }
+                else if (distSq < WakeMinSampleSpacing * WakeMinSampleSpacing && dt < WakeMaxSampleInterval)
+                {
+                    return;
+                }
+            }
+
+            float speedFactor = Mathf.Clamp01((absSpeed - WakeMinBoatSpeed) / (WakeFullSpeed - WakeMinBoatSpeed));
+            // Heavier displacement hulls push a slightly fuller wake at the same speed.
+            float hullScale = owner.Vehicle == VehicleType.Boat ? 1.0f : 0.90f;
+            float strength = Mathf.Clamp01(speedFactor * Mathf.Clamp01(waterContact * 1.4f) * hullScale);
+
+            trail.Samples[trail.Head] = new WakeTrailSample
+            {
+                X = sx,
+                Z = sz,
+                SpawnTime = now,
+                Speed = absSpeed,
+                Strength = strength,
+                BreakAfter = false
+            };
+
+            trail.Head = (trail.Head + 1) % SamplesPerRacer;
+            if (trail.Count < SamplesPerRacer) trail.Count++;
+
+            trail.LastX = sx;
+            trail.LastZ = sz;
+            trail.LastTime = now;
+
+            RefreshTrailBounds(trail, now);
+        }
+
+        /// <summary>
+        /// Evaluates the combined Kelvin wake height contribution (0 .. 0.28 m) at world (x, z)
+        /// from all OTHER boats (excluding <paramref name="ignoreOwner"/>).
+        /// Not included in <see cref="WaterSurface.Height"/>; called by hull buoyancy points so
+        /// crossing another racer's wake feels like a small physical ramp.
+        /// </summary>
+        public static float SampleWakeHeight(float x, float z, CarController ignoreOwner)
+        {
+            float now = WaterSurface.Now;
+            float totalHeight = 0f;
+            const float aabbPad = WakeMaxArmHalfWidth + WakeCrestHalfWidth + 1.0f;
+
+            for (int r = 0; r < _wakeTrails.Length; r++)
+            {
+                RacerWakeTrail trail = _wakeTrails[r];
+                if (trail.Owner == null || ReferenceEquals(trail.Owner, ignoreOwner) || trail.Count < 2)
+                    continue;
+
+                // Fast rejection if entire trail expired or query lies outside its bounding box.
+                if (now - trail.LastTime >= WakeFadeSeconds)
+                    continue;
+                if (x < trail.MinX - aabbPad || x > trail.MaxX + aabbPad ||
+                    z < trail.MinZ - aabbPad || z > trail.MaxZ + aabbPad)
+                    continue;
+
+                float racerContrib = EvaluateTrailWake(trail, x, z, now);
+                totalHeight += racerContrib;
+                if (totalHeight >= WakeMaxHeight)
+                    return WakeMaxHeight;
+            }
+
+            return totalHeight;
+        }
+
+        static RacerWakeTrail FindOrAllocateTrail(CarController owner, float now)
+        {
+            int freeSlot = -1;
+            int oldestSlot = 0;
+            float oldestTime = float.MaxValue;
+
+            for (int i = 0; i < _wakeTrails.Length; i++)
+            {
+                var t = _wakeTrails[i];
+                if (ReferenceEquals(t.Owner, owner))
+                    return t;
+                if (t.Owner == null)
+                {
+                    if (freeSlot < 0) freeSlot = i;
+                }
+                else if (t.LastTime < oldestTime)
+                {
+                    oldestTime = t.LastTime;
+                    oldestSlot = i;
+                }
+            }
+
+            int pick = freeSlot >= 0 ? freeSlot : oldestSlot;
+            var chosen = _wakeTrails[pick];
+            chosen.Clear();
+            chosen.Owner = owner;
+            chosen.LastTime = now;
+            return chosen;
+        }
+
+        static void RefreshTrailBounds(RacerWakeTrail trail, float now)
+        {
+            float minX = float.MaxValue;
+            float maxX = float.MinValue;
+            float minZ = float.MaxValue;
+            float maxZ = float.MinValue;
+            bool any = false;
+
+            int start = (trail.Head - trail.Count + SamplesPerRacer) % SamplesPerRacer;
+            for (int k = 0; k < trail.Count; k++)
+            {
+                int idx = (start + k) % SamplesPerRacer;
+                var s = trail.Samples[idx];
+                if (now - s.SpawnTime >= WakeFadeSeconds) continue;
+                if (s.X < minX) minX = s.X;
+                if (s.X > maxX) maxX = s.X;
+                if (s.Z < minZ) minZ = s.Z;
+                if (s.Z > maxZ) maxZ = s.Z;
+                any = true;
+            }
+
+            if (any)
+            {
+                trail.MinX = minX;
+                trail.MaxX = maxX;
+                trail.MinZ = minZ;
+                trail.MaxZ = maxZ;
+            }
+            else
+            {
+                trail.MinX = trail.MaxX = trail.LastX;
+                trail.MinZ = trail.MaxZ = trail.LastZ;
+            }
+        }
+
+        static float EvaluateTrailWake(RacerWakeTrail trail, float x, float z, float now)
+        {
+            int count = trail.Count;
+            int start = (trail.Head - count + SamplesPerRacer) % SamplesPerRacer;
+
+            float bestHeight = 0f;
+
+            for (int k = 0; k < count - 1; k++)
+            {
+                int i0 = (start + k) % SamplesPerRacer;
+                WakeTrailSample a = trail.Samples[i0];
+                if (a.BreakAfter) continue;
+
+                int i1 = (i0 + 1) % SamplesPerRacer;
+                WakeTrailSample b = trail.Samples[i1];
+
+                // Skip segments that have completely faded out.
+                float age1 = now - b.SpawnTime;
+                if (age1 >= WakeFadeSeconds || age1 < 0f) continue;
+
+                float abx = b.X - a.X;
+                float abz = b.Z - a.Z;
+                float abLenSq = abx * abx + abz * abz;
+                if (abLenSq < 0.04f) continue;
+
+                float t = ((x - a.X) * abx + (z - a.Z) * abz) / abLenSq;
+                if (t < 0f) t = 0f;
+                else if (t > 1f) t = 1f;
+
+                float px = a.X + abx * t;
+                float pz = a.Z + abz * t;
+                float dx = x - px;
+                float dz = z - pz;
+                float latDistSq = dx * dx + dz * dz;
+
+                const float maxReach = WakeMaxArmHalfWidth + WakeCrestHalfWidth;
+                if (latDistSq >= maxReach * maxReach) continue;
+
+                float spawnTime = a.SpawnTime + (b.SpawnTime - a.SpawnTime) * t;
+                float age = now - spawnTime;
+                if (age <= 0.03f || age >= WakeFadeSeconds) continue;
+
+                float speed = a.Speed + (b.Speed - a.Speed) * t;
+                float strength = a.Strength + (b.Strength - a.Strength) * t;
+                if (strength <= 0.01f) continue;
+
+                // Two symmetrical Kelvin arms expanding smoothly outward with age.
+                float armOffset = WakeInitialHalfBeam + (WakeBaseSpreadRate + speed * WakeKelvinSlope) * age;
+                if (armOffset > WakeMaxArmHalfWidth) armOffset = WakeMaxArmHalfWidth;
+
+                float latDist = Mathf.Sqrt(latDistSq);
+                float distToArm = Mathf.Abs(latDist - armOffset);
+                if (distToArm >= WakeCrestHalfWidth) continue;
+
+                // Smooth C1 cosine ramp profile across each Kelvin arm crest.
+                float u = distToArm / WakeCrestHalfWidth;
+                float profile = 0.5f * (1f + Mathf.Cos(u * Mathf.PI));
+
+                float fadeOut = 1f - (age / WakeFadeSeconds);
+                fadeOut *= fadeOut;
+                float fadeIn = age < WakeRampInSeconds ? (age / WakeRampInSeconds) : 1f;
+
+                float h = WakeMaxHeight * strength * fadeOut * fadeIn * profile;
+                if (h > bestHeight) bestHeight = h;
+            }
+
+            return bestHeight;
+        }
+
+        // =================================================================================
+        //  POOLED FOAM WAKE RIBBON RENDERING (rides live WaterSurface.Height waves)
+        // =================================================================================
 
         static WaterWakeMarks EnsureInstance()
         {
@@ -173,6 +513,7 @@ namespace CartoonRacer
 
             _vertices = new Vector3[vertCount];
             _baseVertices = new Vector3[vertCount];
+            _baseWaterY = new float[vertCount];
             _prevSideDir = new Vector3[MaxSegments];
             _segSideDir = new Vector3[MaxSegments];
             _normals = new Vector3[vertCount];
@@ -258,21 +599,25 @@ namespace CartoonRacer
                 state.Generation = _generation;
             }
 
-            Vector3 lifted = waterPos + Vector3.up * SurfaceLift;
+            // Store undisplaced base course height on the ribbon so LateUpdate can re-sample live waves cleanly.
+            float baseY = WaterSurface.HasTrackField
+                ? WaterSurface.BaseHeight(waterPos.x, waterPos.z)
+                : (waterPos.y - WaterSurface.Height(waterPos.x, waterPos.z));
+            Vector3 basePos = new Vector3(waterPos.x, baseY, waterPos.z);
 
             if (!state.Active)
             {
                 state.Active = true;
                 state.HasStarted = false;
                 state.SegmentCount = 0;
-                state.LastPos = lifted;
+                state.LastPos = basePos;
                 state.LastSide = Vector3.right;
                 state.LastColor = new Color32(color.r, color.g, color.b, 0);
                 state.VCoord = 0f;
                 return;
             }
 
-            Vector3 delta = lifted - state.LastPos;
+            Vector3 delta = basePos - state.LastPos;
             float distSq = delta.sqrMagnitude;
             if (distSq < MinSegmentLength * MinSegmentLength)
                 return;
@@ -281,7 +626,7 @@ namespace CartoonRacer
             {
                 state.HasStarted = false;
                 state.SegmentCount = 0;
-                state.LastPos = lifted;
+                state.LastPos = basePos;
                 state.LastColor = new Color32(color.r, color.g, color.b, 0);
                 state.VCoord = 0f;
                 return;
@@ -293,14 +638,14 @@ namespace CartoonRacer
 
             Vector3 side = new Vector3(tangent.z, 0f, -tangent.x); // Cross(up, tangent)
             float dist = Mathf.Sqrt(distSq);
-            Vector3 currLeft = lifted - side * halfWidth;
-            Vector3 currRight = lifted + side * halfWidth;
+            Vector3 currLeft = basePos - side * halfWidth;
+            Vector3 currRight = basePos + side * halfWidth;
 
             if (state.HasStarted && Vector3.Dot(currRight - currLeft, state.LastRight - state.LastLeft) < 0f)
             {
                 state.HasStarted = false;
                 state.SegmentCount = 0;
-                state.LastPos = lifted;
+                state.LastPos = basePos;
                 state.LastColor = new Color32(color.r, color.g, color.b, 0);
                 state.VCoord = 0f;
                 return;
@@ -342,7 +687,7 @@ namespace CartoonRacer
                          state.VCoord, nextV, prevColor, currColor, prevTime, nowTime, lifetime, expandRate);
 
             state.SegmentCount = nextSeg;
-            state.LastPos = lifted;
+            state.LastPos = basePos;
             state.LastSide = side;
             state.LastLeft = currLeft;
             state.LastRight = currRight;
@@ -364,8 +709,12 @@ namespace CartoonRacer
                 return;
             }
 
-            Vector3 lifted = waterPos + Vector3.up * SurfaceLift;
-            Vector3 delta = lifted - state.LastPos;
+            float baseY = WaterSurface.HasTrackField
+                ? WaterSurface.BaseHeight(waterPos.x, waterPos.z)
+                : (waterPos.y - WaterSurface.Height(waterPos.x, waterPos.z));
+            Vector3 basePos = new Vector3(waterPos.x, baseY, waterPos.z);
+
+            Vector3 delta = basePos - state.LastPos;
             float distSq = delta.sqrMagnitude;
             if (distSq >= 0.04f && distSq <= MaxSegmentLength * MaxSegmentLength)
             {
@@ -374,8 +723,8 @@ namespace CartoonRacer
                 {
                     tang.Normalize();
                     Vector3 side = new Vector3(tang.z, 0f, -tang.x);
-                    Vector3 endLeft = lifted - side * halfWidth;
-                    Vector3 endRight = lifted + side * halfWidth;
+                    Vector3 endLeft = basePos - side * halfWidth;
+                    Vector3 endRight = basePos + side * halfWidth;
                     if (Vector3.Dot(endRight - endLeft, state.LastRight - state.LastLeft) >= 0f)
                     {
                         float dist = Mathf.Sqrt(distSq);
@@ -402,10 +751,16 @@ namespace CartoonRacer
             _baseVertices[v + 2] = cLeft;
             _baseVertices[v + 3] = cRight;
 
-            _vertices[v + 0] = pLeft;
-            _vertices[v + 1] = pRight;
-            _vertices[v + 2] = cLeft;
-            _vertices[v + 3] = cRight;
+            _baseWaterY[v + 0] = pLeft.y;
+            _baseWaterY[v + 1] = pRight.y;
+            _baseWaterY[v + 2] = cLeft.y;
+            _baseWaterY[v + 3] = cRight.y;
+
+            float waveNow = WaterSurface.Now;
+            _vertices[v + 0] = LiftOnWave(pLeft, pLeft.y, waveNow);
+            _vertices[v + 1] = LiftOnWave(pRight, pRight.y, waveNow);
+            _vertices[v + 2] = LiftOnWave(cLeft, cLeft.y, waveNow);
+            _vertices[v + 3] = LiftOnWave(cRight, cRight.y, waveNow);
 
             _prevSideDir[seg] = prevSideDir;
             _segSideDir[seg] = sideDir;
@@ -443,6 +798,11 @@ namespace CartoonRacer
             }
         }
 
+        static Vector3 LiftOnWave(Vector3 basePt, float baseY, float waveTime)
+        {
+            return new Vector3(basePt.x, baseY + WaterSurface.Height(basePt.x, basePt.z, waveTime) + SurfaceLift, basePt.z);
+        }
+
         void LateUpdate()
         {
             if (LookSettings.Current == LookTier.Classic)
@@ -470,6 +830,7 @@ namespace CartoonRacer
             }
 
             float now = Time.time;
+            float waveTime = WaterSurface.Now;
             int remainingAlive = 0;
 
             for (int s = 0; s < _count; s++)
@@ -503,15 +864,26 @@ namespace CartoonRacer
                 _colors[v + 3].a = (byte)(_baseAlpha[v + 3] * fadeCurr);
 
                 float expRate = _expandRate[s];
+                Vector3 v0 = _baseVertices[v + 0];
+                Vector3 v1 = _baseVertices[v + 1];
+                Vector3 v2 = _baseVertices[v + 2];
+                Vector3 v3 = _baseVertices[v + 3];
+
                 if (expRate > 0.001f)
                 {
                     Vector3 offPrev = _prevSideDir[s] * (expRate * agePrev);
                     Vector3 offCurr = _segSideDir[s] * (expRate * ageCurr);
-                    _vertices[v + 0] = _baseVertices[v + 0] - offPrev;
-                    _vertices[v + 1] = _baseVertices[v + 1] + offPrev;
-                    _vertices[v + 2] = _baseVertices[v + 2] - offCurr;
-                    _vertices[v + 3] = _baseVertices[v + 3] + offCurr;
+                    v0 -= offPrev;
+                    v1 += offPrev;
+                    v2 -= offCurr;
+                    v3 += offCurr;
                 }
+
+                // Ride the live 3D waves so fading wakes never clip under crests or float over troughs.
+                _vertices[v + 0] = LiftOnWave(v0, _baseWaterY[v + 0], waveTime);
+                _vertices[v + 1] = LiftOnWave(v1, _baseWaterY[v + 1], waveTime);
+                _vertices[v + 2] = LiftOnWave(v2, _baseWaterY[v + 2], waveTime);
+                _vertices[v + 3] = LiftOnWave(v3, _baseWaterY[v + 3], waveTime);
             }
 
             _aliveCount = remainingAlive;
