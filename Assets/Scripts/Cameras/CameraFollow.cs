@@ -97,8 +97,13 @@ namespace CartoonRacer
         const float PlaneRollScale = 10.0f / 62.0f;   // unitless: plane camera roll share of LeanDeg
         const float PlaneMaxRollDeg = 12.0f;          // deg: plane camera roll cap
 
-        const float NarrowAspectThreshold = 1.6f;     // aspect below which vFOV widens to keep 16:9 hFOV
-        const float RefAspect16By9 = 16f / 9f;        // 16:9 reference aspect for horizontal FOV floor
+        const float NarrowAspectThreshold = 1.9f;     // aspect below which vFOV widens (<= +9 deg) & camera pulls back
+        const float NarrowTabletRefAspect = 4f / 3f;  // 4:3 reference aspect where full +9 deg widening is reached
+        const float MaxNarrowFovAdd = 9.0f;           // deg: hard cap on narrow-screen vertical FOV widening
+        const float NarrowTargetEffAspect = 2.12f;    // effective horizontal aspect target at <= 4:3 (>= 88% of 16:9, car <= 16%)
+        const float MaxNarrowDistScale = 1.85f;       // safety pull-back ceiling for extreme square/portrait split screen
+        const float NarrowHeightScaleShare = 0.80f;   // height-above-centre share scaled with pull-back to preserve road view
+        const float AspectSmoothRate = 8.0f;          // 1/s: smooth transition on rotation or split-screen resize
         const float MinSafeAspect = 0.5f;             // floor guarding extreme narrow viewports
         const float MaxWideFov = 115.0f;              // deg: upper safety clamp on widened vFOV
 
@@ -163,6 +168,8 @@ namespace CartoonRacer
         float _blockTimer;
         float _unblockedTimer;
         float _easeOutStart = 1f;
+        float _smoothAspect = 16f / 9f;
+        bool _aspectInitialized;
         int _wpHint = -1;
 
         float _landDipPeak;
@@ -208,6 +215,11 @@ namespace CartoonRacer
             _orbitCenter = center;
             _orbitRadius = radius;
             _orbitHeight = height;
+            if (!_aspectInitialized)
+            {
+                _smoothAspect = ResolveViewportAspect();
+                _aspectInitialized = true;
+            }
         }
 
         public void SnapBehindTarget()
@@ -245,20 +257,24 @@ namespace CartoonRacer
             _blockTimer = 0f;
             _unblockedTimer = 0f;
             _easeOutStart = 1f;
+            _smoothAspect = ResolveViewportAspect();
+            _aspectInitialized = true;
             _wpHint = -1;
             _followInitialized = true;
 
             float baseFov = Mathf.Lerp(profile.FovStand, profile.FovTop, _speedT) + _boostT * BoostFovAdd;
-            float effectiveFov = AdjustFovForAspect(baseFov);
+            float effectiveFov, distScale, heightScale;
+            ComputeNarrowScreenAdaptation(baseFov, out effectiveFov, out distScale, out heightScale);
             if (_cam != null) _cam.fieldOfView = effectiveFov;
 
-            float dist = Mathf.Lerp(profile.DistStand, profile.DistTop, _speedT) + _boostT * BoostDistAdd;
-            float nominalDy = Mathf.Max(0.1f, profile.Height - profile.CenterY);
+            float dist = (Mathf.Lerp(profile.DistStand, profile.DistTop, _speedT) + _boostT * BoostDistAdd) * distScale;
+            float camHeight = profile.CenterY + (profile.Height - profile.CenterY) * heightScale;
+            float nominalDy = Mathf.Max(0.1f, camHeight - profile.CenterY);
             float back = Mathf.Sqrt(Mathf.Max(0.25f, dist * dist - nominalDy * nominalDy));
 
             Vector3 desiredCamPos = new Vector3(
                 targetPos.x - _headingFwd.x * back,
-                _smoothY + profile.Height,
+                _smoothY + camHeight,
                 targetPos.z - _headingFwd.z * back);
             desiredCamPos.y = ApplyMinGroundHeight(desiredCamPos, targetPos.y, isPlane, isWater);
 
@@ -273,7 +289,7 @@ namespace CartoonRacer
             placedPos.y = ApplyMinGroundHeight(placedPos, targetPos.y, isPlane, isWater);
             transform.position = placedPos;
 
-            Vector3 lookPoint = ComputeLookPoint(targetPos, desiredCamPos.y, _headingFwd, profile, back, effectiveFov, 0f, 0f);
+            Vector3 lookPoint = ComputeLookPoint(targetPos, desiredCamPos.y, camHeight, _headingFwd, profile, back, effectiveFov, 0f, 0f);
             Vector3 lookDir = lookPoint - transform.position;
             if (lookDir.sqrMagnitude < 0.0001f) lookDir = _headingFwd;
             transform.rotation = Quaternion.LookRotation(lookDir, Vector3.up);
@@ -403,16 +419,25 @@ namespace CartoonRacer
                 : 0f;
             _driftLateral = Mathf.Lerp(_driftLateral, targetDriftLat, ExpBlend(DriftLateralRate, dt));
 
-            // 6. Exact camera position from the per-vehicle table (zero longitudinal speed-lag).
-            float dist = Mathf.Lerp(profile.DistStand, profile.DistTop, _speedT) + _boostT * BoostDistAdd;
-            float nominalDy = Mathf.Max(0.1f, profile.Height - profile.CenterY);
+            // 5b. Smooth viewport aspect tracking (handles device rotation and split-screen smoothly).
+            UpdateSmoothAspect(dt);
+
+            // 6. Exact camera position from the per-vehicle table (zero longitudinal speed-lag),
+            //    with narrow-screen FOV widening (<= +9 deg) & distance pull-back below aspect 1.9.
+            float baseFov = Mathf.Lerp(profile.FovStand, profile.FovTop, _speedT) + _boostT * BoostFovAdd;
+            float effectiveFov, distScale, heightScale;
+            ComputeNarrowScreenAdaptation(baseFov, out effectiveFov, out distScale, out heightScale);
+
+            float dist = (Mathf.Lerp(profile.DistStand, profile.DistTop, _speedT) + _boostT * BoostDistAdd) * distScale;
+            float camHeight = profile.CenterY + (profile.Height - profile.CenterY) * heightScale;
+            float nominalDy = Mathf.Max(0.1f, camHeight - profile.CenterY);
             float horizDistSq = Mathf.Max(0.25f, dist * dist - nominalDy * nominalDy);
             float clampedLat = Mathf.Clamp(_driftLateral, -Mathf.Sqrt(horizDistSq) * 0.4f, Mathf.Sqrt(horizDistSq) * 0.4f);
             float back = Mathf.Sqrt(Mathf.Max(0.25f, horizDistSq - clampedLat * clampedLat));
 
             Vector3 desiredCamPos = new Vector3(
                 targetPos.x - _headingFwd.x * back + headingRight.x * clampedLat,
-                _smoothY + profile.Height - landDip,
+                _smoothY + camHeight - landDip,
                 targetPos.z - _headingFwd.z * back + headingRight.z * clampedLat);
             desiredCamPos.y = ApplyMinGroundHeight(desiredCamPos, targetPos.y, isPlane, isWater);
 
@@ -424,9 +449,7 @@ namespace CartoonRacer
             placedPos.y = ApplyMinGroundHeight(placedPos, targetPos.y, isPlane, isWater);
             transform.position = placedPos;
 
-            // 8. Effective vertical FOV (standing..top + boost, widened on aspects < 1.6).
-            float baseFov = Mathf.Lerp(profile.FovStand, profile.FovTop, _speedT) + _boostT * BoostFovAdd;
-            float effectiveFov = AdjustFovForAspect(baseFov);
+            // 8. Effective vertical FOV (standing..top + boost, widened <= +9 deg below aspect 1.9).
             if (_cam != null) _cam.fieldOfView = effectiveFov;
 
             // 9. Bend look-in (up to 1.2 m sideways from Steer + LeanDeg) & smooth road slope.
@@ -448,7 +471,7 @@ namespace CartoonRacer
 
             // 10. Framing gaze (per-vehicle roof/centre reference + horizon bounds) + bike/plane camera roll.
             Vector3 lookPoint = ComputeLookPoint(
-                targetPos, desiredCamPos.y, _headingFwd, profile, back, effectiveFov, _lookSide, _slopeRad);
+                targetPos, desiredCamPos.y, camHeight, _headingFwd, profile, back, effectiveFov, _lookSide, _slopeRad);
             Vector3 lookDir = lookPoint - transform.position;
             if (lookDir.sqrMagnitude > 0.0001f)
             {
@@ -558,6 +581,7 @@ namespace CartoonRacer
         static Vector3 ComputeLookPoint(
             Vector3 targetPos,
             float camY,
+            float camHeight,
             Vector3 headingFwd,
             VehicleCamProfile profile,
             float back,
@@ -566,7 +590,7 @@ namespace CartoonRacer
             float roadSlopeRad)
         {
             float tanHalf = Mathf.Tan(effectiveFovDeg * 0.5f * Mathf.Deg2Rad);
-            float refDy = Mathf.Max(0.1f, profile.Height - profile.FrameRefY);
+            float refDy = Mathf.Max(0.1f, camHeight - profile.FrameRefY);
             float refHoriz = Mathf.Max(0.5f, back + profile.FrameRefZ);
             float alphaRefRad = Mathf.Atan2(refDy, refHoriz);
 
@@ -586,17 +610,55 @@ namespace CartoonRacer
                 targetPos.z + headingFwd.z * LookAheadDist + right.z * bendLookSide);
         }
 
-        float AdjustFovForAspect(float baseVFovDeg)
+        float ResolveViewportAspect()
         {
             float aspect = _cam != null && _cam.aspect > 0.01f
                 ? _cam.aspect
                 : (float)Screen.width / Mathf.Max(1, Screen.height);
-            if (aspect >= NarrowAspectThreshold) return baseVFovDeg;
+            return Mathf.Clamp(aspect, MinSafeAspect, 3.5f);
+        }
 
-            float safeAspect = Mathf.Max(aspect, MinSafeAspect);
-            float tanHalfH16By9 = Mathf.Tan(baseVFovDeg * 0.5f * Mathf.Deg2Rad) * RefAspect16By9;
-            float widenedDeg = 2f * Mathf.Atan(tanHalfH16By9 / safeAspect) * Mathf.Rad2Deg;
-            return Mathf.Clamp(Mathf.Max(baseVFovDeg, widenedDeg), baseVFovDeg, MaxWideFov);
+        void UpdateSmoothAspect(float dt)
+        {
+            float liveAspect = ResolveViewportAspect();
+            if (!_aspectInitialized)
+            {
+                _smoothAspect = liveAspect;
+                _aspectInitialized = true;
+                return;
+            }
+            if (Mathf.Abs(liveAspect - _smoothAspect) < 0.0005f)
+                _smoothAspect = liveAspect;
+            else
+                _smoothAspect = Mathf.Lerp(_smoothAspect, liveAspect, ExpBlend(AspectSmoothRate, dt));
+        }
+
+        void ComputeNarrowScreenAdaptation(
+            float baseVFovDeg,
+            out float effectiveFovDeg,
+            out float distScale,
+            out float heightScale)
+        {
+            float aspect = Mathf.Max(_smoothAspect, MinSafeAspect);
+            if (aspect >= NarrowAspectThreshold)
+            {
+                effectiveFovDeg = baseVFovDeg;
+                distScale = 1f;
+                heightScale = 1f;
+                return;
+            }
+
+            float t = Mathf.Clamp01((NarrowAspectThreshold - aspect) / (NarrowAspectThreshold - NarrowTabletRefAspect));
+            float fovAdd = t * MaxNarrowFovAdd;
+            effectiveFovDeg = Mathf.Min(baseVFovDeg + fovAdd, MaxWideFov);
+
+            float baseTanHalf = Mathf.Tan(baseVFovDeg * 0.5f * Mathf.Deg2Rad);
+            float effTanHalf = Mathf.Tan(effectiveFovDeg * 0.5f * Mathf.Deg2Rad);
+            float tanRatio = baseTanHalf > 0.001f ? (effTanHalf / baseTanHalf) : 1f;
+
+            float targetEffAspect = Mathf.Lerp(NarrowAspectThreshold, NarrowTargetEffAspect, t);
+            distScale = Mathf.Clamp(targetEffAspect / Mathf.Max(0.2f, aspect * tanRatio), 1f, MaxNarrowDistScale);
+            heightScale = Mathf.Lerp(1f, distScale, NarrowHeightScaleShare);
         }
 
         static VehicleCamProfile ProfileFor(CarController car)
@@ -984,14 +1046,20 @@ namespace CartoonRacer
 
         void OrbitUpdate(float dt)
         {
+            UpdateSmoothAspect(dt);
+            float orbitFov, orbitDistScale, orbitHeightScale;
+            ComputeNarrowScreenAdaptation(BaseFov, out orbitFov, out orbitDistScale, out orbitHeightScale);
+
             _orbitAngle += dt * 9f;
             float rad = _orbitAngle * Mathf.Deg2Rad;
-            Vector3 pos = _orbitCenter + new Vector3(Mathf.Cos(rad), 0f, Mathf.Sin(rad)) * _orbitRadius + Vector3.up * _orbitHeight;
+            Vector3 pos = _orbitCenter
+                + new Vector3(Mathf.Cos(rad), 0f, Mathf.Sin(rad)) * (_orbitRadius * orbitDistScale)
+                + Vector3.up * (_orbitHeight * orbitHeightScale);
             transform.position = Vector3.Lerp(transform.position, pos, ExpBlend(2.5f, dt));
             Quaternion rot = Quaternion.LookRotation(_orbitCenter + Vector3.up * 1.2f - transform.position, Vector3.up);
             transform.rotation = Quaternion.Slerp(transform.rotation, rot, ExpBlend(2.5f, dt));
             if (_cam != null)
-                _cam.fieldOfView = Mathf.Lerp(_cam.fieldOfView, AdjustFovForAspect(BaseFov), ExpBlend(2f, dt));
+                _cam.fieldOfView = Mathf.Lerp(_cam.fieldOfView, orbitFov, ExpBlend(2f, dt));
         }
     }
 }

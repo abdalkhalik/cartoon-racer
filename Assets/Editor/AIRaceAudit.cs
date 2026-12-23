@@ -112,7 +112,8 @@ namespace CartoonRacerEditor
         {
             public HazardImpulse Hazard;
             public Collider Trigger;
-            public float[] ReadyAt;
+            public MovingObstacle Mover;
+            public RotatingObstacle Rotator;
         }
 
         class BoostPadEntry
@@ -359,6 +360,10 @@ namespace CartoonRacerEditor
                         if (cars[c].NonFinite) continue;
                         cars[c].Car.Step(Dt);
                     }
+
+                    // Apply trigger-based HazardImpulse knocks before Physics.Simulate so the
+                    // obstacle's solid collider pair is ignored immediately instead of bouncing cars back.
+                    StepImpulseHazards(cars, impulseHazards, simTime, Dt);
 
                     Physics.Simulate(Dt);
 
@@ -711,7 +716,8 @@ namespace CartoonRacerEditor
                 {
                     Hazard = hazards[i],
                     Trigger = trigger,
-                    ReadyAt = new float[carCount]
+                    Mover = hazards[i].GetComponent<MovingObstacle>(),
+                    Rotator = hazards[i].GetComponentInParent<RotatingObstacle>()
                 });
             }
             return list;
@@ -880,6 +886,91 @@ namespace CartoonRacerEditor
                 out dir, out dist);
         }
 
+        static bool OverlapsTriggerSwept(
+            BoxCollider carBox,
+            Vector3 carVel,
+            Collider trigger,
+            Vector3 trigPosNext,
+            Quaternion trigRotNext,
+            float dt)
+        {
+            if (carBox == null || trigger == null || !trigger.enabled || !trigger.gameObject.activeInHierarchy)
+                return false;
+
+            Vector3 pTrig0 = trigger.transform.position;
+            Quaternion rTrig0 = trigger.transform.rotation;
+            Vector3 pCar0 = carBox.transform.position;
+            Quaternion rCar = carBox.transform.rotation;
+
+            Vector3 carStep = carVel * dt;
+            Vector3 trigStep = trigPosNext - pTrig0;
+
+            Bounds carBounds = carBox.bounds;
+            carBounds.Expand(new Vector3(
+                2f * (Mathf.Abs(carStep.x) + Mathf.Abs(trigStep.x)) + 0.5f,
+                2f * (Mathf.Abs(carStep.y) + Mathf.Abs(trigStep.y)) + 0.5f,
+                2f * (Mathf.Abs(carStep.z) + Mathf.Abs(trigStep.z)) + 0.5f));
+            if (!carBounds.Intersects(trigger.bounds))
+                return false;
+
+            Vector3 dir;
+            float dist;
+            if (Physics.ComputePenetration(carBox, pCar0, rCar, trigger, pTrig0, rTrig0, out dir, out dist))
+                return true;
+
+            Vector3 pCarMid = pCar0 + carStep * 0.5f;
+            Vector3 pTrigMid = Vector3.Lerp(pTrig0, trigPosNext, 0.5f);
+            Quaternion rTrigMid = Quaternion.Slerp(rTrig0, trigRotNext, 0.5f);
+            if (Physics.ComputePenetration(carBox, pCarMid, rCar, trigger, pTrigMid, rTrigMid, out dir, out dist))
+                return true;
+
+            Vector3 pCar1 = pCar0 + carStep;
+            return Physics.ComputePenetration(carBox, pCar1, rCar, trigger, trigPosNext, trigRotNext, out dir, out dist);
+        }
+
+        static void StepImpulseHazards(List<CarRecord> cars, List<ImpulseHazardEntry> impulses, float simTime, float dt)
+        {
+            for (int i = 0; i < impulses.Count; i++)
+                impulses[i].Hazard.StepCooldowns(simTime);
+
+            for (int i = 0; i < impulses.Count; i++)
+            {
+                var h = impulses[i];
+                if (h.Trigger == null || !h.Trigger.enabled || !h.Trigger.gameObject.activeInHierarchy)
+                    continue;
+
+                Vector3 pTrig0 = h.Trigger.transform.position;
+                Quaternion rTrig0 = h.Trigger.transform.rotation;
+                Vector3 pTrigNext = pTrig0;
+                Quaternion rTrigNext = rTrig0;
+
+                if (h.Mover != null)
+                {
+                    float t = Mathf.PingPong(simTime * h.Mover.Speed * 0.2f + h.Mover.Phase, 1f);
+                    pTrigNext = Vector3.Lerp(h.Mover.PointA, h.Mover.PointB, Mathf.SmoothStep(0f, 1f, t));
+                }
+                else if (h.Rotator != null)
+                {
+                    Vector3 axis = h.Rotator.Axis.sqrMagnitude > 1e-4f ? h.Rotator.Axis.normalized : Vector3.up;
+                    Quaternion dRot = Quaternion.AngleAxis(h.Rotator.DegreesPerSecond * dt, axis);
+                    Vector3 piv = h.Rotator.transform.position;
+                    pTrigNext = piv + dRot * (pTrig0 - piv);
+                    rTrigNext = dRot * rTrig0;
+                }
+
+                for (int c = 0; c < cars.Count; c++)
+                {
+                    var rec = cars[c];
+                    if (rec.NonFinite || rec.PrimaryBox == null) continue;
+                    var car = rec.Car;
+                    Vector3 carVel = car.Body != null ? car.Body.linearVelocity : Vector3.zero;
+                    if (!OverlapsTriggerSwept(rec.PrimaryBox, carVel, h.Trigger, pTrigNext, rTrigNext, dt))
+                        continue;
+                    h.Hazard.ApplyHit(car, simTime, false);
+                }
+            }
+        }
+
         static void StepTriggerHazards(
             List<CarRecord> cars,
             List<ImpulseHazardEntry> impulses,
@@ -890,6 +981,9 @@ namespace CartoonRacerEditor
             float simTime,
             float dt)
         {
+            for (int i = 0; i < impulses.Count; i++)
+                impulses[i].Hazard.StepCooldowns(simTime);
+
             for (int c = 0; c < cars.Count; c++)
             {
                 var rec = cars[c];
@@ -899,19 +993,8 @@ namespace CartoonRacerEditor
                 for (int i = 0; i < impulses.Count; i++)
                 {
                     var h = impulses[i];
-                    if (simTime < h.ReadyAt[c]) continue;
                     if (!OverlapsTrigger(rec.PrimaryBox, h.Trigger)) continue;
-
-                    h.ReadyAt[c] = simTime + h.Hazard.PerCarCooldown;
-                    if (car.IsGhost) continue;
-                    if (car.ConsumeShield()) continue;
-
-                    Vector3 dir = car.transform.position - h.Hazard.transform.position;
-                    dir.y = 0f;
-                    if (dir.sqrMagnitude < 0.01f) dir = car.transform.right;
-                    car.ApplyKnock(dir.normalized + Vector3.up * 0.3f, h.Hazard.Force, h.Hazard.Spin);
-                    if (h.Hazard.SlowSeconds > 0f)
-                        car.ApplySlow(h.Hazard.SlowSeconds, h.Hazard.SlowMultiplier);
+                    h.Hazard.ApplyHit(car, simTime, false);
                 }
 
                 for (int i = 0; i < boostPads.Count; i++)

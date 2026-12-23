@@ -14,6 +14,8 @@ namespace CartoonRacer
         Transform _staticBatchRoot;
         WaypointTrack _wp;
         TrackTheme _theme;
+        VehicleType _vehicle = VehicleType.Car;
+        float _swingSpeedScale = 1f;
         int _variantSeq;
         readonly List<GameObject> _spawned = new List<GameObject>();
 
@@ -43,8 +45,13 @@ namespace CartoonRacer
             _root = Build.Empty("Obstacles", transform).transform;
             var wp = track.Waypoints;
             _wp = wp;
+            Physics.SyncTransforms();
             var def = track.Definition;
             _theme = def != null ? def.Theme : WorldLook.CurrentTheme;
+            _vehicle = def != null ? def.Vehicle : VehicleType.Car;
+            float roadGrip = def != null ? SurfaceProfile.For(def.Surface).Grip : 1f;
+            // On ice (surface grip < 0.5), all swinging obstacles run at 60% speed for fairness & readability.
+            _swingSpeedScale = roadGrip < 0.5f ? 0.60f : 1.0f;
             _variantSeq = 0;
             _staticBatchRoot = UseCrafted ? Build.Empty("StaticHazardVisuals", _root).transform : null;
             float half = wp.Width * 0.5f;
@@ -158,7 +165,7 @@ namespace CartoonRacer
             var bob = go.AddComponent<MovingObstacle>();
             bob.PointA = go.transform.position + Vector3.up * 0.9f;
             bob.PointB = go.transform.position - Vector3.up * 0.9f;
-            bob.Speed = Random.Range(2f, 3.5f);
+            bob.Speed = Random.Range(2f, 3.5f) * _swingSpeedScale;
             bob.Phase = Random.value;
 
             var knock = go.AddComponent<HazardImpulse>();
@@ -245,7 +252,7 @@ namespace CartoonRacer
                 var bob = go.AddComponent<MovingObstacle>();
                 bob.PointA = go.transform.position + Vector3.up * 0.25f;
                 bob.PointB = go.transform.position - Vector3.up * 0.15f;
-                bob.Speed = Random.Range(2.5f, 4f);
+                bob.Speed = Random.Range(2.5f, 4f) * _swingSpeedScale;
                 bob.Phase = Random.value;
 
                 go.AddComponent<HazardImpulse>().Force = 6f;
@@ -279,9 +286,12 @@ namespace CartoonRacer
             rb.isKinematic = true;
 
             var mover = go.AddComponent<MovingObstacle>();
-            mover.PointA = center + Vector3.up * 0.75f - right * (half * 0.45f);
-            mover.PointB = center + Vector3.up * 0.75f + right * (half * 0.45f);
-            mover.Speed = Random.Range(2.2f, 3.4f);
+            float logSwingL;
+            float logSwingR;
+            ComputeSafeSwingLimits(center + Vector3.up * 0.75f, right, half, half * 0.45f, half * 0.45f, out logSwingL, out logSwingR);
+            mover.PointA = center + Vector3.up * 0.75f - right * logSwingL;
+            mover.PointB = center + Vector3.up * 0.75f + right * logSwingR;
+            mover.Speed = Random.Range(2.2f, 3.4f) * _swingSpeedScale;
             mover.Phase = Random.value;
 
             var knock = go.AddComponent<HazardImpulse>();
@@ -374,6 +384,56 @@ namespace CartoonRacer
             return go;
         }
 
+        /// <summary>
+        /// Clamps swinging obstacle endpoints on both sides of the road so each endpoint leaves
+        /// at least (vehicle width + 0.8 m) of clearance to the nearest guard wall / road edge,
+        /// preventing wide vehicles like tanks from getting trapped and hit on every swing.
+        /// </summary>
+        void ComputeSafeSwingLimits(
+            Vector3 origin,
+            Vector3 right,
+            float half,
+            float desiredSwing,
+            float obsHalfWidth,
+            out float swingLeft,
+            out float swingRight)
+        {
+            float vehWidth = AIPathPlanner.HalfWidthFor(_vehicle) * 2f;
+            float requiredClear = vehWidth + 0.80f;
+
+            float wallDistL = MeasureWallDistance(origin, -right, half + 2.0f);
+            float wallDistR = MeasureWallDistance(origin, right, half + 2.0f);
+
+            // Enforce vehicleWidth + 0.8 m against both the physical guard wall and the drivable road edge
+            // so neither wall-clamped bends nor wide tank tracks can ever be pinned at an endpoint.
+            float limitL = Mathf.Min(half, wallDistL - 1.2f) - obsHalfWidth - requiredClear;
+            float limitR = Mathf.Min(half, wallDistR - 1.2f) - obsHalfWidth - requiredClear;
+
+            swingLeft = Mathf.Clamp(desiredSwing, 0f, Mathf.Max(0f, limitL));
+            swingRight = Mathf.Clamp(desiredSwing, 0f, Mathf.Max(0f, limitR));
+        }
+
+        static float MeasureWallDistance(Vector3 origin, Vector3 dir, float fallbackDist)
+        {
+            Vector3 flatDir = new Vector3(dir.x, 0f, dir.z);
+            if (flatDir.sqrMagnitude < 1e-4f) return fallbackDist;
+            flatDir.Normalize();
+
+            Vector3 rayOrigin = new Vector3(origin.x, origin.y, origin.z);
+            float maxDist = fallbackDist + 4.0f;
+            RaycastHit[] hits = Physics.RaycastAll(rayOrigin, flatDir, maxDist, ~0, QueryTriggerInteraction.Ignore);
+            float best = fallbackDist;
+            for (int i = 0; i < hits.Length; i++)
+            {
+                Collider col = hits[i].collider;
+                if (col == null) continue;
+                string n = col.name;
+                if (n != "Wall_L" && n != "Wall_R") continue;
+                if (hits[i].distance < best) best = hits[i].distance;
+            }
+            return best;
+        }
+
         // ==============================================================================
         void Boulder(Vector3 center, Vector3 right, float half, TrackDefinition def)
         {
@@ -441,12 +501,15 @@ namespace CartoonRacer
             go.AddComponent<Rigidbody>();
 
             var mover = go.AddComponent<MovingObstacle>();
-            mover.PointA = center + Vector3.up * 2.0f - right * (half * 0.62f);
-            mover.PointB = center + Vector3.up * 2.0f + right * (half * 0.62f);
-            mover.Speed = Random.Range(3.5f, 5.5f);
+            float boulderSwingL;
+            float boulderSwingR;
+            ComputeSafeSwingLimits(center + Vector3.up * 1.2f, right, half, half * 0.62f, 2.0f, out boulderSwingL, out boulderSwingR);
+            mover.PointA = center + Vector3.up * 2.0f - right * boulderSwingL;
+            mover.PointB = center + Vector3.up * 2.0f + right * boulderSwingR;
+            mover.Speed = Random.Range(3.5f, 5.5f) * _swingSpeedScale;
             mover.Phase = Random.value;
             mover.SpinAxis = right;
-            mover.SpinSpeed = 160f;
+            mover.SpinSpeed = 160f * _swingSpeedScale;
 
             go.AddComponent<HazardImpulse>().Force = 15f;
         }
@@ -502,7 +565,7 @@ namespace CartoonRacer
             pivot.AddComponent<Rigidbody>();
             var rot = pivot.AddComponent<RotatingObstacle>();
             rot.Axis = Vector3.up;
-            rot.DegreesPerSecond = Random.Range(55f, 90f) * (Random.value > 0.5f ? 1f : -1f);
+            rot.DegreesPerSecond = Random.Range(55f, 90f) * (Random.value > 0.5f ? 1f : -1f) * _swingSpeedScale;
         }
 
         void MovingWall(Vector3 center, Vector3 right, Vector3 forward, float half, TrackDefinition def)
@@ -537,9 +600,12 @@ namespace CartoonRacer
             go.AddComponent<Rigidbody>();
 
             var mover = go.AddComponent<MovingObstacle>();
-            mover.PointA = center + Vector3.up * 1.15f - right * (half * 0.4f);
-            mover.PointB = center + Vector3.up * 1.15f + right * (half * 0.4f);
-            mover.Speed = Random.Range(2.5f, 3.8f);
+            float wallSwingL;
+            float wallSwingR;
+            ComputeSafeSwingLimits(center + Vector3.up * 1.15f, right, half, half * 0.4f, width * 0.5f, out wallSwingL, out wallSwingR);
+            mover.PointA = center + Vector3.up * 1.15f - right * wallSwingL;
+            mover.PointB = center + Vector3.up * 1.15f + right * wallSwingR;
+            mover.Speed = Random.Range(2.5f, 3.8f) * _swingSpeedScale;
             mover.Phase = Random.value;
 
             var knock = go.AddComponent<HazardImpulse>();

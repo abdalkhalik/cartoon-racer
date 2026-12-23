@@ -21,6 +21,7 @@ namespace CartoonRacer
     {
         const int RichMaxStreaks = 900;
         const int BalancedMaxStreaks = 350;
+        const int LightMaxStreaks = 160;
         const int MaxScreenDrops = 18;
         const int BalancedScreenDrops = 10;
 
@@ -116,16 +117,16 @@ namespace CartoonRacer
         {
             if (FXShutdown.Quitting || !Application.isPlaying) return;
 
-            if (LookSettings.Current == LookTier.Classic || !Weather.Active)
+            if (!Weather.Active)
             {
                 if (_instance != null) _instance.HideAll();
                 return;
             }
 
+            bool isLight = LookSettings.Current == LookTier.Classic;
             bool hasAnyVisual = Weather.Intensity > 0.005f
                              || Weather.RainAmount > 0.005f
-                             || Weather.Wetness > 0.05f
-                             || Weather.LightningFlash > 0.005f;
+                             || (!isLight && (Weather.Wetness > 0.05f || Weather.LightningFlash > 0.005f));
             if (!hasAnyVisual && _instance == null)
                 return;
 
@@ -630,7 +631,7 @@ namespace CartoonRacer
             if (!Application.isPlaying) return;
 
             LookTier tier = LookSettings.Current;
-            if (tier == LookTier.Classic || !Weather.Active)
+            if (!Weather.Active)
             {
                 HideAll();
                 return;
@@ -647,6 +648,7 @@ namespace CartoonRacer
             }
             if (dt > 0.06f) dt = 0.06f;
 
+            bool isLight = tier == LookTier.Classic;
             bool isRich = tier == LookTier.Best;
             bool reduced = Weather.ReducedEffects;
             WeatherKind kind = Weather.Kind;
@@ -659,17 +661,38 @@ namespace CartoonRacer
             Vector3 camRight = cam.transform.right;
             transform.position = camPos;
 
-            UpdateRainStreaks(cam, camPos, camFwd, dt, rainAmt, isStorm, isRich, reduced);
-            UpdateGroundSplashes(camPos, camFwd, camRight, dt, rainAmt, isStorm, isRich, reduced);
-            UpdateScreenDrops(dt, rainAmt, isStorm, isRich, reduced);
-            UpdateSnowfall(camPos, camFwd, camRight, dt, kind == WeatherKind.Snow ? intensity : 0f, isRich, reduced);
-            UpdateDustClouds(camPos, camFwd, camRight, dt, kind == WeatherKind.Dust ? intensity : 0f, isRich, reduced);
-            UpdateFogBanks(camPos, camFwd, camRight, dt, kind == WeatherKind.Fog ? intensity : 0f, isRich, reduced);
+            UpdateRainStreaks(cam, camPos, camFwd, dt, rainAmt, isStorm, isRich, isLight, reduced);
+            if (!isLight)
+            {
+                UpdateGroundSplashes(camPos, camFwd, camRight, dt, rainAmt, isStorm, isRich, reduced);
+                UpdateScreenDrops(dt, rainAmt, isStorm, isRich, reduced);
+            }
+            else
+            {
+                if (_splashPS != null && _splashPS.particleCount > 0) _splashPS.Clear();
+                ClearScreenDrops();
+            }
+            UpdateSnowfall(camPos, camFwd, camRight, dt, kind == WeatherKind.Snow ? intensity : 0f, isRich, isLight, reduced);
+            UpdateDustClouds(camPos, camFwd, camRight, dt, kind == WeatherKind.Dust ? intensity : 0f, isRich, isLight, reduced);
+            UpdateFogBanks(camPos, camFwd, camRight, dt, kind == WeatherKind.Fog ? intensity : 0f, isRich, isLight, reduced);
             UpdateRainAudio(rainAmt, isStorm);
         }
 
+        void ClearScreenDrops()
+        {
+            if (_drops == null) return;
+            for (int i = 0; i < _drops.Length; i++)
+            {
+                if (_drops[i].Active)
+                {
+                    _drops[i].Active = false;
+                    if (_drops[i].Img != null) _drops[i].Img.enabled = false;
+                }
+            }
+        }
+
         void UpdateRainStreaks(Camera cam, Vector3 camPos, Vector3 camFwd, float dt,
-                               float rainAmt, bool isStorm, bool isRich, bool reduced)
+                               float rainAmt, bool isStorm, bool isRich, bool isLight, bool reduced)
         {
             if (_rainRenderer == null || _rainMesh == null) return;
 
@@ -680,7 +703,7 @@ namespace CartoonRacer
                 return;
             }
 
-            int maxStreaks = isRich ? RichMaxStreaks : BalancedMaxStreaks;
+            int maxStreaks = isLight ? LightMaxStreaks : (isRich ? RichMaxStreaks : BalancedMaxStreaks);
             if (reduced) maxStreaks = maxStreaks / 2;
 
             int activeCount = Mathf.Clamp(Mathf.RoundToInt(maxStreaks * Mathf.Lerp(0.18f, 1.0f, rainAmt)), 0, maxStreaks);
@@ -952,13 +975,13 @@ namespace CartoonRacer
         }
 
         void UpdateSnowfall(Vector3 camPos, Vector3 camFwd, Vector3 camRight, float dt,
-                            float snowAmt, bool isRich, bool reduced)
+                            float snowAmt, bool isRich, bool isLight, bool reduced)
         {
             if (_snowPS == null) return;
             CullNearAndFar(_snowPS, camPos, 3.5f * 3.5f, 44f * 44f);
             if (snowAmt < 0.02f) return;
 
-            int cap = isRich ? 210 : 105;
+            int cap = isLight ? 50 : (isRich ? 210 : 105);
             if (reduced) cap = cap / 2;
             int live = _snowPS.particleCount;
             if (live >= cap) return;
@@ -967,7 +990,7 @@ namespace CartoonRacer
             Vector3 flatRight = Flatten(camRight, Vector3.right);
             Vector3 wind = Weather.WindVector * 0.65f;
 
-            float rate = (isRich ? 72f : 36f) * snowAmt * (reduced ? 0.5f : 1.0f);
+            float rate = (isLight ? 18f : (isRich ? 72f : 36f)) * snowAmt * (reduced ? 0.5f : 1.0f);
             _accumSnow += rate * dt;
             int count = (int)_accumSnow;
             if (count > 6) count = 6;
@@ -995,13 +1018,13 @@ namespace CartoonRacer
         }
 
         void UpdateDustClouds(Vector3 camPos, Vector3 camFwd, Vector3 camRight, float dt,
-                              float dustAmt, bool isRich, bool reduced)
+                              float dustAmt, bool isRich, bool isLight, bool reduced)
         {
             if (_dustPS == null) return;
             CullNearAndFar(_dustPS, camPos, 4.5f * 4.5f, 52f * 52f);
             if (dustAmt < 0.02f) return;
 
-            int cap = isRich ? 52 : 28;
+            int cap = isLight ? 12 : (isRich ? 52 : 28);
             if (reduced) cap = cap / 2;
             int live = _dustPS.particleCount;
             if (live >= cap) return;
@@ -1011,7 +1034,7 @@ namespace CartoonRacer
             Vector3 wind = Weather.WindVector * 0.85f;
             bool isMesa = WorldLook.CurrentTheme == TrackTheme.Mesa;
 
-            float rate = (isRich ? 18f : 10f) * dustAmt * (reduced ? 0.55f : 1.0f);
+            float rate = (isLight ? 4.5f : (isRich ? 18f : 10f)) * dustAmt * (reduced ? 0.55f : 1.0f);
             _accumDust += rate * dt;
             int count = (int)_accumDust;
             if (count > 2) count = 2;
@@ -1043,13 +1066,13 @@ namespace CartoonRacer
         }
 
         void UpdateFogBanks(Vector3 camPos, Vector3 camFwd, Vector3 camRight, float dt,
-                            float fogAmt, bool isRich, bool reduced)
+                            float fogAmt, bool isRich, bool isLight, bool reduced)
         {
             if (_fogPS == null) return;
             CullNearAndFar(_fogPS, camPos, 5.5f * 5.5f, 58f * 58f);
             if (fogAmt < 0.02f) return;
 
-            int cap = isRich ? 34 : 18;
+            int cap = isLight ? 10 : (isRich ? 34 : 18);
             if (reduced) cap = cap / 2;
             int live = _fogPS.particleCount;
             if (live >= cap) return;
@@ -1059,7 +1082,7 @@ namespace CartoonRacer
             Vector3 wind = Weather.WindVector * 0.45f;
             bool isSwamp = WorldLook.CurrentTheme == TrackTheme.Swamp;
 
-            float rate = (isRich ? 9.5f : 5.5f) * fogAmt * (reduced ? 0.55f : 1.0f);
+            float rate = (isLight ? 3.0f : (isRich ? 9.5f : 5.5f)) * fogAmt * (reduced ? 0.55f : 1.0f);
             _accumFog += rate * dt;
             int count = (int)_accumFog;
             if (count > 2) count = 2;

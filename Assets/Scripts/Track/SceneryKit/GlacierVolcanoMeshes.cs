@@ -52,8 +52,8 @@ namespace CartoonRacer
         //  PUBLIC ACCESSORS — GLACIER
         // =====================================================================================
 
-        public static Mesh SnowConiferTall(int variant)  => GetOrCreate("SnowConiferTall_" + Mod(variant, 3), () => BuildSnowConifer(Mod(variant, 3), tall: true, far: false));
-        public static Mesh SnowConiferShort(int variant) => GetOrCreate("SnowConiferShort_" + Mod(variant, 3), () => BuildSnowConifer(Mod(variant, 3), tall: false, far: false));
+        public static Mesh SnowConiferTall(int variant)  => LightWorldHelper.IsLight ? SnowConiferFar(variant) : GetOrCreate("SnowConiferTall_" + Mod(variant, 3), () => BuildSnowConifer(Mod(variant, 3), tall: true, far: false));
+        public static Mesh SnowConiferShort(int variant) => LightWorldHelper.IsLight ? SnowConiferFar(variant) : GetOrCreate("SnowConiferShort_" + Mod(variant, 3), () => BuildSnowConifer(Mod(variant, 3), tall: false, far: false));
         public static Mesh SnowConiferFar(int variant)   => GetOrCreate("SnowConiferFar_" + Mod(variant, 3), () => BuildSnowConifer(Mod(variant, 3), tall: true, far: true));
         public static Mesh BlueIceCliff(int variant)     => GetOrCreate("BlueIceCliff_" + Mod(variant, 4), () => BuildBlueIceCliff(Mod(variant, 4)));
         public static Mesh IceSerac(int variant)         => GetOrCreate("IceSerac_" + Mod(variant, 3), () => BuildIceSerac(Mod(variant, 3)));
@@ -79,7 +79,7 @@ namespace CartoonRacer
         //  PUBLIC ACCESSORS — VOLCANO
         // =====================================================================================
 
-        public static Mesh BasaltColumnCluster(int variant) => GetOrCreate("BasaltCluster_" + Mod(variant, 4), () => BuildBasaltColumnCluster(Mod(variant, 4), far: false));
+        public static Mesh BasaltColumnCluster(int variant) => LightWorldHelper.IsLight ? BasaltColumnFar(variant) : GetOrCreate("BasaltCluster_" + Mod(variant, 4), () => BuildBasaltColumnCluster(Mod(variant, 4), far: false));
         public static Mesh BasaltColumnFar(int variant)     => GetOrCreate("BasaltFar_" + Mod(variant, 3), () => BuildBasaltColumnCluster(Mod(variant, 3), far: true));
         public static Mesh BasaltSpireRock(int variant)     => GetOrCreate("BasaltRock_" + Mod(variant, 4), () => BuildBasaltSpireRock(Mod(variant, 4)));
         public static Mesh CooledLavaCrustPlate(int variant)=> GetOrCreate("LavaCrust_" + Mod(variant, 3), () => BuildCooledLavaCrustPlate(Mod(variant, 3)));

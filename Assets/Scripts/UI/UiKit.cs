@@ -111,6 +111,7 @@ namespace CartoonRacer
         static int _lastClockCentis = -1;
         static string _lastClockText = "0:00.00";
         static readonly StringBuilder ClockSb = new StringBuilder(16);
+        static readonly StringBuilder FitSb = new StringBuilder(64);
         static readonly string[] TwoDigits = BuildTwoDigits();
         static readonly string[] Ordinals = { "", "1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th" };
 
@@ -266,6 +267,101 @@ namespace CartoonRacer
             label.verticalOverflow = VerticalWrapMode.Overflow;
             label.raycastTarget = false;
             return label;
+        }
+
+        /// <summary>
+        /// Fits <paramref name="fullText"/> onto a single line inside <paramref name="maxWidth"/>:
+        /// shrinks down to <paramref name="minSize"/> first, then trims with "..." if still too wide.
+        /// Intended for screen open / layout callbacks only (never per frame).
+        /// </summary>
+        internal static void FitSingleLineWithEllipsis(Text label, string fullText, float maxWidth,
+                                                       int maxSize, int minSize = 16)
+        {
+            if (label == null) return;
+            string text = fullText ?? "";
+            label.horizontalOverflow = HorizontalWrapMode.Overflow;
+            label.verticalOverflow = VerticalWrapMode.Overflow;
+            label.resizeTextForBestFit = false;
+
+            Font font = label.font;
+            if (font == null || maxWidth <= 4f || text.Length == 0)
+            {
+                label.fontSize = maxSize;
+                label.text = text;
+                return;
+            }
+
+            int size = maxSize;
+            float w = MeasureTextWidth(font, text, size);
+            if (w > maxWidth && maxSize > minSize)
+            {
+                size = Mathf.Clamp(Mathf.FloorToInt(size * (maxWidth / Mathf.Max(1f, w))), minSize, maxSize);
+                w = MeasureTextWidth(font, text, size);
+                while (w > maxWidth && size > minSize)
+                {
+                    size--;
+                    w = MeasureTextWidth(font, text, size);
+                }
+                while (size < maxSize && MeasureTextWidth(font, text, size + 1) <= maxWidth)
+                    size++;
+            }
+
+            label.fontSize = size;
+            bool isBaloo = (font == _heavyFont && _heavyIsBaloo) || (font == _semiFont && _semiIsBaloo);
+            float shift = BalooShift(size, label.alignment, isBaloo);
+            RectTransform lrt = label.rectTransform;
+            if (lrt != null && lrt.anchorMin == Vector2.zero && lrt.anchorMax == Vector2.one)
+            {
+                lrt.offsetMin = new Vector2(0f, -shift);
+                lrt.offsetMax = new Vector2(0f, -shift);
+            }
+
+            if (w <= maxWidth)
+            {
+                label.text = text;
+                return;
+            }
+
+            const string ellipsis = "...";
+            float ellW = MeasureTextWidth(font, ellipsis, size);
+            float budget = Mathf.Max(0f, maxWidth - ellW);
+            font.RequestCharactersInTexture(text, size, FontStyle.Normal);
+
+            float accum = 0f;
+            int keep = 0;
+            CharacterInfo ci;
+            for (int i = 0; i < text.Length; i++)
+            {
+                float adv = (font.GetCharacterInfo(text[i], out ci, size, FontStyle.Normal) && ci.advance > 0)
+                    ? (float)ci.advance
+                    : size * 0.55f;
+                if (accum + adv > budget) break;
+                accum += adv;
+                keep = i + 1;
+            }
+
+            while (keep > 0 && (text[keep - 1] == ' ' || text[keep - 1] == ','))
+                keep--;
+
+            FitSb.Length = 0;
+            if (keep > 0) FitSb.Append(text, 0, keep);
+            FitSb.Append(ellipsis);
+            label.text = FitSb.ToString();
+        }
+
+        static float MeasureTextWidth(Font font, string text, int size)
+        {
+            if (font == null || string.IsNullOrEmpty(text)) return 0f;
+            font.RequestCharactersInTexture(text, size, FontStyle.Normal);
+            float total = 0f;
+            CharacterInfo ci;
+            for (int i = 0; i < text.Length; i++)
+            {
+                total += (font.GetCharacterInfo(text[i], out ci, size, FontStyle.Normal) && ci.advance > 0)
+                    ? (float)ci.advance
+                    : size * 0.55f;
+            }
+            return total;
         }
 
         public static Text Title(string name, Transform parent, string text, int size, Color fill)

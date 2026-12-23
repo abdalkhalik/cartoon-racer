@@ -5,7 +5,7 @@ namespace CartoonRacer
 {
     /// <summary>
     /// Output of one <see cref="AIPathPlanner"/> evaluation: chosen lateral offset across the safe
-    /// road corridor plus a speed cap if every lane ahead is blocked or squeezed.
+    /// road corridor plus a speed cap if needed for corners, rivals, or timing a moving hazard.
     /// </summary>
     public struct AIPathPlan
     {
@@ -14,6 +14,17 @@ namespace CartoonRacer
         public bool AllBlocked;
         public bool UrgentDodge;
         public float SafeHalfWidth;
+    }
+
+    /// <summary>Cached launch geometry and safe ballistic landing speed for one jump ramp.</summary>
+    public struct RampZone
+    {
+        public int WaypointIndex;
+        public Vector3 Center;
+        public Vector3 Forward;
+        public Vector3 Right;
+        public float HalfWidth;
+        public float SafeLandingSpeed;
     }
 
     /// <summary>
@@ -38,6 +49,14 @@ namespace CartoonRacer
         public const float BlockedRivalCost = 240f;        // cost scale / (t + 0.30) for future rival overlap
         public const float SideBySideCrossCost = 650f;     // heavy penalty for cutting across a side-by-side rival
         public const float MovingAheadSidePenalty = 55f;   // prefer passing behind moving hazards rather than in front
+        public const float SwingFreeLaneBonus = 48f;       // bonus for lanes completely outside a moving obstacle's swing
+        public const float IceSwingFreeLaneBonus = 145f;   // strong bonus on ice so swing-free bypass lanes come first
+        public const float MovingMarginSec = 0.20f;        // arrival +/- time margin on normal surfaces
+        public const float IceMovingMarginSec = 0.35f;     // arrival +/- time margin on ice
+        public const float FullSpeedClearanceM = 0.60f;    // prefer full speed whenever arrival clearance >= 0.6 m
+        public const float MinMovingSpeedFrac = 0.75f;     // swinging/rotating hazards never drop target below 75%
+        public const float IceMinMovingSpeedFrac = 0.85f;  // on ice, swinging/rotating hazards never drop below 85%
+        public const float StandstillIgnoreDistM = 12.0f;  // from standstill, ignore swinging hazards nearer than 12 m
         public const float RacingLineCostPerM = 4.2f;      // cost per metre away from desired racing line
         public const float HysteresisCostPerM = 5.5f;      // cost per metre change vs previous lane choice
         public const float MovingCommitHysteresis = 1.85f; // extra lane commitment while passing a moving hazard
@@ -78,6 +97,7 @@ namespace CartoonRacer
         static RotatingEntry[] _sharedRotating = new RotatingEntry[0];
         static FallingEntry[] _sharedFalling = new FallingEntry[0];
         static float[] _sharedRampAirZone = new float[0];
+        static RampZone[] _sharedRampZones = new RampZone[0];
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics()
@@ -87,6 +107,7 @@ namespace CartoonRacer
             _sharedRotating = new RotatingEntry[0];
             _sharedFalling = new FallingEntry[0];
             _sharedRampAirZone = new float[0];
+            _sharedRampZones = new RampZone[0];
         }
 
         /// <summary>
@@ -98,6 +119,17 @@ namespace CartoonRacer
             if (track == null) return _sharedRampAirZone;
             EnsureTrackObstacles(track);
             return _sharedRampAirZone;
+        }
+
+        /// <summary>
+        /// Returns precomputed jump-ramp launch geometry and safe ballistic landing speeds for
+        /// <paramref name="track"/> (zero per-tick allocations).
+        /// </summary>
+        public static RampZone[] RampZonesFor(WaypointTrack track)
+        {
+            if (track == null) return _sharedRampZones;
+            EnsureTrackObstacles(track);
+            return _sharedRampZones;
         }
 
         /// <summary>Refreshes the shared moving/rotating/falling obstacle cache once per track.</summary>
@@ -187,9 +219,11 @@ namespace CartoonRacer
             }
             _sharedFalling = fallList.ToArray();
 
-            // Cache jump ramp launch & airborne landing zones (no braking/cornering grip in air).
+            // Cache jump ramp launch & airborne landing zones (no braking/cornering grip in air)
+            // plus precomputed ballistic safe landing speeds so rivals line up straight and land on road.
             int wpCount = track.Count;
             _sharedRampAirZone = wpCount > 0 ? new float[wpCount] : new float[0];
+            var rampList = new List<RampZone>(4);
             if (wpCount > 0)
             {
                 var boxes = Object.FindObjectsByType<BoxCollider>(FindObjectsSortMode.None);
@@ -199,15 +233,73 @@ namespace CartoonRacer
                     if (b == null || b.isTrigger || !b.gameObject.activeInHierarchy) continue;
                     if (b.name != "Slab" || b.transform.parent == null || b.transform.parent.name != "Ramp") continue;
 
-                    int rWp = track.NearestIndex(b.transform.position);
+                    Transform rampRoot = b.transform.parent;
+                    int rWp = track.NearestIndex(rampRoot.position);
                     for (int k = 0; k <= 13; k++)
                     {
                         int idx = track.Wrap(rWp + k);
                         float w = k <= 10 ? 1.0f : 0.50f;
                         if (w > _sharedRampAirZone[idx]) _sharedRampAirZone[idx] = w;
                     }
+
+                    Vector3 rampFwd = rampRoot.forward;
+                    rampFwd.y = 0f;
+                    if (rampFwd.sqrMagnitude > 1e-4f) rampFwd.Normalize();
+                    else
+                    {
+                        rampFwd = track.Forward(rWp);
+                        rampFwd.y = 0f;
+                        rampFwd = rampFwd.sqrMagnitude > 1e-4f ? rampFwd.normalized : Vector3.forward;
+                    }
+                    Vector3 rampRight = Vector3.Cross(Vector3.up, rampFwd).normalized;
+                    float rampHalfW = Mathf.Max(2.0f, b.size.x * 0.5f * Mathf.Abs(b.transform.lossyScale.x));
+
+                    // Precompute highest launch speed (16 deg lip with real spring/downforce launch factor)
+                    // whose straight ballistic landing stays cleanly on the road.
+                    float safeSpeed = 18f;
+                    Vector3 lipPos = rampRoot.position + rampFwd * 3.5f;
+                    float lipY = rampRoot.position.y + 0.9f;
+                    float maxLandLat = Mathf.Max(2.2f, track.Width * 0.5f - 1.6f);
+
+                    for (float vTest = 34f; vTest >= 18f; vTest -= 1.0f)
+                    {
+                        float vy = vTest * 0.175f; // real vertical launch after spring compression & downforce
+                        float vh = vTest * 0.97f;
+                        float tAir = (vy + Mathf.Sqrt(vy * vy + 2f * 9.81f * 0.9f)) / 9.81f;
+                        Vector3 pLand = lipPos + rampFwd * (vh * tAir);
+                        int landWp = track.NearestIndex(pLand, rWp, 40);
+
+                        float dh = Mathf.Max(0f, lipY - track.Point(landWp).y);
+                        tAir = (vy + Mathf.Sqrt(vy * vy + 2f * 9.81f * dh)) / 9.81f;
+                        pLand = lipPos + rampFwd * (vh * tAir);
+                        landWp = track.NearestIndex(pLand, rWp, 40);
+
+                        float landLat = Mathf.Abs(Vector3.Dot(pLand - track.Point(landWp), track.Right(landWp)));
+                        Vector3 landFwd = track.Forward(landWp);
+                        landFwd.y = 0f;
+                        float landAngleDeg = landFwd.sqrMagnitude > 1e-4f
+                            ? Vector3.Angle(rampFwd, landFwd.normalized)
+                            : 0f;
+
+                        if (landLat <= maxLandLat && landAngleDeg <= 32f)
+                        {
+                            safeSpeed = vTest;
+                            break;
+                        }
+                    }
+
+                    rampList.Add(new RampZone
+                    {
+                        WaypointIndex = rWp,
+                        Center = rampRoot.position,
+                        Forward = rampFwd,
+                        Right = rampRight,
+                        HalfWidth = rampHalfW,
+                        SafeLandingSpeed = safeSpeed
+                    });
                 }
             }
+            _sharedRampZones = rampList.ToArray();
         }
 
         // ---- Per-rival preallocated scratch buffers (zero per-tick allocations) ---------
@@ -217,6 +309,25 @@ namespace CartoonRacer
         readonly float[] _sampleTimes = new float[SegmentCount + 1];
         readonly float[] _sampleDists = new float[SegmentCount + 1];
         readonly Vector3[] _lanePts = new Vector3[SegmentCount + 1];
+        readonly float[] _laneLatTable = new float[LaneCount];
+        readonly float[] _staticHitDist = new float[LaneCount];
+
+        // Nearby horizontal swinging obstacles for (lane, speedProfile) pair evaluation.
+        const int MaxNearMoving = 4;
+        struct NearMoving
+        {
+            public MovingEntry Entry;
+            public Vector3 TrackCenter;
+            public Vector3 TrackRight;
+            public Vector3 ObsRight;
+            public Vector3 ObsFwd;
+            public float AlongGap;
+            public float MinSwingLat;
+            public float MaxSwingLat;
+            public float PadExtentLat;
+        }
+        readonly NearMoving[] _nearMoving = new NearMoving[MaxNearMoving];
+        int _nearMovingCount;
 
         // Cached active-racer projections for the current planning pass (at most 16 racers).
         const int MaxTrackedRacers = 16;
@@ -239,8 +350,26 @@ namespace CartoonRacer
         float _timer;
         AIPathPlan _plan;
 
+        // Committed (lane, speedProfile) pair for an approaching swinging obstacle until passed.
+        bool _hasCommit;
+        MovingObstacle _commitObstacle;
+        float _commitLaneLat;
+        float _commitSpeedCap;
+        float _commitVGoal;
+        float _commitAccel;
+        float _commitDecel;
+        float _commitSafeHalf;
+
         public AIPathPlan LastPlan { get { return _plan; } }
         public bool HasPlan { get { return _hasPlan; } }
+
+        /// <summary>Clears any committed swinging-hazard plan so the next tick re-evaluates immediately.</summary>
+        public void ClearCommit()
+        {
+            _hasCommit = false;
+            _commitObstacle = null;
+            _timer = 0f;
+        }
 
         /// <summary>Resets planner state with a deterministic stagger offset by grid slot.</summary>
         public void Reset(int staggerSlot, float initialLateral)
@@ -250,6 +379,8 @@ namespace CartoonRacer
             _hasPlan = true;
             _hasComputedOnce = false;
             _wasAvoidingMovingHazard = false;
+            _hasCommit = false;
+            _commitObstacle = null;
             _lastChosenLat = initialLateral;
             _timer = (Mathf.Abs(staggerSlot) % 5) * (PlanIntervalSec * 0.20f);
             _plan = new AIPathPlan
@@ -267,6 +398,8 @@ namespace CartoonRacer
         {
             _lastChosenLat = lateral;
             _wasAvoidingMovingHazard = false;
+            _hasCommit = false;
+            _commitObstacle = null;
             _plan.TargetLateral = lateral;
             _plan.SpeedCap = float.MaxValue;
             _plan.AllBlocked = false;
@@ -337,10 +470,11 @@ namespace CartoonRacer
             float sideMarginExtra,
             float maxYawRate = 1.4f,
             float maxLatRate = 5.5f,
-            float lowGripT = 0f)
+            float lowGripT = 0f,
+            bool ignoreCloseSwinging = false)
         {
             float safeHalf = SafeHalfWidthFor(track, car.Vehicle);
-            _plan.SafeHalfWidth = safeHalf;
+            if (!_hasPlan) _plan.SafeHalfWidth = safeHalf;
 
             _timer -= dt;
             if (_hasPlan && _timer > 1e-4f)
@@ -353,28 +487,32 @@ namespace CartoonRacer
             float ownHalfL = HalfLengthFor(car.Vehicle);
             float sphereRadius = ownHalfW + SphereMarginM;
             float sideMargin = Mathf.Max(MinSideClearanceM, MinSideClearanceM + sideMarginExtra);
-            float horizon = Mathf.Lerp(HorizonSec, IceHorizonSec, Mathf.Clamp01(lowGripT));
+            float clampedLowGrip = Mathf.Clamp01(lowGripT);
+            float horizon = Mathf.Lerp(HorizonSec, IceHorizonSec, clampedLowGrip);
             float horizonScale = horizon / HorizonSec;
-            float planSpeed = Mathf.Max(8f, Mathf.Max(car.ForwardSpeed, targetSpeed * 0.78f));
+            float curSpeed = Mathf.Max(0f, car.ForwardSpeed);
+            float planSpeed = Mathf.Max(8f, Mathf.Max(curSpeed, targetSpeed * 0.78f));
+            float realAccel = RealStartAccelFor(car.Vehicle, clampedLowGrip);
+            float softBrakeDecel = Mathf.Min(Mathf.Max(3.0f, brakeDecel), clampedLowGrip > 0.5f ? 3.2f : 5.5f);
+            float roadHalfW = track.Width * 0.5f;
+            bool skipNearSwinging = ignoreCloseSwinging || curSpeed < 3.5f;
 
             // 1. Sample 5 track centre/right frames across the surface-aware horizon (3.6 s on ice,
-            //    2.4 s elsewhere), integrating realistic speed ramp so moving-hazard arrival times
-            //    stay accurate while accelerating off the grid or slowing into corners.
+            //    2.4 s elsewhere), integrating realistic speed ramp from actual speed.
             for (int k = 0; k <= SegmentCount; k++)
                 _sampleTimes[k] = SampleTimes[k] * horizonScale;
 
             _sampleDists[0] = 0f;
-            if (lowGripT > 0.01f)
+            if (clampedLowGrip > 0.01f || curSpeed < 5.0f)
             {
-                float vEst = Mathf.Max(6f, car.ForwardSpeed);
+                float vEst = curSpeed < 5.0f ? Mathf.Max(0.4f, curSpeed) : Mathf.Max(6f, curSpeed);
                 float vGoal = Mathf.Max(6f, Mathf.Min(targetSpeed, car.TopSpeed * 1.15f));
-                float estAccel = car.Vehicle == VehicleType.Car ? Mathf.Lerp(15f, 9.5f, lowGripT) : 11f;
-                float estDecel = Mathf.Max(3.5f, brakeDecel);
+                float estDecel = Mathf.Max(3.0f, brakeDecel);
                 for (int k = 1; k <= SegmentCount; k++)
                 {
                     float segDt = _sampleTimes[k] - _sampleTimes[k - 1];
                     float vNext = vGoal >= vEst
-                        ? Mathf.Min(vGoal, vEst + estAccel * segDt)
+                        ? Mathf.Min(vGoal, vEst + realAccel * segDt)
                         : Mathf.Max(vGoal, vEst - estDecel * segDt);
                     _sampleDists[k] = _sampleDists[k - 1] + 0.5f * (vEst + vNext) * segDt;
                     vEst = vNext;
@@ -402,8 +540,17 @@ namespace CartoonRacer
                 _sampleRights[k] = rMix.sqrMagnitude > 1e-4f ? rMix.normalized : rA;
             }
 
-            // 2. Snapshot nearby active racers in track coordinates once per planner tick.
+            // 2. Snapshot nearby active racers and nearby swinging hazards once per planner tick.
             SnapshotRacers(car, track, waypoint, ownHalfW, ownHalfL, sideMargin, planSpeed, horizon);
+
+            float maxScanDist = Mathf.Max(_sampleDists[SegmentCount], planSpeed * horizon) + 10f;
+            bool isWater = car.Vehicle.IsWater();
+            bool isPlane = car.Vehicle == VehicleType.Plane;
+            bool isTank = car.Vehicle == VehicleType.Tank;
+            if (!isPlane)
+                CollectNearMovingHazards(car, track, waypoint, maxScanDist, ownHalfL, sphereRadius, skipNearSwinging);
+            else
+                _nearMovingCount = 0;
 
             bool anyAlongside = false;
             for (int i = 0; i < _rivalCount; i++)
@@ -411,74 +558,96 @@ namespace CartoonRacer
                 if (_rivals[i].Alongside) { anyAlongside = true; break; }
             }
 
-            // 3. Score 9 lanes evenly spaced across [-safeHalf, +safeHalf].
-            float bestCost = float.MaxValue;
-            float bestLat = Mathf.Clamp(preferredLateral, -safeHalf, safeHalf);
-            float bestBlockCost = float.MaxValue;
-            float bestClearDist = 0f;
-            float bestHitTime = horizon;
-            float bestClearRivalSpeed = float.MaxValue;
-            bool bestHitByDynamic = false;
-            bool anyUnblocked = false;
-            bool bestUrgent = false;
-            bool sawMovingHazard = false;
-
             float yOffset = SweepHeightOffset(car);
-            bool isWater = car.Vehicle.IsWater();
-            bool isPlane = car.Vehicle == VehicleType.Plane;
-            bool isTank = car.Vehicle == VehicleType.Tank;
             float curPosY = car.transform.position.y;
-            float roadHalfW = track.Width * 0.5f;
             float clampedPreferred = Mathf.Clamp(preferredLateral, -safeHalf, safeHalf);
-            float clampedCurrent = Mathf.Clamp(currentLateral, -safeHalf, safeHalf);
-            // Start sweeps from the vehicle's actual lateral position so edge hazards and walls
-            // immediately ahead of an off-line car are never missed.
             float startLat = Mathf.Clamp(currentLateral, -(roadHalfW + 1.5f), roadHalfW + 1.5f);
-            float maxTurnAccel = Mathf.Max(4.2f, planSpeed * Mathf.Max(0.35f, maxYawRate) * 0.72f);
+            float maxTurnAccel = Mathf.Max(4.2f, Mathf.Max(curSpeed, 8f) * Mathf.Max(0.35f, maxYawRate) * 0.72f);
             float effLatRate = Mathf.Max(2.5f, maxLatRate);
-            float hysteresisRate = _wasAvoidingMovingHazard
-                ? HysteresisCostPerM * MovingCommitHysteresis
-                : HysteresisCostPerM;
+            float movingMargin = Mathf.Lerp(MovingMarginSec, IceMovingMarginSec, clampedLowGrip);
+
+            // Allow outermost candidate lanes on wide car roads (e.g. Frost Peak 18 m) to use the
+            // tarmac margin (still 0.55 m inside the edge line) to pass completely outside swing ranges.
+            float bypassHalf = (car.Vehicle == VehicleType.Car && _nearMovingCount > 0)
+                ? Mathf.Max(safeHalf, roadHalfW - (ownHalfW + 0.55f))
+                : safeHalf;
 
             for (int l = 0; l < LaneCount; l++)
             {
-                float u = LaneCount > 1 ? (l / (float)(LaneCount - 1)) * 2f - 1f : 0f;
-                float laneLat = u * safeHalf;
-
-                // Build curved 3D path points constrained by what this vehicle's turning rate can
-                // physically reach by _sampleTimes[k] (prevents unreachable late dodges for tanks/cars).
-                for (int k = 0; k <= SegmentCount; k++)
+                if (bypassHalf > safeHalf + 0.15f && LaneCount >= 5)
                 {
-                    float latK;
-                    if (k == 0)
-                    {
-                        latK = startLat;
-                    }
+                    if (l == 0) _laneLatTable[l] = -bypassHalf;
+                    else if (l == LaneCount - 1) _laneLatTable[l] = bypassHalf;
                     else
                     {
-                        float tK = _sampleTimes[k];
-                        float maxShiftK = Mathf.Min(effLatRate * tK, 0.5f * maxTurnAccel * tK * tK);
-                        latK = Mathf.MoveTowards(startLat, laneLat, maxShiftK);
+                        float innerU = ((l - 1) / (float)(LaneCount - 3)) * 2f - 1f;
+                        _laneLatTable[l] = innerU * safeHalf;
                     }
-
-                    Vector3 p = _sampleCenters[k] + _sampleRights[k] * latK;
-                    if (isPlane)
-                        p.y = Mathf.Max(_sampleCenters[k].y + 4.6f, curPosY);
-                    else if (isWater && WaterSurface.HasTrackField)
-                        p.y = WaterSurface.BaseHeight(p.x, p.z) + yOffset;
-                    else
-                        p.y = _sampleCenters[k].y + yOffset;
-                    _lanePts[k] = p;
                 }
+                else
+                {
+                    float u = LaneCount > 1 ? (l / (float)(LaneCount - 1)) * 2f - 1f : 0f;
+                    _laneLatTable[l] = u * safeHalf;
+                }
+            }
 
-                float earliestHitTime = float.MaxValue;
-                float earliestHitDist = _sampleDists[SegmentCount];
-                float blockerSpeed = 0f;
-                bool hitByRival = false;
-                bool hitByDynamic = false;
-                float dynamicFrontPenalty = 0f;
+            // 2b. Verify committed (lane, speedProfile) pair for an approaching swinging obstacle:
+            //     stay committed until passed; only re-plan if the committed pair actually fails.
+            if (_hasCommit)
+            {
+                int commitIdx = FindNearMovingIndex(_commitObstacle);
+                if (commitIdx < 0)
+                {
+                    _hasCommit = false;
+                    _commitObstacle = null;
+                }
+                else
+                {
+                    NearMoving cm = _nearMoving[commitIdx];
+                    if (cm.AlongGap < -(ownHalfL + cm.Entry.Radius + 1.2f))
+                    {
+                        _hasCommit = false;
+                        _commitObstacle = null;
+                    }
+                    else
+                    {
+                        bool commitSafe = VerifyCommittedPair(
+                            simClock, car, clampedLowGrip, curSpeed, targetSpeed, startLat, ownHalfW, ownHalfL,
+                            sphereRadius, sideMargin, effLatRate, maxTurnAccel, movingMargin,
+                            yOffset, isWater, isPlane, curPosY);
+                        if (commitSafe)
+                        {
+                            float minMovingSpeed = targetSpeed * Mathf.Lerp(MinMovingSpeedFrac, IceMinMovingSpeedFrac, clampedLowGrip);
+                            float commitCap = _commitSpeedCap < float.MaxValue * 0.5f
+                                ? Mathf.Max(_commitSpeedCap, minMovingSpeed)
+                                : float.MaxValue;
+                            ApplySqueezeYield(currentLateral, _commitLaneLat, _commitSafeHalf, roadHalfW, ownHalfW, sideMargin, isTank, ref commitCap);
+                            _hasPlan = true;
+                            _hasComputedOnce = true;
+                            _wasAvoidingMovingHazard = true;
+                            _lastChosenLat = _commitLaneLat;
+                            _plan = new AIPathPlan
+                            {
+                                TargetLateral = _commitLaneLat,
+                                SpeedCap = commitCap,
+                                AllBlocked = false,
+                                UrgentDodge = false,
+                                SafeHalfWidth = _commitSafeHalf
+                            };
+                            return _plan;
+                        }
+                        _hasCommit = false;
+                    }
+                }
+            }
 
-                // 3a. Static world / barrier / wall sphere sweeps (4 segments max per lane).
+            // 3. Static sphere sweeps once per lane (<= 36 casts total, reused across all speed profiles).
+            for (int l = 0; l < LaneCount; l++)
+            {
+                float laneLat = _laneLatTable[l];
+                BuildLanePoints(startLat, laneLat, effLatRate, maxTurnAccel, yOffset, isWater, isPlane, curPosY);
+
+                float staticDist = float.MaxValue;
                 for (int s = 0; s < SegmentCount; s++)
                 {
                     Vector3 a = _lanePts[s];
@@ -490,27 +659,74 @@ namespace CartoonRacer
                     float hitFrac;
                     if (SweepSegmentBlocked(car, s, a, seg / segLen, segLen, sphereRadius, out hitFrac))
                     {
-                        float tHit = Mathf.Lerp(_sampleTimes[s], _sampleTimes[s + 1], hitFrac);
-                        float dHit = Mathf.Lerp(_sampleDists[s], _sampleDists[s + 1], hitFrac);
-                        if (tHit < earliestHitTime)
-                        {
-                            earliestHitTime = tHit;
-                            earliestHitDist = dHit;
-                            blockerSpeed = 0f;
-                            hitByRival = false;
-                            hitByDynamic = false;
-                        }
-                        break; // first hit along this lane is enough — saves remaining casts
+                        staticDist = Mathf.Lerp(_sampleDists[s], _sampleDists[s + 1], hitFrac);
+                        break;
                     }
                 }
+                _staticHitDist[l] = staticDist;
+            }
 
-                // 3b. Predictive check against moving, rotating and falling obstacles at arrival time.
+            // 4. When a horizontal swinging hazard is within horizon ahead, evaluate (lane, profile)
+            //    pairs across full speed / 88% / 75% (never below 85% on ice, never waiting, never 0).
+            if (_nearMovingCount > 0)
+            {
+                AIPathPlan pairPlan = PlanSwingingHazardPairs(
+                    simClock, car, track, clampedLowGrip, horizon, movingMargin,
+                    curSpeed, targetSpeed, realAccel, softBrakeDecel,
+                    currentLateral, startLat, clampedPreferred, safeHalf, bypassHalf, roadHalfW,
+                    ownHalfW, ownHalfL, sphereRadius, sideMargin, effLatRate, maxTurnAccel,
+                    yOffset, isWater, isPlane, isTank, curPosY, anyAlongside, skipNearSwinging);
+                _hasPlan = true;
+                _hasComputedOnce = true;
+                _wasAvoidingMovingHazard = true;
+                _lastChosenLat = pairPlan.TargetLateral;
+                _plan = pairPlan;
+                return _plan;
+            }
+
+            // 5. Standard path (no horizontal swinging obstacle ahead): score 9 lanes once.
+            float bestCost = float.MaxValue;
+            float bestLat = clampedPreferred;
+            float bestBlockCost = float.MaxValue;
+            float bestClearDist = 0f;
+            float bestHitTime = horizon;
+            float bestClearRivalSpeed = float.MaxValue;
+            bool bestHitByDynamic = false;
+            bool anyUnblocked = false;
+            bool bestUrgent = false;
+            bool sawMovingHazard = false;
+
+            float clampedCurrent = Mathf.Clamp(currentLateral, -safeHalf, safeHalf);
+            float hysteresisRate = _wasAvoidingMovingHazard
+                ? HysteresisCostPerM * MovingCommitHysteresis
+                : HysteresisCostPerM;
+
+            for (int l = 0; l < LaneCount; l++)
+            {
+                float laneLat = _laneLatTable[l];
+                float u = safeHalf > 0.1f ? Mathf.Clamp(laneLat / safeHalf, -1f, 1f) : 0f;
+                BuildLanePoints(startLat, laneLat, effLatRate, maxTurnAccel, yOffset, isWater, isPlane, curPosY);
+
+                float earliestHitTime = float.MaxValue;
+                float earliestHitDist = _sampleDists[SegmentCount];
+                float blockerSpeed = 0f;
+                bool hitByRival = false;
+                bool hitByDynamic = false;
+                float dynamicFrontPenalty = 0f;
+
+                if (_staticHitDist[l] < float.MaxValue * 0.5f)
+                {
+                    earliestHitDist = _staticHitDist[l];
+                    earliestHitTime = DistanceToTime(_staticHitDist[l], _sampleDists, _sampleTimes);
+                }
+
+                // 5a. Predictive check against rotating/falling/vertical-bobbing obstacles.
                 EvaluateDynamicObstacles(
-                    simClock, laneLat, sphereRadius, isWater, isPlane, lowGripT,
+                    simClock, laneLat, sphereRadius, isWater, isPlane, clampedLowGrip, skipNearSwinging,
                     ref earliestHitTime, ref earliestHitDist, ref blockerSpeed, ref hitByRival,
                     ref hitByDynamic, ref dynamicFrontPenalty, ref sawMovingHazard);
 
-                // 3c. Analytical moving-box check against other racers (future overlap + side-by-side).
+                // 5b. Analytical moving-box check against other racers (future overlap + side-by-side).
                 float sideBySidePenalty = 0f;
                 float besideProximity = 0f;
                 EvaluateRivalsForLane(
@@ -543,7 +759,7 @@ namespace CartoonRacer
 
                 float distFromLine = Mathf.Abs(laneLat - clampedPreferred);
                 float changeFromLast = _hasComputedOnce ? Mathf.Abs(laneLat - _lastChosenLat) : 0f;
-                float edgeNorm = Mathf.Abs(u); // 0 at centre, 1 at corridor edge
+                float edgeNorm = Mathf.Abs(u);
                 float wallPenalty = edgeNorm * edgeNorm * edgeNorm * WallClosenessCost;
 
                 float totalCost = blockCost
@@ -566,7 +782,8 @@ namespace CartoonRacer
                 }
             }
 
-            // 4. Compute safe speed cap if every lane is blocked OR if squeezed behind a side-by-side rival.
+            // 6. Compute safe speed cap if every lane is blocked OR if squeezed behind a side-by-side rival.
+            //    Swinging/rotating hazards NEVER lower target speed below 75% (85% on ice).
             float speedCap = float.MaxValue;
             if (!anyUnblocked)
             {
@@ -579,27 +796,17 @@ namespace CartoonRacer
                 }
                 else if (bestHitByDynamic)
                 {
-                    // Moving/rotating hazard blocking all reachable lanes: lift early to arrive ~0.5 s
-                    // later once it rolls clear, never slamming an emergency 3 m/s stop on ice.
-                    float tArrival = Mathf.Max(0.25f, bestHitTime);
-                    float delaySec = Mathf.Lerp(0.45f, 0.60f, lowGripT);
-                    float vDelay = bestClearDist / (tArrival + delaySec);
-                    float floorSpeed = lowGripT > 0f
-                        ? Mathf.Max(10.5f, targetSpeed * 0.52f)
-                        : Mathf.Max(6.5f, targetSpeed * 0.35f);
-                    float ceilSpeed = Mathf.Max(floorSpeed, targetSpeed * 0.85f);
-                    speedCap = Mathf.Min(speedCap, Mathf.Clamp(vDelay, floorSpeed, ceilSpeed));
+                    float minMovingSpeed = targetSpeed * Mathf.Lerp(MinMovingSpeedFrac, IceMinMovingSpeedFrac, clampedLowGrip);
+                    speedCap = Mathf.Min(speedCap, minMovingSpeed);
                 }
                 else
                 {
                     float stopDist = Mathf.Max(0f, bestClearDist - (ownHalfL + 2.5f));
-                    float minStaticSpeed = lowGripT > 0f ? 8.5f : 3f;
+                    float minStaticSpeed = clampedLowGrip > 0f ? 8.5f : 3f;
                     speedCap = Mathf.Min(speedCap, Mathf.Max(minStaticSpeed, Mathf.Sqrt(2f * safeBrake * stopDist)));
                 }
             }
 
-            // Side-by-side yield rule: if we are slightly behind a racer next to us and have no clean
-            // space on our side (near the wall), lift slightly instead of squeezing anyone into a wall.
             ApplySqueezeYield(currentLateral, bestLat, safeHalf, roadHalfW, ownHalfW, sideMargin, isTank, ref speedCap);
 
             _hasPlan = true;
@@ -615,6 +822,730 @@ namespace CartoonRacer
                 SafeHalfWidth = safeHalf
             };
             return _plan;
+        }
+
+        void BuildLanePoints(
+            float startLat,
+            float laneLat,
+            float effLatRate,
+            float maxTurnAccel,
+            float yOffset,
+            bool isWater,
+            bool isPlane,
+            float curPosY)
+        {
+            for (int k = 0; k <= SegmentCount; k++)
+            {
+                float latK;
+                if (k == 0)
+                {
+                    latK = startLat;
+                }
+                else
+                {
+                    float tK = _sampleTimes[k];
+                    float maxShiftK = Mathf.Min(effLatRate * tK, 0.5f * maxTurnAccel * tK * tK);
+                    latK = Mathf.MoveTowards(startLat, laneLat, maxShiftK);
+                }
+
+                Vector3 p = _sampleCenters[k] + _sampleRights[k] * latK;
+                if (isPlane)
+                    p.y = Mathf.Max(_sampleCenters[k].y + 4.6f, curPosY);
+                else if (isWater && WaterSurface.HasTrackField)
+                    p.y = WaterSurface.BaseHeight(p.x, p.z) + yOffset;
+                else
+                    p.y = _sampleCenters[k].y + yOffset;
+                _lanePts[k] = p;
+            }
+        }
+
+        static float RealStartAccelFor(VehicleType vehicle, float lowGripT)
+        {
+            switch (vehicle)
+            {
+                case VehicleType.Bike: return Mathf.Lerp(13.5f, 8.5f, lowGripT);
+                case VehicleType.Tank: return Mathf.Lerp(7.5f, 5.5f, lowGripT);
+                case VehicleType.Boat:
+                case VehicleType.Speedboat: return 10.0f;
+                case VehicleType.Plane: return 12.0f;
+                default: return Mathf.Lerp(16.5f, 9.5f, lowGripT);
+            }
+        }
+
+        static float ComputeArrivalTime(float dist, float v0, float vGoal, float accel, float decel)
+        {
+            if (dist <= 0.05f) return 0f;
+            float vStart = Mathf.Max(0.2f, v0);
+            float vEnd = Mathf.Max(2.0f, vGoal);
+
+            if (vEnd > vStart + 0.05f)
+            {
+                float a = Mathf.Max(2.0f, accel);
+                float dRamp = (vEnd * vEnd - vStart * vStart) / (2f * a);
+                if (dist <= dRamp)
+                    return (-vStart + Mathf.Sqrt(vStart * vStart + 2f * a * dist)) / a;
+                return (vEnd - vStart) / a + (dist - dRamp) / vEnd;
+            }
+            if (vEnd < vStart - 0.05f)
+            {
+                float d = Mathf.Max(2.0f, decel);
+                float dRamp = (vStart * vStart - vEnd * vEnd) / (2f * d);
+                if (dist <= dRamp)
+                {
+                    float disc = Mathf.Max(0f, vStart * vStart - 2f * d * dist);
+                    return (vStart - Mathf.Sqrt(disc)) / d;
+                }
+                return (vStart - vEnd) / d + (dist - dRamp) / vEnd;
+            }
+            return dist / vStart;
+        }
+
+        static float DistanceToTime(float dist, float[] sampleDists, float[] sampleTimes)
+        {
+            if (dist <= 0f) return 0f;
+            for (int k = 1; k <= SegmentCount; k++)
+            {
+                if (dist <= sampleDists[k])
+                {
+                    float span = Mathf.Max(0.05f, sampleDists[k] - sampleDists[k - 1]);
+                    float frac = Mathf.Clamp01((dist - sampleDists[k - 1]) / span);
+                    return Mathf.Lerp(sampleTimes[k - 1], sampleTimes[k], frac);
+                }
+            }
+            return sampleTimes[SegmentCount];
+        }
+
+        void CollectNearMovingHazards(
+            CarController car,
+            WaypointTrack track,
+            int ownWp,
+            float maxDist,
+            float ownHalfL,
+            float sphereRadius,
+            bool skipNearSwinging)
+        {
+            _nearMovingCount = 0;
+            if (_sharedMoving.Length == 0 || track == null || track.Count == 0) return;
+
+            float totalLen = Mathf.Max(1f, track.TotalLength);
+            float ownAlong = track.DistanceAlong(ownWp)
+                           + Vector3.Dot(car.transform.position - track.Point(ownWp), track.Forward(ownWp));
+            float ownY = car.transform.position.y;
+            bool isWater = car.Vehicle.IsWater();
+
+            for (int i = 0; i < _sharedMoving.Length; i++)
+            {
+                MovingEntry entry = _sharedMoving[i];
+                MovingObstacle m = entry.Obstacle;
+                if (m == null || !m.gameObject.activeInHierarchy) continue;
+
+                Vector3 travel = m.PointB - m.PointA;
+                float moveHalfXZ = 0.5f * Mathf.Sqrt(travel.x * travel.x + travel.z * travel.z);
+                if (moveHalfXZ <= 0.05f) continue;
+
+                Vector3 midObs = 0.5f * (m.PointA + m.PointB);
+                if (!isWater && !m.RideWaterSurface && Mathf.Abs(midObs.y - ownY) > 4.5f) continue;
+
+                int obsWp = track.NearestIndex(midObs, ownWp, 45);
+                Vector3 wpCenter = track.Point(obsWp);
+                Vector3 wpFwd = track.Forward(obsWp);
+                Vector3 wpRight = track.Right(obsWp);
+                float obsAlong = track.DistanceAlong(obsWp) + Vector3.Dot(midObs - wpCenter, wpFwd);
+
+                float alongGap = obsAlong - ownAlong;
+                if (alongGap > totalLen * 0.5f) alongGap -= totalLen;
+                else if (alongGap < -totalLen * 0.5f) alongGap += totalLen;
+
+                // From standstill or immediately after a knock, ignore swinging hazards nearer than 12 m.
+                if (skipNearSwinging && alongGap < StandstillIgnoreDistM) continue;
+                if (alongGap < -(ownHalfL + entry.Radius + 1.5f) || alongGap > maxDist) continue;
+
+                Transform mTr = m.transform;
+                Vector3 obsRight = mTr.right; obsRight.y = 0f;
+                if (obsRight.sqrMagnitude > 1e-4f) obsRight.Normalize();
+                else obsRight = wpRight;
+                Vector3 obsFwd = new Vector3(-obsRight.z, 0f, obsRight.x);
+
+                float latA = Vector3.Dot(m.PointA - wpCenter, wpRight);
+                float latB = Vector3.Dot(m.PointB - wpCenter, wpRight);
+                float obsLatHalf = entry.IsBox
+                    ? Mathf.Abs(Vector3.Dot(obsRight, wpRight)) * entry.HalfX
+                      + Mathf.Abs(Vector3.Dot(obsFwd, wpRight)) * entry.HalfZ
+                    : entry.Radius;
+
+                var nm = new NearMoving
+                {
+                    Entry = entry,
+                    TrackCenter = wpCenter + wpFwd * Vector3.Dot(midObs - wpCenter, wpFwd),
+                    TrackRight = wpRight,
+                    ObsRight = obsRight,
+                    ObsFwd = obsFwd,
+                    AlongGap = alongGap,
+                    MinSwingLat = Mathf.Min(latA, latB) - obsLatHalf,
+                    MaxSwingLat = Mathf.Max(latA, latB) + obsLatHalf,
+                    PadExtentLat = obsLatHalf + sphereRadius
+                };
+
+                // Insert sorted by AlongGap (nearest swinging obstacle first, max 4 slots).
+                int insertAt = _nearMovingCount < MaxNearMoving ? _nearMovingCount++ : MaxNearMoving - 1;
+                if (insertAt == MaxNearMoving - 1 && _nearMovingCount == MaxNearMoving
+                    && _nearMoving[insertAt].AlongGap <= alongGap)
+                    continue;
+
+                while (insertAt > 0 && _nearMoving[insertAt - 1].AlongGap > alongGap)
+                {
+                    _nearMoving[insertAt] = _nearMoving[insertAt - 1];
+                    insertAt--;
+                }
+                _nearMoving[insertAt] = nm;
+            }
+        }
+
+        int FindNearMovingIndex(MovingObstacle obs)
+        {
+            if (obs == null) return -1;
+            for (int i = 0; i < _nearMovingCount; i++)
+                if (_nearMoving[i].Entry.Obstacle == obs) return i;
+            return -1;
+        }
+
+        /// <summary>
+        /// Computes minimum signed edge-to-edge clearance (metres, positive = clear air, negative = overlap)
+        /// between the car's hull and a swinging obstacle across [tArr - margin, tArr + margin].
+        /// </summary>
+        float ComputeNearMovingClearanceM(
+            in NearMoving nm,
+            float simClock,
+            float latAtObs,
+            float tArr,
+            float margin,
+            float ownHalfW,
+            bool isIce,
+            out bool outsideWholeSwing,
+            out bool behindObstacle)
+        {
+            float clearLeft = nm.MinSwingLat - (latAtObs + ownHalfW);
+            float clearRight = (latAtObs - ownHalfW) - nm.MaxSwingLat;
+            float swingEdgeClear = Mathf.Max(clearLeft, clearRight);
+            outsideWholeSwing = swingEdgeClear >= 0.30f;
+
+            MovingObstacle m = nm.Entry.Obstacle;
+            float baseClock = (m.RideWaterSurface && Application.isPlaying) ? WaterSurface.Now : simClock;
+            Vector3 carPtAtObs = nm.TrackCenter + nm.TrackRight * latAtObs;
+
+            // Determine if this lane lies on the side the obstacle has just passed (moving away).
+            Vector3 posAtArr = EvalMovingPos(m, baseClock + Mathf.Max(0f, tArr));
+            Vector3 obsVel = EvalMovingPos(m, baseClock + Mathf.Max(0f, tArr + 0.15f))
+                           - EvalMovingPos(m, baseClock + Mathf.Max(0f, tArr - 0.15f));
+            obsVel.y = 0f;
+            Vector3 toCar = carPtAtObs - posAtArr;
+            toCar.y = 0f;
+            behindObstacle = obsVel.sqrMagnitude > 0.04f && Vector3.Dot(toCar, obsVel) < -0.05f;
+
+            if (outsideWholeSwing)
+                return Mathf.Max(swingEdgeClear, 1.5f);
+
+            float padR = nm.Entry.Radius + ownHalfW;
+            float padHx = nm.Entry.HalfX + ownHalfW;
+            float padHz = nm.Entry.HalfZ + ownHalfW;
+
+            float minClear = float.MaxValue;
+            int samples = isIce ? 5 : 3;
+            for (int s = 0; s < samples; s++)
+            {
+                float frac = samples > 1 ? (s / (float)(samples - 1)) * 2f - 1f : 0f;
+                float tSample = Mathf.Max(0f, tArr + frac * margin);
+                Vector3 obsPos = EvalMovingPos(m, baseClock + tSample);
+                float c = PointClearanceMovingObstacleXZ(carPtAtObs, obsPos, nm.Entry.IsBox, nm.ObsRight, nm.ObsFwd, padR, padHx, padHz);
+                if (c < minClear) minClear = c;
+            }
+            return minClear;
+        }
+
+        static float PointClearanceMovingObstacleXZ(
+            Vector3 pt,
+            Vector3 obsPos,
+            bool isBox,
+            Vector3 obsRight,
+            Vector3 obsFwd,
+            float padR,
+            float padHx,
+            float padHz)
+        {
+            float dx = pt.x - obsPos.x;
+            float dz = pt.z - obsPos.z;
+            if (!isBox)
+                return Mathf.Sqrt(dx * dx + dz * dz) - padR;
+
+            float lx = Mathf.Abs(dx * obsRight.x + dz * obsRight.z) - padHx;
+            float lz = Mathf.Abs(dx * obsFwd.x + dz * obsFwd.z) - padHz;
+            if (lx > 0f && lz > 0f)
+                return Mathf.Sqrt(lx * lx + lz * lz);
+            return Mathf.Max(lx, lz);
+        }
+
+        bool VerifyCommittedPair(
+            float simClock,
+            CarController car,
+            float lowGripT,
+            float curSpeed,
+            float targetSpeed,
+            float startLat,
+            float ownHalfW,
+            float ownHalfL,
+            float sphereRadius,
+            float sideMargin,
+            float effLatRate,
+            float maxTurnAccel,
+            float movingMargin,
+            float yOffset,
+            bool isWater,
+            bool isPlane,
+            float curPosY)
+        {
+            bool isIce = lowGripT > 0.5f;
+            float checkMargin = movingMargin * 0.78f;
+            float effVGoal = Mathf.Min(_commitVGoal, Mathf.Max(6f, targetSpeed));
+
+            // 1. Verify committed pair still clears every nearby swinging hazard.
+            for (int i = 0; i < _nearMovingCount; i++)
+            {
+                NearMoving nm = _nearMoving[i];
+                if (nm.AlongGap < -(ownHalfL + 0.8f)) continue;
+                float dist = Mathf.Max(0f, nm.AlongGap);
+                float tArr = ComputeArrivalTime(dist, curSpeed, effVGoal, _commitAccel, _commitDecel);
+                float maxShift = Mathf.Min(effLatRate * tArr, 0.5f * maxTurnAccel * tArr * tArr);
+                float latAtObs = Mathf.MoveTowards(startLat, _commitLaneLat, maxShift);
+
+                bool outside;
+                bool behind;
+                float clearM = ComputeNearMovingClearanceM(nm, simClock, latAtObs, tArr, checkMargin, ownHalfW, isIce, out outside, out behind);
+                if (clearM < 0.15f) return false;
+            }
+
+            // 2. Verify no immediate static blocker or rival collision on the committed lane.
+            BuildLanePoints(startLat, _commitLaneLat, effLatRate, maxTurnAccel, yOffset, isWater, isPlane, curPosY);
+            for (int s = 0; s < 2 && s < SegmentCount; s++)
+            {
+                Vector3 a = _lanePts[s];
+                Vector3 b = _lanePts[s + 1];
+                Vector3 seg = b - a;
+                float segLen = seg.magnitude;
+                if (segLen < 0.05f) continue;
+                float hitFrac;
+                if (SweepSegmentBlocked(car, s, a, seg / segLen, segLen, sphereRadius, out hitFrac))
+                {
+                    float tHit = Mathf.Lerp(_sampleTimes[s], _sampleTimes[s + 1], hitFrac);
+                    if (tHit < 1.1f) return false;
+                }
+            }
+
+            for (int r = 0; r < _rivalCount; r++)
+            {
+                RivalSnap rv = _rivals[r];
+                float minLatSep = ownHalfW + rv.HalfW + sideMargin;
+                if (rv.Alongside)
+                {
+                    bool crosses = (startLat - rv.Lat) * (_commitLaneLat - rv.Lat) <= 0f
+                                && Mathf.Abs(startLat - rv.Lat) > 0.25f;
+                    if (crosses || Mathf.Abs(_commitLaneLat - rv.Lat) < minLatSep * 0.85f)
+                        return false;
+                }
+                else if (rv.LongGap > 0f && rv.LongGap < 16f && Mathf.Abs(_commitLaneLat - rv.Lat) < minLatSep)
+                {
+                    if (effVGoal > rv.Speed + 3f) return false;
+                }
+            }
+
+            return true;
+        }
+
+        AIPathPlan PlanSwingingHazardPairs(
+            float simClock,
+            CarController car,
+            WaypointTrack track,
+            float lowGripT,
+            float horizon,
+            float movingMargin,
+            float curSpeed,
+            float targetSpeed,
+            float realAccel,
+            float softBrakeDecel,
+            float currentLateral,
+            float startLat,
+            float clampedPreferred,
+            float safeHalf,
+            float bypassHalf,
+            float roadHalfW,
+            float ownHalfW,
+            float ownHalfL,
+            float sphereRadius,
+            float sideMargin,
+            float effLatRate,
+            float maxTurnAccel,
+            float yOffset,
+            bool isWater,
+            bool isPlane,
+            bool isTank,
+            float curPosY,
+            bool anyAlongside,
+            bool skipNearSwinging)
+        {
+            bool isIce = lowGripT > 0.5f;
+            float clampedCurrent = Mathf.Clamp(currentLateral, -bypassHalf, bypassHalf);
+
+            // Speed profiles to compare: 100%, 88%, 75% (on ice: 100%, 92%, 85% — never below 85% on ice, never 0).
+            float floorFrac = Mathf.Lerp(MinMovingSpeedFrac, IceMinMovingSpeedFrac, lowGripT);
+            float midFrac = Mathf.Lerp(0.88f, 0.92f, lowGripT);
+            float vTarget = Mathf.Max(6f, targetSpeed);
+
+            // Three tiers:
+            //   Tier 1: full speed (p == 0) with clearance >= 0.60 m (preferred over slowing down)
+            //   Tier 2: any profile (100/88/75%) with positive clearance > 0 m (pick largest clearance)
+            //   Tier 3: nothing free — take the lane behind the obstacle at full speed and accept a knock
+            bool foundFullClear = false;
+            float bestFullScore = float.NegativeInfinity;
+            float fullLat = clampedPreferred;
+
+            bool foundAnyClear = false;
+            float bestAnyScore = float.NegativeInfinity;
+            float anyLat = clampedPreferred;
+            float anySpeedCap = float.MaxValue;
+            float anyVGoal = vTarget;
+
+            float bestFallbackScore = float.NegativeInfinity;
+            float fallbackLat = clampedPreferred;
+
+            for (int p = 0; p < 3; p++)
+            {
+                float profVGoal;
+                float profSpeedCap;
+                if (p == 0)
+                {
+                    profVGoal = vTarget;
+                    profSpeedCap = float.MaxValue;
+                }
+                else if (p == 1)
+                {
+                    profVGoal = vTarget * midFrac;
+                    profSpeedCap = profVGoal;
+                }
+                else
+                {
+                    profVGoal = vTarget * floorFrac;
+                    profSpeedCap = profVGoal;
+                }
+
+                float profEvalSpeed = Mathf.Max(6f, 0.5f * (Mathf.Max(curSpeed, 4f) + profVGoal));
+
+                for (int l = 0; l < LaneCount; l++)
+                {
+                    float laneLat = _laneLatTable[l];
+
+                    float earliestNonMovingT = float.MaxValue;
+                    float earliestNonMovingDist = _sampleDists[SegmentCount];
+                    float blockerSpeed = 0f;
+                    bool hitByRival = false;
+                    bool unusedDyn = false;
+                    bool unusedSaw = false;
+                    float unusedPen = 0f;
+
+                    // a) Static hit reused from single-pass sphere casts (no extra casts).
+                    if (_staticHitDist[l] < float.MaxValue * 0.5f)
+                    {
+                        earliestNonMovingDist = _staticHitDist[l];
+                        earliestNonMovingT = ComputeArrivalTime(earliestNonMovingDist, curSpeed, profVGoal, realAccel, softBrakeDecel);
+                    }
+
+                    // b) Rotating / falling hazards along this lane.
+                    BuildLanePoints(startLat, laneLat, effLatRate, maxTurnAccel, yOffset, isWater, isPlane, curPosY);
+                    EvaluateNonHorizontalDynamic(
+                        laneLat, sphereRadius, isWater, isPlane, skipNearSwinging,
+                        ref earliestNonMovingT, ref earliestNonMovingDist, ref blockerSpeed, ref hitByRival,
+                        ref unusedDyn, ref unusedPen, ref unusedSaw);
+
+                    // c) Other racers (moving boxes + side-by-side clearance).
+                    float sideBySidePenalty = 0f;
+                    float besideProximity = 0f;
+                    EvaluateRivalsForLane(
+                        laneLat, clampedCurrent, ownHalfW, ownHalfL, sideMargin, profEvalSpeed,
+                        ref earliestNonMovingT, ref earliestNonMovingDist, ref blockerSpeed, ref hitByRival,
+                        ref unusedDyn, ref sideBySidePenalty, ref besideProximity);
+
+                    if (isTank && anyAlongside)
+                    {
+                        float wallEdgeClear = roadHalfW - (Mathf.Abs(laneLat) + ownHalfW);
+                        if (wallEdgeClear < TankSideWallMarginM + 0.55f)
+                        {
+                            float squeeze = Mathf.Clamp01((TankSideWallMarginM + 0.55f - wallEdgeClear) / 0.80f);
+                            sideBySidePenalty += TankSideWallPenalty * squeeze;
+                        }
+                    }
+
+                    bool nonMovingBlocked = sideBySidePenalty >= AllBlockedThreshold
+                                         || (!hitByRival && earliestNonMovingT < 1.35f)
+                                         || (hitByRival && earliestNonMovingT < 0.90f);
+
+                    // d) Compute exact minimum edge clearance across all nearby swinging hazards at THIS profile's arrival time.
+                    float minMovingClear = float.MaxValue;
+                    bool allOutsideSwing = true;
+                    bool behindNearest = false;
+
+                    for (int mIdx = 0; mIdx < _nearMovingCount; mIdx++)
+                    {
+                        NearMoving nm = _nearMoving[mIdx];
+                        if (nm.AlongGap < -(ownHalfL + 0.8f)) continue;
+
+                        float dist = Mathf.Max(0f, nm.AlongGap);
+                        float tArr = ComputeArrivalTime(dist, curSpeed, profVGoal, realAccel, softBrakeDecel);
+                        float maxShift = Mathf.Min(effLatRate * tArr, 0.5f * maxTurnAccel * tArr * tArr);
+                        float latAtObs = Mathf.MoveTowards(startLat, laneLat, maxShift);
+
+                        bool outside;
+                        bool behind;
+                        float clearM = ComputeNearMovingClearanceM(nm, simClock, latAtObs, tArr, movingMargin, ownHalfW, isIce, out outside, out behind);
+                        if (!outside) allOutsideSwing = false;
+                        if (mIdx == 0) behindNearest = behind;
+                        if (clearM < minMovingClear) minMovingClear = clearM;
+                    }
+
+                    float distFromLine = Mathf.Abs(laneLat - clampedPreferred);
+                    float changeFromLast = _hasComputedOnce ? Mathf.Abs(laneLat - _lastChosenLat) : 0f;
+                    float swingBonusM = allOutsideSwing ? (isIce ? 1.8f : 0.65f) : 0f;
+                    float behindBonusM = behindNearest ? 0.35f : 0f;
+                    float rivalBufPenalty = besideProximity * 0.30f;
+
+                    if (!nonMovingBlocked && p == 0 && minMovingClear >= FullSpeedClearanceM)
+                    {
+                        // Tier 1: full speed with >= 0.6 m clearance — prefer largest clearance, bypass bonus, clean line.
+                        float cappedClear = Mathf.Min(minMovingClear, 3.2f);
+                        float score = cappedClear + swingBonusM + behindBonusM
+                                    - distFromLine * 0.08f
+                                    - changeFromLast * 0.10f
+                                    - rivalBufPenalty;
+                        if (score > bestFullScore)
+                        {
+                            bestFullScore = score;
+                            fullLat = laneLat;
+                            foundFullClear = true;
+                        }
+                    }
+
+                    if (!nonMovingBlocked && minMovingClear > 0.0f)
+                    {
+                        // Tier 2: positive clearance on any profile — choose largest clearance at arrival.
+                        float profBias = p == 0 ? 0.25f : (p == 1 ? 0.10f : 0f);
+                        float score = minMovingClear + swingBonusM + behindBonusM + profBias
+                                    - distFromLine * 0.05f
+                                    - changeFromLast * 0.06f
+                                    - rivalBufPenalty;
+                        if (score > bestAnyScore)
+                        {
+                            bestAnyScore = score;
+                            anyLat = laneLat;
+                            anySpeedCap = profSpeedCap;
+                            anyVGoal = profVGoal;
+                            foundAnyClear = true;
+                        }
+                    }
+
+                    if (p == 0)
+                    {
+                        // Tier 3 fallback: take the lane behind the obstacle at full speed and accept a knock.
+                        float fbScore = (behindNearest ? 4.0f : 0f)
+                                      + minMovingClear
+                                      - (nonMovingBlocked ? 6.0f : 0f)
+                                      - distFromLine * 0.12f
+                                      - rivalBufPenalty;
+                        if (fbScore > bestFallbackScore)
+                        {
+                            bestFallbackScore = fbScore;
+                            fallbackLat = laneLat;
+                        }
+                    }
+                }
+            }
+
+            float bestLat;
+            float bestSpeedCap;
+            float bestVGoal;
+            bool clearChosen;
+
+            if (foundFullClear)
+            {
+                bestLat = fullLat;
+                bestSpeedCap = float.MaxValue;
+                bestVGoal = vTarget;
+                clearChosen = true;
+            }
+            else if (foundAnyClear)
+            {
+                bestLat = anyLat;
+                bestSpeedCap = anySpeedCap;
+                bestVGoal = anyVGoal;
+                clearChosen = true;
+            }
+            else
+            {
+                // Nothing is free: take the lane where the obstacle has just passed at full speed and accept a knock.
+                bestLat = fallbackLat;
+                bestSpeedCap = float.MaxValue;
+                bestVGoal = vTarget;
+                clearChosen = false;
+            }
+
+            float chosenSafeHalf = Mathf.Abs(bestLat) > safeHalf + 0.05f ? bypassHalf : safeHalf;
+            ApplySqueezeYield(currentLateral, bestLat, chosenSafeHalf, roadHalfW, ownHalfW, sideMargin, isTank, ref bestSpeedCap);
+
+            if (clearChosen)
+            {
+                _hasCommit = true;
+                _commitObstacle = _nearMoving[0].Entry.Obstacle;
+                _commitLaneLat = bestLat;
+                _commitSpeedCap = bestSpeedCap;
+                _commitVGoal = bestVGoal;
+                _commitAccel = realAccel;
+                _commitDecel = softBrakeDecel;
+                _commitSafeHalf = chosenSafeHalf;
+            }
+            else
+            {
+                _hasCommit = false;
+                _commitObstacle = null;
+            }
+
+            return new AIPathPlan
+            {
+                TargetLateral = bestLat,
+                SpeedCap = bestSpeedCap,
+                AllBlocked = !clearChosen,
+                UrgentDodge = !clearChosen,
+                SafeHalfWidth = chosenSafeHalf
+            };
+        }
+
+        void EvaluateNonHorizontalDynamic(
+            float laneLat,
+            float sphereRadius,
+            bool isWater,
+            bool isPlane,
+            bool skipNearSwinging,
+            ref float earliestHitTime,
+            ref float earliestHitDist,
+            ref float blockerSpeed,
+            ref bool hitByRival,
+            ref bool hitByDynamic,
+            ref float dynamicFrontPenalty,
+            ref bool sawMovingHazard)
+        {
+            if (isWater || isPlane) return;
+            Vector3 spanMid = _lanePts[SegmentCount / 2];
+            float spanHalfBase = 0.55f * _sampleDists[SegmentCount] + sphereRadius + 12f;
+
+            for (int rIdx = 0; rIdx < _sharedRotating.Length; rIdx++)
+            {
+                RotatingEntry entry = _sharedRotating[rIdx];
+                RotatingObstacle r = entry.Obstacle;
+                if (r == null || !r.gameObject.activeInHierarchy) continue;
+
+                Vector3 pivot = r.transform.position;
+                if (skipNearSwinging && DistSqXZ(pivot, _lanePts[0]) < StandstillIgnoreDistM * StandstillIgnoreDistM)
+                    continue;
+                float reach = entry.HeadLocalOffset.magnitude + entry.HeadRadius + sphereRadius;
+                float broad = 0.55f * _sampleDists[SegmentCount] + reach + 6f;
+                if (DistSqXZ(pivot, spanMid) > broad * broad) continue;
+
+                Vector3 axis = r.Axis.sqrMagnitude > 1e-4f ? r.Axis.normalized : Vector3.up;
+                Quaternion curRot = r.transform.rotation;
+                float padR = entry.HeadRadius + sphereRadius;
+
+                for (int k = 1; k <= SegmentCount; k++)
+                {
+                    float tA = _sampleTimes[k - 1];
+                    float tB = _sampleTimes[k];
+                    if (tA >= earliestHitTime) break;
+
+                    Vector3 a = _lanePts[k - 1];
+                    Vector3 b = _lanePts[k];
+                    float frac = ClosestFracOnSegmentXZ(a, b, pivot);
+                    float tEst = Mathf.Lerp(tA, tB, frac);
+
+                    bool hammerHit = false;
+                    float bestHammerT = float.MaxValue;
+                    float bestHammerFrac = 1f;
+                    for (int hSample = -1; hSample <= 1; hSample++)
+                    {
+                        float tCheck = Mathf.Clamp(tEst + hSample * 0.14f, tA, tB);
+                        Quaternion futRot = Quaternion.AngleAxis(r.DegreesPerSecond * tCheck, axis) * curRot;
+                        Vector3 headWorld = pivot + futRot * entry.HeadLocalOffset;
+                        float hitSegT;
+                        if (SegmentHitsCircleXZ(a, b, headWorld, padR, out hitSegT))
+                        {
+                            float tHit = Mathf.Lerp(tA, tB, hitSegT);
+                            if (tHit < bestHammerT)
+                            {
+                                bestHammerT = tHit;
+                                bestHammerFrac = hitSegT;
+                                hammerHit = true;
+                            }
+                        }
+                    }
+
+                    if (hammerHit)
+                    {
+                        sawMovingHazard = true;
+                        if (bestHammerT < earliestHitTime)
+                        {
+                            earliestHitTime = bestHammerT;
+                            earliestHitDist = Mathf.Lerp(_sampleDists[k - 1], _sampleDists[k], bestHammerFrac);
+                            blockerSpeed = 0f;
+                            hitByRival = false;
+                            hitByDynamic = true;
+                        }
+                        break;
+                    }
+                }
+            }
+
+            for (int fIdx = 0; fIdx < _sharedFalling.Length; fIdx++)
+            {
+                FallingEntry entry = _sharedFalling[fIdx];
+                FallingObject f = entry.Obstacle;
+                if (f == null || !f.gameObject.activeInHierarchy) continue;
+
+                Vector3 fPos = f.transform.position;
+                float padR = entry.Radius + sphereRadius;
+                float broad = spanHalfBase + padR;
+                if (DistSqXZ(fPos, spanMid) > broad * broad) continue;
+
+                for (int k = 1; k <= SegmentCount; k++)
+                {
+                    float tA = _sampleTimes[k - 1];
+                    float tB = _sampleTimes[k];
+                    if (tA >= earliestHitTime) break;
+
+                    Vector3 a = _lanePts[k - 1];
+                    Vector3 b = _lanePts[k];
+                    float hitSegT;
+                    if (SegmentHitsCircleXZ(a, b, fPos, padR, out hitSegT))
+                    {
+                        float roadY = Mathf.Lerp(_sampleCenters[k - 1].y, _sampleCenters[k].y, hitSegT);
+                        if (fPos.y - roadY < 8.5f)
+                        {
+                            float tHit = Mathf.Lerp(tA, tB, hitSegT);
+                            if (tHit < earliestHitTime)
+                            {
+                                earliestHitTime = tHit;
+                                earliestHitDist = Mathf.Lerp(_sampleDists[k - 1], _sampleDists[k], hitSegT);
+                                blockerSpeed = 0f;
+                                hitByRival = false;
+                                hitByDynamic = true;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
         }
 
         static float SweepHeightOffset(CarController car)
@@ -702,6 +1633,7 @@ namespace CartoonRacer
             bool isWater,
             bool isPlane,
             float lowGripT,
+            bool skipNearSwinging,
             ref float earliestHitTime,
             ref float earliestHitDist,
             ref float blockerSpeed,
@@ -725,6 +1657,8 @@ namespace CartoonRacer
                 Vector3 midObs = 0.5f * (m.PointA + m.PointB);
                 Vector3 travelSpan = m.PointB - m.PointA;
                 float moveHalfXZ = 0.5f * Mathf.Sqrt(travelSpan.x * travelSpan.x + travelSpan.z * travelSpan.z);
+                if (skipNearSwinging && moveHalfXZ > 0.05f && DistSqXZ(midObs, _lanePts[0]) < StandstillIgnoreDistM * StandstillIgnoreDistM)
+                    continue;
                 float broad = spanHalfBase + entry.Radius + moveHalfXZ;
                 if (DistSqXZ(midObs, spanMid) > broad * broad) continue;
 
@@ -854,6 +1788,8 @@ namespace CartoonRacer
                 if (r == null || !r.gameObject.activeInHierarchy) continue;
 
                 Vector3 pivot = r.transform.position;
+                if (skipNearSwinging && DistSqXZ(pivot, _lanePts[0]) < StandstillIgnoreDistM * StandstillIgnoreDistM)
+                    continue;
                 float reach = entry.HeadLocalOffset.magnitude + entry.HeadRadius + sphereRadius;
                 float broad = 0.55f * _sampleDists[SegmentCount] + reach + 6f;
                 if (DistSqXZ(pivot, spanMid) > broad * broad) continue;

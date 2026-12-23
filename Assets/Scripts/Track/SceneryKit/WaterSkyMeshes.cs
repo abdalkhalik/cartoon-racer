@@ -86,12 +86,17 @@ namespace CartoonRacer
         public static Mesh TemperateIslet(int variant) =>
             GetOrCreate("TempIslet_" + Mod(variant, 3), () => BuildIsletBase(Mod(variant, 3), candyStyle: false));
 
-        public static Mesh TemperateHeadlandCliff(int variant, bool far) =>
-            GetOrCreate((far ? "TempHeadlandFar_" : "TempHeadland_") + Mod(variant, 4),
-                () => BuildTemperateHeadlandCliff(Mod(variant, 4), far));
+        public static Mesh TemperateHeadlandCliff(int variant, bool far)
+        {
+            bool useFar = far || LightWorldHelper.IsLight;
+            return GetOrCreate((useFar ? "TempHeadlandFar_" : "TempHeadland_") + Mod(variant, 4),
+                () => BuildTemperateHeadlandCliff(Mod(variant, 4), useFar));
+        }
 
         public static Mesh CoastalPine(int variant) =>
-            GetOrCreate("CoastalPine_" + Mod(variant, 3), () => BuildCoastalPine(Mod(variant, 3)));
+            LightWorldHelper.IsLight
+                ? FoliageMeshes.ForestFarTree(true, variant)
+                : GetOrCreate("CoastalPine_" + Mod(variant, 3), () => BuildCoastalPine(Mod(variant, 3)));
 
         public static Mesh MooredBoat(int variant) =>
             GetOrCreate("MooredBoat_" + Mod(variant, 3), () => BuildMooredBoat(Mod(variant, 3)));

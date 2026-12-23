@@ -6,7 +6,7 @@ namespace CartoonRacer
 {
     public partial class MenuScreens
     {
-        const int MaxLevelSlots = 8;
+        const int MaxLevelSlots = 16;
 
         // ---- Levels screen state & widgets ---------------------------------------------
         RectTransform _levelsRoot;
@@ -44,9 +44,11 @@ namespace CartoonRacer
         Text _levelsPageLabel;
 
         int _levelCols = 4;
+        int _levelRows = 2;
         int _levelsPerPage = 8;
         int _levelPage;
         int _selectedLevel;
+        bool _levelCompactCard;
 
         // ================================================================================
         //  BUILD
@@ -265,11 +267,59 @@ namespace CartoonRacer
         //  OPEN, LAYOUT & REFRESH
         // ================================================================================
 
+        static void ComputeLevelGridShape(float width, float height,
+                                          out int cols, out int rows,
+                                          out float margin, out float gapX, out float gapY,
+                                          out float gridTop, out float bottomReserve,
+                                          out float cardW, out float cardH)
+        {
+            cols = width >= 1420f ? 4 : 3;
+            bool wide = cols == 4;
+            margin = wide ? 44f : 32f;
+            gapX = wide ? 22f : 20f;
+            gridTop = 100f;
+            bottomReserve = 100f;
+
+            float availH = Mathf.Max(420f, height - gridTop - bottomReserve);
+            const float minCardH = 188f;
+            const float maxCardH = 246f;
+
+            // Fit as many rows as cleanly hold readable cards (3x3 on 4:3 and 16:10; 4x2 on 20:9 phones).
+            const float probeGapY = 14f;
+            rows = Mathf.FloorToInt((availH + probeGapY) / (minCardH + probeGapY));
+            rows = Mathf.Clamp(rows, 2, MaxLevelSlots / cols);
+
+            if (rows >= 3 && availH < 660f)
+            {
+                gridTop = 96f;
+                bottomReserve = 96f;
+                availH = Mathf.Max(420f, height - gridTop - bottomReserve);
+                gapY = 14f;
+            }
+            else
+            {
+                gapY = 20f;
+            }
+
+            cardH = Mathf.Clamp(Mathf.Floor((availH - (rows - 1) * gapY) / rows), minCardH, maxCardH);
+
+            float gridW = width - margin * 2f;
+            float maxColW = Mathf.Floor((gridW - (cols - 1) * gapX) / cols);
+            // Keep card proportions consistent so 3 rows on 16:10 do not stretch overly wide.
+            cardW = Mathf.Min(maxColW, Mathf.Floor(cardH * 1.72f));
+        }
+
         void OpenLevels()
         {
             float w = _root != null && _root.rect.width > 100f ? _root.rect.width : 1280f;
-            _levelCols = w >= 1420f ? 4 : 3;
-            _levelsPerPage = _levelCols * 2;
+            float h = _root != null && _root.rect.height > 100f ? _root.rect.height : 720f;
+            int cols, rows;
+            float margin, gapX, gapY, gridTop, bottomReserve, cardW, cardH;
+            ComputeLevelGridShape(w, h, out cols, out rows, out margin, out gapX, out gapY,
+                out gridTop, out bottomReserve, out cardW, out cardH);
+            _levelCols = cols;
+            _levelRows = rows;
+            _levelsPerPage = cols * rows;
             _selectedLevel = ResolveNextRaceLevel();
             _levelPage = _selectedLevel / _levelsPerPage;
         }
@@ -285,17 +335,19 @@ namespace CartoonRacer
 
         void LayoutLevels(float width, float height)
         {
-            int newCols = width >= 1420f ? 4 : 3;
-            bool colsChanged = newCols != _levelCols;
+            int newCols, newRows;
+            float margin, gapX, gapY, gridTop, bottomReserve, cardW, cardH;
+            ComputeLevelGridShape(width, height, out newCols, out newRows, out margin, out gapX, out gapY,
+                out gridTop, out bottomReserve, out cardW, out cardH);
+
+            bool shapeChanged = newCols != _levelCols || newRows != _levelRows;
             _levelCols = newCols;
-            _levelsPerPage = _levelCols * 2;
-            if (colsChanged)
+            _levelRows = newRows;
+            _levelsPerPage = _levelCols * _levelRows;
+            if (shapeChanged)
                 _levelPage = _selectedLevel / _levelsPerPage;
 
-            bool wide = _levelCols == 4;
-            float margin = wide ? 44f : 32f;
-            float gapX = wide ? 22f : 20f;
-            float gapY = 20f;
+            _levelCompactCard = cardH < 215f;
 
             _levelsSlide.SnapToRest();
 
@@ -303,20 +355,22 @@ namespace CartoonRacer
             _levelsTitleRt.anchoredPosition = new Vector2(margin + 86f, -24f);
             _levelsStarsPillRt.anchoredPosition = new Vector2(-margin, -28f);
 
-            float gridW = width - margin * 2f;
-            float gridTop = 100f;
-            float bottomReserve = 100f;
-            float gridH = Mathf.Clamp(height - gridTop - bottomReserve, 460f, 540f);
-            float cardW = Mathf.Floor((gridW - (_levelCols - 1) * gapX) / _levelCols);
-            float cardH = Mathf.Clamp(Mathf.Floor((gridH - gapY) * 0.5f), 220f, 246f);
+            float availH = Mathf.Max(420f, height - gridTop - bottomReserve);
             float actualGridW = _levelCols * cardW + (_levelCols - 1) * gapX;
-            float actualGridH = 2f * cardH + gapY;
+            float actualGridH = _levelRows * cardH + (_levelRows - 1) * gapY;
+            float extraY = Mathf.Floor(Mathf.Max(0f, (availH - actualGridH) * 0.5f));
 
             _levelsGridRt.sizeDelta = new Vector2(actualGridW, actualGridH);
-            _levelsGridRt.anchoredPosition = new Vector2(0f, -gridTop);
+            _levelsGridRt.anchoredPosition = new Vector2(0f, -(gridTop + extraY));
 
-            // Picture fills ~62% of card height; Name + Info + Stars fill the remaining strip tightly.
-            float thumbH = Mathf.Floor(cardH * 0.615f);
+            // Picture fills ~62% of card height (preserving room for Name + Info + Stars + 64px Race button).
+            float thumbH = Mathf.Floor(Mathf.Min(cardH * 0.615f, cardH - 78f));
+            float starSize = _levelCompactCard ? 20f : 22f;
+            float starStep = _levelCompactCard ? 24f : 26f;
+            float starBottom = _levelCompactCard ? 6f : 10f;
+            float raceBtnW = _levelCompactCard ? 102f : 106f;
+            float raceBtnBottom = _levelCompactCard ? 5f : 10f;
+
             for (int i = 0; i < MaxLevelSlots; i++)
             {
                 var cardRt = _levelCardRts[i];
@@ -340,18 +394,34 @@ namespace CartoonRacer
                     divRt.anchoredPosition = new Vector2(4f, -(thumbH + 3f));
                 }
 
+                for (int s = 0; s < 3; s++)
+                {
+                    var stRt = body.Find("Star_" + s) as RectTransform;
+                    if (stRt != null)
+                    {
+                        stRt.sizeDelta = new Vector2(starSize, starSize);
+                        stRt.anchoredPosition = new Vector2(16f + s * starStep, starBottom);
+                    }
+                }
+
+                if (_levelCardRaceBtnRts[i] != null)
+                {
+                    _levelCardRaceBtnRts[i].sizeDelta = new Vector2(raceBtnW, 64f);
+                    _levelCardRaceBtnRts[i].anchoredPosition = new Vector2(-12f, raceBtnBottom);
+                }
+
                 var nameRt = body.Find("Name") as RectTransform;
                 if (nameRt != null)
                 {
-                    nameRt.sizeDelta = new Vector2(cardW - 32f, 28f);
-                    nameRt.anchoredPosition = new Vector2(16f, -(thumbH + 9f));
+                    nameRt.sizeDelta = new Vector2(cardW - 32f, _levelCompactCard ? 24f : 28f);
+                    nameRt.anchoredPosition = new Vector2(16f, -(thumbH + (_levelCompactCard ? 6f : 9f)));
                 }
 
                 var infoRt = body.Find("Info") as RectTransform;
                 if (infoRt != null)
                 {
-                    infoRt.sizeDelta = new Vector2(cardW - 32f, 24f);
-                    infoRt.anchoredPosition = new Vector2(16f, -(thumbH + 37f));
+                    infoRt.sizeDelta = new Vector2(cardW - 32f, _levelCompactCard ? 20f : 24f);
+                    infoRt.anchoredPosition = new Vector2(16f, -(thumbH + (_levelCompactCard ? 29f : 37f)));
                 }
             }
 
@@ -485,16 +555,16 @@ namespace CartoonRacer
                         star.color = (mask & (1 << s)) != 0 ? UiKit.Yellow : UiKit.StarOff;
                     }
 
-                    float colW = selected ? (cardW - 134f) : (cardW - 32f);
+                    float colW = selected ? (cardW - (_levelCompactCard ? 128f : 134f)) : (cardW - 32f);
                     if (nameRt != null)
                     {
-                        nameRt.sizeDelta = new Vector2(colW, 28f);
-                        nameRt.anchoredPosition = new Vector2(16f, -(thumbH + 9f));
+                        nameRt.sizeDelta = new Vector2(colW, _levelCompactCard ? 24f : 28f);
+                        nameRt.anchoredPosition = new Vector2(16f, -(thumbH + (_levelCompactCard ? 6f : 9f)));
                     }
                     if (infoRt != null)
                     {
-                        infoRt.sizeDelta = new Vector2(colW, 24f);
-                        infoRt.anchoredPosition = new Vector2(16f, -(thumbH + 37f));
+                        infoRt.sizeDelta = new Vector2(colW, _levelCompactCard ? 20f : 24f);
+                        infoRt.anchoredPosition = new Vector2(16f, -(thumbH + (_levelCompactCard ? 29f : 37f)));
                     }
                 }
                 else
@@ -507,13 +577,13 @@ namespace CartoonRacer
                     // Centre Name + "Finish top 2 to open" vertically in the strip below the picture.
                     if (nameRt != null)
                     {
-                        nameRt.sizeDelta = new Vector2(cardW - 32f, 30f);
-                        nameRt.anchoredPosition = new Vector2(16f, -(thumbH + 18f));
+                        nameRt.sizeDelta = new Vector2(cardW - 32f, _levelCompactCard ? 26f : 30f);
+                        nameRt.anchoredPosition = new Vector2(16f, -(thumbH + (_levelCompactCard ? 11f : 18f)));
                     }
                     if (infoRt != null)
                     {
-                        infoRt.sizeDelta = new Vector2(cardW - 32f, 26f);
-                        infoRt.anchoredPosition = new Vector2(16f, -(thumbH + 50f));
+                        infoRt.sizeDelta = new Vector2(cardW - 32f, _levelCompactCard ? 24f : 26f);
+                        infoRt.anchoredPosition = new Vector2(16f, -(thumbH + (_levelCompactCard ? 39f : 50f)));
                     }
                 }
 

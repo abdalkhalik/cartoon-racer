@@ -914,6 +914,8 @@ namespace CartoonRacer
 
         Rigidbody _rb;
         float _angle;
+        HazardImpulse _childHazard;
+        bool _childHazardChecked;
 
         void Awake()
         {
@@ -925,6 +927,32 @@ namespace CartoonRacer
                 _rb.interpolation = RigidbodyInterpolation.Interpolate;
             }
             _angle = Random.Range(0f, 360f);
+        }
+
+        HazardImpulse FindChildHazard()
+        {
+            if (!_childHazardChecked)
+            {
+                _childHazardChecked = true;
+                _childHazard = GetComponentInChildren<HazardImpulse>();
+            }
+            return _childHazard;
+        }
+
+        void OnTriggerEnter(Collider other)
+        {
+            HazardImpulse h = FindChildHazard();
+            if (h == null || other == null || other.attachedRigidbody == null) return;
+            var car = other.attachedRigidbody.GetComponent<CarController>();
+            if (car != null) h.ApplyHit(car, Time.time, true);
+        }
+
+        void OnCollisionEnter(Collision collision)
+        {
+            HazardImpulse h = FindChildHazard();
+            if (h == null || collision == null || collision.rigidbody == null) return;
+            var car = collision.rigidbody.GetComponent<CarController>();
+            if (car != null) h.ApplyHit(car, Time.time, true);
         }
 
         void FixedUpdate()
@@ -950,37 +978,281 @@ namespace CartoonRacer
         public bool Spin = false;
         public float SlowSeconds = 0.7f;
         public float SlowMultiplier = 0.6f;
-        public float PerCarCooldown = 1.2f;
+        public float PerCarCooldown = 1.5f;
+
+        const float MinForwardShare = 0.45f;
+        const float WallDampRangeM = 2.5f;
+        const float MinKeptForwardFrac = 0.55f;
+
+        struct IgnoredPair
+        {
+            public CarController Car;
+            public Collider[] CarColliders;
+            public float ExpireTime;
+        }
 
         readonly Dictionary<CarController, float> _cooldowns = new Dictionary<CarController, float>();
+        readonly List<IgnoredPair> _ignoredPairs = new List<IgnoredPair>(4);
+        Collider[] _solidColliders;
+        bool _solidsCached;
 
-        void OnTriggerEnter(Collider other)
+        void CacheSolidColliders()
+        {
+            if (_solidsCached) return;
+            _solidsCached = true;
+            var all = GetComponentsInChildren<Collider>();
+            int count = 0;
+            for (int i = 0; i < all.Length; i++)
+                if (all[i] != null && !all[i].isTrigger) count++;
+
+            if (count == 0)
+            {
+                _solidColliders = System.Array.Empty<Collider>();
+                return;
+            }
+
+            _solidColliders = new Collider[count];
+            int k = 0;
+            for (int i = 0; i < all.Length; i++)
+                if (all[i] != null && !all[i].isTrigger) _solidColliders[k++] = all[i];
+        }
+
+        void SetPairIgnored(Collider[] carCols, bool ignore)
+        {
+            if (_solidColliders == null || _solidColliders.Length == 0 || carCols == null) return;
+            for (int a = 0; a < _solidColliders.Length; a++)
+            {
+                Collider oc = _solidColliders[a];
+                if (oc == null) continue;
+                for (int b = 0; b < carCols.Length; b++)
+                {
+                    Collider cc = carCols[b];
+                    if (cc == null || cc.isTrigger) continue;
+                    Physics.IgnoreCollision(oc, cc, ignore);
+                }
+            }
+        }
+
+        void IgnoreCarDuringCooldown(CarController car, float expireTime)
+        {
+            CacheSolidColliders();
+            if (_solidColliders.Length == 0 || car == null) return;
+
+            for (int i = 0; i < _ignoredPairs.Count; i++)
+            {
+                if (_ignoredPairs[i].Car == car)
+                {
+                    IgnoredPair entry = _ignoredPairs[i];
+                    entry.ExpireTime = expireTime;
+                    _ignoredPairs[i] = entry;
+                    return;
+                }
+            }
+
+            var carCols = car.GetComponentsInChildren<Collider>();
+            SetPairIgnored(carCols, true);
+            _ignoredPairs.Add(new IgnoredPair
+            {
+                Car = car,
+                CarColliders = carCols,
+                ExpireTime = expireTime
+            });
+        }
+
+        /// <summary>
+        /// Restores collider pairs whose immunity window has elapsed. Called from FixedUpdate in
+        /// play mode and explicitly from headless audits with their simulation clock.
+        /// </summary>
+        public void StepCooldowns(float clock)
+        {
+            if (_ignoredPairs.Count == 0) return;
+            for (int i = _ignoredPairs.Count - 1; i >= 0; i--)
+            {
+                IgnoredPair entry = _ignoredPairs[i];
+                bool clockReset = clock < entry.ExpireTime - PerCarCooldown - 5f;
+                if (entry.Car == null || clock >= entry.ExpireTime || clockReset)
+                {
+                    SetPairIgnored(entry.CarColliders, false);
+                    _ignoredPairs.RemoveAt(i);
+                }
+            }
+        }
+
+        void FixedUpdate()
+        {
+            StepCooldowns(Time.time);
+        }
+
+        void OnDisable()
+        {
+            RestoreAllIgnoredPairs();
+        }
+
+        void OnDestroy()
+        {
+            RestoreAllIgnoredPairs();
+        }
+
+        void RestoreAllIgnoredPairs()
+        {
+            for (int i = _ignoredPairs.Count - 1; i >= 0; i--)
+                SetPairIgnored(_ignoredPairs[i].CarColliders, false);
+            _ignoredPairs.Clear();
+        }
+
+        void ComputeSafePush(CarController car, out Vector3 pushDir, out Vector3 roadFwdOut, out float forceScale)
+        {
+            forceScale = 1f;
+            Vector3 dir = car.transform.position - transform.position;
+            dir.y = 0f;
+            if (dir.sqrMagnitude < 0.01f) dir = car.transform.right;
+            else dir.Normalize();
+
+            WaypointTrack track = car.TrackRef;
+            if (track != null && track.Count > 0)
+            {
+                int wp = track.NearestIndex(car.transform.position);
+                Vector3 roadFwd = track.Forward(wp);
+                roadFwd.y = 0f;
+                if (roadFwd.sqrMagnitude > 1e-4f) roadFwd.Normalize();
+                else roadFwd = Vector3.forward;
+
+                Vector3 roadRight = track.Right(wp);
+                roadRight.y = 0f;
+                if (roadRight.sqrMagnitude > 1e-4f) roadRight.Normalize();
+                else roadRight = Vector3.Cross(Vector3.up, roadFwd);
+
+                roadFwdOut = roadFwd;
+                float dFwd = Vector3.Dot(dir, roadFwd);
+                float dLat = Vector3.Dot(dir, roadRight);
+
+                // Damp sideways push toward any guard wall nearer than 2.5 m so hazards never pin a vehicle.
+                float lat = Vector3.Dot(car.transform.position - track.Point(wp), roadRight);
+                float wallOffset = track.Width * 0.5f + 2.0f;
+                float ownHalfW = AIPathPlanner.HalfWidthFor(car.Vehicle);
+                if (dLat > 0f)
+                {
+                    float clearR = Mathf.Max(0f, wallOffset - (lat + ownHalfW));
+                    if (clearR < WallDampRangeM)
+                    {
+                        float t = clearR / WallDampRangeM;
+                        dLat *= t * 0.35f;
+                        forceScale = Mathf.Lerp(0.55f, 1f, t);
+                    }
+                }
+                else if (dLat < 0f)
+                {
+                    float clearL = Mathf.Max(0f, wallOffset - (-lat + ownHalfW));
+                    if (clearL < WallDampRangeM)
+                    {
+                        float t = clearL / WallDampRangeM;
+                        dLat *= t * 0.35f;
+                        forceScale = Mathf.Lerp(0.55f, 1f, t);
+                    }
+                }
+
+                // Always include at least 45% along road forward (even after ApplyKnock adds +0.3 up).
+                float minFwd = Mathf.Max(MinForwardShare + 0.05f, Mathf.Abs(dLat) * 0.58f);
+                if (dFwd < minFwd) dFwd = minFwd;
+
+                Vector3 combined = roadFwd * dFwd + roadRight * dLat;
+                pushDir = combined.sqrMagnitude > 1e-4f ? combined.normalized : roadFwd;
+                return;
+            }
+
+            Vector3 fwd = new Vector3(car.transform.forward.x, 0f, car.transform.forward.z);
+            if (fwd.sqrMagnitude > 1e-4f) fwd.Normalize();
+            else fwd = Vector3.forward;
+            roadFwdOut = fwd;
+
+            float carFwd = Vector3.Dot(dir, fwd);
+            if (carFwd < MinForwardShare + 0.05f)
+                dir = (dir + fwd * (MinForwardShare + 0.15f - carFwd)).normalized;
+            pushDir = dir;
+        }
+
+        /// <summary>
+        /// Single source of truth for applying a hazard knock in both live gameplay
+        /// (OnTriggerEnter / OnCollisionEnter) and headless audits (AIRaceAudit.StepTriggerHazards).
+        /// Enforces the 1.5 s per-car immunity with Physics.IgnoreCollision for all collider pairs,
+        /// >= 45% road-forward push, wall damping within 2.5 m, and preserves >= 55% forward speed.
+        /// </summary>
+        public bool ApplyHit(CarController car, float clock, bool playFX = true)
         {
             // Floating buoys and logs handle their own deterministic buoyant impacts in MovingObstacle.
             MovingObstacle floating;
-            if (TryGetComponent(out floating) && floating.IsFloatingWaterObstacle) return;
+            if (TryGetComponent(out floating) && floating.IsFloatingWaterObstacle) return false;
 
+            if (car == null || car.Body == null) return false;
+
+            StepCooldowns(clock);
+
+            float ready;
+            if (_cooldowns.TryGetValue(car, out ready) && clock < ready && clock >= ready - PerCarCooldown - 5f)
+            {
+                IgnoreCarDuringCooldown(car, ready);
+                return false;
+            }
+
+            float expire = clock + PerCarCooldown;
+            _cooldowns[car] = expire;
+
+            if (car.IsGhost || car.IsInManoeuvre) return false;
+
+            // Always ignore solid collision pairs during the 1.5 s immunity so the obstacle passes through cleanly.
+            IgnoreCarDuringCooldown(car, expire);
+
+            if (car.ConsumeShield()) return false;
+
+            Vector3 pushDir;
+            Vector3 roadFwd;
+            float forceScale;
+            ComputeSafePush(car, out pushDir, out roadFwd, out forceScale);
+
+            // Preserve at least 55% of pre-hit forward speed along the road so a solid collider bounce
+            // gives a fun sideways wobble rather than a dead stop or backward rebound.
+            Vector3 vel = car.Body.linearVelocity;
+            float curAlong = Vector3.Dot(vel, roadFwd);
+            float preFwd = Mathf.Max(0f, car.ForwardSpeed);
+            float refFwd = Mathf.Max(preFwd, curAlong);
+            float minKeep = refFwd * MinKeptForwardFrac;
+            if (refFwd > 2.0f && curAlong < minKeep)
+            {
+                vel += roadFwd * (minKeep - curAlong);
+                if (vel.y > 4.5f) vel.y = 4.5f;
+                car.Body.linearVelocity = vel;
+            }
+
+            car.ApplyKnock(pushDir + Vector3.up * 0.3f, Force * forceScale, Spin);
+            if (SlowSeconds > 0f) car.ApplySlow(SlowSeconds, SlowMultiplier);
+
+            var ai = car.GetComponent<AICarController>();
+            if (ai != null) ai.NotifyHazardKnock();
+
+            if (playFX)
+            {
+                FX.Burst(car.transform.position + Vector3.up * 0.9f, new Color(1f, 0.85f, 0.3f), 24, 6f, 0.55f, 0.5f);
+                AudioManager.Play(SfxId.Bump, transform.position);
+            }
+            return true;
+        }
+
+        void OnTriggerEnter(Collider other)
+        {
+            if (other == null) return;
             var rb = other.attachedRigidbody;
             if (rb == null) return;
             var car = rb.GetComponent<CarController>();
             if (car == null) return;
+            ApplyHit(car, Time.time, true);
+        }
 
-            float ready;
-            if (_cooldowns.TryGetValue(car, out ready) && Time.time < ready) return;
-            _cooldowns[car] = Time.time + PerCarCooldown;
-
-            if (car.IsGhost || car.IsInManoeuvre) return;
-            if (car.ConsumeShield()) return;
-
-            Vector3 dir = car.transform.position - transform.position;
-            dir.y = 0f;
-            if (dir.sqrMagnitude < 0.01f) dir = car.transform.right;
-
-            car.ApplyKnock(dir.normalized + Vector3.up * 0.3f, Force, Spin);
-            if (SlowSeconds > 0f) car.ApplySlow(SlowSeconds, SlowMultiplier);
-
-            FX.Burst(car.transform.position + Vector3.up * 0.9f, new Color(1f, 0.85f, 0.3f), 24, 6f, 0.55f, 0.5f);
-            AudioManager.Play(SfxId.Bump, transform.position);
+        void OnCollisionEnter(Collision collision)
+        {
+            if (collision == null || collision.rigidbody == null) return;
+            var car = collision.rigidbody.GetComponent<CarController>();
+            if (car == null) return;
+            ApplyHit(car, Time.time, true);
         }
     }
 

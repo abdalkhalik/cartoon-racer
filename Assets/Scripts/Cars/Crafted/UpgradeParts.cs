@@ -24,16 +24,22 @@ namespace CartoonRacer
 
         /// <summary>
         /// Applies cumulative upgrade levels (0..3) to <paramref name="visual"/>: step 2 shows
-        /// both step 1 and step 2 parts. Does nothing on Classic look or missing upgrade files.
+        /// both step 1 and step 2 parts. On Light tier loads <c>_up_lo</c> (falling back to <c>_up</c>)
+        /// with dark opaque glass and shadows off; does nothing if upgrade files are absent.
         /// </summary>
         public static void Apply(CarVisual visual, int engine, int tyres, int springs, int body)
         {
             if (visual == null) return;
-            if (LookSettings.Current == LookTier.Classic) return;
             if (!visual.CraftedBody || visual.CraftedMachine == null || string.IsNullOrEmpty(visual.CraftedMachineName))
                 return;
 
-            CraftedAsset upAsset = CraftedAsset.Load("Machine_" + visual.CraftedMachineName + "_up");
+            bool isLight = LookSettings.Current == LookTier.Classic;
+            CraftedAsset upAsset = null;
+            if (isLight)
+                upAsset = CraftedAsset.Load("Machine_" + visual.CraftedMachineName + "_up_lo");
+            if (upAsset == null)
+                upAsset = CraftedAsset.Load("Machine_" + visual.CraftedMachineName + "_up");
+
             if (upAsset == null || upAsset.Nodes == null || upAsset.Nodes.Length == 0 || upAsset.Sections == null)
             {
                 visual.ClearUpgradeParts();
@@ -78,7 +84,7 @@ namespace CartoonRacer
 
             Material opaqueMat = MatFactory.Crafted(visual.CurrentPaintColor);
             Material glassMat = null;
-            bool castOpaqueShadows = visual.CraftedHi;
+            bool castOpaqueShadows = !isLight && visual.CraftedHi;
 
             for (int s = 0; s < upAsset.Sections.Length; s++)
             {
@@ -102,7 +108,8 @@ namespace CartoonRacer
                 if (kind == UpgradeKind.None) continue;
                 if (step > LevelFor(kind, lvlEngine, lvlTyres, lvlSprings, lvlBody)) continue;
 
-                Mesh mesh = upAsset.BuildStatic(sec);
+                bool opaqueGlass = sec.Glass && isLight;
+                Mesh mesh = opaqueGlass ? upAsset.BuildStaticOpaqueGlass(sec) : upAsset.BuildStatic(sec);
                 if (mesh == null) continue;
 
                 Transform hostTransform;
@@ -140,7 +147,7 @@ namespace CartoonRacer
                 mf.sharedMesh = mesh;
 
                 var mr = partGo.AddComponent<MeshRenderer>();
-                if (sec.Glass)
+                if (sec.Glass && !opaqueGlass)
                 {
                     if (glassMat == null) glassMat = MatFactory.CraftedGlass();
                     mr.sharedMaterial = glassMat;
@@ -152,7 +159,7 @@ namespace CartoonRacer
                 {
                     mr.sharedMaterial = opaqueMat;
                     mr.shadowCastingMode = castOpaqueShadows ? ShadowCastingMode.On : ShadowCastingMode.Off;
-                    mr.receiveShadows = true;
+                    mr.receiveShadows = !isLight;
                     opaqueRenderers.Add(mr);
                 }
             }

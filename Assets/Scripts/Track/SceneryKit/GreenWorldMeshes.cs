@@ -71,7 +71,7 @@ namespace CartoonRacer
         public static Mesh WoodenFootbridge(int variant) => GetOrCreate("WoodenFootbridge_" + Mod(variant, 2), () => BuildWoodenFootbridge(Mod(variant, 2)));
 
         // ---- Swamp ----
-        public static Mesh MangroveTree(int variant) => GetOrCreate("MangroveTree_" + Mod(variant, 4), () => BuildMangroveTree(Mod(variant, 4)));
+        public static Mesh MangroveTree(int variant) => LightWorldHelper.IsLight ? MangroveTreeFar(variant) : GetOrCreate("MangroveTree_" + Mod(variant, 4), () => BuildMangroveTree(Mod(variant, 4)));
         public static Mesh MangroveTreeFar(int variant) => GetOrCreate("MangroveTreeFar_" + Mod(variant, 3), () => BuildMangroveTreeFar(Mod(variant, 3)));
         public static Mesh HalfSunkLog(int variant) => GetOrCreate("HalfSunkLog_" + Mod(variant, 3), () => BuildHalfSunkLog(Mod(variant, 3)));
         public static Mesh SwampLogBridge(int variant) => GetOrCreate("SwampLogBridge_" + Mod(variant, 2), () => BuildSwampLogBridge(Mod(variant, 2)));
@@ -209,7 +209,7 @@ namespace CartoonRacer
             if (field == null) return null;
 
             const float pad = 165f;
-            const float step = 7.5f;
+            float step = LightWorldHelper.IsLight ? 14.0f : 7.5f;
             float minX = field.TrackMin.x - pad;
             float maxX = field.TrackMax.x + pad;
             float minZ = field.TrackMin.z - pad;

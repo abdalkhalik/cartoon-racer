@@ -223,8 +223,9 @@ namespace CartoonRacer
             if (asset == null || asset.Nodes == null || asset.Nodes.Length == 0)
                 return false;
 
+            bool isLight = LookSettings.Current == LookTier.Classic;
             bool hasGlass;
-            Mesh mesh = asset.BuildCombined(sections, out hasGlass);
+            Mesh mesh = asset.BuildCombined(sections, isLight, out hasGlass);
             if (mesh == null) return false;
 
             _asset = asset;
@@ -361,13 +362,14 @@ namespace CartoonRacer
             RefreshShadows();
         }
 
-        /// <summary>Applies shadow rules: always on for the player, off for rivals below the Best (Rich) tier.</summary>
+        /// <summary>Applies shadow rules: off on Light tier, on for the player, off for rivals below Best.</summary>
         public void RefreshShadows()
         {
             if (_smr == null) return;
-            bool cast = _isPlayer || LookSettings.Current >= LookTier.Best;
+            bool isLight = LookSettings.Current == LookTier.Classic;
+            bool cast = !isLight && (_isPlayer || LookSettings.Current >= LookTier.Best);
             _smr.shadowCastingMode = cast ? ShadowCastingMode.On : ShadowCastingMode.Off;
-            _smr.receiveShadows = true;
+            _smr.receiveShadows = !isLight;
         }
 
         /// <summary>Updates the paint-masked colour on the rider's opaque crafted material.</summary>

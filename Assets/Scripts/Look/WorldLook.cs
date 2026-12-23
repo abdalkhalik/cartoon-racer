@@ -35,19 +35,6 @@ namespace CartoonRacer
         static readonly int PropGlobalSkyTop = Shader.PropertyToID("_CRSkyTopColor");
         static readonly int PropGlobalSkyHorizon = Shader.PropertyToID("_CRSkyHorizonColor");
 
-        struct ClassicSnapshot
-        {
-            public AmbientMode AmbientMode;
-            public Color AmbientSky;
-            public Color AmbientEquator;
-            public Color AmbientGround;
-            public bool Fog;
-            public FogMode FogMode;
-            public Color FogColor;
-            public float FogStart;
-            public float FogEnd;
-        }
-
         struct WorldMood
         {
             public Color SkyTop;
@@ -100,7 +87,6 @@ namespace CartoonRacer
         }
 
         static TrackDefinition _lastDef;
-        static bool _hasClassicSnapshot;
         static bool _hasBaseMood;
         static WorldMood _baseMood;
         static Color _baseTopColor;
@@ -120,7 +106,6 @@ namespace CartoonRacer
         {
             get { return _lastDef != null ? _lastDef.Theme : TrackTheme.SunnyMeadow; }
         }
-        static ClassicSnapshot _classicSnapshot;
 
         static Material _skyMat;
         static GameObject _volumeGo;
@@ -138,7 +123,6 @@ namespace CartoonRacer
         static void ResetStatics()
         {
             _lastDef = null;
-            _hasClassicSnapshot = false;
             _hasBaseMood = false;
             _lastCam = null;
             _lastSun = null;
@@ -212,13 +196,9 @@ namespace CartoonRacer
         {
             if (def == null) return;
 
-            // Snapshot the ambient/fog that TrackDecorator or ArenaBuilder just set whenever a new
-            // track or arena is built, so switching back to Classic restores it verbatim.
             if (!ReferenceEquals(def, _lastDef))
             {
                 _lastDef = def;
-                _classicSnapshot = CaptureRenderSettings();
-                _hasClassicSnapshot = true;
                 SkidMarks.Clear();
                 WaterWakeMarks.Clear();
             }
@@ -228,22 +208,23 @@ namespace CartoonRacer
             _lastCam = cam;
             _lastSun = sun;
 
+            DeviceTier.ApplyRenderScaleForTier(tier);
+
             if (tier == LookTier.Classic)
             {
-                _hasBaseMood = false;
+                Shader.EnableKeyword("_CR_LIGHT");
                 Shader.DisableKeyword("_CR_RICH");
-                Shader.SetGlobalColor(PropGlobalSkyTop, Color.clear);
-                Shader.SetGlobalColor(PropGlobalSkyHorizon, Color.clear);
-                Weather.PushShaderGlobals();
-                WeatherFX.Cleanup();
-                SkidMarks.Clear();
-                WaterWakeMarks.Clear();
-                ApplyClassic(def, cam, sun);
-                return;
             }
-
-            if (tier == LookTier.Best) Shader.EnableKeyword("_CR_RICH");
-            else Shader.DisableKeyword("_CR_RICH");
+            else if (tier == LookTier.Best)
+            {
+                Shader.DisableKeyword("_CR_LIGHT");
+                Shader.EnableKeyword("_CR_RICH");
+            }
+            else
+            {
+                Shader.DisableKeyword("_CR_LIGHT");
+                Shader.DisableKeyword("_CR_RICH");
+            }
 
             WorldMood mood = MoodFor(def);
             _baseMood = mood;
@@ -251,6 +232,33 @@ namespace CartoonRacer
             _baseHorizonColor = Color.Lerp(Palette.Lighter(def.Sky, 0.25f), mood.SkyHorizon, mood.SkyHorizonBlend);
             _baseBottomColor = Color.Lerp(Palette.Darker(def.Ground, 0.25f), mood.SkyBottom, mood.SkyBottomBlend);
             _hasBaseMood = true;
+
+            if (tier == LookTier.Classic)
+            {
+                // Light tier: gradient sky with soft clouds + mood lighting & fog, but zero
+                // full-screen post-processing, zero reflection probe, zero ambient particles,
+                // zero skid marks, and blob vehicle shadows instead of a full shadow map pass.
+                DestroyRuntimeObjects();
+                SkidMarks.Clear();
+                WaterWakeMarks.Clear();
+
+                EnsureSkyMaterial();
+                ApplyMoodWithWeather(true);
+
+                if (cam != null)
+                {
+                    cam.clearFlags = _skyMat != null ? CameraClearFlags.Skybox : CameraClearFlags.SolidColor;
+                    var camData = cam.GetUniversalAdditionalCameraData();
+                    camData.renderPostProcessing = false;
+                    camData.antialiasing = AntialiasingMode.None;
+                    camData.SetRenderer(0);
+                }
+
+                Weather.PushShaderGlobals();
+                if (Application.isPlaying)
+                    WeatherFX.Sync(cam);
+                return;
+            }
 
             // ---- Sun, Skybox, Ambient, Fog & Post-Processing (blended with active weather) --
             EnsureSkyMaterial();
@@ -285,7 +293,7 @@ namespace CartoonRacer
         /// </summary>
         public static void UpdateWeather()
         {
-            if (!_hasBaseMood || _lastDef == null || _lastTier == LookTier.Classic) return;
+            if (!_hasBaseMood || _lastDef == null) return;
             ApplyMoodWithWeather(false);
         }
 
@@ -293,8 +301,8 @@ namespace CartoonRacer
         {
             WeatherKind wKind = Weather.Active ? Weather.Kind : WeatherKind.Clear;
             float wInt = Weather.Active ? Mathf.Clamp01(Weather.Intensity) : 0f;
-            float wWet = Weather.Active ? Mathf.Clamp01(Weather.Wetness) : 0f;
-            float wFlash = Weather.Active ? Mathf.Clamp01(Weather.LightningFlash) : 0f;
+            float wWet = Weather.Active && _lastTier != LookTier.Classic ? Mathf.Clamp01(Weather.Wetness) : 0f;
+            float wFlash = Weather.Active && _lastTier != LookTier.Classic ? Mathf.Clamp01(Weather.LightningFlash) : 0f;
 
             if (!force
                 && wKind == _appliedWeatherKind
@@ -493,8 +501,8 @@ namespace CartoonRacer
                 _lastSun.transform.rotation = sunRot;
                 _lastSun.color = sunColor;
                 _lastSun.intensity = sunIntensity;
-                _lastSun.shadows = LightShadows.Soft;
-                _lastSun.shadowStrength = shadowStrength;
+                _lastSun.shadows = _lastTier == LookTier.Classic ? LightShadows.None : LightShadows.Soft;
+                _lastSun.shadowStrength = _lastTier == LookTier.Classic ? 0f : shadowStrength;
                 _lastSun.useColorTemperature = false;
                 RenderSettings.sun = _lastSun;
             }
@@ -565,6 +573,7 @@ namespace CartoonRacer
             WeatherFX.Cleanup();
             SkidMarks.Clear();
             WaterWakeMarks.Clear();
+            Shader.DisableKeyword("_CR_LIGHT");
             Shader.DisableKeyword("_CR_RICH");
             Shader.SetGlobalColor(PropGlobalSkyTop, Color.clear);
             Shader.SetGlobalColor(PropGlobalSkyHorizon, Color.clear);
@@ -572,39 +581,8 @@ namespace CartoonRacer
             _lastDef = null;
             _lastCam = null;
             _lastSun = null;
-            _hasClassicSnapshot = false;
             _hasBaseMood = false;
             _appliedWeatherIntensity = -1f;
-        }
-
-        static void ApplyClassic(TrackDefinition def, Camera cam, Light sun)
-        {
-            DestroyRuntimeObjects();
-            RenderSettings.skybox = null;
-
-            if (_hasClassicSnapshot)
-                RestoreRenderSettings(_classicSnapshot);
-
-            if (sun != null)
-            {
-                sun.transform.rotation = Quaternion.Euler(48f, 35f, 0f);
-                sun.color = new Color(1f, 0.97f, 0.88f);
-                sun.intensity = 1.35f;
-                sun.shadows = LightShadows.Hard;
-                sun.shadowStrength = 1f;
-                sun.useColorTemperature = false;
-                RenderSettings.sun = sun;
-            }
-
-            if (cam != null)
-            {
-                cam.clearFlags = CameraClearFlags.SolidColor;
-                cam.backgroundColor = def.Sky;
-                var camData = cam.GetUniversalAdditionalCameraData();
-                camData.renderPostProcessing = false;
-                camData.antialiasing = AntialiasingMode.None;
-                camData.SetRenderer(0);
-            }
         }
 
         static Material EnsureSkyMaterial()
@@ -827,35 +805,6 @@ namespace CartoonRacer
                 Build.SafeDestroy(_skyMat);
                 _skyMat = null;
             }
-        }
-
-        static ClassicSnapshot CaptureRenderSettings()
-        {
-            return new ClassicSnapshot
-            {
-                AmbientMode = RenderSettings.ambientMode,
-                AmbientSky = RenderSettings.ambientSkyColor,
-                AmbientEquator = RenderSettings.ambientEquatorColor,
-                AmbientGround = RenderSettings.ambientGroundColor,
-                Fog = RenderSettings.fog,
-                FogMode = RenderSettings.fogMode,
-                FogColor = RenderSettings.fogColor,
-                FogStart = RenderSettings.fogStartDistance,
-                FogEnd = RenderSettings.fogEndDistance
-            };
-        }
-
-        static void RestoreRenderSettings(ClassicSnapshot s)
-        {
-            RenderSettings.ambientMode = s.AmbientMode;
-            RenderSettings.ambientSkyColor = s.AmbientSky;
-            RenderSettings.ambientEquatorColor = s.AmbientEquator;
-            RenderSettings.ambientGroundColor = s.AmbientGround;
-            RenderSettings.fog = s.Fog;
-            RenderSettings.fogMode = s.FogMode;
-            RenderSettings.fogColor = s.FogColor;
-            RenderSettings.fogStartDistance = s.FogStart;
-            RenderSettings.fogEndDistance = s.FogEnd;
         }
 
         // =====================================================================================

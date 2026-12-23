@@ -339,15 +339,16 @@ namespace CartoonRacer
             }
             _prevForwardSpeed = fwdSpeed;
 
-            // Reduce AI car emission when more than 60 m from the camera.
-            if (!_car.IsPlayer && _builtTier != LookTier.Classic)
+            // Reduce AI car emission when more than 60 m from the camera (or 45 m on Light).
+            if (!_car.IsPlayer)
             {
                 Camera cam = Camera.main;
-                bool farNow = cam != null && (transform.position - cam.transform.position).sqrMagnitude > AiLodDistSq;
+                float distSq = _builtTier == LookTier.Classic ? 45f * 45f : AiLodDistSq;
+                bool farNow = cam != null && (transform.position - cam.transform.position).sqrMagnitude > distSq;
                 if (farNow != _aiFar)
                 {
                     _aiFar = farNow;
-                    float scale = farNow ? 0.30f : 1f;
+                    float scale = farNow ? (_builtTier == LookTier.Classic ? 0f : 0.30f) : 1f;
                     SetRate(_exhaustL, _exhaustBaseRate * scale);
                     SetRate(_exhaustR, _exhaustBaseRate * scale);
                     SetRate(_sparksL, _sparksBaseRate * scale);
@@ -355,18 +356,10 @@ namespace CartoonRacer
                 }
             }
 
-            bool exhaustOn;
-            if (_builtTier == LookTier.Classic)
-            {
-                exhaustOn = _car.SpeedFactor > 0.02f;
-            }
-            else
-            {
-                bool lowSpeed = fwdSpeed > 0.4f && fwdSpeed < 9.0f && _car.SpeedFactor < 0.30f;
-                bool hardAccel = _car.ControlsEnabled && _car.Input.Throttle > 0.75f
-                              && _smoothedAccel > 3.5f && fwdSpeed > 0.5f && _car.SpeedFactor < 0.65f;
-                exhaustOn = !boosting && !_car.Frozen && (lowSpeed || hardAccel);
-            }
+            bool lowSpeed = fwdSpeed > 0.4f && fwdSpeed < 9.0f && _car.SpeedFactor < 0.30f;
+            bool hardAccel = _car.ControlsEnabled && _car.Input.Throttle > 0.75f
+                          && _smoothedAccel > 3.5f && fwdSpeed > 0.5f && _car.SpeedFactor < 0.65f;
+            bool exhaustOn = !boosting && !_car.Frozen && (lowSpeed || hardAccel);
 
             Toggle(_flamesL, boosting);
             Toggle(_flamesR, boosting);

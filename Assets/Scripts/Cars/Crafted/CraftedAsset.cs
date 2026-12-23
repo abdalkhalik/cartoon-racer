@@ -63,6 +63,7 @@ namespace CartoonRacer
         readonly Dictionary<string, CraftedSection> _sectionByName = new Dictionary<string, CraftedSection>();
         readonly Dictionary<string, Mesh> _combinedCache = new Dictionary<string, Mesh>();
         readonly Dictionary<CraftedSection, Mesh> _staticCache = new Dictionary<CraftedSection, Mesh>();
+        readonly Dictionary<CraftedSection, Mesh> _staticOpaqueGlassCache = new Dictionary<CraftedSection, Mesh>();
 
         CraftedAsset(string name, CraftedNode[] nodes, CraftedSection[] sections)
         {
@@ -361,6 +362,10 @@ namespace CartoonRacer
             foreach (var m in _staticCache.Values)
                 if (m != null) Build.SafeDestroy(m);
             _staticCache.Clear();
+
+            foreach (var m in _staticOpaqueGlassCache.Values)
+                if (m != null) Build.SafeDestroy(m);
+            _staticOpaqueGlassCache.Clear();
         }
 
         /// <summary>Returns the node index matching <paramref name="nodeName"/>, or -1 if absent.</summary>
@@ -400,10 +405,22 @@ namespace CartoonRacer
         /// </summary>
         public Mesh BuildCombined(string[] sectionNames, out bool hasGlass)
         {
+            return BuildCombined(sectionNames, false, out hasGlass);
+        }
+
+        /// <summary>
+        /// Builds and caches a combined skinned mesh for <paramref name="sectionNames"/>.
+        /// When <paramref name="mergeGlassOpaque"/> is true (Light tier), glass sections are baked
+        /// as dark glossy opaque geometry into submesh 0 so the rider renders with one material
+        /// and zero transparent glass draw calls.
+        /// </summary>
+        public Mesh BuildCombined(string[] sectionNames, bool mergeGlassOpaque, out bool hasGlass)
+        {
             hasGlass = false;
             if (sectionNames == null || sectionNames.Length == 0) return null;
 
             string cacheKey = BuildCacheKey(sectionNames);
+            if (mergeGlassOpaque) cacheKey += "#OG";
             Mesh cached;
             if (_combinedCache.TryGetValue(cacheKey, out cached) && cached != null)
             {
@@ -423,7 +440,7 @@ namespace CartoonRacer
                     continue;
                 chosen.Add(sec);
                 totalVerts += sec.VertexCount;
-                if (sec.Glass) glassIdxCount += sec.Indices.Length;
+                if (sec.Glass && !mergeGlassOpaque) glassIdxCount += sec.Indices.Length;
                 else opaqueIdxCount += sec.Indices.Length;
             }
 
@@ -451,8 +468,15 @@ namespace CartoonRacer
                 // Rigid and skinned vertices are always stored in model space in CRFT files.
                 Array.Copy(sec.Positions, 0, positions, vOffset, vc);
                 Array.Copy(sec.Normals, 0, normals, vOffset, vc);
-                Array.Copy(sec.Colors, 0, colors, vOffset, vc);
-                Array.Copy(sec.Extra, 0, extras, vOffset, vc);
+                if (sec.Glass && mergeGlassOpaque)
+                {
+                    BakeOpaqueGlassAttributes(sec, colors, extras, vOffset);
+                }
+                else
+                {
+                    Array.Copy(sec.Colors, 0, colors, vOffset, vc);
+                    Array.Copy(sec.Extra, 0, extras, vOffset, vc);
+                }
 
                 if (sec.Skinned && sec.BoneWeights != null && sec.BoneWeights.Length == vc)
                 {
@@ -467,7 +491,7 @@ namespace CartoonRacer
                 }
 
                 int[] srcIdx = sec.Indices;
-                if (sec.Glass)
+                if (sec.Glass && !mergeGlassOpaque)
                 {
                     for (int k = 0; k < srcIdx.Length; k++)
                         glassTris[gOffset++] = srcIdx[k] + vOffset;
@@ -502,6 +526,72 @@ namespace CartoonRacer
 
             _combinedCache[cacheKey] = mesh;
             return mesh;
+        }
+
+        /// <summary>
+        /// Builds and caches a static mesh for a glass section with dark glossy opaque vertex
+        /// attributes baked in (paintMask = 0) so Light tier renders glass on the machine's single
+        /// opaque material with zero transparent sorting passes.
+        /// </summary>
+        public Mesh BuildStaticOpaqueGlass(CraftedSection section)
+        {
+            if (section == null || section.VertexCount == 0 || section.Indices == null || section.Indices.Length == 0)
+                return null;
+
+            Mesh cached;
+            if (_staticOpaqueGlassCache.TryGetValue(section, out cached) && cached != null)
+                return cached;
+
+            Vector3[] verts = section.Positions;
+            if (!section.Skinned && section.NodeIndex >= 0 && section.NodeIndex < Nodes.Length)
+            {
+                Vector3 nodeOffset = Nodes[section.NodeIndex].BindPos;
+                if (nodeOffset.sqrMagnitude > 1e-8f)
+                {
+                    verts = new Vector3[section.VertexCount];
+                    for (int i = 0; i < section.VertexCount; i++)
+                        verts[i] = section.Positions[i] - nodeOffset;
+                }
+            }
+
+            var colors = new Color32[section.VertexCount];
+            var extras = new Vector4[section.VertexCount];
+            BakeOpaqueGlassAttributes(section, colors, extras, 0);
+
+            string key = section.Name ?? string.Empty;
+            var mesh = new Mesh();
+            mesh.name = Name + "_" + key + "_OpaqueGlass";
+            mesh.indexFormat = section.VertexCount > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+            mesh.vertices = verts;
+            mesh.normals = section.Normals;
+            mesh.colors32 = colors;
+            mesh.SetUVs(0, extras);
+            mesh.subMeshCount = 1;
+            mesh.SetTriangles(section.Indices, 0, false);
+            mesh.RecalculateBounds();
+            mesh.UploadMeshData(true);
+
+            _staticOpaqueGlassCache[section] = mesh;
+            return mesh;
+        }
+
+        static void BakeOpaqueGlassAttributes(CraftedSection sec, Color32[] dstColors, Vector4[] dstExtras, int dstOffset)
+        {
+            int vc = sec.VertexCount;
+            Color32[] srcCols = sec.Colors;
+            Vector4[] srcExt = sec.Extra;
+            for (int i = 0; i < vc; i++)
+            {
+                Color32 c = srcCols[i];
+                // Dark cool-tinted glossy opaque glass; paintMask forced to 0 so body paint never tints it.
+                byte r = (byte)Mathf.Clamp((c.r * 20) / 100, 12, 46);
+                byte g = (byte)Mathf.Clamp((c.g * 28) / 100, 18, 62);
+                byte b = (byte)Mathf.Clamp((c.b * 38) / 100, 26, 84);
+                dstColors[dstOffset + i] = new Color32(r, g, b, 218);
+
+                Vector4 e = srcExt[i];
+                dstExtras[dstOffset + i] = new Vector4(0.28f, 0f, Mathf.Max(0.75f, e.z), e.w);
+            }
         }
 
         /// <summary>Builds and caches a single-submesh static (unskinned) Mesh for the named section.</summary>

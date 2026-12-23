@@ -194,63 +194,8 @@ namespace CartoonRacer
             var ps = go.AddComponent<ParticleSystem>();
             ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
 
-            if (IsClassic)
-            {
-                ConfigureClassicSystem(ps, color, startSize, startSpeed, lifetime, rate, loop, gravity);
-                return ps;
-            }
-
             ConfigureSoftSystem(ps, color, startSize, startSpeed, lifetime, rate, loop, gravity);
             return ps;
-        }
-
-        static void ConfigureClassicSystem(ParticleSystem ps, Color color, float startSize, float startSpeed,
-                                           float lifetime, float rate, bool loop, float gravity)
-        {
-            var main = ps.main;
-            main.loop = loop;
-            main.duration = loop ? 2f : Mathf.Max(0.25f, lifetime);
-            main.startLifetime = lifetime;
-            main.startSpeed = startSpeed;
-            main.startSize = startSize;
-            main.startRotation3D = false;
-            main.startRotation = 0f;
-            main.startColor = color;
-            main.gravityModifier = gravity;
-            main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.playOnAwake = false;
-            main.maxParticles = 400;
-
-            var emission = ps.emission;
-            emission.enabled = rate > 0f;
-            emission.rateOverTime = rate;
-
-            var shape = ps.shape;
-            shape.enabled = true;
-            shape.shapeType = ParticleSystemShapeType.Sphere;
-            shape.radius = 0.25f;
-            shape.rotation = Vector3.zero;
-
-            var sizeOverLife = ps.sizeOverLifetime;
-            sizeOverLife.enabled = true;
-            sizeOverLife.size = new ParticleSystem.MinMaxCurve(1f, _curveLinearDown);
-
-            var colorOverLife = ps.colorOverLifetime;
-            colorOverLife.enabled = true;
-            colorOverLife.color = new ParticleSystem.MinMaxGradient(_gradLinearFade);
-
-            var rotOverLife = ps.rotationOverLifetime;
-            rotOverLife.enabled = false;
-
-            var limitVel = ps.limitVelocityOverLifetime;
-            limitVel.enabled = false;
-
-            var renderer = ps.GetComponent<ParticleSystemRenderer>();
-            renderer.sharedMaterial = MatFactory.Particle(color);
-            renderer.renderMode = ParticleSystemRenderMode.Billboard;
-            renderer.alignment = ParticleSystemRenderSpace.View;
-            renderer.shadowCastingMode = ShadowCastingMode.Off;
-            renderer.receiveShadows = false;
         }
 
         static void ConfigureSoftSystem(ParticleSystem ps, Color color, float startSize, float startSpeed,
@@ -258,6 +203,7 @@ namespace CartoonRacer
         {
             float safeSize = Mathf.Max(0.02f, startSize);
             float safeLife = Mathf.Max(0.05f, lifetime);
+            bool light = IsClassic;
 
             var main = ps.main;
             main.loop = loop;
@@ -271,7 +217,7 @@ namespace CartoonRacer
             main.gravityModifier = gravity <= 0f ? 0.35f : gravity;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.playOnAwake = false;
-            main.maxParticles = IsBest ? 120 : 64;
+            main.maxParticles = light ? 28 : (IsBest ? 120 : 64);
 
             var emission = ps.emission;
             emission.enabled = rate > 0f;
@@ -329,32 +275,19 @@ namespace CartoonRacer
             int safeCount = Mathf.Max(1, count);
             float safeLife = Mathf.Max(0.05f, lifetime);
 
-            if (IsClassic)
-            {
-                ConfigureClassicSystem(ps, color, size, speed, safeLife, 0f, false, gravity);
-                var mainC = ps.main;
-                mainC.stopAction = ParticleSystemStopAction.None;
-                mainC.duration = safeLife + 0.1f;
-
-                var emC = ps.emission;
-                emC.enabled = true;
-                emC.rateOverTime = 0f;
-                _singleBurst[0] = new ParticleSystem.Burst(0f, (short)Mathf.Min(safeCount, 400));
-                emC.SetBursts(_singleBurst);
-                ps.Play();
-                return ps;
-            }
-
             ConfigureSoftSystem(ps, color, size, speed, safeLife, 0f, false, gravity);
+            bool light = IsClassic;
             bool best = IsBest;
-            int tieredCount = best
-                ? Mathf.Clamp(Mathf.RoundToInt(safeCount * 1.3f), 1, 48)
-                : Mathf.Clamp(safeCount, 1, 28);
+            int tieredCount = light
+                ? Mathf.Clamp(Mathf.RoundToInt(safeCount * 0.55f), 1, 14)
+                : (best
+                    ? Mathf.Clamp(Mathf.RoundToInt(safeCount * 1.3f), 1, 48)
+                    : Mathf.Clamp(safeCount, 1, 28));
 
             var main = ps.main;
             main.stopAction = ParticleSystemStopAction.None;
             main.duration = safeLife * 1.25f + 0.1f;
-            main.maxParticles = best ? 52 : 32;
+            main.maxParticles = light ? 18 : (best ? 52 : 32);
 
             var emission = ps.emission;
             emission.enabled = true;
@@ -398,7 +331,7 @@ namespace CartoonRacer
         {
             if (IsClassic)
             {
-                Burst(position, dustColor, 18, 4f, 0.6f, 0.5f);
+                Burst(position, dustColor, 10, 3.6f, 0.55f, 0.45f);
                 return;
             }
 
@@ -582,7 +515,7 @@ namespace CartoonRacer
         {
             if (IsClassic)
             {
-                Burst(position, sparkColor, 16, 5f, 0.5f, 0.4f);
+                Burst(position, sparkColor, 10, 5f, 0.42f, 0.35f);
                 return;
             }
 
@@ -821,37 +754,9 @@ namespace CartoonRacer
         {
             EnsureCurves();
 
-            if (IsClassic)
-            {
-                var psC = Create("FX_Confetti", null, Vector3.zero, a, 0.45f, 9f, 3.4f, 90f, true, 0.9f);
-                psC.transform.position = position + Vector3.up * 9f;
-
-                var mainC = psC.main;
-                mainC.startColor = new ParticleSystem.MinMaxGradient(a, b);
-                mainC.duration = duration;
-                mainC.loop = false;
-                mainC.stopAction = ParticleSystemStopAction.Destroy;
-
-                var shapeC = psC.shape;
-                shapeC.shapeType = ParticleSystemShapeType.Cone;
-                shapeC.angle = 42f;
-                shapeC.radius = 6f;
-
-                var rendC = psC.GetComponent<ParticleSystemRenderer>();
-                rendC.renderMode = ParticleSystemRenderMode.Mesh;
-                rendC.mesh = QuadMesh();
-
-                var rotC = psC.rotationOverLifetime;
-                rotC.enabled = true;
-                rotC.z = new ParticleSystem.MinMaxCurve(-6f, 6f);
-
-                psC.Play();
-                Object.Destroy(psC.gameObject, duration + 6f);
-                return psC;
-            }
-
+            bool light = IsClassic;
             bool best = IsBest;
-            var ps = Create("FX_Confetti", null, Vector3.zero, a, 0.42f, 8.5f, 3.2f, best ? 95f : 65f, true, 0.85f);
+            var ps = Create("FX_Confetti", null, Vector3.zero, a, 0.42f, 8.5f, 3.2f, light ? 40f : (best ? 95f : 65f), true, 0.85f);
             ps.transform.position = position + Vector3.up * 9f;
 
             var main = ps.main;
@@ -859,7 +764,7 @@ namespace CartoonRacer
             main.startSize = new ParticleSystem.MinMaxCurve(0.38f, 0.62f);
             main.duration = duration;
             main.loop = false;
-            main.maxParticles = best ? 320 : 200;
+            main.maxParticles = light ? 110 : (best ? 320 : 200);
             main.stopAction = ParticleSystemStopAction.Destroy;
 
             var shape = ps.shape;
@@ -896,14 +801,7 @@ namespace CartoonRacer
         {
             EnsureCurves();
 
-            if (IsClassic)
-            {
-                var psC = Create("FX_Exhaust", parent, localPos, new Color(0.85f, 0.85f, 0.9f, 0.6f),
-                                 0.35f, 1.6f, 0.7f, 14f, true, -0.05f);
-                psC.Play();
-                return psC;
-            }
-
+            bool light = IsClassic;
             bool best = IsBest;
             var ps = CreatePooledPS("FX_Exhaust", parent);
             ps.transform.localPosition = localPos;
@@ -911,7 +809,7 @@ namespace CartoonRacer
             var main = ps.main;
             main.loop = true;
             main.duration = 2f;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(0.26f, best ? 0.52f : 0.44f);
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.26f, light ? 0.38f : (best ? 0.52f : 0.44f));
             main.startSpeed = new ParticleSystem.MinMaxCurve(1.0f, 1.9f);
             main.startSize = new ParticleSystem.MinMaxCurve(0.15f, 0.24f);
             main.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
@@ -921,11 +819,11 @@ namespace CartoonRacer
             main.gravityModifier = 0.15f;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.playOnAwake = false;
-            main.maxParticles = best ? 24 : 14;
+            main.maxParticles = light ? 8 : (best ? 24 : 14);
 
             var emission = ps.emission;
             emission.enabled = true;
-            emission.rateOverTime = best ? 11f : 7f;
+            emission.rateOverTime = light ? 4f : (best ? 11f : 7f);
 
             // Aim exhaust puffs backward (-Z) and slightly downward so they stay low near the tailpipe.
             var shape = ps.shape;
@@ -973,16 +871,7 @@ namespace CartoonRacer
         {
             EnsureCurves();
 
-            if (IsClassic)
-            {
-                var psC = Create("FX_Flames", parent, localPos, color, 0.9f, 7f, 0.45f, 70f, true, -0.4f);
-                var shapeC = psC.shape;
-                shapeC.shapeType = ParticleSystemShapeType.Cone;
-                shapeC.angle = 12f;
-                shapeC.radius = 0.25f;
-                return psC;
-            }
-
+            bool light = IsClassic;
             bool best = IsBest;
 
             // Outer soft additive glow plume.
@@ -1003,11 +892,11 @@ namespace CartoonRacer
             oMain.gravityModifier = 0.12f;
             oMain.simulationSpace = ParticleSystemSimulationSpace.World;
             oMain.playOnAwake = false;
-            oMain.maxParticles = best ? 64 : 36;
+            oMain.maxParticles = light ? 18 : (best ? 64 : 36);
 
             var oEm = outer.emission;
             oEm.enabled = true;
-            oEm.rateOverTime = best ? 52f : 32f;
+            oEm.rateOverTime = light ? 20f : (best ? 52f : 32f);
 
             var oShape = outer.shape;
             oShape.enabled = true;
@@ -1052,6 +941,9 @@ namespace CartoonRacer
             oRend.maxParticleSize = 0.15f;
             oRend.shadowCastingMode = ShadowCastingMode.Off;
             oRend.receiveShadows = false;
+
+            // Light tier keeps a single soft round boost plume (skips the extra inner core emitter).
+            if (light) return outer;
 
             // Inner white-hot stretched core (child PS automatically plays/stops with parent).
             var core = CreatePooledPS("FX_Flames_Core", outer.transform);
@@ -1113,11 +1005,7 @@ namespace CartoonRacer
         {
             EnsureCurves();
 
-            if (IsClassic)
-            {
-                return Create("FX_Sparks", parent, localPos, color, 0.22f, 5f, 0.5f, 55f, true, 1.6f);
-            }
-
+            bool light = IsClassic;
             bool best = IsBest;
             var ps = CreatePooledPS("FX_Sparks", parent);
             ps.transform.localPosition = localPos;
@@ -1125,18 +1013,18 @@ namespace CartoonRacer
             var main = ps.main;
             main.loop = true;
             main.duration = 2f;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(0.16f, 0.38f);
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.16f, light ? 0.30f : 0.38f);
             main.startSpeed = new ParticleSystem.MinMaxCurve(3.5f, 7.0f);
             main.startSize = new ParticleSystem.MinMaxCurve(0.12f, 0.22f);
             main.startColor = new ParticleSystem.MinMaxGradient(Palette.Lighter(color, 0.55f), color);
             main.gravityModifier = 3.0f;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.playOnAwake = false;
-            main.maxParticles = best ? 56 : 30;
+            main.maxParticles = light ? 16 : (best ? 56 : 30);
 
             var emission = ps.emission;
             emission.enabled = true;
-            emission.rateOverTime = best ? 52f : 30f;
+            emission.rateOverTime = light ? 16f : (best ? 52f : 30f);
 
             // Shoot backward (-Z) at a low arc so drift sparks fall quickly to the road instead of floating up.
             var shape = ps.shape;

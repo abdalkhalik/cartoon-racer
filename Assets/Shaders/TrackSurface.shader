@@ -73,14 +73,11 @@ Shader "CartoonRacer/TrackSurface"
             #pragma vertex vert
             #pragma fragment frag
 
-            #pragma multi_compile _ _CR_RICH
-            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
-            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
-            #pragma multi_compile _ _ADDITIONAL_LIGHTS
-            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
+            #pragma multi_compile_fragment _ _CR_LIGHT _CR_RICH
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
-            #pragma multi_compile_fog
-            #pragma multi_compile_instancing
+            #pragma multi_compile _ FOG_LINEAR
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
@@ -248,6 +245,29 @@ Shader "CartoonRacer/TrackSurface"
                 half3 accAlbedo  = _AccentColor.rgb;
 
                 half3 baseNormalWS = SafeNormalize(input.normalWS);
+
+            #if defined(_CR_LIGHT)
+                // Texture-free Light surface: vertex/base colours + subtle road lane shading, zero noise/wet reflections.
+                half3 lightAlbedo = baseAlbedo;
+                if (_HasRoadUV > 0.5 && _UseVertexColor < 0.5h && _SurfaceKind < 8.5)
+                {
+                    float acrossL = saturate(input.uv.x);
+                    float edgeDistL = abs(acrossL - 0.5) * 2.0;
+                    float laneBand = exp(-pow(acrossL - 0.30, 2.0) * 32.0) + exp(-pow(acrossL - 0.70, 2.0) * 32.0);
+                    lightAlbedo *= lerp(1.0h, 0.89h, (half)(saturate(laneBand) * 0.75 * (float)_WearStrength));
+                    lightAlbedo = lerp(lightAlbedo, lerp(baseAlbedo, secAlbedo, 0.55h),
+                                       (half)(smoothstep(0.76, 1.0, edgeDistL) * 0.25 * (float)_WearStrength));
+                }
+
+                Light lightSun = GetMainLight();
+                half lightRawNdotL = dot(baseNormalWS, lightSun.direction);
+                half lightWrap = _UseVertexColor > 0.5h ? 0.24h : 0.16h;
+                half lightDiff = lerp(saturate(lightRawNdotL),
+                                      saturate((lightRawNdotL + lightWrap) / (1.0h + lightWrap)), 0.55h);
+                half3 lightColor = lightAlbedo * (lightSun.color * lightDiff + SampleSH(baseNormalWS));
+                lightColor = MixFog(lightColor, input.fogFactor);
+                return half4(lightColor, 1.0h);
+            #else
                 half3 viewDirWS = half3(GetWorldSpaceNormalizeViewDir(input.positionWS));
 
                 float3 camDelta = _WorldSpaceCameraPos.xyz - input.positionWS;
@@ -900,6 +920,7 @@ Shader "CartoonRacer/TrackSurface"
                 half3 color = directLighting + indirectDiffuse + indirectSpec;
                 color = MixFog(color, input.fogFactor);
                 return half4(color, 1.0h);
+            #endif
             }
             ENDHLSL
         }
@@ -921,13 +942,10 @@ Shader "CartoonRacer/TrackSurface"
             #pragma target 3.0
             #pragma vertex ShadowVert
             #pragma fragment ShadowFrag
-            #pragma multi_compile_instancing
-            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
 
             float3 _LightDirection;
-            float3 _LightPosition;
 
             struct Attributes
             {
@@ -953,13 +971,7 @@ Shader "CartoonRacer/TrackSurface"
                 float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
                 float3 normalWS = TransformObjectToWorldNormal(input.normalOS);
 
-            #if _CASTING_PUNCTUAL_LIGHT_SHADOW
-                float3 lightDirectionWS = normalize(_LightPosition - positionWS);
-            #else
-                float3 lightDirectionWS = _LightDirection;
-            #endif
-
-                float4 positionCS = TransformWorldToHClip(ApplyShadowBias(positionWS, normalWS, lightDirectionWS));
+                float4 positionCS = TransformWorldToHClip(ApplyShadowBias(positionWS, normalWS, _LightDirection));
             #if UNITY_REVERSED_Z
                 positionCS.z = min(positionCS.z, UNITY_NEAR_CLIP_VALUE);
             #else
@@ -995,7 +1007,6 @@ Shader "CartoonRacer/TrackSurface"
             #pragma target 3.0
             #pragma vertex DepthOnlyVert
             #pragma fragment DepthOnlyFrag
-            #pragma multi_compile_instancing
 
             struct Attributes
             {
@@ -1044,7 +1055,6 @@ Shader "CartoonRacer/TrackSurface"
             #pragma target 3.0
             #pragma vertex DepthNormalsVert
             #pragma fragment DepthNormalsFrag
-            #pragma multi_compile_instancing
 
             struct Attributes
             {

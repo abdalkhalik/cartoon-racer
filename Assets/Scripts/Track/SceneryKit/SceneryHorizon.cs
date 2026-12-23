@@ -70,7 +70,10 @@ namespace CartoonRacer
             go.isStatic = true;
             var mr = go.GetComponent<MeshRenderer>();
             if (mr != null)
+            {
                 mr.shadowCastingMode = ShadowCastingMode.Off;
+                if (LightWorldHelper.IsLight) mr.receiveShadows = false;
+            }
             return go;
         }
 
@@ -169,7 +172,10 @@ namespace CartoonRacer
             go.isStatic = true;
             var mr = go.GetComponent<MeshRenderer>();
             if (mr != null)
+            {
                 mr.shadowCastingMode = ShadowCastingMode.Off;
+                if (LightWorldHelper.IsLight) mr.receiveShadows = false;
+            }
             return go;
         }
 
@@ -182,6 +188,7 @@ namespace CartoonRacer
                                     float baseHeight, float spireAmp, float ridgeDepth,
                                     Color lowCol, Color midCol, Color highCol, int seed)
         {
+            if (LightWorldHelper.IsLight) segments = Mathf.Max(28, segments / 2);
             const int profileCount = 4;
             var verts = new Vector3[profileCount * segments];
             var cols = new Color[profileCount * segments];
@@ -247,6 +254,7 @@ namespace CartoonRacer
                                       float mesaPlateauBias,
                                       Color lowCol, Color midCol, Color highCol, int seed)
         {
+            if (LightWorldHelper.IsLight) segments = Mathf.Max(20, segments / 2);
             // 5 cross-section stations from inner skirt up to plateau crest and down outer back slope.
             const int profileCount = 5;
             var verts = new Vector3[profileCount * segments];
@@ -416,7 +424,10 @@ namespace CartoonRacer
             go.isStatic = true;
             var mr = go.GetComponent<MeshRenderer>();
             if (mr != null)
+            {
                 mr.shadowCastingMode = ShadowCastingMode.Off;
+                if (LightWorldHelper.IsLight) mr.receiveShadows = false;
+            }
             return go;
         }
 
@@ -599,7 +610,10 @@ namespace CartoonRacer
             go.isStatic = true;
             var mr = go.GetComponent<MeshRenderer>();
             if (mr != null)
+            {
                 mr.shadowCastingMode = ShadowCastingMode.Off;
+                if (LightWorldHelper.IsLight) mr.receiveShadows = false;
+            }
 
             if (volcanoGlowBuilder != null && volcanoGlowBuilder.TriangleCount > 0)
             {
@@ -609,7 +623,10 @@ namespace CartoonRacer
                 glowGo.isStatic = true;
                 var gmr = glowGo.GetComponent<MeshRenderer>();
                 if (gmr != null)
+                {
                     gmr.shadowCastingMode = ShadowCastingMode.Off;
+                    if (LightWorldHelper.IsLight) gmr.receiveShadows = false;
+                }
             }
 
             return go;
@@ -942,7 +959,7 @@ namespace CartoonRacer
         static void AddVolcanoCalderaRing(SceneryMeshBuilder b, Vector3 center, float baseY,
                                           float rx, float rz, int seed)
         {
-            const int azSegs = 88;
+            int azSegs = LightWorldHelper.IsLight ? 44 : 88;
             const int rows = 5;
             float[] rOffs = { -46f, -18f, 0f, 30f, 68f };
             float[] hFrac = { 0.00f, 0.52f, 1.00f, 0.74f, 0.00f };
@@ -1051,7 +1068,7 @@ namespace CartoonRacer
                                        Vector3 baseCenter, Vector3 trackMid,
                                        float baseRx, float baseRz, float craterRadius, float height, int seed)
         {
-            const int sides = 44;
+            int sides = LightWorldHelper.IsLight ? 24 : 44;
             float[] elevRings = { 0.00f, 0.14f, 0.30f, 0.48f, 0.67f, 0.85f, 1.00f };
             float trackFacingAng = Mathf.Atan2(trackMid.z - baseCenter.z, trackMid.x - baseCenter.x);
 
@@ -1168,7 +1185,7 @@ namespace CartoonRacer
             Vector3 driftDir = new Vector3(0.88f, 0f, 0.47f).normalized;
             Vector3 driftSide = Vector3.Cross(Vector3.up, driftDir).normalized;
 
-            const int plumeLobes = 11;
+            int plumeLobes = LightWorldHelper.IsLight ? 7 : 11;
             for (int p = 0; p < plumeLobes; p++)
             {
                 float u = p / (float)(plumeLobes - 1);
@@ -1538,7 +1555,10 @@ namespace CartoonRacer
             go.isStatic = true;
             var mr = go.GetComponent<MeshRenderer>();
             if (mr != null)
+            {
                 mr.shadowCastingMode = ShadowCastingMode.Off;
+                if (LightWorldHelper.IsLight) mr.receiveShadows = false;
+            }
 
             EmitHorizonGlowChild(go.transform, "HorizonGlowA_" + def.Theme, glowABuilder, glowACol, glowInt);
             EmitHorizonGlowChild(go.transform, "HorizonGlowB_" + def.Theme, glowBBuilder, glowBCol, glowInt);
@@ -1556,7 +1576,10 @@ namespace CartoonRacer
             child.isStatic = true;
             var mr = child.GetComponent<MeshRenderer>();
             if (mr != null)
+            {
                 mr.shadowCastingMode = ShadowCastingMode.Off;
+                if (LightWorldHelper.IsLight) mr.receiveShadows = false;
+            }
         }
 
         /// <summary>

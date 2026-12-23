@@ -306,7 +306,8 @@ namespace CartoonRacer
             float colGap = wide ? 28f : 22f;
             float detailW = Mathf.Max(680f, width - margin * 2f - listW - colGap);
             float topY = 114f;
-            float availH = Mathf.Clamp(height - topY - 24f, 540f, 620f);
+            float availH = Mathf.Max(540f, height - topY - 24f);
+            bool tall = availH > 620f;
 
             _cupsSlide.SnapToRest();
 
@@ -314,11 +315,13 @@ namespace CartoonRacer
             _cupsTitleRt.anchoredPosition = new Vector2(margin + 86f, -24f);
             _cupsStarsPillRt.anchoredPosition = new Vector2(-margin, -28f);
 
-            // Left cup list.
+            // Left cup list: fills the full vertical height on 16:10 / 4:3 tablets, unchanged on 20:9 phones.
             int cupCount = Cups.All.Length;
-            float itemGap = 8f;
-            float itemH = Mathf.Clamp(Mathf.Floor((availH - (cupCount - 1) * itemGap) / cupCount), 66f, 76f);
-            _cupsListRt.sizeDelta = new Vector2(listW, cupCount * itemH + (cupCount - 1) * itemGap);
+            float itemGap = tall ? 12f : 8f;
+            float maxItemH = tall ? 104f : 76f;
+            float itemH = Mathf.Clamp(Mathf.Floor((availH - (cupCount - 1) * itemGap) / cupCount), 66f, maxItemH);
+            float listH = cupCount * itemH + (cupCount - 1) * itemGap;
+            _cupsListRt.sizeDelta = new Vector2(listW, listH);
             _cupsListRt.anchoredPosition = new Vector2(margin, -topY);
 
             for (int i = 0; i < cupCount; i++)
@@ -332,17 +335,20 @@ namespace CartoonRacer
                 if (nameRt != null) nameRt.sizeDelta = new Vector2(listW - 116f, itemH - 12f);
             }
 
-            // Right detail panel.
-            _cupDetailRt.sizeDelta = new Vector2(detailW, availH);
+            // Right detail panel matches the cup list height on tablets so no lower void remains.
+            float detailH = tall ? listH : availH;
+            _cupDetailRt.sizeDelta = new Vector2(detailW, detailH);
             _cupDetailRt.anchoredPosition = new Vector2(-margin, -topY);
 
             float pad = wide ? 28f : 24f;
             float innerW = detailW - pad * 2f;
 
-            // 4 Race cards row.
+            // 4 Race cards row (keeps card proportions across widths & heights).
             float raceGap = wide ? 18f : 14f;
             float raceW = Mathf.Floor((innerW - 3f * raceGap) / 4f);
-            float racePicH = wide ? 124f : 112f;
+            float racePicH = tall
+                ? Mathf.Clamp(Mathf.Floor(raceW * 0.64f), 118f, 152f)
+                : (wide ? 124f : 112f);
             _cupRacesRowRt.sizeDelta = new Vector2(innerW, racePicH + 42f);
             _cupRacesRowRt.anchoredPosition = new Vector2(pad, -90f);
 
@@ -363,28 +369,43 @@ namespace CartoonRacer
             // Bottom-left standings & bottom-right action/confirm area.
             float actionW = wide ? 360f : Mathf.Clamp(innerW * 0.39f, 300f, 336f);
             float standW = Mathf.Max(340f, innerW - actionW - 22f);
-            float rowH = 44f;
-            float rowGap = 6f;
+            float rowGap = tall ? 10f : 6f;
+            float lowerTop = 90f + racePicH + 42f + 22f;
+            float lowerAvail = Mathf.Max(250f, detailH - lowerTop - 28f);
+            float rowH = tall
+                ? Mathf.Clamp(Mathf.Floor((lowerAvail - (CupStandingRows - 1) * rowGap) / CupStandingRows), 48f, 76f)
+                : 44f;
             float standH = CupStandingRows * rowH + (CupStandingRows - 1) * rowGap;
+            float portraitSize = tall ? Mathf.Clamp(rowH - 12f, 36f, 54f) : 36f;
+            float nameX = 46f + portraitSize + 12f;
+            float standBottom = tall ? (28f + Mathf.Floor(Mathf.Max(0f, (lowerAvail - standH) * 0.5f))) : 24f;
 
             _cupStandingsRt.sizeDelta = new Vector2(standW, standH);
-            _cupStandingsRt.anchoredPosition = new Vector2(pad, 24f);
+            _cupStandingsRt.anchoredPosition = new Vector2(pad, standBottom);
             for (int i = 0; i < CupStandingRows; i++)
             {
-                _cupRowRts[i].sizeDelta = new Vector2(standW, rowH);
-                _cupRowRts[i].anchoredPosition = new Vector2(0f, -i * (rowH + rowGap));
-                var nameRt = _cupRowRts[i].Find("Name") as RectTransform;
-                if (nameRt != null) nameRt.sizeDelta = new Vector2(standW - 180f, 38f);
+                var rowRt = _cupRowRts[i];
+                rowRt.sizeDelta = new Vector2(standW, rowH);
+                rowRt.anchoredPosition = new Vector2(0f, -i * (rowH + rowGap));
+                var picRt = rowRt.Find("Portrait") as RectTransform;
+                if (picRt != null) picRt.sizeDelta = new Vector2(portraitSize, portraitSize);
+                var nameRt = rowRt.Find("Name") as RectTransform;
+                if (nameRt != null)
+                {
+                    nameRt.anchoredPosition = new Vector2(nameX, 0f);
+                    nameRt.sizeDelta = new Vector2(Mathf.Max(120f, standW - nameX - 86f), 38f);
+                }
             }
 
+            float actionBottom = tall ? (28f + Mathf.Floor(Mathf.Max(0f, (lowerAvail - 180f) * 0.5f))) : 26f;
             _cupActionAreaRt.sizeDelta = new Vector2(actionW, 180f);
-            _cupActionAreaRt.anchoredPosition = new Vector2(-pad, 26f);
+            _cupActionAreaRt.anchoredPosition = new Vector2(-pad, actionBottom);
             var prizeRt = _cupActionAreaRt.Find("Prize") as RectTransform;
             if (prizeRt != null) prizeRt.sizeDelta = new Vector2(actionW, 38f);
             _cupStartBtnRt.sizeDelta = new Vector2(actionW, 108f);
 
             _cupConfirmAreaRt.sizeDelta = new Vector2(actionW, 180f);
-            _cupConfirmAreaRt.anchoredPosition = new Vector2(-pad, 26f);
+            _cupConfirmAreaRt.anchoredPosition = new Vector2(-pad, actionBottom);
             var confBody = _cupConfirmAreaRt.Find("Body");
             var promptRt = confBody.Find("Prompt") as RectTransform;
             if (promptRt != null) promptRt.sizeDelta = new Vector2(actionW - 24f, 68f);

@@ -40,6 +40,7 @@ Shader "CartoonRacer/GradientSky"
             #pragma target 3.0
             #pragma vertex vert
             #pragma fragment frag
+            #pragma multi_compile_fragment _ _CR_LIGHT
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
@@ -104,6 +105,12 @@ Shader "CartoonRacer/GradientSky"
             float CloudFbm(float2 p)
             {
                 p += float2(19.3, 41.7);
+            #if defined(_CR_LIGHT)
+                float v = 0.66 * ValueNoise(p);
+                p = RotateOctave(p) * 2.02 + float2(13.1, 7.7);
+                v += 0.34 * ValueNoise(p);
+                return v;
+            #else
                 float v = 0.0;
                 v += 0.50 * ValueNoise(p);
                 p = RotateOctave(p) * 2.02 + float2(13.1, 7.7);
@@ -113,6 +120,7 @@ Shader "CartoonRacer/GradientSky"
                 p = RotateOctave(p) * 2.01 + float2(47.2, 11.9);
                 v += 0.10 * ValueNoise(p);
                 return v;
+            #endif
             }
 
             Varyings vert(Attributes input)
@@ -148,6 +156,7 @@ Shader "CartoonRacer/GradientSky"
                     half3 belowCol = _BottomColor.rgb;
 
                     // Visible distant sea & sunlit land patchwork below plane levels.
+                #if !defined(_CR_LIGHT)
                     if (_BelowDetail > 0.001)
                     {
                         float2 groundUV = dir.xz / (down + 0.14) * 1.15;
@@ -163,6 +172,7 @@ Shader "CartoonRacer/GradientSky"
                         float detailFade = smoothstep(0.015, 0.22, down) * saturate(_BelowDetail);
                         belowCol = lerp(belowCol, surfaceCol, (half)detailFade);
                     }
+                #endif
 
                     col = lerp(_HorizonColor.rgb, belowCol, (half)groundT);
                 }
@@ -197,11 +207,13 @@ Shader "CartoonRacer/GradientSky"
                     half3 cloudCol = lerp(cloudBase, cloudLit, (half)lerp(0.32, 1.0, core));
 
                     // Soft non-strobing sheet-lightning illumination inside storm clouds.
+                #if !defined(_CR_LIGHT)
                     if (_LightningFlash > 0.001)
                     {
                         float flashZone = smoothstep(0.25, 0.85, n) * smoothstep(0.08, 0.55, dir.y);
                         cloudCol += half3(0.62h, 0.74h, 0.96h) * (half)(_LightningFlash * flashZone * 0.95);
                     }
+                #endif
 
                     half blend = (half)(cloudMask * horizonFade * lerp(0.58, 0.92, coverage));
                     col = lerp(col, cloudCol, blend);

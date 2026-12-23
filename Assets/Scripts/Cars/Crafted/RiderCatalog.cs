@@ -174,11 +174,12 @@ namespace CartoonRacer
         }
 
         /// <summary>
-        /// Loads the requested rider asset (hi or lo). If a lo asset is requested and missing while
-        /// hi exists, falls back to hi; returns null if neither asset exists yet.
+        /// Loads the requested rider asset (hi or lo). On Light tier always loads <c>_lo</c>.
+        /// If a lo asset is requested and missing while hi exists, falls back to hi; returns null if neither exists.
         /// </summary>
         public static CraftedAsset LoadAsset(string id, bool hi)
         {
+            if (LookSettings.Current == LookTier.Classic) hi = false;
             CraftedAsset asset = CraftedAsset.Load(AssetName(id, hi));
             if (asset == null && !hi)
                 asset = CraftedAsset.Load(AssetName(id, true));

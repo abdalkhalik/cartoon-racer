@@ -76,6 +76,7 @@ namespace CartoonRacer
 
         void HandleCrash(float strength)
         {
+            if (LookSettings.Current == LookTier.Classic) return;
             if (strength < MinImpactStrength) return;
             float now = Time.time;
             if (now - _lastCrashTime < CrashCooldown) return;

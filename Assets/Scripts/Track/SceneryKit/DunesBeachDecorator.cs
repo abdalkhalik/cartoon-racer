@@ -179,6 +179,7 @@ namespace CartoonRacer
                     Mathf.Sin(ang) * oasis.RadiusZ * rMul, 0f);
                 if (!field.IsClearOfRoad(pos, field.HalfWidth + 6.5f)) continue;
                 if (!BiomePlaceUtil.HasSpace(placed, pos.x, pos.z, 2.2f)) continue;
+                if (!LightWorldHelper.KeepTreeOnLight()) continue;
 
                 pos.y = TrackTerrain.SampleHeight(pos.x, pos.z) - 0.18f;
                 float sc = 0.92f + 0.48f * SceneryNoise.Hash(k, seed, 17);
@@ -1057,6 +1058,7 @@ namespace CartoonRacer
                 if (!IsDryBeachLand(layout, field, pos.x, pos.z, -2.5f)) continue;
                 if (IsNearPier(layout, pos, 13f)) continue;
                 if (!BiomePlaceUtil.HasSpace(placed, pos.x, pos.z, 3.3f)) continue;
+                if (!LightWorldHelper.KeepTreeOnLight()) continue;
 
                 pos.y = TrackTerrain.SampleHeight(pos.x, pos.z) - 0.18f;
                 // Strictly orient local +Z (the palm lean vector) radially OUTWARD from groveCenter (+/- 12 deg max)!
@@ -1074,6 +1076,7 @@ namespace CartoonRacer
             // Lush coastal green & flowering hibiscus bushes carpeting the palm grove floor!
             for (int bIdx = 0; bIdx < bushCount; bIdx++)
             {
+                if (!LightWorldHelper.KeepClutterOnLight()) continue;
                 float ba = (bIdx / (float)Mathf.Max(1, bushCount)) * (Mathf.PI * 2f) + SceneryNoise.Hash(bIdx, seed, 53);
                 float br = 0.8f + (maxRingR + 1.8f) * SceneryNoise.Hash(bIdx, seed, 59);
                 Vector3 bPos = groveCenter + new Vector3(Mathf.Cos(ba) * br, 0f, Mathf.Sin(ba) * br);

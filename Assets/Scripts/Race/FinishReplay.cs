@@ -38,6 +38,16 @@ namespace CartoonRacer
         const float MinWaterClearance = 1.45f;
         const float CalmCameraFov = 58f;
 
+        // Shared narrow-screen adaptation (identical formula to CameraFollow: untouched >= 1.9, <= +9 deg vFOV & pull-back below 1.9).
+        const float NarrowAspectThreshold = 1.9f;
+        const float NarrowTabletRefAspect = 4f / 3f;
+        const float MaxNarrowFovAdd = 9.0f;
+        const float NarrowTargetEffAspect = 2.12f;
+        const float MaxNarrowDistScale = 1.85f;
+        const float NarrowHeightScaleShare = 0.72f;
+        const float AspectSmoothRate = 8.0f;
+        const float MaxReplayFov = 78f;
+
         // ---- Reduced effects preference & global time safety guard ---------------------
         static bool _reducedLoaded;
         static bool _reducedPref;
@@ -141,6 +151,8 @@ namespace CartoonRacer
         Vector3 _camCurrentPos;
         Quaternion _camCurrentRot;
         float _cutBaseFov = 52f;
+        float _cutDistScale = 1f;
+        float _smoothAspect = 16f / 9f;
         bool _calmCamInitialized;
 
         void Awake()
@@ -276,6 +288,8 @@ namespace CartoonRacer
                 _elapsed = 0f;
                 _activeCut = -1;
                 _calmCamInitialized = false;
+                _smoothAspect = ResolveViewportAspect();
+                _cutDistScale = 1f;
 
                 if (!_reducedMode)
                 {
@@ -481,7 +495,13 @@ namespace CartoonRacer
             {
                 // Single calm elevated three-quarter camera: no cuts, no sudden motion.
                 _cutBaseFov = CalmCameraFov;
-                Vector3 calmDesired = _target.position - fwd * 8.6f + right * 2.6f + Vector3.up * 4.2f;
+                float calmFov, calmDistScale, calmHeightScale;
+                ComputeNarrowScreenAdaptation(_cutBaseFov, out calmFov, out calmDistScale, out calmHeightScale);
+                _cutDistScale = calmDistScale;
+                Vector3 calmDesired = _target.position
+                    - fwd * (8.6f * calmDistScale)
+                    + right * (2.6f * calmDistScale)
+                    + Vector3.up * (4.2f * calmHeightScale);
                 _cutAnchorPos = ValidateCameraPosition(aimPoint, calmDesired, courseCenter.y);
                 _cutDriftVel = Vector3.zero;
                 _camCurrentPos = _cutAnchorPos;
@@ -534,13 +554,23 @@ namespace CartoonRacer
                     break;
             }
 
+            float cutFov, cutDistScale, cutHeightScale;
+            ComputeNarrowScreenAdaptation(_cutBaseFov, out cutFov, out cutDistScale, out cutHeightScale);
+            _cutDistScale = cutDistScale;
+
+            float scaledSideDist = Mathf.Min(sideDist * cutDistScale, Mathf.Max(sideDist, halfWidth * 0.88f));
+            float scaledForward = forwardOffset * cutDistScale;
+            float scaledHeight = heightOffset * cutHeightScale;
+
             float baseY = _isPlaneLevel ? _target.position.y : courseCenter.y;
             Vector3 chosen;
             if (!TryPickSafeCutPosition(aimPoint, _target.position, fwd, right, baseY,
-                prefSide, sideDist, forwardOffset, heightOffset, out chosen))
+                prefSide, scaledSideDist, scaledForward, scaledHeight, cutDistScale, out chosen))
             {
                 // Guaranteed safe fallback right behind/above the target.
-                Vector3 fallback = _target.position - fwd * 6.5f + Vector3.up * 3.8f;
+                Vector3 fallback = _target.position
+                    - fwd * (6.5f * cutDistScale)
+                    + Vector3.up * (3.8f * cutHeightScale);
                 chosen = ValidateCameraPosition(aimPoint, fallback, baseY);
             }
 
@@ -554,6 +584,8 @@ namespace CartoonRacer
         {
             if (_cam == null || _target == null) return;
 
+            UpdateSmoothAspect(udt);
+
             Vector3 aimPoint = GetAimPoint();
             Vector3 fwd, right, courseCenter;
             float halfWidth;
@@ -562,7 +594,12 @@ namespace CartoonRacer
 
             if (_reducedMode)
             {
-                Vector3 desired = _target.position - fwd * 8.6f + right * 2.6f + Vector3.up * 4.2f;
+                float calmFov, calmDistScale, calmHeightScale;
+                ComputeNarrowScreenAdaptation(CalmCameraFov, out calmFov, out calmDistScale, out calmHeightScale);
+                Vector3 desired = _target.position
+                    - fwd * (8.6f * calmDistScale)
+                    + right * (2.6f * calmDistScale)
+                    + Vector3.up * (4.2f * calmHeightScale);
                 Vector3 safe = ValidateCameraPosition(aimPoint, desired, baseY);
                 if (!_calmCamInitialized)
                 {
@@ -582,13 +619,23 @@ namespace CartoonRacer
                     : wantRot;
 
                 _cam.transform.SetPositionAndRotation(_camCurrentPos, _camCurrentRot);
-                _cam.fieldOfView = CalmCameraFov;
+                _cam.fieldOfView = calmFov;
                 return;
             }
 
             // Gentle cinematic camera drift, continuously checked for scenery/walls/water.
             _cutAnchorPos += _cutDriftVel * udt;
-            Vector3 liveSafe = ValidateCameraPosition(aimPoint, _cutAnchorPos, baseY);
+
+            float dummyFov, liveDistScale, dummyHeightScale;
+            ComputeNarrowScreenAdaptation(_cutBaseFov, out dummyFov, out liveDistScale, out dummyHeightScale);
+            Vector3 desiredAnchor = _cutAnchorPos;
+            if (Mathf.Abs(liveDistScale - _cutDistScale) > 0.002f && _cutDistScale > 0.1f)
+            {
+                float ratio = liveDistScale / _cutDistScale;
+                desiredAnchor = aimPoint + (_cutAnchorPos - aimPoint) * ratio;
+            }
+
+            Vector3 liveSafe = ValidateCameraPosition(aimPoint, desiredAnchor, baseY);
             _camCurrentPos = liveSafe;
 
             Quaternion desiredRot = LookAtAim(_camCurrentPos, aimPoint, fwd);
@@ -600,12 +647,61 @@ namespace CartoonRacer
 
             // Keep the full vehicle comfortably in frame if it whips very close to a trackside cut.
             float dist = Vector3.Distance(_camCurrentPos, aimPoint);
-            float targetFov = dist < 5.2f
+            float baseTargetFov = dist < 5.2f
                 ? Mathf.Clamp(_cutBaseFov + (5.2f - dist) * 4.2f, _cutBaseFov, 74f)
                 : _cutBaseFov;
+            float targetFov, unusedScale, unusedHeight;
+            ComputeNarrowScreenAdaptation(baseTargetFov, out targetFov, out unusedScale, out unusedHeight);
+            targetFov = Mathf.Min(targetFov, MaxReplayFov);
+
             _cam.fieldOfView = udt > 0f
                 ? Mathf.Lerp(_cam.fieldOfView, targetFov, 1f - Mathf.Exp(-8f * udt))
                 : targetFov;
+        }
+
+        float ResolveViewportAspect()
+        {
+            float raw = _cam != null && _cam.aspect > 0.01f
+                ? _cam.aspect
+                : (float)Screen.width / Mathf.Max(1, Screen.height);
+            return Mathf.Clamp(raw, 0.5f, 3.5f);
+        }
+
+        void UpdateSmoothAspect(float udt)
+        {
+            float live = ResolveViewportAspect();
+            if (udt <= 0f || Mathf.Abs(live - _smoothAspect) < 0.0005f)
+                _smoothAspect = live;
+            else
+                _smoothAspect = Mathf.Lerp(_smoothAspect, live, 1f - Mathf.Exp(-AspectSmoothRate * udt));
+        }
+
+        void ComputeNarrowScreenAdaptation(
+            float baseVFovDeg,
+            out float effectiveFovDeg,
+            out float distScale,
+            out float heightScale)
+        {
+            float aspect = Mathf.Max(_smoothAspect, 0.5f);
+            if (aspect >= NarrowAspectThreshold)
+            {
+                effectiveFovDeg = baseVFovDeg;
+                distScale = 1f;
+                heightScale = 1f;
+                return;
+            }
+
+            float t = Mathf.Clamp01((NarrowAspectThreshold - aspect) / (NarrowAspectThreshold - NarrowTabletRefAspect));
+            float fovAdd = t * MaxNarrowFovAdd;
+            effectiveFovDeg = Mathf.Min(baseVFovDeg + fovAdd, MaxReplayFov);
+
+            float baseTanHalf = Mathf.Tan(baseVFovDeg * 0.5f * Mathf.Deg2Rad);
+            float effTanHalf = Mathf.Tan(effectiveFovDeg * 0.5f * Mathf.Deg2Rad);
+            float tanRatio = baseTanHalf > 0.001f ? (effTanHalf / baseTanHalf) : 1f;
+
+            float targetEffAspect = Mathf.Lerp(NarrowAspectThreshold, NarrowTargetEffAspect, t);
+            distScale = Mathf.Clamp(targetEffAspect / Mathf.Max(0.2f, aspect * tanRatio), 1f, MaxNarrowDistScale);
+            heightScale = Mathf.Lerp(1f, distScale, NarrowHeightScaleShare);
         }
 
         bool TryPickSafeCutPosition(
@@ -618,6 +714,7 @@ namespace CartoonRacer
             float sideDist,
             float forwardOffset,
             float heightOffset,
+            float distScale,
             out Vector3 bestPos)
         {
             // Candidate order: preferred side -> opposite side -> higher preferred side -> rear 3/4.
@@ -639,12 +736,12 @@ namespace CartoonRacer
                         candidate.y = baseY + heightOffset + 2.0f;
                         break;
                     case 3:
-                        candidate = targetPos - fwd * 6.5f + right * (prefSide * sideDist * 0.75f);
+                        candidate = targetPos - fwd * (6.5f * distScale) + right * (prefSide * sideDist * 0.75f);
                         candidate.y = baseY + heightOffset + 1.4f;
                         break;
                     default:
-                        candidate = targetPos - fwd * 7.2f;
-                        candidate.y = baseY + 4.2f;
+                        candidate = targetPos - fwd * (7.2f * distScale);
+                        candidate.y = baseY + 4.2f * Mathf.Lerp(1f, distScale, NarrowHeightScaleShare);
                         break;
                 }
 

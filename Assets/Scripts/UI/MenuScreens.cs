@@ -45,7 +45,9 @@ namespace CartoonRacer
         Text _menuCoinsLabel;
 
         RectTransform _menuRaceRt;
+        RectTransform _menuRaceSubRt;
         Text _menuRaceSubLabel;
+        string _menuRaceSubFullText = "Level 1, Sunny Meadow";
         RawImage _menuRaceThumbRaw;
         Image _menuRaceThumbVehIcon;
         Image _menuRaceThumbLockIcon;
@@ -447,12 +449,10 @@ namespace CartoonRacer
             var raceWordRt = UiKit.Box("RaceWord", raceBody, new Vector2(0f, 1f), 24f, 14f, 270f, 92f);
             UiKit.Label("Text", raceWordRt, "Race", 82, UiKit.Ink, TextAnchor.MiddleLeft, false);
 
-            var raceSubRt = UiKit.Box("RaceSub", raceBody, new Vector2(0f, 0f), 24f, 20f, 276f, 44f);
-            _menuRaceSubLabel = UiKit.Label("Text", raceSubRt, "Level 1, Sunny Meadow", 26, UiKit.Ink, TextAnchor.MiddleLeft, false);
-            _menuRaceSubLabel.horizontalOverflow = HorizontalWrapMode.Wrap;
-            _menuRaceSubLabel.resizeTextForBestFit = true;
-            _menuRaceSubLabel.resizeTextMinSize = 18;
-            _menuRaceSubLabel.resizeTextMaxSize = 26;
+            _menuRaceSubRt = UiKit.Box("RaceSub", raceBody, new Vector2(0f, 0f), 24f, 20f, 276f, 44f);
+            _menuRaceSubLabel = UiKit.Label("Text", _menuRaceSubRt, _menuRaceSubFullText, 26, UiKit.Ink, TextAnchor.MiddleLeft, false);
+            _menuRaceSubLabel.horizontalOverflow = HorizontalWrapMode.Overflow;
+            _menuRaceSubLabel.verticalOverflow = VerticalWrapMode.Overflow;
 
             var racePicRt = UiKit.Box("LevelPic", raceBody, new Vector2(1f, 0.5f), 16f, 0f, 192f, 136f);
             BuildLevelThumb(racePicRt, 16f, out _menuRaceThumbRaw, out _menuRaceThumbVehIcon,
@@ -563,11 +563,19 @@ namespace CartoonRacer
                 float picW = wide ? 194f : 168f;
                 var picRt = raceBody.Find("LevelPic") as RectTransform;
                 if (picRt != null) picRt.sizeDelta = new Vector2(picW, 136f);
-                var subRt = raceBody.Find("RaceSub") as RectTransform;
-                if (subRt != null) subRt.sizeDelta = new Vector2(stackW - picW - 56f, 44f);
+                float subW = stackW - picW - (wide ? 56f : 52f);
+                if (_menuRaceSubRt != null) _menuRaceSubRt.sizeDelta = new Vector2(subW, 44f);
+                FitMenuRaceSubtitle(subW);
             }
 
             _menuSlide.UpdateRestPositions();
+        }
+
+        void FitMenuRaceSubtitle(float maxWidth)
+        {
+            if (_menuRaceSubLabel == null) return;
+            float w = maxWidth > 10f ? maxWidth : (_menuRaceSubRt != null ? _menuRaceSubRt.sizeDelta.x : 250f);
+            UiKit.FitSingleLineWithEllipsis(_menuRaceSubLabel, _menuRaceSubFullText, w, 26, 16);
         }
 
         void RefreshMenu()
@@ -581,8 +589,8 @@ namespace CartoonRacer
             int next = ResolveNextRaceLevel();
             if (Levels.All != null && next >= 0 && next < Levels.All.Length)
             {
-                if (_menuRaceSubLabel != null)
-                    _menuRaceSubLabel.text = "Level " + UiKit.Number(next + 1) + ", " + Levels.All[next].Name;
+                _menuRaceSubFullText = "Level " + UiKit.Number(next + 1) + ", " + Levels.All[next].Name;
+                FitMenuRaceSubtitle(_menuRaceSubRt != null ? _menuRaceSubRt.sizeDelta.x : 250f);
                 ApplyLevelThumb(next, _menuRaceThumbRaw, _menuRaceThumbVehIcon, _menuRaceThumbLockIcon,
                     locked: false, showLockIcon: false);
             }
@@ -661,7 +669,7 @@ namespace CartoonRacer
         {
             bool showQuit = ShowQuitButton();
             float plateH = showQuit ? 576f : 494f;
-            const float plateW = 660f;
+            const float plateW = 740f;
 
             _settingsRoot = UiKit.Stretch("SettingsOverlay", _root);
             _settingsSlide = _settingsRoot.gameObject.AddComponent<UiSlideGroup>();
@@ -697,22 +705,39 @@ namespace CartoonRacer
             float y = 96f;
             const float rowStep = 76f;
 
-            // Row 1: Graphics (Classic, Balanced, Best)
-            AddSettingsRowLabel(body, y, "Graphics");
-            string[] gfxNames = { "Classic", "Balanced", "Best" };
-            _gfxBtnFills = new Image[3];
-            _gfxBtnLabels = new Text[3];
-            for (int i = 0; i < 3; i++)
+            // Row 1: Graphics (Automatic, Light, Standard, Best)
+            var gfxLabelRt = UiKit.Box("Label_Graphics", body, new Vector2(0f, 1f), 30f, y, 148f, 64f);
+            UiKit.Label("Text", gfxLabelRt, "Graphics", 28, UiKit.Ink, TextAnchor.MiddleLeft, false);
+
+            LookChoice[] gfxChoices = { LookChoice.Automatic, LookChoice.Light, LookChoice.Standard, LookChoice.Best };
+            string[] gfxNames = { "Automatic", "Light", "Standard", "Best" };
+            float[] gfxWidths = { 148f, 102f, 136f, 100f };
+            const float gfxGap = 10f;
+
+            _gfxBtnFills = new Image[4];
+            _gfxBtnLabels = new Text[4];
+
+            float rightCursor = 26f;
+            for (int i = 3; i >= 0; i--)
             {
-                int idx = i;
-                var rt = UiKit.Box("Gfx_" + i, body, new Vector2(1f, 1f), 26f + (2 - i) * 128f, y, 120f, 64f);
-                UiKit.PlateButtonWithRadius(rt, gfxNames[i], 22, UiKit.Row, UiKit.Ink, () =>
+                LookChoice choice = gfxChoices[i];
+                float w = gfxWidths[i];
+                var rt = UiKit.Box("Gfx_" + i, body, new Vector2(1f, 1f), rightCursor, y, w, 64f);
+                UiKit.PlateButtonWithRadius(rt, gfxNames[i], 20, UiKit.Row, UiKit.Ink, () =>
                 {
-                    SetGraphicsTier((LookTier)idx);
+                    SetGraphicsChoice(choice);
                 }, 16f, true);
                 var b = rt.Find("Body");
                 _gfxBtnFills[i] = b.GetComponent<Image>();
-                _gfxBtnLabels[i] = b.GetComponentInChildren<Text>();
+                Text lbl = b.GetComponentInChildren<Text>();
+                if (lbl != null)
+                {
+                    lbl.resizeTextForBestFit = true;
+                    lbl.resizeTextMinSize = 18;
+                    lbl.resizeTextMaxSize = 20;
+                }
+                _gfxBtnLabels[i] = lbl;
+                rightCursor += w + gfxGap;
             }
             y += rowStep;
 
@@ -816,10 +841,11 @@ namespace CartoonRacer
 
         void RefreshSettings()
         {
-            int tier = (int)LookSettings.Current;
-            for (int i = 0; i < 3; i++)
+            LookChoice activeChoice = LookSettings.Choice;
+            int selectedIdx = activeChoice == LookChoice.Automatic ? 0 : (int)activeChoice + 1;
+            for (int i = 0; i < _gfxBtnFills.Length; i++)
             {
-                bool on = i == tier;
+                bool on = i == selectedIdx;
                 if (_gfxBtnFills[i] != null) _gfxBtnFills[i].color = on ? UiKit.Yellow : UiKit.Row;
                 if (_gfxBtnLabels[i] != null) _gfxBtnLabels[i].color = on ? UiKit.Ink : UiKit.Muted;
             }
@@ -847,10 +873,11 @@ namespace CartoonRacer
             }
         }
 
-        void SetGraphicsTier(LookTier tier)
+        void SetGraphicsChoice(LookChoice choice)
         {
-            if (LookSettings.Current == tier) return;
-            LookSettings.Current = tier;
+            if (LookSettings.Choice == choice) return;
+            LookSettings.Choice = choice;
+            DeviceTier.ApplyRenderScaleForTier(LookSettings.Current);
             if (_ui != null && _ui.OnLookTierChanged != null)
                 _ui.OnLookTierChanged();
             else if (GameDirector.Instance != null)

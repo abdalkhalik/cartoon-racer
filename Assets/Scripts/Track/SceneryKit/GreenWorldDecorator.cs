@@ -447,6 +447,7 @@ namespace CartoonRacer
                     if (!field.IsClearOfRoad(p, half + 9.5f) || !field.IsClearOfShortcut(p, 10f)) continue;
                     if (IsInsideAnyPond(ponds, p.x, p.z, 5f) || IsNearLane(lane, p.x, p.z, 5.5f)) continue;
                     if (!HasSpace(placed, p.x, p.z, 3.6f)) continue;
+                    if (!LightWorldHelper.KeepTreeOnLight()) continue;
 
                     p.y = field.SampleVisualY(p.x, p.z);
                     int variant = ((col + r) % 3); // alternating pink & white blossoms
@@ -538,7 +539,8 @@ namespace CartoonRacer
                     {
                         Vector3 tp = (a + b) * 0.5f + right * (side * (lane.HalfWidth + Random.Range(4.8f, 7.5f)));
                         if (field.IsClearOfRoad(tp, half + 9.0f) && field.IsClearOfShortcut(tp, 9.5f)
-                            && !IsInsideAnyPond(ponds, tp.x, tp.z, 4.5f) && HasSpace(placed, tp.x, tp.z, 4.2f))
+                            && !IsInsideAnyPond(ponds, tp.x, tp.z, 4.5f) && HasSpace(placed, tp.x, tp.z, 4.2f)
+                            && LightWorldHelper.KeepTreeOnLight())
                         {
                             tp.y = field.SampleVisualY(tp.x, tp.z);
                             BroadleafSpecies sp = (i % 2 == 0) ? BroadleafSpecies.Blossom : BroadleafSpecies.Oak;
@@ -679,6 +681,7 @@ namespace CartoonRacer
                 tp.y = field.SampleVisualY(tp.x, tp.z);
                 if (dist < 82f)
                 {
+                    if (!LightWorldHelper.KeepTreeOnLight()) return;
                     BroadleafSpecies sp = (hashKey % 15 == 0) ? BroadleafSpecies.Blossom : BroadleafSpecies.Oak;
                     float sc = Random.Range(0.92f, 1.24f);
                     var tGo = PlaceSceneryMesh("Trunk", shadowTr, FoliageMeshes.BroadleafTree(sp, hashKey % 3),
@@ -769,6 +772,7 @@ namespace CartoonRacer
                 if (IsInsideAnyPond(ponds, p.x, p.z, 3.5f)) continue;
                 if (IsNearLane(lane, p.x, p.z, 4.8f)) continue;
                 if (!HasSpace(placed, p.x, p.z, 4.2f)) continue;
+                if (!LightWorldHelper.KeepTreeOnLight()) continue;
 
                 BroadleafSpecies sp;
                 if (groveKind == 0)
@@ -794,6 +798,7 @@ namespace CartoonRacer
                 // Ground the grove with bushes & wildflower patches around the clearing rim.
                 for (int b = 0; b < 3; b++)
                 {
+                    if (!LightWorldHelper.KeepClutterOnLight()) continue;
                     Vector2 off = Random.insideUnitCircle * Random.Range(3.5f, 13.0f);
                     Vector3 bp = anchor + new Vector3(off.x, 0f, off.y);
                     if (!field.IsClearOfRoad(bp, half + 4.0f) || IsInsideAnyPond(ponds, bp.x, bp.z, 2.5f) || IsNearLane(lane, bp.x, bp.z, 4.0f)) continue;
@@ -870,7 +875,7 @@ namespace CartoonRacer
                     if (IsInsideAnyPond(ponds, anchor.x, anchor.z, 2.2f)) continue;
 
                     // 1-2 green/flowering bushes tucked along the stone wall & outer verge.
-                    if (Random.value < 0.52f)
+                    if (Random.value < 0.52f && LightWorldHelper.KeepClutterOnLight())
                     {
                         Vector3 bp = anchor;
                         bp.y = field.SampleVisualY(bp.x, bp.z);
@@ -880,18 +885,20 @@ namespace CartoonRacer
                     }
 
                     // Lush wildflower clumps + green grass tufts.
-                    int flowers = Random.Range(1, 3);
+                    int flowers = LightWorldHelper.IsLight ? 1 : Random.Range(1, 3);
                     for (int f = 0; f < flowers; f++)
                     {
+                        if (!LightWorldHelper.KeepClutterOnLight()) continue;
                         Vector3 fp = anchor + new Vector3(Random.Range(-2.5f, 2.5f), 0f, Random.Range(-2.5f, 2.5f));
                         if (!field.IsClearOfRoad(fp, half + 3.0f) || IsInsideAnyPond(ponds, fp.x, fp.z, 1.5f)) continue;
                         fp.y = field.SampleVisualY(fp.x, fp.z);
                         PlaceSceneryMesh("Wildflower", detailTr, FoliageMeshes.WildflowerClump(Random.Range(0, 4)), mat,
                             fp, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f), Vector3.one * Random.Range(0.95f, 1.48f), false);
                     }
-                    int grasses = Random.Range(1, 4);
+                    int grasses = LightWorldHelper.IsLight ? 1 : Random.Range(1, 4);
                     for (int g = 0; g < grasses; g++)
                     {
+                        if (!LightWorldHelper.KeepClutterOnLight()) continue;
                         Vector3 gp = anchor + new Vector3(Random.Range(-2.8f, 2.8f), 0f, Random.Range(-2.8f, 2.8f));
                         if (!field.IsClearOfRoad(gp, half + 2.9f) || IsInsideAnyPond(ponds, gp.x, gp.z, 1.5f)) continue;
                         gp.y = field.SampleVisualY(gp.x, gp.z);
@@ -1325,6 +1332,7 @@ namespace CartoonRacer
                     if (IsNearAnyPoint(cabinCenters, p.x, p.z, 13.5f)) continue;
                     if (IsNearAnyPoint(outcropCenters, p.x, p.z, 10.5f)) continue;
                     if (!HasSpace(placed, p.x, p.z, 4.4f)) continue;
+                    if (!LightWorldHelper.KeepTreeOnLight()) continue;
 
                     p.y = field.SampleVisualY(p.x, p.z);
                     bool isBroadleaf = ((i + (side > 0 ? 1 : 0)) % 7 == 0) || Random.value < 0.24f;
@@ -1371,6 +1379,7 @@ namespace CartoonRacer
                     if (IsNearAnyPoint(outcropCenters, p.x, p.z, 12.0f)) continue;
                     if (GreenWorldLayout.SampleForestClearing(p.x, p.z, layoutSeed) > 0.62f) continue;
                     if (!HasSpace(placed, p.x, p.z, 4.8f)) continue;
+                    if (!LightWorldHelper.KeepTreeOnLight()) continue;
 
                     p.y = field.SampleVisualY(p.x, p.z);
                     float roll = Random.value;
@@ -1410,6 +1419,7 @@ namespace CartoonRacer
                     if (IsNearStream(stream, p.x, p.z, 3.8f)) continue;
                     if (IsNearAnyPoint(cabinCenters, p.x, p.z, 11.5f)) continue;
                     if (!HasSpace(placed, p.x, p.z, 2.5f)) continue;
+                    if (!LightWorldHelper.KeepTreeOnLight()) continue;
 
                     p.y = field.SampleVisualY(p.x, p.z);
                     bool youngBroadleaf = Random.value >= 0.80f;
@@ -1439,9 +1449,10 @@ namespace CartoonRacer
                     if (IsNearStream(stream, anchor.x, anchor.z, 2.5f)) continue;
 
                     // Dense ferns carpeting the woodland edge under the trunks.
-                    int ferns = Random.Range(2, 4);
+                    int ferns = LightWorldHelper.IsLight ? 1 : Random.Range(2, 4);
                     for (int f = 0; f < ferns; f++)
                     {
+                        if (!LightWorldHelper.KeepClutterOnLight()) continue;
                         Vector3 fp = anchor + new Vector3(Random.Range(-2.8f, 2.8f), 0f, Random.Range(-2.8f, 2.8f));
                         if (!field.IsClearOfRoad(fp, half + 3.1f) || IsNearStream(stream, fp.x, fp.z, 1.5f)) continue;
                         fp.y = field.SampleVisualY(fp.x, fp.z);
@@ -1991,6 +2002,7 @@ namespace CartoonRacer
                             : anchor + new Vector3(Random.insideUnitCircle.x * 11f, 0f, Random.insideUnitCircle.y * 11f);
                         if (!field.IsClearOfRoad(p, half + 7.2f) || !field.IsClearOfShortcut(p, 9.0f)) continue;
                         if (!HasSpace(placed, p.x, p.z, 4.2f)) continue;
+                        if (!LightWorldHelper.KeepTreeOnLight()) continue;
 
                         p.y = field.SampleVisualY(p.x, p.z);
                         BroadleafSpecies sp = poplarRow
@@ -2120,6 +2132,7 @@ namespace CartoonRacer
                 {
                     Vector3 p = anchor + tangent * ((k - 1f) * Random.Range(9f, 16f)) + outDir * Random.Range(-10f, 12f);
                     if (!field.IsClearOfRoad(p, half + 24f) || !HasSpace(placed, p.x, p.z, 5.5f)) continue;
+                    if (!LightWorldHelper.KeepTreeOnLight()) continue;
                     p.y = field.SampleVisualY(p.x, p.z);
                     BroadleafSpecies sp = (k & 1) == 0 ? BroadleafSpecies.Poplar : BroadleafSpecies.Oak;
                     float sc = Random.Range(1.22f, 1.65f);
@@ -2329,6 +2342,7 @@ namespace CartoonRacer
 
                 for (int m = 0; m < 3; m++)
                 {
+                    if (!LightWorldHelper.KeepTreeOnLight()) continue;
                     float a = pIdx * 1.3f + m * 2.1f;
                     Vector3 mp = PondWorldPoint(pond, Mathf.Cos(a) * (pond.RadiusX * 0.94f), Mathf.Sin(a) * (pond.RadiusZ * 0.94f), pond.WaterY + 0.12f);
                     if (!field.IsClearOfRoad(mp, half + 6.8f) || !field.IsClearOfShortcut(mp, 8.5f)) continue;
@@ -2590,6 +2604,7 @@ namespace CartoonRacer
                         float wet = GreenWorldLayout.SampleSwampWetness(p.x, p.z, layoutSeed);
                         if (wet > 0.64f) continue; // keep deep water channel centers open!
                         if (!HasSpace(placed, p.x, p.z, 3.8f)) continue;
+                        if (!LightWorldHelper.KeepTreeOnLight()) continue;
 
                         p.y = field.SampleVisualY(p.x, p.z);
                         float sc = k == 0 ? Random.Range(1.06f, 1.32f) : Random.Range(0.84f, 1.20f);
@@ -2616,6 +2631,7 @@ namespace CartoonRacer
                     // Thick reed & cattail beds around the mangrove roots & shoreline!
                     for (int r = 0; r < 3; r++)
                     {
+                        if (!LightWorldHelper.KeepClutterOnLight()) continue;
                         Vector2 off = Random.insideUnitCircle * Random.Range(2.8f, 11.0f);
                         Vector3 rp = anchor + new Vector3(off.x, 0f, off.y);
                         if (!field.IsClearOfRoad(rp, half + 3.8f)) continue;
@@ -2677,6 +2693,7 @@ namespace CartoonRacer
 
                         if (dist < 38f)
                         {
+                            if (!LightWorldHelper.KeepTreeOnLight()) continue;
                             Mesh m = isSnag
                                 ? GreenWorldMeshes.DeadSnag(ModHash(hx + hz * 5, 3))
                                 : GreenWorldMeshes.MangroveTree(ModHash(hx * 3 + hz * 7, 4));
@@ -2784,9 +2801,10 @@ namespace CartoonRacer
                     if (!field.IsClearOfRoad(anchor, half + 3.4f) || !field.IsClearOfShortcut(anchor, 5.5f)) continue;
 
                     // Thick reed & cattail beds lining the muddy bayou ditch!
-                    int reeds = Random.Range(2, 4);
+                    int reeds = LightWorldHelper.IsLight ? 1 : Random.Range(2, 4);
                     for (int r = 0; r < reeds; r++)
                     {
+                        if (!LightWorldHelper.KeepClutterOnLight()) continue;
                         Vector3 rp = anchor + new Vector3(Random.Range(-2.6f, 2.6f), 0f, Random.Range(-2.6f, 2.6f));
                         if (!field.IsClearOfRoad(rp, half + 3.1f)) continue;
                         rp.y = field.SampleVisualY(rp.x, rp.z);
@@ -2794,7 +2812,7 @@ namespace CartoonRacer
                             rp, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f), Vector3.one * Random.Range(0.95f, 1.52f), false);
                     }
 
-                    if (Random.value < 0.62f)
+                    if (Random.value < 0.62f && LightWorldHelper.KeepClutterOnLight())
                     {
                         Vector3 fp = anchor + new Vector3(Random.Range(-2.2f, 2.2f), 0f, Random.Range(-2.2f, 2.2f));
                         if (field.IsClearOfRoad(fp, half + 3.1f))
@@ -2805,7 +2823,7 @@ namespace CartoonRacer
                         }
                     }
 
-                    if (Random.value < 0.72f)
+                    if (Random.value < 0.72f && LightWorldHelper.KeepClutterOnLight())
                     {
                         Vector3 gp = anchor + new Vector3(Random.Range(-2.5f, 2.5f), 0f, Random.Range(-2.5f, 2.5f));
                         if (field.IsClearOfRoad(gp, half + 3.0f))
@@ -2816,7 +2834,7 @@ namespace CartoonRacer
                         }
                     }
 
-                    if (Random.value < 0.34f)
+                    if (Random.value < 0.34f && LightWorldHelper.KeepClutterOnLight())
                     {
                         Vector3 bp = anchor;
                         bp.y = field.SampleVisualY(bp.x, bp.z);
@@ -2958,6 +2976,11 @@ namespace CartoonRacer
             public void Add(Mesh mesh, Vector3 pos, Quaternion rot, Vector3 scale, float normalUpBias = 0.28f)
             {
                 if (mesh == null) return;
+                if (LightWorldHelper.IsLight)
+                {
+                    if (LightWorldHelper.IsTreeMesh(mesh) && !LightWorldHelper.KeepTreeOnLight()) return;
+                    if (LightWorldHelper.IsMicroClutterMesh(mesh) && !LightWorldHelper.KeepClutterOnLight()) return;
+                }
                 UnpackedMeshData data;
                 if (!_cache.TryGetValue(mesh, out data))
                 {
@@ -3023,7 +3046,9 @@ namespace CartoonRacer
             mf.sharedMesh = mesh;
             var mr = go.AddComponent<MeshRenderer>();
             mr.sharedMaterial = mat;
-            mr.shadowCastingMode = castShadows ? ShadowCastingMode.On : ShadowCastingMode.Off;
+            bool isLight = LightWorldHelper.IsLight;
+            mr.shadowCastingMode = (!isLight && castShadows) ? ShadowCastingMode.On : ShadowCastingMode.Off;
+            if (isLight) mr.receiveShadows = false;
             return go;
         }
 

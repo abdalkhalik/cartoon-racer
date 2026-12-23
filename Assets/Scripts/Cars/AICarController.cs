@@ -107,6 +107,7 @@ namespace CartoonRacer
         float[] _crestCurvature;
         float[] _trackSlope;
         float[] _rampAirZone;
+        RampZone[] _rampZones;
         float _avgSpacing = 3f;
 
         readonly AIPathPlanner _planner = new AIPathPlanner();
@@ -135,6 +136,7 @@ namespace CartoonRacer
         Vector3 _wallRevStartPos;
         float _wallDriveOffTimer;
         float _wallDriveOffSide;
+        float _postKnockTimer;
 
         float _altSeed;
         bool _initialized;
@@ -253,11 +255,24 @@ namespace CartoonRacer
             _wallRevTimer = 0f;
             _wallRevCooldown = 0f;
             _wallDriveOffTimer = 0f;
+            _postKnockTimer = 0f;
             if (track != null)
             {
                 EnsureTrackCache();
                 _waypoint = track.NearestIndex(transform.position);
             }
+        }
+
+        /// <summary>Called by HazardImpulse right after a knock so the AI drives on immediately.</summary>
+        public void NotifyHazardKnock()
+        {
+            _postKnockTimer = 0.85f;
+            _stuckTimer = 0f;
+            _reverseTimer = 0f;
+            _wallNoseTimer = 0f;
+            _wallRevActive = false;
+            _driftTimer = 0f;
+            _planner.ClearCommit();
         }
 
         public bool BattleMode;
@@ -291,6 +306,7 @@ namespace CartoonRacer
                 _wallNoseTimer = 0f;
                 _wallRevActive = false;
                 _wallDriveOffTimer = 0f;
+                _postKnockTimer = 0f;
                 _car.Input.Clear();
                 return;
             }
@@ -422,6 +438,7 @@ namespace CartoonRacer
             if (_tankPivotCooldown > 0f) _tankPivotCooldown = Mathf.Max(0f, _tankPivotCooldown - dt);
             if (_wallRevCooldown > 0f) _wallRevCooldown = Mathf.Max(0f, _wallRevCooldown - dt);
             if (_wallDriveOffTimer > 0f) _wallDriveOffTimer = Mathf.Max(0f, _wallDriveOffTimer - dt);
+            if (_postKnockTimer > 0f) _postKnockTimer = Mathf.Max(0f, _postKnockTimer - dt);
 
             if (usesSurface && _car.Vehicle != VehicleType.Tank && _car.IsGrounded)
             {
@@ -515,7 +532,43 @@ namespace CartoonRacer
             // Small character mistakes: visible wide line capped so outer wheels stay at most 0.6 m over edge line.
             float ownHalfW = AIPathPlanner.HalfWidthFor(_car.Vehicle);
             float edgeLineCenter = Mathf.Max(0.8f, Track.Width * 0.5f - ownHalfW);
-            if (Mathf.Abs(_mistakeWideOffset) > 0.01f)
+            // 3b. Detect approaching jump ramp (0..28 m ahead) so we line up straight with the
+            //     landing direction and never drift or snap steering on the ramp lip (L13/L15).
+            bool approachingRamp = false;
+            float rampDistToLip = 999f;
+            RampZone activeRamp = default(RampZone);
+            if (usesSurface && _rampZones != null && _rampZones.Length > 0)
+            {
+                for (int r = 0; r < _rampZones.Length; r++)
+                {
+                    RampZone rz = _rampZones[r];
+                    Vector3 lipPos = rz.Center + rz.Forward * 3.5f;
+                    Vector3 toLip = lipPos - transform.position;
+                    toLip.y = 0f;
+                    if (toLip.sqrMagnitude > 36f * 36f) continue;
+
+                    float distToLip = Vector3.Dot(toLip, rz.Forward);
+                    if (distToLip < -1.5f || distToLip > 28f) continue;
+
+                    float latToRamp = Mathf.Abs(Vector3.Dot(transform.position - rz.Center, rz.Right));
+                    if (latToRamp > rz.HalfWidth + 2.6f && Mathf.Abs(lateralPos) > rz.HalfWidth + 2.2f)
+                        continue;
+
+                    if (distToLip < rampDistToLip)
+                    {
+                        rampDistToLip = distToLip;
+                        activeRamp = rz;
+                        approachingRamp = true;
+                    }
+                }
+            }
+
+            if (approachingRamp)
+            {
+                float rampAlignT = Mathf.InverseLerp(28f, 8f, rampDistToLip);
+                preferredLateral = Mathf.Lerp(preferredLateral, 0f, rampAlignT);
+            }
+            else if (Mathf.Abs(_mistakeWideOffset) > 0.01f)
             {
                 float wideScale = surfaceGrip < 0.60f ? surfaceGrip * 0.55f : Mathf.Clamp01(surfaceGrip);
                 float safeMistakeCap = lowGripT > 0f ? safeHalf * Mathf.Lerp(0.92f, 0.72f, lowGripT) : safeHalf * 0.92f;
@@ -525,7 +578,7 @@ namespace CartoonRacer
                     -maxMistakeLat, maxMistakeLat);
             }
 
-            // 4. Staggered 5 Hz lane planner (9 lanes x 4 sphere sweeps over 2.4 s + moving obstacles + rivals).
+            // 4. Staggered 5 Hz lane planner (pair evaluation around swinging hazards + bypass lanes).
             float sideMarginExtra = SideMarginExtraForPersonality();
             float baseLaneRate = LaneChangeSpeedFor(_car.Vehicle);
             if (_car.Vehicle == VehicleType.Car && lowGripT > 0f)
@@ -533,17 +586,31 @@ namespace CartoonRacer
             AIPathPlan plan = _planner.Update(
                 dt, Clock, _car, Track, _waypoint, _avgSpacing,
                 lateralPos, preferredLateral, desired, aBrake, sideMarginExtra,
-                fullSteerYawRate, baseLaneRate, lowGripT);
+                fullSteerYawRate, baseLaneRate, lowGripT, _postKnockTimer > 0f);
 
-            desired = Mathf.Min(desired, plan.SpeedCap);
+            // Right after a hazard knock, ignore planner caps and drive straight on through the
+            // 1.5 s collision-ignored obstacle toward the road direction.
+            if (_postKnockTimer <= 0f)
+                desired = Mathf.Min(desired, plan.SpeedCap);
             TargetSpeed = desired;
 
-            // Smoothly rate-limit lane changes to what this vehicle can cleanly execute.
+            // Smoothly rate-limit lane changes to what this vehicle can cleanly execute, honoring
+            // any wider tarmac bypass lane chosen outside a swinging obstacle's reach.
+            float activeHalf = Mathf.Max(safeHalf, plan.SafeHalfWidth);
             float laneRate = baseLaneRate * (plan.UrgentDodge ? 1.55f : 1f);
             _plannedLateral = Mathf.MoveTowards(_plannedLateral, plan.TargetLateral, laneRate * dt);
-            _plannedLateral = Mathf.Clamp(_plannedLateral, -safeHalf, safeHalf);
+            _plannedLateral = Mathf.Clamp(_plannedLateral, -activeHalf, activeHalf);
 
             float targetLateral = _plannedLateral;
+            if (_postKnockTimer > 0f)
+            {
+                targetLateral = Mathf.Lerp(targetLateral, 0f, 0.75f);
+            }
+            else if (approachingRamp && !plan.UrgentDodge)
+            {
+                float rampAlignT = Mathf.InverseLerp(24f, 6f, rampDistToLip);
+                targetLateral = Mathf.Lerp(targetLateral, 0f, rampAlignT * 0.85f);
+            }
             if (_wallDriveOffTimer > 0f)
             {
                 float roadReturn = Mathf.Clamp(-_wallDriveOffSide * Mathf.Min(safeHalf * 0.35f, 2.5f), -safeHalf, safeHalf);
@@ -551,13 +618,14 @@ namespace CartoonRacer
             }
 
             // Pull firmly back inside the road as soon as wheels approach or cross the edge line
-            // so narrow/slick tracks never linger off-road or exceed 0.6 m past the edge.
+            // (without fighting an intentional tarmac bypass lane that stays cleanly inside the edge).
             float absLat = Mathf.Abs(lateralPos);
             float keepInStart = safeHalf * Mathf.Max(0.85f, EdgeKeepInStart);
-            if (absLat > safeHalf * 0.96f)
+            float pullTrigger = Mathf.Max(safeHalf * 0.96f, Mathf.Min(activeHalf, edgeLineCenter - 0.15f));
+            if (absLat > pullTrigger)
             {
-                float overSpan = Mathf.Max(0.55f, (edgeLineCenter + MaxMistakeOverEdgeM) - safeHalf * 0.96f);
-                float pull = Mathf.Clamp01((absLat - safeHalf * 0.96f) / overSpan);
+                float overSpan = Mathf.Max(0.55f, (edgeLineCenter + MaxMistakeOverEdgeM) - pullTrigger);
+                float pull = Mathf.Clamp01((absLat - pullTrigger) / overSpan);
                 float safeReturn = -Mathf.Sign(lateralPos) * Mathf.Min(safeHalf * 0.30f, 1.6f);
                 targetLateral = Mathf.Lerp(targetLateral, safeReturn, pull * 0.90f);
             }
@@ -585,11 +653,29 @@ namespace CartoonRacer
             float actualYaw = _car.Body != null ? Vector3.Dot(_car.Body.angularVelocity, Vector3.up) : 0f;
             float steer = ComputeModelSteer(wantedYaw, actualYaw, fwdSpeed, fullSteerYawRate, bikeGripYaw, bikeGEff, lowGripT);
 
+            // Final straight line-up onto a jump ramp lip so cars never launch sideways off-road.
+            if (approachingRamp && rampDistToLip <= 14f)
+            {
+                Vector3 flatFwd = FlatForward();
+                float rampHeadingErrRad = Vector3.SignedAngle(flatFwd, activeRamp.Forward, Vector3.up) * Mathf.Deg2Rad;
+                float rampYawCmd = Mathf.Clamp(rampHeadingErrRad * 2.6f - actualYaw * 0.25f, -fullSteerYawRate, fullSteerYawRate);
+                float rampSteer = Mathf.Clamp(rampYawCmd / Mathf.Max(0.25f, fullSteerYawRate), -1f, 1f);
+                float straightBlend = Mathf.InverseLerp(14f, 4f, rampDistToLip);
+                steer = Mathf.Lerp(steer, rampSteer, straightBlend * 0.85f);
+                if (rampDistToLip <= 7f)
+                {
+                    float lipCap = Mathf.Abs(rampHeadingErrRad) > 10f * Mathf.Deg2Rad ? 0.55f : 0.28f;
+                    steer = Mathf.Clamp(steer, -lipCap, lipCap);
+                }
+            }
+
             // Smooth proportional throttle/brake against real corner speed and planner yield cap.
             float speedErr = desired - _car.ForwardSpeed;
             float brakeSpan = Mathf.Lerp(4.5f, 6.5f, lowGripT);
             float throttle;
-            if (speedErr >= 0f)
+            if (_postKnockTimer > 0f && _car.ForwardSpeed < desired)
+                throttle = 1.0f;
+            else if (speedErr >= 0f)
                 throttle = Mathf.Clamp01(0.45f + speedErr * 0.45f);
             else if (speedErr > -1.2f)
                 throttle = Mathf.Lerp(0.45f, 0f, -speedErr / 1.2f);
@@ -669,6 +755,7 @@ namespace CartoonRacer
                 if (Mathf.Abs(steer) < 0.30f || _car.SpeedKmh < 35f || absLat > safeHalf * 0.88f)
                     _driftTimer = 0f;
             }
+            if (approachingRamp) _driftTimer = 0f;
             bool drift = _driftTimer > 0f && _car.Vehicle == VehicleType.Car;
 
             HandleStuck(dt, lateralPos, lowGripT, ref throttle, ref steer);
@@ -906,6 +993,7 @@ namespace CartoonRacer
             }
 
             _rampAirZone = AIPathPlanner.RampAirZoneFor(Track);
+            _rampZones = AIPathPlanner.RampZonesFor(Track);
         }
 
         /// <summary>
@@ -1248,7 +1336,7 @@ namespace CartoonRacer
             mu = Mathf.Max(0.18f, mu);
 
             // Reserve lateral grip when already drifting outward with limited room to the edge line
-            // so cars trim entry speed instead of washing into the outside wall on fast bends.
+            // (full protection on ice; on high-grip tracks only when genuinely sliding deep outside).
             float driftReserveG = 0f;
             if (usesSurface && _car.IsGrounded && _car.ForwardSpeed > 6f)
             {
@@ -1264,25 +1352,28 @@ namespace CartoonRacer
 
                 float aMax = mu * Gravity;
                 float aReserve = 0f;
+                float minVOut = Mathf.Lerp(1.10f, 0.35f, lowGripT);
+                float roomThresh = edgeCenter * Mathf.Lerp(0.42f, 0.68f, lowGripT);
 
-                if (vOut > 0.35f && roomLeft < edgeCenter * 0.68f)
+                if (vOut > minVOut && roomLeft < roomThresh)
                 {
                     float lagSec = Mathf.Lerp(0.14f, 0.35f, lowGripT);
                     float effRoom = Mathf.Max(0.45f, roomLeft - vOut * lagSec);
                     float aArrest = (vOut * vOut) / (2f * effRoom);
-                    float roomTight = Mathf.Clamp01(1f - roomLeft / (edgeCenter * 0.68f));
-                    float aDamp = vOut * Mathf.Lerp(0.40f, 0.85f, lowGripT) * roomTight;
+                    float roomTight = Mathf.Clamp01(1f - roomLeft / roomThresh);
+                    float aDamp = vOut * Mathf.Lerp(0.35f, 0.85f, lowGripT) * roomTight;
                     aReserve += aArrest + aDamp;
                 }
 
-                if (edgeUsed > 0.62f)
+                float edgeTrig = Mathf.Lerp(0.80f, 0.62f, lowGripT);
+                if (edgeUsed > edgeTrig)
                 {
                     Vector3 wpRight = Track.Right(_waypoint);
                     float bendTurn = Vector3.Dot(Track.Forward(_waypoint + 6), wpRight);
                     if (bendTurn * outSide < -0.04f)
                     {
-                        float outT = Mathf.InverseLerp(0.62f, 0.98f, edgeUsed);
-                        aReserve += aMax * Mathf.Lerp(0.16f, 0.28f, lowGripT) * outT;
+                        float outT = Mathf.InverseLerp(edgeTrig, 0.98f, edgeUsed);
+                        aReserve += aMax * Mathf.Lerp(0.14f, 0.28f, lowGripT) * outT;
                     }
                 }
 
@@ -1366,6 +1457,24 @@ namespace CartoonRacer
                     stepBrake = Mathf.Max(2.2f, slopeBrake) * Mathf.Clamp01(1f - 0.90f * crestUnload);
                 }
                 brakeEnergy += 2f * stepBrake * _avgSpacing;
+            }
+
+            // Limit launch speed before any jump ramp whose ballistic landing would overshoot a curve.
+            if (usesSurface && _rampZones != null && _rampZones.Length > 0)
+            {
+                for (int r = 0; r < _rampZones.Length; r++)
+                {
+                    RampZone rz = _rampZones[r];
+                    if (rz.SafeLandingSpeed >= desired) continue;
+                    int stepsToRamp = (rz.WaypointIndex - _waypoint + n) % n;
+                    if (stepsToRamp > maxSteps) continue;
+                    float distToRamp = stepsToRamp * _avgSpacing;
+                    if (distToRamp < 14f && Mathf.Abs(lateralPos) > rz.HalfWidth + 2.6f) continue;
+
+                    float brakeDist = Mathf.Max(0f, distToRamp - 3.5f);
+                    float vRampAllowed = Mathf.Sqrt(rz.SafeLandingSpeed * rz.SafeLandingSpeed + 2f * aBrake * brakeDist);
+                    if (vRampAllowed < desired) desired = vRampAllowed;
+                }
             }
 
             return Mathf.Max(5f, desired);

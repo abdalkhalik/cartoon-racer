@@ -10,6 +10,8 @@ namespace CartoonRacer
     {
         // Results screen layout (over the 3D podium: open centre, left card, right card, bottom coins bar & buttons)
         RectTransform _resLeftCard;
+        RectTransform _resPlaceRt;
+        RectTransform _resSubRt;
         Text _resPlaceLabel;
         Text _resSubLabel;
         RectTransform _resLeftBody;
@@ -24,6 +26,10 @@ namespace CartoonRacer
         RectTransform _resButtonsRoot;
 
         RaceReport _shownReport;
+        Vector2 _lastResultsSize = new Vector2(-1f, -1f);
+        bool _resNarrowLayout;
+        float _resAppliedCardW = -1f;
+        float _resAppliedMargin = -1f;
         Coroutine _resultsAnimRoutine;
         Coroutine _cupStandingsRoutine;
         Coroutine _coinsCountRoutine;
@@ -61,13 +67,13 @@ namespace CartoonRacer
             _resLeftCard = UiKit.Box("LeftCard", _resultsPanel, new Vector2(0f, 1f), 24f, 24f, 376f, 494f);
             UiKit.Plate(_resLeftCard, UiKit.White, 26f, true);
 
-            var placeRt = UIFactory.Rect("Place", _resLeftCard, new Vector2(0f, 1f), new Vector2(1f, 1f),
+            _resPlaceRt = UIFactory.Rect("Place", _resLeftCard, new Vector2(0f, 1f), new Vector2(1f, 1f),
                 new Vector2(24f, -118f), new Vector2(-24f, -14f));
-            _resPlaceLabel = UiKit.Label("Text", placeRt, "1st", 92, UiKit.Ink, TextAnchor.MiddleLeft);
+            _resPlaceLabel = UiKit.Label("Text", _resPlaceRt, "1st", 92, UiKit.Ink, TextAnchor.MiddleLeft);
 
-            var subRt = UIFactory.Rect("Subtitle", _resLeftCard, new Vector2(0f, 1f), new Vector2(1f, 1f),
+            _resSubRt = UIFactory.Rect("Subtitle", _resLeftCard, new Vector2(0f, 1f), new Vector2(1f, 1f),
                 new Vector2(24f, -152f), new Vector2(-24f, -116f));
-            _resSubLabel = UiKit.Label("Text", subRt, "", 22, UiKit.Muted, TextAnchor.MiddleLeft, true);
+            _resSubLabel = UiKit.Label("Text", _resSubRt, "", 22, UiKit.Muted, TextAnchor.MiddleLeft, true);
 
             _resLeftBody = UIFactory.Rect("LeftBody", _resLeftCard, Vector2.zero, Vector2.one,
                 new Vector2(22f, 18f), new Vector2(-22f, -162f));
@@ -135,10 +141,118 @@ namespace CartoonRacer
             if (report.UnlockedNextLevel)
                 Toast("New level open!", UiKit.Yellow, 2.4f);
 
-            PopulateResultsLeftCard(report);
-            PopulateResultsRightCard(report);
+            ApplyResultsLayoutAndContent(report, animate: true);
+        }
+
+        void ResolveResultsMetrics(out bool narrow, out float cardW, out float margin)
+        {
+            Vector2 sz = _resultsPanel != null ? _resultsPanel.rect.size : Vector2.zero;
+            if (sz.x < 100f || sz.y < 100f)
+            {
+                float sw = Mathf.Max(1f, UnityEngine.Screen.width);
+                float sh = Mathf.Max(1f, UnityEngine.Screen.height);
+                float a = sw / sh;
+                sz = a >= (1280f / 720f)
+                    ? new Vector2(720f * a, 720f)
+                    : new Vector2(1280f, 1280f / a);
+            }
+
+            float aspect = sz.y > 1f ? (sz.x / sz.y) : (16f / 9f);
+            narrow = aspect < 1.6f;
+
+            if (!narrow)
+            {
+                margin = 24f;
+                cardW = 376f;
+                return;
+            }
+
+            // Below 1.6 aspect (e.g. 4:3 tablet): keep at least 38% of the middle width free for podium riders.
+            margin = 20f;
+            float maxSideW = Mathf.Floor(sz.x * 0.31f - margin);
+            cardW = Mathf.Clamp(maxSideW, 280f, 370f);
+        }
+
+        void UpdateResultsResponsiveLayout()
+        {
+            if (_resultsPanel == null || !_resultsPanel.gameObject.activeSelf || _shownReport == null) return;
+            Vector2 sz = _resultsPanel.rect.size;
+            if (sz.x < 100f || sz.y < 100f) return;
+            if (Mathf.Abs(sz.x - _lastResultsSize.x) < 1f && Mathf.Abs(sz.y - _lastResultsSize.y) < 1f) return;
+
+            _lastResultsSize = sz;
+            bool narrow;
+            float cardW;
+            float margin;
+            ResolveResultsMetrics(out narrow, out cardW, out margin);
+            if (narrow == _resNarrowLayout
+                && Mathf.Abs(cardW - _resAppliedCardW) < 1f
+                && Mathf.Abs(margin - _resAppliedMargin) < 1f)
+            {
+                return;
+            }
+
+            ApplyResultsLayoutAndContent(_shownReport, animate: false);
+        }
+
+        void ApplyResultsLayoutAndContent(RaceReport report, bool animate)
+        {
+            if (report == null) return;
+            if (_resultsPanel != null) _lastResultsSize = _resultsPanel.rect.size;
+
+            bool narrow;
+            float cardW;
+            float margin;
+            ResolveResultsMetrics(out narrow, out cardW, out margin);
+            _resNarrowLayout = narrow;
+            _resAppliedCardW = cardW;
+            _resAppliedMargin = margin;
+
+            // Configure card headers & horizontal framing before populating bodies.
+            if (_resPlaceRt != null)
+            {
+                _resPlaceRt.offsetMin = narrow ? new Vector2(20f, -100f) : new Vector2(24f, -118f);
+                _resPlaceRt.offsetMax = narrow ? new Vector2(-20f, -10f) : new Vector2(-24f, -14f);
+            }
+            if (_resPlaceLabel != null) _resPlaceLabel.fontSize = narrow ? 84 : 92;
+            if (_resSubRt != null)
+            {
+                _resSubRt.offsetMin = narrow ? new Vector2(20f, -132f) : new Vector2(24f, -152f);
+                _resSubRt.offsetMax = narrow ? new Vector2(-20f, -100f) : new Vector2(-24f, -116f);
+            }
+            if (_resLeftBody != null)
+            {
+                _resLeftBody.offsetMin = narrow ? new Vector2(20f, 16f) : new Vector2(22f, 18f);
+                _resLeftBody.offsetMax = narrow ? new Vector2(-20f, -140f) : new Vector2(-22f, -162f);
+            }
+            if (_resRightBody != null)
+            {
+                float rp = narrow ? 16f : 18f;
+                _resRightBody.offsetMin = new Vector2(rp, rp);
+                _resRightBody.offsetMax = new Vector2(-rp, -rp);
+            }
+
+            if (_resLeftCard != null)
+                _resLeftCard.anchoredPosition = new Vector2(margin, -margin);
+            if (_resRightCard != null)
+                _resRightCard.anchoredPosition = new Vector2(-margin, -margin);
+
+            float leftContentH = PopulateResultsLeftCard(report, narrow, animate);
+            float rightContentH = PopulateResultsRightCard(report, narrow, animate);
+
+            if (_resLeftCard != null)
+            {
+                float leftH = narrow ? (140f + leftContentH + 16f) : 494f;
+                _resLeftCard.sizeDelta = new Vector2(cardW, leftH);
+            }
+            if (_resRightCard != null)
+            {
+                float rightH = narrow ? (rightContentH + 32f) : 494f;
+                _resRightCard.sizeDelta = new Vector2(cardW, rightH);
+            }
+
             float buttonsWidth = PopulateResultsButtons(report);
-            PopulateResultsCoinsBar(report, buttonsWidth);
+            PopulateResultsCoinsBar(report, buttonsWidth, animate);
         }
 
         // ---- Thin backwards-compatible wrappers for legacy ShowResults callers ----------
@@ -221,8 +335,28 @@ namespace CartoonRacer
         // ==============================================================================
         //  LEFT CARD: PLACE, GOALS/STARS (OR BATTLE INFO), MODE OUTCOME & TOTAL STARS
         // ==============================================================================
-        void PopulateResultsLeftCard(RaceReport report)
+        static int ResolveDisplayedTotalStars(RaceReport report)
         {
+            int total = report.TotalStars;
+            if (report.StarsNewCount > 0)
+            {
+                int savedMask = (Levels.All != null && report.LevelIndex >= 0 && report.LevelIndex < Levels.All.Length)
+                    ? Stars.Get(report.LevelIndex)
+                    : report.StarsAfterMask;
+                int unpersistedNew = Stars.CountBits(report.StarsNewMask & ~savedMask);
+                total += unpersistedNew;
+                if (total < report.StarsNewCount)
+                    total = report.StarsNewCount;
+            }
+            if (report.MaxStars > 0 && total > report.MaxStars)
+                total = report.MaxStars;
+            return total;
+        }
+
+        float PopulateResultsLeftCard(RaceReport report, bool compact, bool animate)
+        {
+            if (_resultsAnimRoutine != null) { StopCoroutine(_resultsAnimRoutine); _resultsAnimRoutine = null; }
+
             ClearChildren(_resLeftBody);
             for (int i = 0; i < 3; i++)
             {
@@ -257,20 +391,36 @@ namespace CartoonRacer
                     _resSubLabel.text = levelName;
             }
 
+            float cursorY;
             if (report.IsBattle)
             {
-                BuildBattleLeftBody(report);
+                cursorY = BuildBattleLeftBody(report, compact);
             }
             else
             {
-                BuildRaceStarsLeftBody(report);
-                _resultsAnimRoutine = StartCoroutine(AnimateResultStars(report));
+                cursorY = BuildRaceStarsLeftBody(report, compact);
+                if (animate)
+                    _resultsAnimRoutine = StartCoroutine(AnimateResultStars(report));
+                else
+                    ApplyResultStarsImmediate(report);
             }
 
-            BuildLeftModeFooter(report);
+            return BuildLeftModeFooter(report, compact, cursorY);
         }
 
-        void BuildRaceStarsLeftBody(RaceReport report)
+        void ApplyResultStarsImmediate(RaceReport report)
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                bool earned = (report.StarsEarnedMask & (1 << i)) != 0;
+                if (_resStarOn[i] != null) _resStarOn[i].enabled = earned;
+                if (_resStarOff[i] != null) _resStarOff[i].enabled = !earned;
+                if (_resStarNameLabels[i] != null) _resStarNameLabels[i].color = earned ? UiKit.Ink : UiKit.Muted;
+                if (_resStarValLabels[i] != null) _resStarValLabels[i].color = earned ? UiKit.GoodText : UiKit.Muted;
+            }
+        }
+
+        float BuildRaceStarsLeftBody(RaceReport report, bool compact)
         {
             string placeVal = report.PlayerPlace > 0 ? PlaceWithSuffix(report.PlayerPlace) : "DNF";
             string timeVal = report.PlayerFinished ? UiKit.Clock(report.PlayerTime) : "No finish";
@@ -284,17 +434,22 @@ namespace CartoonRacer
             };
             string[] goalValues = { placeVal, timeVal, stuntVal };
 
+            float rowH = compact ? 42f : 48f;
+            float rowStep = compact ? 46f : 58f;
+            float starSize = compact ? 38f : 42f;
+            int fontSize = compact ? 20 : 22;
+
             for (int i = 0; i < 3; i++)
             {
-                float topY = -(i * 58f);
+                float topY = -(i * rowStep);
                 var row = UIFactory.Rect("GoalRow" + i, _resLeftBody, new Vector2(0f, 1f), new Vector2(1f, 1f),
-                    new Vector2(0f, topY - 48f), new Vector2(0f, topY));
+                    new Vector2(0f, topY - rowH), new Vector2(0f, topY));
 
                 var starSlot = UIFactory.Rect("Star", row, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
                     Vector2.zero, Vector2.zero);
                 starSlot.pivot = new Vector2(0.5f, 0.5f);
-                starSlot.anchoredPosition = new Vector2(22f, 0f);
-                starSlot.sizeDelta = new Vector2(42f, 42f);
+                starSlot.anchoredPosition = new Vector2(starSize * 0.5f + 1f, 0f);
+                starSlot.sizeDelta = new Vector2(starSize, starSize);
 
                 var offRt = UIFactory.Rect("Off", starSlot, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
                 var offImg = UiKit.Star(offRt, false);
@@ -304,12 +459,12 @@ namespace CartoonRacer
                 onImg.enabled = false;
 
                 var titleRt = UIFactory.Rect("Title", row, new Vector2(0f, 0f), new Vector2(0.66f, 1f),
-                    new Vector2(54f, 0f), Vector2.zero);
-                var titleLbl = UiKit.Label("Text", titleRt, goalTitles[i], 22, UiKit.Muted, TextAnchor.MiddleLeft);
+                    new Vector2(starSize + 12f, 0f), Vector2.zero);
+                var titleLbl = UiKit.Label("Text", titleRt, goalTitles[i], fontSize, UiKit.Muted, TextAnchor.MiddleLeft);
 
                 var valRt = UIFactory.Rect("Val", row, new Vector2(0.62f, 0f), new Vector2(1f, 1f),
                     Vector2.zero, Vector2.zero);
-                var valLbl = UiKit.Label("Text", valRt, goalValues[i], 22, UiKit.Muted, TextAnchor.MiddleRight);
+                var valLbl = UiKit.Label("Text", valRt, goalValues[i], fontSize, UiKit.Muted, TextAnchor.MiddleRight);
 
                 _resStarSlots[i] = starSlot;
                 _resStarOn[i] = onImg;
@@ -317,9 +472,11 @@ namespace CartoonRacer
                 _resStarNameLabels[i] = titleLbl;
                 _resStarValLabels[i] = valLbl;
             }
+
+            return 2f * rowStep + rowH;
         }
 
-        void BuildBattleLeftBody(RaceReport report)
+        float BuildBattleLeftBody(RaceReport report, bool compact)
         {
             var pill = UIFactory.Rect("BattleTag", _resLeftBody, new Vector2(0f, 1f), new Vector2(0f, 1f),
                 Vector2.zero, Vector2.zero);
@@ -333,45 +490,70 @@ namespace CartoonRacer
                 ? "Last one standing!"
                 : "Finished " + PlaceWithSuffix(report.PlayerPlace) + " in the arena";
             var sumRt = UIFactory.Rect("Summary", _resLeftBody, new Vector2(0f, 1f), new Vector2(1f, 1f),
-                new Vector2(0f, -94f), new Vector2(0f, -52f));
-            UiKit.Label("Text", sumRt, summary, 22, UiKit.Ink, TextAnchor.MiddleLeft);
+                new Vector2(0f, compact ? -86f : -94f), new Vector2(0f, compact ? -48f : -52f));
+            UiKit.Label("Text", sumRt, summary, compact ? 20 : 22, UiKit.Ink, TextAnchor.MiddleLeft);
 
             var timeRt = UIFactory.Rect("Time", _resLeftBody, new Vector2(0f, 1f), new Vector2(1f, 1f),
-                new Vector2(0f, -134f), new Vector2(0f, -98f));
+                new Vector2(0f, compact ? -122f : -134f), new Vector2(0f, compact ? -90f : -98f));
             UiKit.Label("Text", timeRt, "Time " + UiKit.Clock(report.PlayerTime), 20, UiKit.Muted,
                 TextAnchor.MiddleLeft, true);
 
+            float usedY = compact ? 122f : 134f;
             if (report.UnlockedNextLevel)
             {
+                float topU = compact ? -126f : -138f;
+                float botU = compact ? -158f : -172f;
                 var unlRt = UIFactory.Rect("Unlocked", _resLeftBody, new Vector2(0f, 1f), new Vector2(1f, 1f),
-                    new Vector2(0f, -172f), new Vector2(0f, -138f));
+                    new Vector2(0f, botU), new Vector2(0f, topU));
                 UiKit.Label("Text", unlRt, "Next level unlocked!", 20, UiKit.GoodText, TextAnchor.MiddleLeft);
+                usedY = -botU;
             }
+            return usedY;
         }
 
-        void BuildLeftModeFooter(RaceReport report)
+        RectTransform CreateLeftFooterBox(string name, float height, bool topDown, float yPos)
+        {
+            if (topDown)
+            {
+                return UIFactory.Rect(name, _resLeftBody, new Vector2(0f, 1f), new Vector2(1f, 1f),
+                    new Vector2(0f, -(yPos + height)), new Vector2(0f, -yPos));
+            }
+            return UIFactory.Rect(name, _resLeftBody, new Vector2(0f, 0f), new Vector2(1f, 0f),
+                new Vector2(0f, yPos), new Vector2(0f, yPos + height));
+        }
+
+        float BuildLeftModeFooter(RaceReport report, bool compact, float cursorY)
         {
             // Mode-specific banner (Daily outcome, Cup trophy, or Rival duel).
             float bottomOffset = report.IsBattle ? 6f : 38f;
 
             if (report.HasDailyEvaluation)
             {
-                BuildDailyBanner(report, bottomOffset);
+                if (compact) cursorY += 10f;
+                BuildDailyBanner(report, compact, compact ? cursorY : bottomOffset);
+                if (compact) cursorY += 94f;
             }
             else if (report.IsCupRace && report.CupFinished)
             {
-                BuildCupTrophyBanner(report, bottomOffset);
+                if (compact) cursorY += 10f;
+                BuildCupTrophyBanner(report, compact, compact ? cursorY : bottomOffset);
+                if (compact) cursorY += 84f;
             }
             else if (report.HasDuel)
             {
-                BuildDuelBanner(report, bottomOffset);
+                float duelH = compact ? 48f : 54f;
+                if (compact) cursorY += 10f;
+                BuildDuelBanner(report, compact, compact ? cursorY : bottomOffset, duelH);
+                if (compact) cursorY += duelH;
             }
 
             // Total campaign stars line tucked cleanly at the bottom of the left card.
             if (!report.IsBattle)
             {
-                var footRt = UIFactory.Rect("StarsFooter", _resLeftBody, new Vector2(0f, 0f), new Vector2(1f, 0f),
-                    new Vector2(0f, 0f), new Vector2(0f, 30f));
+                float footH = compact ? 28f : 30f;
+                if (compact) cursorY += 10f;
+                var footRt = CreateLeftFooterBox("StarsFooter", footH, compact, compact ? cursorY : 0f);
+                if (compact) cursorY += footH;
 
                 var sIconRt = UIFactory.Rect("Star", footRt, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
                     Vector2.zero, Vector2.zero);
@@ -379,23 +561,25 @@ namespace CartoonRacer
                 sIconRt.sizeDelta = new Vector2(22f, 22f);
                 UiKit.Star(sIconRt, true);
 
-                string starLine = "Stars " + report.TotalStars + " / " + report.MaxStars;
+                int shownTotal = ResolveDisplayedTotalStars(report);
+                string starLine = "Stars " + UiKit.Number(shownTotal) + " / " + UiKit.Number(report.MaxStars);
                 if (report.StarsNewCount > 0)
-                    starLine += " (+" + report.StarsNewCount + " new)";
+                    starLine += " (+" + UiKit.Number(report.StarsNewCount) + " new)";
                 var sTextRt = UIFactory.Rect("TextHolder", footRt, new Vector2(0f, 0f), new Vector2(1f, 1f),
                     new Vector2(30f, 0f), Vector2.zero);
                 UiKit.Label("Text", sTextRt, starLine, 18, UiKit.Muted, TextAnchor.MiddleLeft, true);
             }
+
+            return cursorY;
         }
 
-        void BuildDailyBanner(RaceReport report, float bottomOffset)
+        void BuildDailyBanner(RaceReport report, bool topDown, float yPos)
         {
             DailyEvaluation eval = report.DailyEvaluation;
             bool ok = eval.GoalMet;
             Color bg = ok ? UiKit.RowYou : UiKit.Row;
 
-            var box = UIFactory.Rect("DailyBox", _resLeftBody, new Vector2(0f, 0f), new Vector2(1f, 0f),
-                new Vector2(0f, bottomOffset), new Vector2(0f, bottomOffset + 94f));
+            var box = CreateLeftFooterBox("DailyBox", 94f, topDown, yPos);
             UiKit.Plate(box, bg, 16f, false);
 
             string headline;
@@ -462,7 +646,7 @@ namespace CartoonRacer
             }
         }
 
-        void BuildCupTrophyBanner(RaceReport report, float bottomOffset)
+        void BuildCupTrophyBanner(RaceReport report, bool topDown, float yPos)
         {
             CupFinishResult res = report.CupResult;
             Color bg;
@@ -475,8 +659,7 @@ namespace CartoonRacer
                 default: bg = UiKit.Row; trophyLine = PlaceWithSuffix(res.Place) + " overall"; break;
             }
 
-            var box = UIFactory.Rect("CupTrophy", _resLeftBody, new Vector2(0f, 0f), new Vector2(1f, 0f),
-                new Vector2(0f, bottomOffset), new Vector2(0f, bottomOffset + 84f));
+            var box = CreateLeftFooterBox("CupTrophy", 84f, topDown, yPos);
             UiKit.Plate(box, bg, 16f, false);
 
             var topRt = UIFactory.Rect("Top", box, new Vector2(0f, 0.48f), new Vector2(1f, 0.94f),
@@ -490,13 +673,12 @@ namespace CartoonRacer
             UiKit.Label("Text", botRt, detail, 18, UiKit.Ink, TextAnchor.MiddleLeft, true);
         }
 
-        void BuildDuelBanner(RaceReport report, float bottomOffset)
+        void BuildDuelBanner(RaceReport report, bool topDown, float yPos, float height)
         {
             string shortName = ShortRiderName(report.DuelRivalId, report.DuelRivalName);
             Color bg = report.DuelWon ? UiKit.RowYou : UiKit.Row;
 
-            var box = UIFactory.Rect("DuelResult", _resLeftBody, new Vector2(0f, 0f), new Vector2(1f, 0f),
-                new Vector2(0f, bottomOffset), new Vector2(0f, bottomOffset + 54f));
+            var box = CreateLeftFooterBox("DuelResult", height, topDown, yPos);
             UiKit.Plate(box, bg, 14f, false);
 
             string line = report.DuelWon
@@ -540,20 +722,18 @@ namespace CartoonRacer
         // ==============================================================================
         //  RIGHT CARD: ORDER WITH PORTRAITS & GAPS, OR ANIMATED CUP STANDINGS
         // ==============================================================================
-        void PopulateResultsRightCard(RaceReport report)
+        float PopulateResultsRightCard(RaceReport report, bool compact, bool animate)
         {
+            if (_cupStandingsRoutine != null) { StopCoroutine(_cupStandingsRoutine); _cupStandingsRoutine = null; }
             ClearChildren(_resRightBody);
 
             if (report.IsCupRace && report.CupStandingsAfter.Count > 0)
-            {
-                BuildCupStandingsRightBody(report);
-                return;
-            }
+                return BuildCupStandingsRightBody(report, compact, animate);
 
-            BuildOrderRightBody(report);
+            return BuildOrderRightBody(report, compact);
         }
 
-        void BuildOrderRightBody(RaceReport report)
+        float BuildOrderRightBody(RaceReport report, bool compact)
         {
             float leaderTime = 0f;
             for (int i = 0; i < report.Order.Count; i++)
@@ -566,8 +746,10 @@ namespace CartoonRacer
             }
 
             int count = Mathf.Min(5, report.Order.Count);
-            const float rowH = 82f;
-            const float gap = 10f;
+            float rowH = compact ? 68f : 82f;
+            float gap = compact ? 8f : 10f;
+            float picDim = compact ? 50f : 56f;
+            float nameLeft = compact ? 104f : 114f;
 
             for (int i = 0; i < count; i++)
             {
@@ -590,14 +772,14 @@ namespace CartoonRacer
                 var picRt = UIFactory.Rect("Portrait", row, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
                     Vector2.zero, Vector2.zero);
                 picRt.pivot = new Vector2(0f, 0.5f);
-                picRt.anchoredPosition = new Vector2(46f, 0f);
-                picRt.sizeDelta = new Vector2(56f, 56f);
+                picRt.anchoredPosition = new Vector2(44f, 0f);
+                picRt.sizeDelta = new Vector2(picDim, picDim);
                 BuildPortraitThumb(picRt, entry.RiderId, Palette.BodyColor(entry.PaintIndex), entry.Name);
 
                 string dispName = entry.IsPlayer ? "You" : ShortRiderName(entry.RiderId, entry.Name);
                 var nameRt = UIFactory.Rect("Name", row, new Vector2(0f, 0f), new Vector2(0.60f, 1f),
-                    new Vector2(114f, 0f), Vector2.zero);
-                UiKit.Label("Text", nameRt, dispName, 26, UiKit.Ink, TextAnchor.MiddleLeft);
+                    new Vector2(nameLeft, 0f), Vector2.zero);
+                UiKit.Label("Text", nameRt, dispName, compact ? 24 : 26, UiKit.Ink, TextAnchor.MiddleLeft);
 
                 string timeStr;
                 if (report.IsBattle)
@@ -615,27 +797,33 @@ namespace CartoonRacer
                 }
 
                 var timeRt = UIFactory.Rect("Time", row, new Vector2(0.60f, 0f), new Vector2(1f, 1f),
-                    Vector2.zero, new Vector2(-14f, 0f));
+                    Vector2.zero, new Vector2(-12f, 0f));
                 UiKit.Label("Text", timeRt, timeStr, 22, UiKit.Ink, TextAnchor.MiddleRight);
             }
+
+            return count > 0 ? (count * rowH + (count - 1) * gap) : rowH;
         }
 
-        void BuildCupStandingsRightBody(RaceReport report)
+        float BuildCupStandingsRightBody(RaceReport report, bool compact, bool animate)
         {
+            float headH = compact ? 36f : 38f;
+            float listTop = compact ? 44f : 48f;
             var headRt = UIFactory.Rect("Header", _resRightBody, new Vector2(0f, 1f), new Vector2(1f, 1f),
-                new Vector2(4f, -38f), new Vector2(-4f, 0f));
+                new Vector2(4f, -headH), new Vector2(-4f, 0f));
             UiKit.Label("Title", headRt, "Cup standings", 24, UiKit.Ink, TextAnchor.MiddleLeft);
             UiKit.Label("Race", headRt, "Race " + (report.CupRaceIndex + 1) + " of " + report.CupRaceCount,
                 18, UiKit.Muted, TextAnchor.MiddleRight, true);
 
             var listArea = UIFactory.Rect("StandingsList", _resRightBody, Vector2.zero, Vector2.one,
-                new Vector2(0f, 0f), new Vector2(0f, -48f));
+                new Vector2(0f, 0f), new Vector2(0f, -listTop));
 
             var after = report.CupStandingsAfter;
             var before = report.CupStandingsBefore;
             int count = Mathf.Min(5, after.Count);
-            const float rowH = 74f;
-            const float gap = 8f;
+            float rowH = compact ? 66f : 74f;
+            float gap = 8f;
+            float picDim = compact ? 46f : 50f;
+            float nameLeft = compact ? 98f : 104f;
 
             var animRows = new List<CupAnimRow>(count);
 
@@ -668,12 +856,13 @@ namespace CartoonRacer
                 int deltaPts = Mathf.Max(0, stAfter.Points - beforePts);
                 float startY = -(beforeIdx * (rowH + gap));
                 float endY = -(a * (rowH + gap));
+                int afterPlace = stAfter.Place > 0 ? stAfter.Place : (a + 1);
 
                 var row = UIFactory.Rect("CupRow_" + stAfter.RacerId, listArea, new Vector2(0f, 1f), new Vector2(1f, 1f),
                     Vector2.zero, Vector2.zero);
                 row.pivot = new Vector2(0.5f, 1f);
                 row.sizeDelta = new Vector2(0f, rowH);
-                row.anchoredPosition = new Vector2(0f, startY);
+                row.anchoredPosition = new Vector2(0f, animate ? startY : endY);
 
                 var bgImg = row.gameObject.AddComponent<Image>();
                 bgImg.sprite = UiSprites.HudPlateFill();
@@ -683,31 +872,32 @@ namespace CartoonRacer
 
                 var rankRt = UIFactory.Rect("Rank", row, new Vector2(0f, 0f), new Vector2(0f, 1f),
                     new Vector2(8f, 0f), new Vector2(38f, 0f));
-                var rankLbl = UiKit.Label("Text", rankRt, CachedInt(beforePlace), 24, UiKit.Ink,
+                var rankLbl = UiKit.Label("Text", rankRt, CachedInt(animate ? beforePlace : afterPlace), 24, UiKit.Ink,
                     TextAnchor.MiddleCenter);
 
                 var picRt = UIFactory.Rect("Portrait", row, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
                     Vector2.zero, Vector2.zero);
                 picRt.pivot = new Vector2(0f, 0.5f);
                 picRt.anchoredPosition = new Vector2(44f, 0f);
-                picRt.sizeDelta = new Vector2(50f, 50f);
+                picRt.sizeDelta = new Vector2(picDim, picDim);
                 RivalProfile prof = RivalProfiles.For(stAfter.RacerId);
                 BuildPortraitThumb(picRt, stAfter.RacerId, prof.Color, prof.DisplayName);
 
                 string dispName = stAfter.IsPlayer ? "You" : ShortRiderName(stAfter.RacerId, prof.DisplayName);
                 var nameRt = UIFactory.Rect("Name", row, new Vector2(0f, 0f), new Vector2(0.58f, 1f),
-                    new Vector2(104f, 0f), Vector2.zero);
+                    new Vector2(nameLeft, 0f), Vector2.zero);
                 UiKit.Label("Text", nameRt, dispName, 24, UiKit.Ink, TextAnchor.MiddleLeft);
 
                 var deltaRt = UIFactory.Rect("Delta", row, new Vector2(0.58f, 0f), new Vector2(0.78f, 1f),
                     Vector2.zero, Vector2.zero);
                 var deltaLbl = UiKit.Label("Text", deltaRt, deltaPts > 0 ? "+" + deltaPts : "", 20, UiKit.GoodText,
                     TextAnchor.MiddleRight);
-                deltaLbl.enabled = false;
+                deltaLbl.enabled = !animate && deltaPts > 0;
 
                 var ptsRt = UIFactory.Rect("Pts", row, new Vector2(0.78f, 0f), new Vector2(1f, 1f),
-                    Vector2.zero, new Vector2(-14f, 0f));
-                var ptsLbl = UiKit.Label("Text", ptsRt, CachedInt(beforePts), 26, UiKit.Ink, TextAnchor.MiddleRight);
+                    Vector2.zero, new Vector2(-12f, 0f));
+                var ptsLbl = UiKit.Label("Text", ptsRt, CachedInt(animate ? beforePts : stAfter.Points), 26, UiKit.Ink,
+                    TextAnchor.MiddleRight);
 
                 animRows.Add(new CupAnimRow
                 {
@@ -722,11 +912,14 @@ namespace CartoonRacer
                     StartY = startY,
                     EndY = endY,
                     BeforePlace = beforePlace,
-                    AfterPlace = stAfter.Place > 0 ? stAfter.Place : (a + 1)
+                    AfterPlace = afterPlace
                 });
             }
 
-            _cupStandingsRoutine = StartCoroutine(AnimateCupStandings(animRows));
+            if (animate)
+                _cupStandingsRoutine = StartCoroutine(AnimateCupStandings(animRows));
+
+            return listTop + (count > 0 ? (count * rowH + (count - 1) * gap) : rowH);
         }
 
         IEnumerator AnimateCupStandings(List<CupAnimRow> rows)
@@ -888,8 +1081,9 @@ namespace CartoonRacer
         // ==============================================================================
         //  BOTTOM COINS BREAKDOWN BAR (ONLY NON-ZERO LINES + COUNT-UP)
         // ==============================================================================
-        void PopulateResultsCoinsBar(RaceReport report, float buttonsWidth)
+        void PopulateResultsCoinsBar(RaceReport report, float buttonsWidth, bool animate)
         {
+            if (_coinsCountRoutine != null) { StopCoroutine(_coinsCountRoutine); _coinsCountRoutine = null; }
             ClearChildren(_resBreakdownRow);
 
             // Resize coins bar so it always fits cleanly beside the bottom-right buttons at 1280 & 1600 wide.
@@ -961,8 +1155,10 @@ namespace CartoonRacer
                     TextAnchor.MiddleLeft, true);
             }
 
-            if (_resTotalCoinsLabel != null) _resTotalCoinsLabel.text = "+0";
-            _coinsCountRoutine = StartCoroutine(AnimateCoinsTotal(pts.Total));
+            if (_resTotalCoinsLabel != null)
+                _resTotalCoinsLabel.text = animate ? "+0" : ("+" + UiKit.Number(pts.Total));
+            if (animate)
+                _coinsCountRoutine = StartCoroutine(AnimateCoinsTotal(pts.Total));
         }
 
         IEnumerator AnimateCoinsTotal(int total)

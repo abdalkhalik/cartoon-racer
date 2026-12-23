@@ -48,15 +48,20 @@ namespace CartoonRacer
                                  List<Vector3> centers, List<Vector3> rights)
         {
             if (trackRoot == null || def == null || centers == null || rights == null) return;
-            if (LookSettings.Current == LookTier.Classic) return;
-            if (def.Vehicle == VehicleType.Plane) return;
+
+            bool isLight = LightWorldHelper.IsLight;
+            if (isLight)
+                LightWorldHelper.UpgradeTrackDecoratorWorldIfNeeded(trackRoot, def, centers, rights);
+
+            if (!isLight && def.Vehicle == VehicleType.Plane) return;
 
             var signsRoot = new GameObject("CornerSigns").transform;
             signsRoot.SetParent(trackRoot, false);
-            signsRoot.gameObject.AddComponent<LegacyWarningSignRetirer>();
+            var retirer = signsRoot.gameObject.AddComponent<LegacyWarningSignRetirer>();
+            retirer.Theme = def.Theme;
 
-            // Water levels have no roadside verge; retiring legacy backwards signs above is sufficient.
-            if (def.Vehicle.IsWater()) return;
+            // Plane and Water levels have no roadside verge; retiring legacy signs and upgrading Light boxes/boulders is sufficient.
+            if (def.Vehicle == VehicleType.Plane || def.Vehicle.IsWater()) return;
 
             int n = centers.Count;
             if (n < 36) return;
@@ -181,7 +186,7 @@ namespace CartoonRacer
                 Quaternion rot = Quaternion.LookRotation(faceDir, Vector3.up);
                 Mesh signMesh = turnRight ? RightTurnMesh() : LeftTurnMesh();
                 BiomePlaceUtil.PlaceSceneryMesh(turnRight ? "CornerSign_R" : "CornerSign_L",
-                    signsRoot, signMesh, sceneryMat, pos, rot, Vector3.one, castShadows: true);
+                    signsRoot, signMesh, sceneryMat, pos, rot, Vector3.one, castShadows: !isLight);
 
                 placedSignWps.Add(signWp);
                 placedCount++;
@@ -419,15 +424,23 @@ namespace CartoonRacer
     }
 
     /// <summary>
-    /// Zero-allocation guard attached to the <c>CornerSigns</c> root on non-Classic tracks.
-    /// Whenever <see cref="ObstacleManager"/> populates its sibling <c>Obstacles</c> container,
-    /// hides the backwards legacy <c>WarningSign</c> children so only the lit corner-arrow signs show.
+    /// Zero-allocation guard attached to the <c>CornerSigns</c> root on all tracks.
+    /// Whenever <see cref="ObstacleManager"/> or <see cref="PowerUpManager"/> populates its container:
+    ///   - Hides backwards legacy <c>WarningSign</c> objects so only the lit corner-arrow signs show.
+    ///   - On Light (<see cref="LookTier.Classic"/>), upgrades rolling boulders to themed vertex-coloured
+    ///     <see cref="HazardMeshes"/> variants and upgrades power-up boxes to the crafted rounded star cube
+    ///     without shadows or transparent glass passes.
     /// </summary>
     public sealed class LegacyWarningSignRetirer : MonoBehaviour
     {
+        public TrackTheme Theme = TrackTheme.SunnyMeadow;
+
         Transform _directorRoot;
         Transform _lastObstacles;
-        int _lastChildCount = -1;
+        int _lastObsCount = -1;
+        Transform _lastPowerUps;
+        int _lastPuCount = -1;
+        int _boulderSeq;
 
         void LateUpdate()
         {
@@ -436,7 +449,7 @@ namespace CartoonRacer
                 Transform p = transform.parent;
                 while (p != null)
                 {
-                    if (p.Find("Obstacles") != null)
+                    if (p.Find("Obstacles") != null || p.Find("PowerUps") != null)
                     {
                         _directorRoot = p;
                         break;
@@ -446,20 +459,126 @@ namespace CartoonRacer
                 if (_directorRoot == null) return;
             }
 
-            Transform obs = _directorRoot.Find("Obstacles");
-            if (obs == null) return;
-            if (obs == _lastObstacles && obs.childCount == _lastChildCount) return;
+            bool isLight = LightWorldHelper.IsLight;
 
-            int count = obs.childCount;
-            for (int i = 0; i < count; i++)
+            Transform obs = _directorRoot.Find("Obstacles");
+            if (obs != null && (obs != _lastObstacles || obs.childCount != _lastObsCount))
             {
-                Transform child = obs.GetChild(i);
-                if (child != null && child.name == "WarningSign" && child.gameObject.activeSelf)
-                    child.gameObject.SetActive(false);
+                int count = obs.childCount;
+                for (int i = 0; i < count; i++)
+                {
+                    Transform child = obs.GetChild(i);
+                    if (child == null) continue;
+                    if (child.name == "WarningSign" && child.gameObject.activeSelf)
+                        child.gameObject.SetActive(false);
+                    else if (isLight && child.name == "RollingBoulder")
+                        UpgradeLightBoulder(child);
+                }
+                _lastObstacles = obs;
+                _lastObsCount = count;
             }
 
-            _lastObstacles = obs;
-            _lastChildCount = count;
+            if (!isLight) return;
+
+            Transform pus = _directorRoot.Find("PowerUps");
+            if (pus != null && (pus != _lastPowerUps || pus.childCount != _lastPuCount))
+            {
+                int count = pus.childCount;
+                for (int i = 0; i < count; i++)
+                {
+                    Transform child = pus.GetChild(i);
+                    if (child != null && child.name == "PowerUpBox")
+                        UpgradeLightPowerUpBox(child);
+                }
+                _lastPowerUps = pus;
+                _lastPuCount = count;
+            }
+        }
+
+        void UpgradeLightBoulder(Transform boulder)
+        {
+            if (boulder.Find("LightBoulder") != null) return;
+
+            DisableNamedRenderer(boulder.Find("Rock"));
+            DisableNamedRenderer(boulder.Find("Speckle"));
+            DisableNamedRenderer(boulder.Find("Speckle2"));
+            DisableNamedRenderer(boulder.Find("Speckle3"));
+
+            int variant = _boulderSeq++;
+            Material sceneryMat = MatFactory.Scenery(Color.white);
+
+            if (Theme == TrackTheme.NeonCity)
+            {
+                AttachLightMesh("LightBoulder", boulder, HazardMeshes.BoulderRock(Theme, variant),
+                    MatFactory.Solid(new Color(0.76f, 0.82f, 0.90f), 0.94f, 0.88f), 1f);
+                AttachLightMesh("LightBoulderCyan", boulder, HazardMeshes.BoulderNeonBands(true),
+                    MatFactory.Glow(new Color(0.15f, 0.94f, 1.0f), 1.9f), 1f);
+                AttachLightMesh("LightBoulderPink", boulder, HazardMeshes.BoulderNeonBands(false),
+                    MatFactory.Glow(new Color(1.0f, 0.22f, 0.76f), 1.8f), 1f);
+            }
+            else if (Theme == TrackTheme.CandyCanyon)
+            {
+                AttachLightMesh("LightBoulder", boulder, HazardMeshes.BoulderRock(Theme, variant), sceneryMat, 1f);
+            }
+            else
+            {
+                AttachLightMesh("LightBoulder", boulder, HazardMeshes.BoulderRock(Theme, variant), sceneryMat, 1f);
+                if (Theme == TrackTheme.Volcano)
+                {
+                    AttachLightMesh("LightBoulderLava", boulder, HazardMeshes.BoulderVolcanoCore(),
+                        MatFactory.Glow(new Color(1.0f, 0.34f, 0.08f), 1.45f), 1f);
+                }
+                else if (Theme == TrackTheme.RobotFactory)
+                {
+                    AttachLightMesh("LightBoulderRivets", boulder, HazardMeshes.BoulderRobotRivets(),
+                        MatFactory.Solid(new Color(0.68f, 0.72f, 0.78f), 0.72f, 0.82f), 1f);
+                }
+                else if (Theme == TrackTheme.Mine)
+                {
+                    AttachLightMesh("LightBoulderCrystals", boulder, HazardMeshes.BoulderGeodeCrystals(),
+                        MatFactory.Glow(new Color(0.58f, 0.88f, 1.0f), 1.65f), 1f);
+                }
+            }
+        }
+
+        static void UpgradeLightPowerUpBox(Transform boxRoot)
+        {
+            Transform vis = boxRoot.Find("Visual");
+            if (vis == null || vis.Find("LightItemCube") != null) return;
+
+            var existing = vis.GetComponentsInChildren<MeshRenderer>(true);
+            for (int i = 0; i < existing.Length; i++)
+            {
+                if (existing[i] != null) existing[i].enabled = false;
+            }
+
+            AttachLightMesh("LightItemCube", vis, PowerUpMeshes.ItemBoxCube(),
+                MatFactory.Solid(new Color(1.00f, 0.77f, 0.14f), 0.92f, 0.18f), 0.85f);
+            AttachLightMesh("LightItemEmblems", vis, PowerUpMeshes.ItemBoxEmblems(),
+                MatFactory.Glow(new Color(0.56f, 0.96f, 1.00f), 1.85f), 0.85f);
+        }
+
+        static void DisableNamedRenderer(Transform child)
+        {
+            if (child == null) return;
+            var mr = child.GetComponent<MeshRenderer>();
+            if (mr != null) mr.enabled = false;
+        }
+
+        static void AttachLightMesh(string name, Transform parent, Mesh mesh, Material mat, float scale)
+        {
+            if (mesh == null) return;
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = Vector3.zero;
+            go.transform.localRotation = Quaternion.identity;
+            go.transform.localScale = Vector3.one * scale;
+            var mf = go.AddComponent<MeshFilter>();
+            mf.sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = mat;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = false;
         }
     }
 }

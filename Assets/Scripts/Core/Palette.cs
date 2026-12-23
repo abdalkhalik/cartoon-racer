@@ -651,15 +651,13 @@ namespace CartoonRacer
         }
 
         /// <summary>
-        /// Builds the road material for a track definition. Preserves <see cref="Solid"/> verbatim
-        /// on <see cref="LookTier.Classic"/> and uses <c>CartoonRacer/TrackSurface</c> on Balanced/Best.
+        /// Builds the road material for a track definition using <c>CartoonRacer/TrackSurface</c>
+        /// (which runs the cheap texture-free <c>_CR_LIGHT</c> variant on Light tier).
         /// </summary>
         public static Material TrackRoad(TrackDefinition def)
         {
             if (def == null) return Solid(Palette.Road, 0.18f);
             bool sky = def.Vehicle == VehicleType.Plane;
-            if (LookSettings.Current == LookTier.Classic)
-                return sky ? Solid(new Color(0.96f, 0.97f, 1f), 0.08f) : Solid(def.Road, 0.18f);
 
             TrackSurfaceKind kind = RoadKindFor(def);
             Color baseCol = sky ? new Color(0.96f, 0.97f, 1f) : def.Road;
@@ -677,20 +675,16 @@ namespace CartoonRacer
         }
 
         /// <summary>
-        /// Builds the ground/shoulder surface material for a track definition. Preserves
-        /// <see cref="Solid"/> verbatim on <see cref="LookTier.Classic"/>.
+        /// Builds the ground/shoulder surface material for a track definition using
+        /// <c>CartoonRacer/TrackSurface</c> (texture-free <c>_CR_LIGHT</c> variant on Light tier).
         /// </summary>
         public static Material TrackGround(TrackDefinition def)
         {
             if (def == null) return Solid(Palette.Grass, 0.1f);
             bool sky = def.Vehicle == VehicleType.Plane;
             bool water = def.Vehicle.IsWater();
-            if (LookSettings.Current == LookTier.Classic || water)
-            {
-                if (sky) return Solid(new Color(0.93f, 0.95f, 1f), 0.06f);
-                if (water) return Solid(Palette.Darker(def.Road, 0.15f), 0.65f);
-                return Solid(def.Ground, 0.1f);
-            }
+            if (water)
+                return Solid(Palette.Darker(def.Road, 0.15f), 0.65f);
 
             TrackSurfaceKind kind = GroundKindFor(def);
             Color baseCol = sky ? new Color(0.94f, 0.96f, 1f) : def.Ground;
@@ -703,14 +697,13 @@ namespace CartoonRacer
         }
 
         /// <summary>
-        /// Painted road markings (edge lines, centre dashes) and curbs with slight tarmac wear
-        /// and tyre scuffs via <c>CartoonRacer/TrackSurface</c>. Preserves <see cref="Solid"/> on Classic.
+        /// Painted road markings (edge lines, centre dashes) and curbs via <c>CartoonRacer/TrackSurface</c>
+        /// (clean solid white/curb paint under <c>_CR_LIGHT</c> on Light tier).
         /// </summary>
         public static Material TrackPaint(TrackDefinition def, Color paintColor, bool isCurb = false)
         {
             float classicSmooth = isCurb ? 0.25f : 0.3f;
-            if (def == null || LookSettings.Current == LookTier.Classic
-                || def.Vehicle == VehicleType.Plane || def.Vehicle.IsWater())
+            if (def == null || def.Vehicle == VehicleType.Plane || def.Vehicle.IsWater())
                 return Solid(paintColor, classicSmooth);
 
             Color underCol = isCurb ? Palette.Darker(def.Road, 0.12f) : def.Road;

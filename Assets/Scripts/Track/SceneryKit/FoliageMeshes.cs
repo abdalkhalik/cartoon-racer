@@ -66,36 +66,48 @@ namespace CartoonRacer
         public static Mesh BroadleafTree(BroadleafSpecies species, int variant)
         {
             int v = Mod(variant, 3);
+            if (LightWorldHelper.IsLight)
+                return GetOrCreate("LightBroadleaf_" + species + "_" + v, () => BuildLightBroadleafTree(species, v));
             return GetOrCreate("Broadleaf_" + species + "_" + v, () => BuildBroadleafTree(species, v));
         }
 
         public static Mesh ConiferTree(bool tall, int variant)
         {
             int v = Mod(variant, 3);
+            if (LightWorldHelper.IsLight)
+                return ForestFarTree(true, v);
             return GetOrCreate((tall ? "ConiferTall_" : "ConiferShort_") + v, () => BuildConiferTree(tall, v));
         }
 
         public static Mesh ForestTallConifer(int variant)
         {
             int v = Mod(variant, 4);
+            if (LightWorldHelper.IsLight)
+                return ForestFarTree(true, v);
             return GetOrCreate("ForestTallConifer_" + v, () => BuildForestTallConifer(v));
         }
 
         public static Mesh ForestYoungConifer(int variant)
         {
             int v = Mod(variant, 3);
+            if (LightWorldHelper.IsLight)
+                return ForestFarTree(true, v);
             return GetOrCreate("ForestYoungConifer_" + v, () => BuildForestYoungConifer(v));
         }
 
         public static Mesh ForestCanopyConifer(int variant)
         {
             int v = Mod(variant, 3);
+            if (LightWorldHelper.IsLight)
+                return ForestFarTree(true, v);
             return GetOrCreate("ForestCanopyConifer_" + v, () => BuildForestCanopyConifer(v));
         }
 
         public static Mesh ForestCanopyBroadleaf(int variant)
         {
             int v = Mod(variant, 4);
+            if (LightWorldHelper.IsLight)
+                return ForestFarTree(false, v);
             return GetOrCreate("ForestCanopyBroadleaf_" + v, () => BuildForestCanopyBroadleaf(v));
         }
 
@@ -115,19 +127,25 @@ namespace CartoonRacer
         public static Mesh GreenBush(int variant)
         {
             int v = Mod(variant, 4);
+            if (LightWorldHelper.IsLight)
+                return GetOrCreate("LightGreenBush_" + v, () => BuildLightBush(v, flowering: false));
             return GetOrCreate("GreenBush_" + v, () => BuildGreenBush(v, flowering: false));
         }
 
         public static Mesh FloweringBush(int variant)
         {
             int v = Mod(variant, 3);
+            if (LightWorldHelper.IsLight)
+                return GetOrCreate("LightFloweringBush_" + v, () => BuildLightBush(v, flowering: true));
             return GetOrCreate("FloweringBush_" + v, () => BuildGreenBush(v, flowering: true));
         }
 
         public static Mesh TrimmedHedgeSegment(int variant)
         {
             int v = Mod(variant, 3);
-            return GetOrCreate("TrimmedHedge_" + v, () => BuildTrimmedHedgeSegment(v));
+            if (LightWorldHelper.IsLight)
+                return GetOrCreate("LightTrimmedHedge_" + v, () => BuildTrimmedHedgeSegment(v, light: true));
+            return GetOrCreate("TrimmedHedge_" + v, () => BuildTrimmedHedgeSegment(v, light: false));
         }
 
         public static Mesh TrimmedHedgeEndCap()
@@ -138,7 +156,9 @@ namespace CartoonRacer
         public static Mesh MeadowHedgerowBay(int variant)
         {
             int v = Mod(variant, 3);
-            return GetOrCreate("MeadowHedgerow_" + v, () => BuildMeadowHedgerowBay(v));
+            if (LightWorldHelper.IsLight)
+                return GetOrCreate("LightMeadowHedgerow_" + v, () => BuildMeadowHedgerowBay(v, light: true));
+            return GetOrCreate("MeadowHedgerow_" + v, () => BuildMeadowHedgerowBay(v, light: false));
         }
 
         /// <summary>paletteId: 0 = Meadow/Farm lush green, 1 = Forest dark moss, 2 = Swamp olive sedge.</summary>
@@ -1039,7 +1059,161 @@ namespace CartoonRacer
             return b.ToMesh((flowering ? "FloweringBush_" : "GreenBush_") + variant);
         }
 
-        static Mesh BuildTrimmedHedgeSegment(int variant)
+        /// <summary>
+        /// Lowest-poly smooth-crown broadleaf for Light tier (152 tris, preserving each species's silhouette and colours).
+        /// </summary>
+        static Mesh BuildLightBroadleafTree(BroadleafSpecies species, int variant)
+        {
+            var b = new SceneryMeshBuilder();
+            int seed = 51900 + (int)species * 977 + variant * 211;
+
+            Color barkDark, barkLight, leafDark, leafMid, leafSun;
+            float trunkH;
+            Vector3 mainRad, off1Pos, off1Rad, off2Pos, off2Rad, crownCenter, crownRadii;
+
+            switch (species)
+            {
+                case BroadleafSpecies.Poplar:
+                    barkDark  = new Color(0.26f, 0.23f, 0.18f);
+                    barkLight = new Color(0.49f, 0.44f, 0.36f);
+                    leafDark  = new Color(0.11f, 0.25f, 0.10f);
+                    leafMid   = variant == 1 ? new Color(0.22f, 0.43f, 0.17f) : new Color(0.26f, 0.47f, 0.18f);
+                    leafSun   = new Color(0.42f, 0.59f, 0.23f);
+                    trunkH = 4.0f + variant * 0.4f;
+                    crownCenter = new Vector3(0f, trunkH + 4.4f, 0f);
+                    crownRadii = new Vector3(2.4f, 5.2f, 2.4f);
+                    mainRad = new Vector3(2.05f, 3.15f, 1.95f);
+                    off1Pos = new Vector3(0.25f, trunkH + 1.85f, -0.20f);
+                    off1Rad = new Vector3(1.85f, 2.10f, 1.80f);
+                    off2Pos = new Vector3(-0.18f, trunkH + 7.25f, 0.15f);
+                    off2Rad = new Vector3(1.30f, 2.25f, 1.25f);
+                    break;
+
+                case BroadleafSpecies.Plane:
+                    barkDark  = new Color(0.30f, 0.27f, 0.21f);
+                    barkLight = new Color(0.55f, 0.51f, 0.40f);
+                    leafDark  = new Color(0.10f, 0.24f, 0.09f);
+                    leafMid   = variant == 2 ? new Color(0.24f, 0.44f, 0.17f) : new Color(0.20f, 0.41f, 0.15f);
+                    leafSun   = new Color(0.38f, 0.56f, 0.21f);
+                    trunkH = 3.8f + variant * 0.3f;
+                    crownCenter = new Vector3(0f, trunkH + 2.8f, 0f);
+                    crownRadii = new Vector3(5.2f, 3.3f, 5.2f);
+                    mainRad = new Vector3(3.85f, 2.55f, 3.65f);
+                    off1Pos = new Vector3(2.25f, trunkH + 2.15f, 1.10f);
+                    off1Rad = new Vector3(2.65f, 1.85f, 2.55f);
+                    off2Pos = new Vector3(-2.10f, trunkH + 2.95f, -1.35f);
+                    off2Rad = new Vector3(2.45f, 1.75f, 2.35f);
+                    break;
+
+                case BroadleafSpecies.Blossom:
+                    barkDark  = new Color(0.20f, 0.13f, 0.10f);
+                    barkLight = new Color(0.38f, 0.26f, 0.20f);
+                    if (variant == 2)
+                    {
+                        leafDark = new Color(0.64f, 0.62f, 0.67f);
+                        leafMid  = new Color(0.93f, 0.90f, 0.86f);
+                        leafSun  = new Color(0.99f, 0.98f, 0.94f);
+                    }
+                    else
+                    {
+                        leafDark = variant == 0 ? new Color(0.58f, 0.31f, 0.44f) : new Color(0.62f, 0.36f, 0.48f);
+                        leafMid  = variant == 0 ? new Color(0.89f, 0.58f, 0.70f) : new Color(0.93f, 0.68f, 0.78f);
+                        leafSun  = new Color(0.99f, 0.86f, 0.91f);
+                    }
+                    trunkH = 3.1f + variant * 0.25f;
+                    crownCenter = new Vector3(0f, trunkH + 2.55f, 0f);
+                    crownRadii = new Vector3(4.0f, 3.2f, 4.0f);
+                    mainRad = new Vector3(3.10f, 2.50f, 2.95f);
+                    off1Pos = new Vector3(1.65f, trunkH + 2.05f, 0.95f);
+                    off1Rad = new Vector3(2.15f, 1.75f, 2.05f);
+                    off2Pos = new Vector3(-1.45f, trunkH + 3.15f, -1.05f);
+                    off2Rad = new Vector3(1.90f, 1.65f, 1.85f);
+                    break;
+
+                default: // Oak
+                    barkDark  = new Color(0.21f, 0.15f, 0.10f);
+                    barkLight = new Color(0.41f, 0.30f, 0.20f);
+                    leafDark  = new Color(0.09f, 0.22f, 0.08f);
+                    leafMid   = variant == 1 ? new Color(0.17f, 0.36f, 0.13f) : (variant == 2 ? new Color(0.23f, 0.43f, 0.16f) : new Color(0.19f, 0.40f, 0.14f));
+                    leafSun   = new Color(0.36f, 0.54f, 0.20f);
+                    trunkH = 3.4f + variant * 0.3f;
+                    crownCenter = new Vector3(0f, trunkH + 2.9f, 0f);
+                    crownRadii = new Vector3(4.5f, 3.6f, 4.5f);
+                    mainRad = new Vector3(3.45f, 2.85f, 3.30f);
+                    off1Pos = new Vector3(1.90f, trunkH + 2.25f, 1.05f);
+                    off1Rad = new Vector3(2.35f, 1.95f, 2.25f);
+                    off2Pos = new Vector3(-1.65f, trunkH + 3.45f, -1.15f);
+                    off2Rad = new Vector3(2.10f, 1.80f, 2.00f);
+                    break;
+            }
+
+            float minY = trunkH - 0.2f;
+            float maxY = crownCenter.y + crownRadii.y;
+
+            AddSmoothCylinder(b, new Vector3(0f, -0.7f, 0f), new Vector3(0f, trunkH + 1.0f, 0f),
+                0.46f, 0.20f, segs: 4, barkDark, barkLight, capTop: false, capBot: false);
+
+            float rotA = variant * 1.8f;
+            Quaternion q = Quaternion.Euler(0f, rotA * Mathf.Rad2Deg, 0f);
+
+            AddSmoothCrownLobe(b, crownCenter, mainRad, highDetail: true, scallopAmp: 0.15f, seed: seed + 17,
+                crownCenter, crownRadii, minY, maxY, minY, maxY, maxSwayWeight: 0.50f, leafDark, leafMid, leafSun);
+            AddSmoothCrownLobe(b, new Vector3(0f, off1Pos.y, 0f) + q * new Vector3(off1Pos.x, 0f, off1Pos.z), off1Rad,
+                highDetail: false, scallopAmp: 0.15f, seed: seed + 61,
+                crownCenter, crownRadii, minY, maxY, minY, maxY, maxSwayWeight: 0.50f, leafDark, leafMid, leafSun);
+            AddSmoothCrownLobe(b, new Vector3(0f, off2Pos.y, 0f) + q * new Vector3(off2Pos.x, 0f, off2Pos.z), off2Rad,
+                highDetail: false, scallopAmp: 0.14f, seed: seed + 109,
+                crownCenter, crownRadii, minY, maxY, minY, maxY, maxSwayWeight: 0.52f, leafDark, leafMid, leafSun);
+
+            return b.ToMesh("LightBroadleaf_" + species + "_" + variant);
+        }
+
+        static Mesh BuildLightBush(int variant, bool flowering)
+        {
+            var b = new SceneryMeshBuilder();
+            int seed = (flowering ? 57900 : 56900) + variant * 193;
+
+            Color leafMid = BushMids[variant % BushMids.Length];
+            Color leafDark = new Color(leafMid.r * 0.44f, leafMid.g * 0.46f, leafMid.b * 0.40f);
+            Color leafSun = new Color(
+                Mathf.Clamp01(leafMid.r * 1.45f + 0.04f),
+                Mathf.Clamp01(leafMid.g * 1.28f + 0.04f),
+                Mathf.Clamp01(leafMid.b * 1.15f + 0.02f));
+
+            Vector3 bushCenter = new Vector3(0f, 0.48f, 0f);
+            Vector3 bushRadii = new Vector3(1.25f, 0.92f, 1.25f);
+            float a = variant * 1.7f;
+
+            // 1 UnitIco1 (80) + 1 UnitOct1 (32) = 112 smooth tris (down from 320-490).
+            AddSmoothCrownLobe(b, new Vector3(0f, 0.54f, 0f), new Vector3(0.96f, 0.72f, 0.90f),
+                highDetail: true, scallopAmp: 0.16f, seed: seed + 11,
+                bushCenter, bushRadii, minY: -0.05f, maxY: 1.35f,
+                swayMinY: 0.08f, swayMaxY: 1.35f, maxSwayWeight: 0.40f,
+                leafDark, leafMid, leafSun);
+            AddSmoothCrownLobe(b, new Vector3(Mathf.Cos(a) * 0.55f, 0.44f, Mathf.Sin(a) * 0.55f), new Vector3(0.68f, 0.54f, 0.64f),
+                highDetail: false, scallopAmp: 0.16f, seed: seed + 47,
+                bushCenter, bushRadii, minY: -0.05f, maxY: 1.35f,
+                swayMinY: 0.08f, swayMaxY: 1.35f, maxSwayWeight: 0.40f,
+                leafDark, leafMid, leafSun);
+
+            if (flowering)
+            {
+                Color bloomMid = variant == 0 ? new Color(0.92f, 0.48f, 0.64f)
+                    : (variant == 1 ? new Color(0.95f, 0.78f, 0.18f) : new Color(0.78f, 0.66f, 0.92f));
+                Color bloomTop = Palette.Lighter(bloomMid, 0.25f);
+                Color bloomShd = Palette.Darker(bloomMid, 0.28f);
+                for (int f = 0; f < 3; f++)
+                {
+                    float fa = f * 2.1f + variant;
+                    Vector3 fp = new Vector3(Mathf.Cos(fa) * 0.48f, 0.98f, Mathf.Sin(fa) * 0.48f);
+                    AddSmoothBerryOrNut(b, fp, new Vector3(0.17f, 0.14f, 0.17f), bloomShd, bloomMid, bloomTop, 0.35f);
+                }
+            }
+
+            return b.ToMesh((flowering ? "LightFloweringBush_" : "LightGreenBush_") + variant);
+        }
+
+        static Mesh BuildTrimmedHedgeSegment(int variant, bool light)
         {
             var b = new SceneryMeshBuilder();
             int seed = 58100 + variant * 197;
@@ -1048,15 +1222,15 @@ namespace CartoonRacer
             Color hedgeMid  = variant == 1 ? new Color(0.16f, 0.34f, 0.14f) : new Color(0.19f, 0.39f, 0.15f);
             Color hedgeTop  = new Color(0.33f, 0.53f, 0.22f);
 
-            // Soft rounded top, rounded hemispherical ends, gently lumpy (176 tris <= 220, never a box!).
+            // Soft rounded top, rounded hemispherical ends, gently lumpy (never a box!).
             AddSmoothRoundedHedge(b,
                 zStart: 0f, zEnd: HedgeBayLength,
                 halfWidth: 0.62f, height: 1.18f, groundSink: -0.22f,
-                endDomeExtend: 0.32f, archPts: 9, zStations: 11,
+                endDomeExtend: 0.32f, archPts: light ? 6 : 9, zStations: light ? 7 : 11,
                 lumpCycles: 3.0f, lumpAmp: 0.085f, seed: seed,
                 maxSway: 0.42f, hedgeDark, hedgeMid, hedgeTop);
 
-            return b.ToMesh("TrimmedHedge_" + variant);
+            return b.ToMesh((light ? "LightTrimmedHedge_" : "TrimmedHedge_") + variant);
         }
 
         static Mesh BuildTrimmedHedgeEndCap()
@@ -1088,12 +1262,12 @@ namespace CartoonRacer
             return b.ToMesh("TrimmedHedgeEndCap");
         }
 
-        static Mesh BuildMeadowHedgerowBay(int variant)
+        static Mesh BuildMeadowHedgerowBay(int variant, bool light)
         {
             var b = new SceneryMeshBuilder();
             int seed = 58400 + variant * 223;
 
-            // Billowing pastoral hedgerow (9 m long, 208 tris <= 220): rounded arch top, rounded
+            // Billowing pastoral hedgerow (9 m long): rounded arch top, rounded
             // hemispherical ends (even at farm-gate openings!), gently lumpy undulating pillows.
             Color hedgeDark = new Color(0.08f, 0.19f, 0.07f);
             Color hedgeMid  = variant == 1 ? new Color(0.15f, 0.31f, 0.12f) : new Color(0.18f, 0.36f, 0.13f);
@@ -1102,11 +1276,11 @@ namespace CartoonRacer
             AddSmoothRoundedHedge(b,
                 zStart: 0f, zEnd: MeadowHedgeBayLength,
                 halfWidth: 0.92f, height: 1.50f, groundSink: -0.32f,
-                endDomeExtend: 0.52f, archPts: 9, zStations: 13,
+                endDomeExtend: 0.52f, archPts: light ? 6 : 9, zStations: light ? 7 : 13,
                 lumpCycles: 4.0f, lumpAmp: 0.14f, seed: seed,
                 maxSway: 0.46f, hedgeDark, hedgeMid, hedgeTop);
 
-            return b.ToMesh("MeadowHedgerow_" + variant);
+            return b.ToMesh((light ? "LightMeadowHedgerow_" : "MeadowHedgerow_") + variant);
         }
 
         // =====================================================================================

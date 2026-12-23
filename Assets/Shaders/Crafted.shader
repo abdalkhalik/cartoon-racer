@@ -32,6 +32,9 @@ Shader "CartoonRacer/Crafted"
             half  _RimStrength;
             half  _GlowStrength;
         CBUFFER_END
+
+        half4 _CRSkyTopColor;
+        half4 _CRSkyHorizonColor;
         ENDHLSL
 
         // =====================================================================
@@ -55,13 +58,13 @@ Shader "CartoonRacer/Crafted"
             #pragma fragment frag
 
             #pragma multi_compile_local_fragment _ _CRAFTED_GLASS
-            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
-            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
-            #pragma multi_compile _ _ADDITIONAL_LIGHTS
-            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
+            #pragma multi_compile_fragment _ _CR_LIGHT
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile_fragment _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
-            #pragma multi_compile_fog
-            #pragma multi_compile_instancing
+            #pragma multi_compile _ FOG_LINEAR
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
@@ -182,6 +185,56 @@ Shader "CartoonRacer/Crafted"
                 half fresnel2 = oneMinusNdotV * oneMinusNdotV;
                 half fresnel4 = fresnel2 * fresnel2;
 
+            #if defined(_CR_LIGHT)
+                Light mainLight = GetMainLight();
+                half3 ambientSH = SampleSH(normalWS);
+
+            #if defined(_CRAFTED_GLASS)
+                half3 glassBase = albedo * _GlassTint.rgb;
+                half3 skyTint = (_CRSkyHorizonColor.a > 0.5h) ? _CRSkyHorizonColor.rgb : half3(0.68h, 0.78h, 0.88h);
+                half3 glassColor = glassBase * (ambientSH * 0.50h + mainLight.color * 0.30h)
+                                 + skyTint * (0.28h + 0.45h * fresnel2)
+                                 + albedo * (glow * _GlowStrength);
+                glassColor = MixFog(glassColor, input.fogFactor);
+                return half4(glassColor, saturate(lerp(_GlassTint.a, 0.90h, fresnel2)));
+            #else
+                half rawNdotL = dot(normalWS, mainLight.direction);
+                half ndotl = saturate(rawNdotL);
+                half wrapDiff = saturate((rawNdotL + 0.16h) / 1.16h);
+                half diffTerm = lerp(ndotl, wrapDiff, (1.0h - metallic) * 0.48h);
+                half directOcc = lerp(1.0h, vertAO, 0.35h);
+
+                half3 diffuseColor = albedo * (1.0h - metallic * 0.82h);
+                half3 halfDir = SafeNormalize(mainLight.direction + viewDirWS);
+                half ndoth = saturate(dot(normalWS, halfDir));
+                half specPower = lerp(8.0h, 48.0h, smoothness);
+                half specVal = pow(max(ndoth, 1e-4h), specPower) * (smoothness * 0.55h + metallic * 0.35h);
+                half3 specCol = lerp(half3(0.45h, 0.45h, 0.45h), albedo, metallic);
+                half3 directSpec = min(mainLight.color * specCol * (specVal * ndotl), half3(0.55h, 0.55h, 0.55h));
+
+                // Analytical calm silver sky-to-ground gradient for chrome/gloss without cubemap sampling.
+                half3 indirectSpec = half3(0.0h, 0.0h, 0.0h);
+                if (metallic > 0.08h || smoothness > 0.45h)
+                {
+                    half skyT = saturate(normalWS.y * 0.5h + 0.5h);
+                    half3 skyCol = (_CRSkyHorizonColor.a > 0.5h) ? _CRSkyHorizonColor.rgb : half3(0.76h, 0.80h, 0.85h);
+                    half skyGrey = dot(skyCol, half3(0.299h, 0.587h, 0.114h));
+                    half3 calmSky = lerp(skyCol, half3(skyGrey, skyGrey, skyGrey), 0.50h);
+                    half3 groundSilver = ambientSH * 0.58h;
+                    half3 envGrad = lerp(groundSilver, calmSky, skyT);
+                    half envAmt = saturate(metallic * 0.72h + smoothness * fresnel2 * 0.35h);
+                    indirectSpec = min(lerp(half3(0.08h, 0.08h, 0.08h), albedo, metallic) * envGrad * (envAmt * vertAO * 1.25h),
+                                       half3(0.75h, 0.75h, 0.75h));
+                }
+
+                half3 color = diffuseColor * (mainLight.color * (diffTerm * directOcc) + ambientSH * vertAO)
+                            + directSpec
+                            + indirectSpec
+                            + albedo * (glow * _GlowStrength);
+                color = MixFog(color, input.fogFactor);
+                return half4(color, 1.0h);
+            #endif
+            #else
                 // Geometric specular anti-aliasing: widen roughness from screen-space normal curvature
                 // so thin spokes, rims and chrome tubes stay calm at chase-camera distance.
                 float3 nF = float3(normalWS);
@@ -335,6 +388,7 @@ Shader "CartoonRacer/Crafted"
                 color = MixFog(color, input.fogFactor);
                 return half4(color, 1.0h);
             #endif
+            #endif
             }
             ENDHLSL
         }
@@ -356,13 +410,10 @@ Shader "CartoonRacer/Crafted"
             #pragma target 3.0
             #pragma vertex ShadowVert
             #pragma fragment ShadowFrag
-            #pragma multi_compile_instancing
-            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
 
             float3 _LightDirection;
-            float3 _LightPosition;
 
             struct Attributes
             {
@@ -388,13 +439,7 @@ Shader "CartoonRacer/Crafted"
                 float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
                 float3 normalWS = TransformObjectToWorldNormal(input.normalOS);
 
-            #if _CASTING_PUNCTUAL_LIGHT_SHADOW
-                float3 lightDirectionWS = normalize(_LightPosition - positionWS);
-            #else
-                float3 lightDirectionWS = _LightDirection;
-            #endif
-
-                float4 positionCS = TransformWorldToHClip(ApplyShadowBias(positionWS, normalWS, lightDirectionWS));
+                float4 positionCS = TransformWorldToHClip(ApplyShadowBias(positionWS, normalWS, _LightDirection));
             #if UNITY_REVERSED_Z
                 positionCS.z = min(positionCS.z, UNITY_NEAR_CLIP_VALUE);
             #else
@@ -430,7 +475,6 @@ Shader "CartoonRacer/Crafted"
             #pragma target 3.0
             #pragma vertex DepthOnlyVert
             #pragma fragment DepthOnlyFrag
-            #pragma multi_compile_instancing
 
             struct Attributes
             {
@@ -479,7 +523,6 @@ Shader "CartoonRacer/Crafted"
             #pragma target 3.0
             #pragma vertex DepthNormalsVert
             #pragma fragment DepthNormalsFrag
-            #pragma multi_compile_instancing
 
             struct Attributes
             {

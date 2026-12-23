@@ -557,6 +557,7 @@ namespace CartoonRacer
                 if (!field.IsClearOfRoad(pos, half + 6.0f) || !field.IsClearOfShortcut(pos, 6.0f)) continue;
                 if (FantasyWorldLayout.IsInsideCandyChocolate(layout, pos.x, pos.z, 3.0f)) continue;
                 if (!BiomePlaceUtil.HasSpace(placed, pos.x, pos.z, 2.4f)) continue;
+                if (!LightWorldHelper.KeepTreeOnLight()) continue;
 
                 pos.y = TrackTerrain.SampleHeight(pos.x, pos.z) - 0.14f;
                 float yaw = SceneryNoise.Hash(t, seed, 23) * 360f;

@@ -8,12 +8,13 @@ namespace CartoonRacer
     /// <summary>
     /// 3D showcase stage placed far from the track at <see cref="StageOrigin"/> behind the main
     /// menu and the garage. Displays the chosen machine on a draggable turntable (with inertia and
-    /// slow idle rotation after 4 s), a standing showcase rider beside it using
+    /// slow idle rotation after 4 s), a sculpted standing showcase rider beside it using
     /// <see cref="RiderCatalog.SectionsForShowcase"/> with blended procedural animations, crafted
-    /// <c>Set_paddock</c> / <c>Set_garage</c> scenery with seamless room extensions (falling back
-    /// cleanly to <see cref="Build"/> helpers), stage-local warm key + cool rim lighting, exact
-    /// wheel/stand grounding, and aspect-aware lens-shifted camera framing across 4:3 to 21:9.
-    /// Zero per-frame allocations while idle.
+    /// <c>Set_paddock</c> / <c>Set_garage</c> scenery with single-mesh vertex-coloured room
+    /// extensions (also on <see cref="LookTier.Classic"/> Light with soft blob shadows and zero
+    /// shadow maps / probes), stage-local lighting, exact wheel/stand grounding, and 360-degree
+    /// aspect-aware lens-shifted camera framing across 4:3 to 21:9. Zero per-frame allocations
+    /// while idle.
     /// </summary>
     [DefaultExecutionOrder(50)]
     public class GarageStage : MonoBehaviour
@@ -38,12 +39,12 @@ namespace CartoonRacer
         const float FistDurationSec = 1.45f;
         const int MaxBounceTargets = 24;
         const int HullDirCount = 14;
+        const int TurntableSweepSteps = 16;
+        const float YawSecantScale = 1.02f; // 1 / cos(11.25 deg): encloses every intermediate yaw
 
         // Low-contrast studio garage tones matched to Set_garage (no dark navy void around the room).
         static readonly Color MenuSkyColor = new Color(0.26f, 0.71f, 0.96f);
         static readonly Color MenuMeadowColor = new Color(0.55f, 0.77f, 0.43f);
-        static readonly Color MenuFloorColor = new Color(0.85f, 0.79f, 0.65f);
-        static readonly Color MenuPadColor = new Color(0.75f, 0.70f, 0.58f);
 
         static readonly Color GarageSkyColor = new Color(0.76f, 0.77f, 0.78f);
         static readonly Color GarageWallColor = new Color(0.84f, 0.82f, 0.77f);
@@ -51,7 +52,6 @@ namespace CartoonRacer
         static readonly Color GarageDadoColor = new Color(0.21f, 0.49f, 0.53f);
         static readonly Color GarageTimberColor = new Color(0.51f, 0.36f, 0.22f);
         static readonly Color GarageFloorColor = new Color(0.74f, 0.77f, 0.81f);
-        static readonly Color GaragePadColor = new Color(0.67f, 0.70f, 0.75f);
 
         static readonly int PropWet = Shader.PropertyToID("_CRWet");
         static readonly int PropPuddle = Shader.PropertyToID("_CRPuddle");
@@ -78,14 +78,46 @@ namespace CartoonRacer
             new Vector3(-1f, -1f, -1f).normalized
         };
 
+        static readonly float[] SweepCos = BuildSweepTable(false);
+        static readonly float[] SweepSin = BuildSweepTable(true);
+
+        static float[] BuildSweepTable(bool useSin)
+        {
+            var table = new float[TurntableSweepSteps];
+            for (int i = 0; i < TurntableSweepSteps; i++)
+            {
+                float rad = i * (2f * Mathf.PI / TurntableSweepSteps);
+                table[i] = useSin ? Mathf.Sin(rad) : Mathf.Cos(rad);
+            }
+            return table;
+        }
+
         static AnimationCurve _sparkSizeCurve;
         static Gradient _sparkColorGrad;
+        static Material _lightBlobMat;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics()
         {
             _sparkSizeCurve = null;
             _sparkColorGrad = null;
+            _lightBlobMat = null;
+        }
+
+        static Material LightBlobMaterial()
+        {
+            if (_lightBlobMat == null)
+            {
+                _lightBlobMat = MatFactory.TransparentSurface(
+                    FXTextures.SoftPuff,
+                    new Color(0.04f, 0.06f, 0.12f, 0.58f),
+                    additive: false,
+                    doubleSided: false,
+                    queueOffset: 0,
+                    camNear: 0.10f,
+                    camFar: 0.30f);
+            }
+            return _lightBlobMat;
         }
 
         // ---- public state --------------------------------------------------------------
@@ -117,9 +149,13 @@ namespace CartoonRacer
         Transform _turntableRoot;
         GameObject _machineHolder;
         GameObject _standRoot;
+        GameObject _machineBlobRoot;
         Transform _riderRoot;
         CarVisual _machineVisual;
-        Mesh _backdropMesh;
+        Mesh _extensionMesh;
+        Mesh _standMesh;
+        Mesh _machineBlobMesh;
+        Mesh _riderBlobMesh;
         ParticleSystem _upgradeSparks;
 
         // Stage lights (key either reuses WorldLook sun or is owned locally)
@@ -128,14 +164,16 @@ namespace CartoonRacer
         Light _rimLight;
         Light _fillLight;
 
-        // ---- bounds, tight 14-point surface hull & framing -----------------------------
+        // ---- bounds, tight 14-point turntable-local surface hull & framing -------------
         Bounds _machineLocalBounds = new Bounds(new Vector3(0f, 0.75f, 0f), new Vector3(1.8f, 1.5f, 3.8f));
         float _machineSpinRadius = 2.05f;
-        readonly Vector3[] _machineHullPoints = new Vector3[HullDirCount];
+        readonly Vector3[] _machineLocalHullPoints = new Vector3[HullDirCount];
         readonly float[] _hullMaxDot = new float[HullDirCount];
         bool _hasMachineHull;
-        Vector3 _machineFloorContactStage = Vector3.zero;
-        Vector3 _riderLocalPos = new Vector3(-1.52f, 0f, -1.55f);
+        float _machineFloorContactRadius = 1.6f;
+        float _planeMainWheelX = 0.85f;
+        float _planeMainWheelZ = 0.65f;
+        Vector3 _riderLocalPos = new Vector3(-2.10f, 0f, 0.65f);
         float _framedAspect = -1f;
         Matrix4x4 _cameraProjection = Matrix4x4.identity;
         bool _hasProjection;
@@ -193,14 +231,6 @@ namespace CartoonRacer
             public Vector3 HipsBindLocal;
             public Vector3 FootLBindLocal;
             public Vector3 FootRBindLocal;
-            // Fallback primitive pivots when LookTier.Classic or crafted rider asset is missing
-            public Transform FallbackHips;
-            public Transform FallbackTorso;
-            public Transform FallbackHead;
-            public Transform FallbackArmL;
-            public Transform FallbackArmR;
-            public Transform FallbackLegL;
-            public Transform FallbackLegR;
         }
 
         RiderRigCache _rider;
@@ -308,12 +338,11 @@ namespace CartoonRacer
             bool vehicleChanged = !wasVisible || vehicle != _vehicle || tierChanged;
             bool archetypeChanged = !vehicleChanged
                                  && vehicle == VehicleType.Car
-                                 && tier != LookTier.Classic
                                  && archetype != _builtArchetype;
             bool machineNeedsRebuild = vehicleChanged || archetypeChanged;
             bool paintChanged = !wasVisible || paintIndex != _paintIndex;
             bool upgradesChanged = !wasVisible || eng != _engine || tyr != _tyres || spr != _springs || bod != _body;
-            bool riderChanged = !wasVisible || !string.Equals(normRider, _riderId, StringComparison.Ordinal);
+            bool riderChanged = !wasVisible || tierChanged || !string.Equals(normRider, _riderId, StringComparison.Ordinal);
 
             if (!wasVisible)
             {
@@ -379,7 +408,10 @@ namespace CartoonRacer
                 }
 
                 if (sceneChanged)
+                {
                     ResetTurntablePose();
+                    _riderLocalPos = ComputeRiderStagePosition(scene, vehicle, _machineSpinRadius);
+                }
             }
 
             if (riderChanged)
@@ -387,7 +419,7 @@ namespace CartoonRacer
                 bool triggerWave = wasVisible && !tierChanged;
                 RebuildRider(normRider, tier, triggerWave);
             }
-            else if (boundsChanged && _riderRoot != null)
+            else if ((boundsChanged || sceneChanged) && _riderRoot != null)
             {
                 _riderRoot.localPosition = _riderLocalPos;
                 _riderRoot.localRotation = Quaternion.Euler(0f, RiderFacingYawDeg, 0f);
@@ -576,6 +608,7 @@ namespace CartoonRacer
             _turntableRoot = null;
             _machineHolder = null;
             _standRoot = null;
+            _machineBlobRoot = null;
             _riderRoot = null;
             _upgradeSparks = null;
             _keyLight = null;
@@ -589,15 +622,23 @@ namespace CartoonRacer
                 _stageRoot = null;
             }
 
-            if (_backdropMesh != null)
+            DestroyOwnedMesh(ref _extensionMesh);
+            DestroyOwnedMesh(ref _standMesh);
+            DestroyOwnedMesh(ref _machineBlobMesh);
+            DestroyOwnedMesh(ref _riderBlobMesh);
+        }
+
+        static void DestroyOwnedMesh(ref Mesh mesh)
+        {
+            if (mesh != null)
             {
-                Build.SafeDestroy(_backdropMesh);
-                _backdropMesh = null;
+                Build.SafeDestroy(mesh);
+                mesh = null;
             }
         }
 
         // ================================================================================
-        //  STAGE ROOT & SCENERY (SET_PADDOCK / SET_GARAGE + SEAMLESS EXTENSIONS + FALLBACK)
+        //  STAGE ROOT & SCENERY (SET_PADDOCK / SET_GARAGE + SINGLE-MESH VERTEX EXTENSIONS)
         // ================================================================================
 
         void EnsureStageRoot()
@@ -620,49 +661,36 @@ namespace CartoonRacer
                 DetachAndDestroy(_sceneryRoot);
                 _sceneryRoot = null;
             }
-            if (_backdropMesh != null)
-            {
-                Build.SafeDestroy(_backdropMesh);
-                _backdropMesh = null;
-            }
+            DestroyOwnedMesh(ref _extensionMesh);
 
             _sceneryRoot = Build.Empty("Scenery", _stageRoot.transform, Vector3.zero);
             Transform root = _sceneryRoot.transform;
 
-            if (tier != LookTier.Classic)
-            {
-                string setName = scene == Scene.Menu ? "Set_paddock" : "Set_garage";
-                bool hi = tier >= LookTier.Best;
-                CraftedAsset setAsset = LoadSetAsset(setName, hi);
-                if (setAsset != null)
-                {
-                    var craftedHost = Build.Empty(setName, root, Vector3.zero);
-                    MachineInstance built = MachineKit.Build(setAsset, craftedHost.transform, Color.white, hi);
-                    if (built != null)
-                    {
-                        for (int i = 0; i < built.Renderers.Length; i++)
-                        {
-                            MeshRenderer mr = built.Renderers[i];
-                            if (mr == null) continue;
-                            mr.shadowCastingMode = ShadowCastingMode.Off;
-                            mr.receiveShadows = true;
-                        }
+            string setName = scene == Scene.Menu ? "Set_paddock" : "Set_garage";
+            bool hi = tier >= LookTier.Best;
+            CraftedAsset setAsset = LoadSetAsset(setName, hi);
+            MachineInstance built = null;
+            Bounds setBounds = new Bounds(new Vector3(0f, 2f, 2f), new Vector3(11f, 4f, 6f));
 
-                        Bounds setBounds = ComputeGenericBoundsInSpace(craftedHost.transform, root);
-                        if (scene == Scene.Garage)
-                            BuildGarageRoomExtension(root, built, setBounds);
-                        else
-                            BuildPaddockHorizonApron(root, setBounds);
-                        return;
-                    }
+            if (setAsset != null)
+            {
+                var craftedHost = Build.Empty(setName, root, Vector3.zero);
+                built = MachineKit.Build(setAsset, craftedHost.transform, Color.white, hi);
+                if (built != null)
+                {
+                    ConfigureRenderersForTier(craftedHost, tier, isScenery: true);
+                    setBounds = ComputeGenericBoundsInSpace(craftedHost.transform, root);
+                }
+                else
+                {
                     DetachAndDestroy(craftedHost);
                 }
             }
 
             if (scene == Scene.Garage)
-                BuildFallbackGarage(root);
+                BuildGarageRoomExtension(root, built, setBounds, tier);
             else
-                BuildFallbackPaddock(root);
+                BuildPaddockHorizonApron(root, setBounds, tier);
         }
 
         static CraftedAsset LoadSetAsset(string setName, bool hi)
@@ -674,16 +702,13 @@ namespace CartoonRacer
         }
 
         /// <summary>
-        /// Extends <c>Set_garage</c> seamlessly in every direction so no box edge, floor cutoff,
-        /// or empty void above the top beam ever appears between 4:3 and 21:9, while keeping
-        /// <c>Set_garage</c>'s shelves, window, lamps and posters at true 1:1 human scale.
-        /// Measures wall coordinates from vertices above the floor slab so overhanging floor geometry
-        /// never offsets the wall or dado extensions.
+        /// Extends <c>Set_garage</c> seamlessly in every direction as a single vertex-coloured
+        /// crafted mesh sharing <see cref="MatFactory.Crafted"/> (0 extra SetPass calls on Light)
+        /// so no box edge, floor cutoff, or empty void above the top beam ever appears between
+        /// 4:3 and 21:9.
         /// </summary>
-        void BuildGarageRoomExtension(Transform root, MachineInstance built, Bounds setBounds)
+        void BuildGarageRoomExtension(Transform root, MachineInstance built, Bounds setBounds, LookTier tier)
         {
-            var ext = Build.Empty("GarageRoomExtension", root, Vector3.zero).transform;
-
             float wallMinX, wallMaxX, wallMaxY, wallMaxZ, sideFrontZ;
             ComputeSetWallBounds(built, setBounds,
                 out wallMinX, out wallMaxX, out wallMaxY, out wallMaxZ, out sideFrontZ);
@@ -694,61 +719,63 @@ namespace CartoonRacer
             float leftX = Mathf.Min(wallMinX, -4.5f);
             float rightX = Mathf.Max(wallMaxX, 4.5f);
 
-            Material floorMat = MatFactory.Solid(GarageFloorColor, 0.20f, 0f);
-            Material wallMat = MatFactory.Solid(GarageWallColor, 0.08f, 0f);
-            Material dadoMat = MatFactory.Solid(GarageDadoColor, 0.14f, 0f);
-            Material beamMat = MatFactory.Solid(GarageTimberColor, 0.16f, 0f);
-            Material ceilingMat = MatFactory.Solid(GarageCeilingColor, 0.06f, 0f);
+            var mb = new CraftedMeshBuilder(512);
 
-            // 1. Floor running continuously past the camera and to the horizon (1.4 cm under y = 0).
-            var floor = Build.Part("ExtFloor", PrimitiveType.Cube, ext,
-                new Vector3(0f, -0.114f, -4f), new Vector3(120f, 0.20f, 120f), floorMat);
-            SetShadowMode(floor, false, true);
+            // 1. Continuous floor to the horizon (1.4 cm under y = 0 to avoid coplanar overlap with Set_garage).
+            mb.AddBox(new Vector3(0f, -0.114f, -4f), new Vector3(120f, 0.20f, 120f),
+                Vector3.zero, GarageFloorColor, 0.20f, 0f, 1f);
 
             // 2. Wide back-wall extension behind Set_garage (runs seamlessly off-screen left, right and up).
             float backExtZ = backZ + 0.14f;
-            float backTotalH = 28f;
-            var backWall = Build.Part("ExtBackWall", PrimitiveType.Cube, ext,
-                new Vector3(0f, backTotalH * 0.5f - 0.1f, backExtZ), new Vector3(120f, backTotalH, 0.16f), wallMat);
-            SetShadowMode(backWall, false, false);
+            const float backTotalH = 28f;
+            mb.AddBox(new Vector3(0f, backTotalH * 0.5f - 0.1f, backExtZ),
+                new Vector3(120f, backTotalH, 0.16f), Vector3.zero, GarageWallColor, 0.08f, 0f, 1f);
 
             // Matching dado stripe on left & right wings outside Set_garage's back wall.
             float dadoH = Mathf.Clamp(wallH * 0.34f, 1.15f, 1.48f);
-            float wingW = 54f;
-            var dadoL = Build.Part("ExtDado_L", PrimitiveType.Cube, ext,
-                new Vector3(leftX - wingW * 0.5f + 0.12f, dadoH * 0.5f, backExtZ - 0.08f),
-                new Vector3(wingW, dadoH, 0.08f), dadoMat);
-            var dadoR = Build.Part("ExtDado_R", PrimitiveType.Cube, ext,
-                new Vector3(rightX + wingW * 0.5f - 0.12f, dadoH * 0.5f, backExtZ - 0.08f),
-                new Vector3(wingW, dadoH, 0.08f), dadoMat);
-            SetShadowMode(dadoL, false, false);
-            SetShadowMode(dadoR, false, false);
+            const float wingW = 54f;
+            mb.AddBox(new Vector3(leftX - wingW * 0.5f + 0.12f, dadoH * 0.5f, backExtZ - 0.08f),
+                new Vector3(wingW, dadoH, 0.08f), Vector3.zero, GarageDadoColor, 0.14f, 0f, 1f);
+            mb.AddBox(new Vector3(rightX + wingW * 0.5f - 0.12f, dadoH * 0.5f, backExtZ - 0.08f),
+                new Vector3(wingW, dadoH, 0.08f), Vector3.zero, GarageDadoColor, 0.14f, 0f, 1f);
 
             // Horizontal timber cornice beam running across the top of the back wall.
-            var topBeam = Build.Part("ExtTopBeam", PrimitiveType.Cube, ext,
-                new Vector3(0f, wallH - 0.05f, backExtZ - 0.08f),
-                new Vector3(120f, 0.20f, 0.20f), beamMat);
-            SetShadowMode(topBeam, false, false);
+            mb.AddBox(new Vector3(0f, wallH - 0.05f, backExtZ - 0.08f),
+                new Vector3(120f, 0.20f, 0.20f), Vector3.zero, GarageTimberColor, 0.16f, 0f, 1f);
 
             // 3. Low-contrast ceiling soffit & subtle rafters above wallH (always well above 4:3 camera Y).
             float ceilY = wallH + 0.18f;
-            var ceiling = Build.Part("ExtCeiling", PrimitiveType.Cube, ext,
-                new Vector3(0f, ceilY + 0.10f, -12f), new Vector3(120f, 0.20f, 56f), ceilingMat);
-            SetShadowMode(ceiling, false, false);
+            mb.AddBox(new Vector3(0f, ceilY + 0.10f, -12f),
+                new Vector3(120f, 0.20f, 56f), Vector3.zero, GarageCeilingColor, 0.06f, 0f, 1f);
 
             for (int b = 0; b < 5; b++)
             {
                 float bz = backZ - 2.6f - b * 3.6f;
-                var rafter = Build.Part("ExtRafter_" + b, PrimitiveType.Cube, ext,
-                    new Vector3(0f, ceilY - 0.03f, bz), new Vector3(120f, 0.14f, 0.18f), beamMat);
-                SetShadowMode(rafter, false, false);
+                mb.AddBox(new Vector3(0f, ceilY - 0.03f, bz),
+                    new Vector3(120f, 0.14f, 0.18f), Vector3.zero, GarageTimberColor, 0.16f, 0f, 1f);
             }
 
             // 4. Seamless forward extensions of Set_garage's side walls so no vertical wall edge floats.
-            float sideExtLen = 34f;
+            const float sideExtLen = 34f;
             float sideExtCenterZ = frontSideZ - sideExtLen * 0.5f + 0.10f;
-            BuildSideWallContinuation(ext, "ExtSide_L", leftX - 0.08f, sideExtCenterZ, sideExtLen, wallH, dadoH, wallMat, dadoMat, beamMat);
-            BuildSideWallContinuation(ext, "ExtSide_R", rightX + 0.08f, sideExtCenterZ, sideExtLen, wallH, dadoH, wallMat, dadoMat, beamMat);
+            AddGarageSideWall(mb, leftX - 0.08f, sideExtCenterZ, sideExtLen, wallH, dadoH);
+            AddGarageSideWall(mb, rightX + 0.08f, sideExtCenterZ, sideExtLen, wallH, dadoH);
+
+            _extensionMesh = mb.Build("GarageRoomExtensionMesh", keepReadable: false);
+            var extGo = Build.MeshObject("GarageRoomExtension", root, _extensionMesh, MatFactory.Crafted(Color.white), false);
+            ConfigureRenderersForTier(extGo, tier, isScenery: true);
+        }
+
+        static void AddGarageSideWall(CraftedMeshBuilder mb, float x, float centerZ,
+                                      float length, float wallH, float dadoH)
+        {
+            float innerOffset = x < 0f ? 0.07f : -0.07f;
+            mb.AddBox(new Vector3(x, wallH * 0.5f + 0.08f, centerZ),
+                new Vector3(0.16f, wallH + 0.24f, length), Vector3.zero, GarageWallColor, 0.08f, 0f, 1f);
+            mb.AddBox(new Vector3(x + innerOffset, dadoH * 0.5f, centerZ),
+                new Vector3(0.05f, dadoH, length), Vector3.zero, GarageDadoColor, 0.14f, 0f, 1f);
+            mb.AddBox(new Vector3(x + innerOffset, wallH - 0.05f, centerZ),
+                new Vector3(0.14f, 0.18f, length), Vector3.zero, GarageTimberColor, 0.16f, 0f, 1f);
         }
 
         static void ComputeSetWallBounds(MachineInstance built, Bounds fallbackBounds,
@@ -820,263 +847,42 @@ namespace CartoonRacer
                 sideFrontZ = fallbackBounds.min.z;
         }
 
-        static void BuildSideWallContinuation(Transform parent, string name, float x, float centerZ,
-                                              float length, float wallH, float dadoH,
-                                              Material wallMat, Material dadoMat, Material beamMat)
-        {
-            var side = Build.Empty(name, parent, new Vector3(x, 0f, centerZ)).transform;
-            float innerOffset = x < 0f ? 0.07f : -0.07f;
-
-            var upper = Build.Part("Wall", PrimitiveType.Cube, side,
-                new Vector3(0f, wallH * 0.5f + 0.08f, 0f), new Vector3(0.16f, wallH + 0.24f, length), wallMat);
-            var dado = Build.Part("Dado", PrimitiveType.Cube, side,
-                new Vector3(innerOffset, dadoH * 0.5f, 0f), new Vector3(0.05f, dadoH, length), dadoMat);
-            var beam = Build.Part("Beam", PrimitiveType.Cube, side,
-                new Vector3(innerOffset, wallH - 0.05f, 0f), new Vector3(0.14f, 0.18f, length), beamMat);
-
-            SetShadowMode(upper, false, false);
-            SetShadowMode(dado, false, false);
-            SetShadowMode(beam, false, false);
-        }
-
         /// <summary>
         /// Extends the outer paddock grass apron to the horizon beneath <c>Set_paddock</c>
-        /// so wide or tall aspects never expose an abrupt ground cutoff.
+        /// using the shared <see cref="MatFactory.Crafted"/> material (0 extra SetPass calls).
         /// </summary>
-        static void BuildPaddockHorizonApron(Transform root, Bounds setBounds)
+        void BuildPaddockHorizonApron(Transform root, Bounds setBounds, LookTier tier)
         {
-            Material grassMat = MatFactory.Solid(MenuMeadowColor, 0.08f, 0f);
             float floorY = Mathf.Min(0f, setBounds.min.y) - 0.12f;
-            var apron = Build.Part("PaddockHorizonApron", PrimitiveType.Cylinder, root,
-                new Vector3(0f, floorY, 6f), new Vector3(130f, 0.10f, 130f), grassMat);
-            SetShadowMode(apron, false, false);
+            var mb = new CraftedMeshBuilder(160);
+            mb.AddCylinder(new Vector3(0f, floorY, 6f), 65f, 0.20f, Vector3.zero, 24, MenuMeadowColor, 0.08f, 0f, 1f);
+            _extensionMesh = mb.Build("PaddockHorizonApronMesh", keepReadable: false);
+            var apron = Build.MeshObject("PaddockHorizonApron", root, _extensionMesh, MatFactory.Crafted(Color.white), false);
+            ConfigureRenderersForTier(apron, tier, isScenery: true);
         }
 
-        /// <summary>
-        /// Procedural fallback garage for <see cref="LookTier.Classic"/> or missing <c>Set_garage</c>:
-        /// full-frame room with wide low-contrast walls, ceiling beam zone, floor to horizon, and
-        /// believable human-scale shelves, tool board, window, lamps and posters.
-        /// </summary>
-        void BuildFallbackGarage(Transform root)
+        static void ConfigureRenderersForTier(GameObject go, LookTier tier, bool isScenery = false)
         {
-            const float wallH = 4.1f;
-            const float dadoH = 1.32f;
-            const float backZ = 4.5f;
-
-            Material floorMat = MatFactory.Solid(GarageFloorColor, 0.22f, 0f);
-            Material padMat = MatFactory.Solid(GaragePadColor, 0.28f, 0.04f);
-            Material wallMat = MatFactory.Solid(GarageWallColor, 0.08f, 0f);
-            Material dadoMat = MatFactory.Solid(GarageDadoColor, 0.14f, 0f);
-            Material beamMat = MatFactory.Solid(GarageTimberColor, 0.16f, 0f);
-            Material ceilingMat = MatFactory.Solid(GarageCeilingColor, 0.06f, 0f);
-            Material trimYellow = MatFactory.Solid(new Color(0.88f, 0.74f, 0.26f), 0.30f, 0.05f);
-            Material mutedRed = MatFactory.Solid(new Color(0.76f, 0.28f, 0.26f), 0.35f, 0.10f);
-            Material mutedSteel = MatFactory.Solid(new Color(0.46f, 0.49f, 0.54f), 0.45f, 0.35f);
-            Material windowGlass = MatFactory.Solid(new Color(0.90f, 0.93f, 0.95f), 0.15f, 0f);
-            Material posterPaper = MatFactory.Solid(new Color(0.86f, 0.85f, 0.81f), 0.08f, 0f);
-            Material posterDotA = MatFactory.Solid(new Color(0.74f, 0.32f, 0.30f), 0.12f, 0f);
-            Material posterDotB = MatFactory.Solid(new Color(0.32f, 0.56f, 0.74f), 0.12f, 0f);
-            Material tyreMat = MatFactory.Solid(new Color(0.20f, 0.21f, 0.24f), 0.16f, 0f);
-            Material tyreWhite = MatFactory.Solid(new Color(0.84f, 0.84f, 0.86f), 0.22f, 0f);
-
-            // Floor to the horizon + subtle turntable ring flush on y = 0.
-            var floor = Build.Part("Floor", PrimitiveType.Cube, root,
-                new Vector3(0f, -0.10f, -4f), new Vector3(110f, 0.20f, 110f), floorMat);
-            SetShadowMode(floor, false, true);
-
-            var pad = Build.Part("TurntablePad", PrimitiveType.Cylinder, root,
-                new Vector3(0f, -0.018f, 0f), new Vector3(5.2f, 0.020f, 5.2f), padMat);
-            SetShadowMode(pad, false, true);
-
-            var padRim = Build.Part("TurntableRim", PrimitiveType.Cylinder, root,
-                new Vector3(0f, -0.022f, 0f), new Vector3(5.42f, 0.020f, 5.42f), trimYellow);
-            SetShadowMode(padRim, false, true);
-
-            // Wide back wall & ceiling beam zone (edges never visible from 4:3 to 21:9).
-            var backWall = Build.Part("BackWall", PrimitiveType.Cube, root,
-                new Vector3(0f, 12f, backZ), new Vector3(110f, 24f, 0.20f), wallMat);
-            SetShadowMode(backWall, false, false);
-
-            var dado = Build.Part("BackDado", PrimitiveType.Cube, root,
-                new Vector3(0f, dadoH * 0.5f, backZ - 0.11f), new Vector3(110f, dadoH, 0.04f), dadoMat);
-            SetShadowMode(dado, false, false);
-
-            var topBeam = Build.Part("TopBeam", PrimitiveType.Cube, root,
-                new Vector3(0f, wallH - 0.08f, backZ - 0.14f), new Vector3(110f, 0.20f, 0.20f), beamMat);
-            SetShadowMode(topBeam, false, false);
-
-            // Vertical timber bays spaced generously along the back wall.
-            float[] postX = { -7.2f, -3.6f, 0f, 3.6f, 7.2f };
-            for (int i = 0; i < postX.Length; i++)
+            if (go == null) return;
+            bool isLight = tier == LookTier.Classic;
+            var renderers = go.GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < renderers.Length; i++)
             {
-                var post = Build.Part("WallPost_" + i, PrimitiveType.Cube, root,
-                    new Vector3(postX[i], wallH * 0.5f, backZ - 0.12f),
-                    new Vector3(0.14f, wallH, 0.12f), beamMat);
-                SetShadowMode(post, false, false);
+                Renderer r = renderers[i];
+                if (r == null) continue;
+                if (isLight)
+                {
+                    r.shadowCastingMode = ShadowCastingMode.Off;
+                    r.receiveShadows = false;
+                    r.reflectionProbeUsage = ReflectionProbeUsage.Off;
+                    r.lightProbeUsage = LightProbeUsage.Off;
+                }
+                else if (isScenery)
+                {
+                    r.shadowCastingMode = ShadowCastingMode.Off;
+                    r.receiveShadows = true;
+                }
             }
-
-            // Ceiling soffit & rafters above wallH.
-            var ceiling = Build.Part("Ceiling", PrimitiveType.Cube, root,
-                new Vector3(0f, wallH + 0.26f, -10f), new Vector3(110f, 0.20f, 52f), ceilingMat);
-            SetShadowMode(ceiling, false, false);
-
-            for (int b = 0; b < 5; b++)
-            {
-                var rafter = Build.Part("Rafter_" + b, PrimitiveType.Cube, root,
-                    new Vector3(0f, wallH + 0.10f, backZ - 2.4f - b * 3.4f),
-                    new Vector3(110f, 0.16f, 0.18f), beamMat);
-                SetShadowMode(rafter, false, false);
-            }
-
-            // Side walls far outside the picture (+/-16 m).
-            BuildSideWallContinuation(root, "SideWall_L", -16f, -8f, 32f, wallH, dadoH, wallMat, dadoMat, beamMat);
-            BuildSideWallContinuation(root, "SideWall_R",  16f, -8f, 32f, wallH, dadoH, wallMat, dadoMat, beamMat);
-
-            // ---- Low-contrast human-scale workshop props along the back wall (z ~ 4.0) -----
-            // Shelves with racing helmets (left bay, believable height ~1.9 - 2.6 m next to 1.75 m person).
-            for (int s = 0; s < 2; s++)
-            {
-                float sy = 1.95f + s * 0.62f;
-                var shelf = Build.Part("Shelf_" + s, PrimitiveType.Cube, root,
-                    new Vector3(-2.3f, sy, backZ - 0.30f), new Vector3(2.1f, 0.06f, 0.36f), beamMat);
-                SetShadowMode(shelf, false, false);
-            }
-            Build.Part("HelmetProp_0", PrimitiveType.Sphere, root,
-                new Vector3(-2.8f, 2.74f, backZ - 0.30f), new Vector3(0.28f, 0.26f, 0.28f), trimYellow);
-            Build.Part("HelmetProp_1", PrimitiveType.Sphere, root,
-                new Vector3(-2.0f, 2.74f, backZ - 0.30f), new Vector3(0.28f, 0.26f, 0.28f), mutedRed);
-            Build.Part("HelmetProp_2", PrimitiveType.Sphere, root,
-                new Vector3(-2.4f, 2.12f, backZ - 0.30f), new Vector3(0.28f, 0.26f, 0.28f), posterDotB);
-
-            // Workbench & pegboard tool board (centre bay, height ~0.92 m bench, ~1.5-2.3 m board).
-            var bench = Build.Part("Workbench", PrimitiveType.Cube, root,
-                new Vector3(0.0f, 0.90f, backZ - 0.50f), new Vector3(2.3f, 0.08f, 0.72f), beamMat);
-            SetShadowMode(bench, false, false);
-            Build.Part("BenchLeg_L", PrimitiveType.Cube, root,
-                new Vector3(-1.02f, 0.45f, backZ - 0.50f), new Vector3(0.09f, 0.90f, 0.62f), mutedSteel);
-            Build.Part("BenchLeg_R", PrimitiveType.Cube, root,
-                new Vector3( 1.02f, 0.45f, backZ - 0.50f), new Vector3(0.09f, 0.90f, 0.62f), mutedSteel);
-            var toolBoard = Build.Part("ToolBoard", PrimitiveType.Cube, root,
-                new Vector3(0.0f, 1.82f, backZ - 0.14f), new Vector3(2.0f, 0.86f, 0.05f), mutedSteel);
-            SetShadowMode(toolBoard, false, false);
-
-            // Red rolling tool cabinet (left-centre).
-            var chest = Build.Part("ToolChest", PrimitiveType.Cube, root,
-                new Vector3(-1.9f, 0.52f, backZ - 0.52f), new Vector3(0.95f, 1.04f, 0.54f), mutedRed);
-            SetShadowMode(chest, false, false);
-
-            // Soft low-contrast workshop window (right bay).
-            var winFrame = Build.Part("WindowFrame", PrimitiveType.Cube, root,
-                new Vector3(2.35f, 2.38f, backZ - 0.13f), new Vector3(2.1f, 1.38f, 0.06f), beamMat);
-            var winPane = Build.Part("WindowPane", PrimitiveType.Cube, root,
-                new Vector3(2.35f, 2.38f, backZ - 0.15f), new Vector3(1.94f, 1.22f, 0.04f), windowGlass);
-            var winBarH = Build.Part("WindowMullionH", PrimitiveType.Cube, root,
-                new Vector3(2.35f, 2.38f, backZ - 0.17f), new Vector3(1.96f, 0.05f, 0.04f), beamMat);
-            var winBarV = Build.Part("WindowMullionV", PrimitiveType.Cube, root,
-                new Vector3(2.35f, 2.38f, backZ - 0.17f), new Vector3(0.05f, 1.24f, 0.04f), beamMat);
-            SetShadowMode(winFrame, false, false);
-            SetShadowMode(winPane, false, false);
-            SetShadowMode(winBarH, false, false);
-            SetShadowMode(winBarV, false, false);
-
-            // Two muted hanging workshop lamps.
-            float[] lampX = { -1.6f, 1.9f };
-            for (int i = 0; i < lampX.Length; i++)
-            {
-                var cord = Build.Part("LampCord_" + i, PrimitiveType.Cylinder, root,
-                    new Vector3(lampX[i], 3.55f, backZ - 1.15f), new Vector3(0.025f, 0.52f, 0.025f), mutedSteel);
-                var shade = Build.Part("LampShade_" + i, PrimitiveType.Cylinder, root,
-                    new Vector3(lampX[i], 3.02f, backZ - 1.15f), new Vector3(0.46f, 0.10f, 0.46f), mutedRed);
-                SetShadowMode(cord, false, false);
-                SetShadowMode(shade, false, false);
-            }
-
-            // Two low-contrast framed posters (outer bays).
-            BuildPoster(root, "Poster_L", new Vector3(-4.6f, 2.45f, backZ - 0.13f), beamMat, posterPaper, posterDotA);
-            BuildPoster(root, "Poster_R", new Vector3( 4.6f, 2.45f, backZ - 0.13f), beamMat, posterPaper, posterDotB);
-
-            // Tidy tyre stacks along the rear corners.
-            BuildTyreStack(root, "TyreStack_L", new Vector3(-4.2f, 0f, backZ - 0.70f), 3, tyreMat, mutedRed);
-            BuildTyreStack(root, "TyreStack_R", new Vector3( 4.2f, 0f, backZ - 0.70f), 3, tyreMat, tyreWhite);
-        }
-
-        static void BuildPoster(Transform parent, string name, Vector3 pos, Material frameMat,
-                                Material paperMat, Material dotMat)
-        {
-            var p = Build.Empty(name, parent, pos).transform;
-            var frame = Build.Part("Frame", PrimitiveType.Cube, p, Vector3.zero, new Vector3(0.76f, 0.96f, 0.04f), frameMat);
-            var paper = Build.Part("Paper", PrimitiveType.Cube, p, new Vector3(0f, 0f, -0.015f), new Vector3(0.66f, 0.86f, 0.03f), paperMat);
-            var emblem = Build.Part("Emblem", PrimitiveType.Cylinder, p, new Vector3(0f, 0.04f, -0.028f),
-                new Vector3(0.28f, 0.015f, 0.28f), dotMat, new Vector3(90f, 0f, 0f));
-            SetShadowMode(frame, false, false);
-            SetShadowMode(paper, false, false);
-            SetShadowMode(emblem, false, false);
-        }
-
-        void BuildFallbackPaddock(Transform root)
-        {
-            Material floorMat = MatFactory.Solid(MenuFloorColor, 0.14f, 0f);
-            Material padMat = MatFactory.Solid(MenuPadColor, 0.20f, 0f);
-            Material rimMat = MatFactory.Solid(new Color(0.95f, 0.94f, 0.90f), 0.35f, 0.04f);
-
-            var floor = Build.Part("Floor", PrimitiveType.Cylinder, root,
-                new Vector3(0f, -0.10f, 1.5f), new Vector3(110f, 0.10f, 110f), floorMat);
-            SetShadowMode(floor, false, true);
-
-            var pad = Build.Part("TurntablePad", PrimitiveType.Cylinder, root,
-                new Vector3(0f, -0.018f, 0f), new Vector3(6.6f, 0.020f, 6.6f), padMat);
-            SetShadowMode(pad, false, true);
-
-            var padRim = Build.Part("TurntableRim", PrimitiveType.Cylinder, root,
-                new Vector3(0f, -0.022f, 0f), new Vector3(6.88f, 0.020f, 6.88f), rimMat);
-            SetShadowMode(padRim, false, true);
-
-            _backdropMesh = BuildCurvedBackdropMesh(24.0f, 22.0f, 210f, 32);
-            Material backdropMat = MatFactory.Solid(MenuSkyColor, 0.05f, 0f);
-            var backdropGo = Build.MeshObject("Backdrop", root, _backdropMesh, backdropMat, false);
-            backdropGo.transform.localPosition = new Vector3(0f, -0.50f, -1.5f);
-            SetShadowMode(backdropGo, false, false);
-
-            Material tyreMat = MatFactory.Solid(Palette.Tyre, 0.16f, 0f);
-            Material accentRed = MatFactory.Solid(new Color(0.90f, 0.24f, 0.24f), 0.30f, 0f);
-            Material accentWhite = MatFactory.Solid(new Color(0.94f, 0.94f, 0.96f), 0.30f, 0f);
-
-            // Keep left 38% calm: place paddock tyre stacks off to the rear-right.
-            BuildTyreStack(root, "TyreStack_R1", new Vector3(4.3f, 0f, 3.6f), 3, tyreMat, accentRed);
-            BuildTyreStack(root, "TyreStack_R2", new Vector3(5.3f, 0f, 3.1f), 2, tyreMat, accentWhite);
-            BuildTyreStack(root, "TyreStack_R3", new Vector3(4.7f, 0f, 4.5f), 2, tyreMat, accentRed);
-        }
-
-        static void BuildTyreStack(Transform parent, string name, Vector3 pos, int count,
-                                   Material rubberMat, Material bandMat)
-        {
-            var stack = Build.Empty(name, parent, pos).transform;
-            const float tyreHeight = 0.28f;
-            const float diam = 0.78f;
-
-            for (int i = 0; i < count; i++)
-            {
-                float y = tyreHeight * 0.5f + i * tyreHeight;
-                float jitterX = ((i & 1) == 0 ? -0.02f : 0.025f);
-                float jitterZ = ((i % 3) - 1) * 0.015f;
-                Material m = (i == count - 1) ? bandMat : rubberMat;
-                var outer = Build.Part("Tyre_" + i, PrimitiveType.Cylinder, stack,
-                    new Vector3(jitterX, y, jitterZ),
-                    new Vector3(diam, tyreHeight * 0.48f, diam), m);
-                var inner = Build.Part("Hollow_" + i, PrimitiveType.Cylinder, stack,
-                    new Vector3(jitterX, y + 0.005f, jitterZ),
-                    new Vector3(diam * 0.46f, tyreHeight * 0.49f, diam * 0.46f), rubberMat);
-                SetShadowMode(outer, false, true);
-                SetShadowMode(inner, false, false);
-            }
-        }
-
-        static void SetShadowMode(GameObject go, bool cast, bool receive)
-        {
-            var mr = go.GetComponent<MeshRenderer>();
-            if (mr == null) return;
-            mr.shadowCastingMode = cast ? ShadowCastingMode.On : ShadowCastingMode.Off;
-            mr.receiveShadows = receive;
         }
 
         static void DetachAndDestroy(GameObject go)
@@ -1085,60 +891,6 @@ namespace CartoonRacer
             go.transform.SetParent(null, false);
             go.SetActive(false);
             Build.SafeDestroy(go);
-        }
-
-        /// <summary>
-        /// Builds a smooth inward-facing cylindrical arc behind +Z with clockwise front faces
-        /// facing the camera at -Z.
-        /// </summary>
-        static Mesh BuildCurvedBackdropMesh(float radius, float height, float arcDegrees, int segments)
-        {
-            int cols = segments + 1;
-            var verts = new Vector3[cols * 2];
-            var normals = new Vector3[cols * 2];
-            var uvs = new Vector2[cols * 2];
-            var tris = new int[segments * 6];
-
-            float halfArc = arcDegrees * 0.5f * Mathf.Deg2Rad;
-            for (int i = 0; i < cols; i++)
-            {
-                float u = i / (float)segments;
-                float angle = -halfArc + u * (halfArc * 2f);
-                float sx = Mathf.Sin(angle);
-                float cz = Mathf.Cos(angle);
-
-                Vector3 nrm = new Vector3(-sx, 0f, -cz);
-                verts[i * 2] = new Vector3(sx * radius, 0f, cz * radius);
-                verts[i * 2 + 1] = new Vector3(sx * radius, height, cz * radius);
-                normals[i * 2] = nrm;
-                normals[i * 2 + 1] = nrm;
-                uvs[i * 2] = new Vector2(u, 0f);
-                uvs[i * 2 + 1] = new Vector2(u, 1f);
-
-                if (i < segments)
-                {
-                    int a = i * 2;
-                    int b = i * 2 + 1;
-                    int c = (i + 1) * 2;
-                    int d = (i + 1) * 2 + 1;
-                    int ti = i * 6;
-                    // Clockwise when viewed from -Z looking towards +Z: cross(b-a, c-a) = -Z.
-                    tris[ti] = a;
-                    tris[ti + 1] = b;
-                    tris[ti + 2] = c;
-                    tris[ti + 3] = b;
-                    tris[ti + 4] = d;
-                    tris[ti + 5] = c;
-                }
-            }
-
-            var mesh = new Mesh { name = "GarageStageBackdropArc" };
-            mesh.vertices = verts;
-            mesh.normals = normals;
-            mesh.uv = uvs;
-            mesh.triangles = tris;
-            mesh.RecalculateBounds();
-            return mesh;
         }
 
         // ================================================================================
@@ -1234,6 +986,7 @@ namespace CartoonRacer
         void ApplyStageAtmosphereAndLights(Scene scene, LookTier tier)
         {
             bool isMenu = scene == Scene.Menu;
+            bool isLight = tier == LookTier.Classic;
 
             // Keep fog, skybox and track weather off while viewing the stage.
             RenderSettings.fog = false;
@@ -1276,7 +1029,7 @@ namespace CartoonRacer
             _lightsRoot = Build.Empty("Lights", _stageRoot.transform, Vector3.zero);
             Transform lRoot = _lightsRoot.transform;
 
-            // Warm key light from front-left (-X, +Y, -Z) with tight bias for grounded tyre shadows.
+            // Warm key light from front-left (-X, +Y, -Z); shadow map disabled on Light tier.
             if (_savedSun.Light != null)
             {
                 _keyLight = _savedSun.Light;
@@ -1296,13 +1049,18 @@ namespace CartoonRacer
             _keyLight.color = isMenu
                 ? new Color(1.00f, 0.94f, 0.82f)
                 : new Color(1.00f, 0.93f, 0.82f);
-            _keyLight.intensity = isMenu ? 1.52f : 1.38f;
-            _keyLight.shadows = LightShadows.Soft;
+            _keyLight.intensity = isLight
+                ? (isMenu ? 1.58f : 1.44f)
+                : (isMenu ? 1.52f : 1.38f);
+            _keyLight.shadows = isLight ? LightShadows.None : LightShadows.Soft;
             _keyLight.shadowStrength = isMenu ? 0.72f : 0.66f;
             _keyLight.shadowBias = 0.015f;
             _keyLight.shadowNormalBias = 0.10f;
             _keyLight.useColorTemperature = false;
             RenderSettings.sun = _keyLight;
+
+            if (isLight)
+                return;
 
             // Cool rim light from back-right (+X, +Y, +Z), strictly stage-local and focused on hero.
             var rimGo = Build.Empty("RimLight", lRoot, new Vector3(4.2f, 3.0f, 3.8f));
@@ -1429,6 +1187,13 @@ namespace CartoonRacer
                 DetachAndDestroy(_standRoot);
                 _standRoot = null;
             }
+            DestroyOwnedMesh(ref _standMesh);
+            if (_machineBlobRoot != null)
+            {
+                DetachAndDestroy(_machineBlobRoot);
+                _machineBlobRoot = null;
+            }
+            DestroyOwnedMesh(ref _machineBlobMesh);
             _machineVisual = null;
 
             Quaternion savedTurntableRot = _turntableRoot.localRotation;
@@ -1465,9 +1230,7 @@ namespace CartoonRacer
                         _machineVisual = TankVisualBuilder.Create(_machineHolder.transform, paint);
                         break;
                     default:
-                        _machineVisual = tier == LookTier.Classic
-                            ? CarVisualBuilder.Create(_machineHolder.transform, paint)
-                            : CarKitBuilder.Create(_machineHolder.transform, paint, archetype);
+                        _machineVisual = CarKitBuilder.Create(_machineHolder.transform, paint, archetype);
                         break;
                 }
             }
@@ -1550,8 +1313,9 @@ namespace CartoonRacer
 
         /// <summary>
         /// Grounds the machine accurately onto y = 0 (or its trailer/stand), builds any vehicle
-        /// stand, measures the tight 14-point hero-yaw surface hull and exact wheel floor contact
-        /// point, and places the standing rider outside the 360-degree spin envelope.
+        /// stand as a single vertex-coloured crafted mesh, measures the turntable-local 14-point
+        /// surface hull and exact 360-degree spin radius, places the standing rider outside the
+        /// spin envelope, and attaches the Light-tier floor blob shadow when active.
         /// </summary>
         void GroundAndMeasureMachine(VehicleType vehicle)
         {
@@ -1562,10 +1326,19 @@ namespace CartoonRacer
                 DetachAndDestroy(_standRoot);
                 _standRoot = null;
             }
+            DestroyOwnedMesh(ref _standMesh);
+            if (_machineBlobRoot != null)
+            {
+                DetachAndDestroy(_machineBlobRoot);
+                _machineBlobRoot = null;
+            }
+            DestroyOwnedMesh(ref _machineBlobMesh);
 
             Quaternion savedRot = _turntableRoot.localRotation;
             _turntableRoot.localRotation = Quaternion.identity;
             _machineHolder.transform.localPosition = Vector3.zero;
+
+            ConfigureRenderersForTier(_machineHolder, _builtTier);
 
             Transform excludeProp = vehicle == VehicleType.Plane && _machineVisual != null
                 ? _machineVisual.Propeller
@@ -1626,41 +1399,37 @@ namespace CartoonRacer
             else if (vehicle == VehicleType.Bike)
                 BuildBikePaddockStand(centeredMachine);
 
-            // Recompute final turntable-local bounds & exact 360-degree spin radius (with stand/upgrades).
+            // Recompute final turntable-local bounds, 360-degree spin radius & local 14-point hull.
             _machineLocalBounds = ComputeOpaqueMachineBounds(_turntableRoot, _turntableRoot, null);
             if (_machineLocalBounds.size.sqrMagnitude < 0.01f)
                 _machineLocalBounds = centeredMachine;
             _machineSpinRadius = ComputeExactMachineSpinRadius(_turntableRoot, _machineLocalBounds);
+            BuildMachineLocalHull(_turntableRoot);
+            _machineFloorContactRadius = ComputeMachineFloorContactRadius(_turntableRoot);
 
-            // Measure the tight 14-point surface hull & front wheel contact at the hero yaw (125 deg).
-            _turntableRoot.localRotation = Quaternion.Euler(0f, DefaultMachineYawDeg, 0f);
-            BuildMachineHeroHull(_turntableRoot, _stageRoot.transform);
-            _machineFloorContactStage = ComputeMachineFrontFloorContact(_turntableRoot, _stageRoot.transform);
+            // Place the standing rider outside the 360-degree spin envelope.
+            _riderLocalPos = ComputeRiderStagePosition(_scene, vehicle, _machineSpinRadius);
 
-            // Place the standing rider on the spin-safe circle beside the left-rear flank.
-            _riderLocalPos = ComputeRiderStagePosition(vehicle, _machineSpinRadius);
+            if (_builtTier == LookTier.Classic)
+                RebuildMachineBlobShadow(vehicle, centeredMachine);
 
             _turntableRoot.localRotation = savedRot;
         }
 
-        static Vector3 ComputeRiderStagePosition(VehicleType vehicle, float spinRadius)
+        static Vector3 ComputeRiderStagePosition(Scene scene, VehicleType vehicle, float spinRadius)
         {
-            float rDist = spinRadius + 0.10f;
-            switch (vehicle)
+            float rDist = spinRadius + 0.14f;
+            if (scene == Scene.Garage)
             {
-                case VehicleType.Bike:
-                    return new Vector3(-rDist * 0.930f, 0f, -rDist * 0.368f);
-                case VehicleType.Tank:
-                    return new Vector3(-rDist * 0.720f, 0f, -rDist * 0.694f);
-                case VehicleType.Boat:
-                    return new Vector3(-rDist * 0.760f, 0f, -rDist * 0.650f);
-                case VehicleType.Speedboat:
-                    return new Vector3(-rDist * 0.770f, 0f, -rDist * 0.638f);
-                case VehicleType.Plane:
-                    return new Vector3(-rDist * 0.780f, 0f, -rDist * 0.626f);
-                default: // Car
-                    return new Vector3(-rDist * 0.660f, 0f, -rDist * 0.751f);
+                // Slightly behind-left of the turntable so the spinning machine is always 100%
+                // unobstructed in front while the rider's head and torso stay completely free.
+                return new Vector3(-rDist * 0.955f, 0f, rDist * 0.296f);
             }
+
+            // Menu: stand cleanly beside the left flank on the same ground plane.
+            if (vehicle == VehicleType.Bike)
+                return new Vector3(-rDist * 0.960f, 0f, -rDist * 0.280f);
+            return new Vector3(-rDist * 0.940f, 0f, -rDist * 0.341f);
         }
 
         /// <summary>
@@ -1848,9 +1617,6 @@ namespace CartoonRacer
 
         void BuildBikePaddockStand(Bounds bikeBounds)
         {
-            _standRoot = Build.Empty("BikeStand", _turntableRoot, Vector3.zero);
-            Transform t = _standRoot.transform;
-
             // Locate rear wheel hub in turntable space so the rear paddock stand cradles the axle.
             Vector3 rearHub = new Vector3(0f, 0.36f, bikeBounds.min.z + 0.36f);
             if (_machineVisual != null && _machineVisual.Wheels != null)
@@ -1871,55 +1637,40 @@ namespace CartoonRacer
 
             float axleY = Mathf.Clamp(rearHub.y, 0.24f, 0.56f);
             float axleZ = rearHub.z;
-            float halfW = 0.25f;
+            const float halfW = 0.25f;
             float backZ = axleZ - 0.52f;
-            float wheelR = 0.055f;
+            const float wheelR = 0.055f;
 
-            Material standRed = MatFactory.Solid(new Color(0.84f, 0.20f, 0.20f), 0.48f, 0.25f);
-            Material dark = MatFactory.Solid(new Color(0.16f, 0.17f, 0.21f), 0.25f, 0.15f);
+            Color standRed = new Color(0.84f, 0.20f, 0.20f);
+            Color dark = new Color(0.16f, 0.17f, 0.21f);
 
-            // Tubular paddock stand resting cleanly on y = 0 and holding both sides of the rear swingarm.
+            var mb = new CraftedMeshBuilder(280);
             for (int side = -1; side <= 1; side += 2)
             {
-                string tag = side < 0 ? "L" : "R";
                 float x = side * halfW;
-
-                // Ground runner bar touching y = wheelR (wheels touch y = 0).
-                Build.Part("Runner_" + tag, PrimitiveType.Cube, t,
-                    new Vector3(x, wheelR, (axleZ + backZ) * 0.5f),
-                    new Vector3(0.036f, 0.036f, Mathf.Abs(axleZ - backZ)), standRed);
-
-                // Upright arm rising from runner to the rear axle cradle.
-                Build.Part("Arm_" + tag, PrimitiveType.Cube, t,
-                    new Vector3(x, (axleY + wheelR) * 0.5f, axleZ - 0.02f),
-                    new Vector3(0.034f, axleY - wheelR, 0.036f), standRed, new Vector3(6f, 0f, 0f));
-
-                // Rubber swingarm cradle pad under the rear axle.
-                Build.Part("Cradle_" + tag, PrimitiveType.Cube, t,
-                    new Vector3(side * (halfW - 0.045f), axleY - 0.01f, axleZ),
-                    new Vector3(0.09f, 0.035f, 0.06f), dark);
-
-                // Small paddock caster wheel sitting flush on y = 0.
-                Build.Part("Caster_" + tag, PrimitiveType.Cylinder, t,
-                    new Vector3(side * (halfW + 0.03f), wheelR, axleZ - 0.16f),
-                    new Vector3(wheelR * 2f, 0.022f, wheelR * 2f), dark, new Vector3(0f, 0f, 90f));
+                mb.AddBox(new Vector3(x, wheelR, (axleZ + backZ) * 0.5f),
+                    new Vector3(0.036f, 0.036f, Mathf.Abs(axleZ - backZ)), Vector3.zero, standRed, 0.48f, 0.25f, 1f);
+                mb.AddBox(new Vector3(x, (axleY + wheelR) * 0.5f, axleZ - 0.02f),
+                    new Vector3(0.034f, axleY - wheelR, 0.036f), new Vector3(6f, 0f, 0f), standRed, 0.48f, 0.25f, 1f);
+                mb.AddBox(new Vector3(side * (halfW - 0.045f), axleY - 0.01f, axleZ),
+                    new Vector3(0.09f, 0.035f, 0.06f), Vector3.zero, dark, 0.25f, 0.15f, 1f);
+                mb.AddCylinder(new Vector3(side * (halfW + 0.03f), wheelR, axleZ - 0.16f),
+                    wheelR, 0.044f, new Vector3(0f, 0f, 90f), 12, dark, 0.25f, 0.15f, 1f);
             }
+            mb.AddBox(new Vector3(0f, wheelR, backZ),
+                new Vector3(halfW * 2f + 0.04f, 0.036f, 0.036f), Vector3.zero, standRed, 0.48f, 0.25f, 1f);
 
-            // Rear U-handle crossbar sitting near the ground behind the rear tyre.
-            Build.Part("CrossBar", PrimitiveType.Cube, t,
-                new Vector3(0f, wheelR, backZ),
-                new Vector3(halfW * 2f + 0.04f, 0.036f, 0.036f), standRed);
+            _standMesh = mb.Build("BikeStandMesh", keepReadable: true);
+            _standRoot = Build.MeshObject("BikeStand", _turntableRoot, _standMesh, MatFactory.Crafted(Color.white), false);
+            ConfigureRenderersForTier(_standRoot, _builtTier);
         }
 
         void BuildBoatTrailerAndStands(Bounds boatBounds)
         {
-            _standRoot = Build.Empty("BoatTrailer", _turntableRoot, Vector3.zero);
-            Transform t = _standRoot.transform;
-
             float length = Mathf.Clamp(boatBounds.size.z, 3.2f, 5.6f);
             float width = Mathf.Clamp(boatBounds.size.x, 1.3f, 2.2f);
 
-            float frameY = 0.20f;
+            const float frameY = 0.20f;
             float halfRailX = width * 0.36f;
             float railLen = length * 0.68f;
             float frontBunkZ = length * 0.22f;
@@ -1935,89 +1686,66 @@ namespace CartoonRacer
             frontKeelY = Mathf.Clamp(frontKeelY, 0.30f, 0.68f);
             rearKeelY = Mathf.Clamp(rearKeelY, 0.28f, 0.62f);
 
-            Material steel = MatFactory.Solid(new Color(0.24f, 0.28f, 0.36f), 0.45f, 0.45f);
-            Material padMat = MatFactory.Solid(new Color(0.14f, 0.24f, 0.44f), 0.18f, 0f);
-            Material tyreMat = MatFactory.Solid(Palette.Tyre, 0.14f, 0f);
-            Material rimMat = MatFactory.Solid(Palette.Chrome, 0.80f, 0.65f);
+            Color steel = new Color(0.24f, 0.28f, 0.36f);
+            Color padCol = new Color(0.14f, 0.24f, 0.44f);
+            Color tyreCol = Palette.Tyre;
+            Color rimCol = Palette.Chrome;
+
+            var mb = new CraftedMeshBuilder(640);
 
             // Twin longitudinal trailer rails + front/rear crossbeams.
-            Build.Part("Rail_L", PrimitiveType.Cube, t,
-                new Vector3(-halfRailX, frameY, -0.04f), new Vector3(0.09f, 0.08f, railLen), steel);
-            Build.Part("Rail_R", PrimitiveType.Cube, t,
-                new Vector3( halfRailX, frameY, -0.04f), new Vector3(0.09f, 0.08f, railLen), steel);
-            Build.Part("Cross_F", PrimitiveType.Cube, t,
-                new Vector3(0f, frameY, frontBunkZ), new Vector3(halfRailX * 2f + 0.14f, 0.08f, 0.10f), steel);
-            Build.Part("Cross_R", PrimitiveType.Cube, t,
-                new Vector3(0f, frameY, rearBunkZ), new Vector3(halfRailX * 2f + 0.14f, 0.08f, 0.10f), steel);
+            mb.AddBox(new Vector3(-halfRailX, frameY, -0.04f), new Vector3(0.09f, 0.08f, railLen), Vector3.zero, steel, 0.45f, 0.45f, 1f);
+            mb.AddBox(new Vector3( halfRailX, frameY, -0.04f), new Vector3(0.09f, 0.08f, railLen), Vector3.zero, steel, 0.45f, 0.45f, 1f);
+            mb.AddBox(new Vector3(0f, frameY, frontBunkZ), new Vector3(halfRailX * 2f + 0.14f, 0.08f, 0.10f), Vector3.zero, steel, 0.45f, 0.45f, 1f);
+            mb.AddBox(new Vector3(0f, frameY, rearBunkZ), new Vector3(halfRailX * 2f + 0.14f, 0.08f, 0.10f), Vector3.zero, steel, 0.45f, 0.45f, 1f);
 
             // Two padded V-cradle stands reaching solidly into the measured lower V-hull.
-            BuildBoatCradleBunk(t, "Cradle_F", frontBunkZ, width * 0.56f, frameY, frontKeelY + 0.04f, steel, padMat);
-            BuildBoatCradleBunk(t, "Cradle_R", rearBunkZ, width * 0.66f, frameY, rearKeelY + 0.02f, steel, padMat);
+            AddBoatCradleBunk(mb, frontBunkZ, width * 0.56f, frameY, frontKeelY + 0.04f, steel, padCol);
+            AddBoatCradleBunk(mb, rearBunkZ, width * 0.66f, frameY, rearKeelY + 0.02f, steel, padCol);
 
             // Axle + two small rubber trailer wheels sitting flush on y = 0.
-            float wheelR = 0.20f;
+            const float wheelR = 0.20f;
             float axleZ = -length * 0.05f;
             float wheelX = halfRailX + 0.18f;
-            Build.Part("Axle", PrimitiveType.Cylinder, t,
-                new Vector3(0f, wheelR, axleZ), new Vector3(0.07f, wheelX, 0.07f), steel, new Vector3(0f, 0f, 90f));
+            mb.AddCylinder(new Vector3(0f, wheelR, axleZ), 0.035f, wheelX * 2f, new Vector3(0f, 0f, 90f), 10, steel, 0.45f, 0.45f, 1f);
 
             for (int side = -1; side <= 1; side += 2)
             {
-                string tag = side < 0 ? "L" : "R";
-                Build.Part("Wheel_" + tag, PrimitiveType.Cylinder, t,
-                    new Vector3(side * wheelX, wheelR, axleZ),
-                    new Vector3(wheelR * 2f, 0.08f, wheelR * 2f), tyreMat, new Vector3(0f, 0f, 90f));
-                Build.Part("Hub_" + tag, PrimitiveType.Cylinder, t,
-                    new Vector3(side * (wheelX + 0.01f), wheelR, axleZ),
-                    new Vector3(wheelR * 1.05f, 0.085f, wheelR * 1.05f), rimMat, new Vector3(0f, 0f, 90f));
+                mb.AddCylinder(new Vector3(side * wheelX, wheelR, axleZ), wheelR, 0.16f, new Vector3(0f, 0f, 90f), 14, tyreCol, 0.14f, 0f, 1f);
+                mb.AddCylinder(new Vector3(side * (wheelX + 0.01f), wheelR, axleZ), wheelR * 0.525f, 0.17f, new Vector3(0f, 0f, 90f), 12, rimCol, 0.80f, 0.65f, 1f);
             }
 
             // Rear ground support pads + front tow tongue with jockey foot touching y = 0.
-            Build.Part("RearFoot_L", PrimitiveType.Cube, t,
-                new Vector3(-halfRailX, frameY * 0.5f, rearBunkZ), new Vector3(0.10f, frameY, 0.12f), steel);
-            Build.Part("RearFoot_R", PrimitiveType.Cube, t,
-                new Vector3( halfRailX, frameY * 0.5f, rearBunkZ), new Vector3(0.10f, frameY, 0.12f), steel);
+            mb.AddBox(new Vector3(-halfRailX, frameY * 0.5f, rearBunkZ), new Vector3(0.10f, frameY, 0.12f), Vector3.zero, steel, 0.45f, 0.45f, 1f);
+            mb.AddBox(new Vector3( halfRailX, frameY * 0.5f, rearBunkZ), new Vector3(0.10f, frameY, 0.12f), Vector3.zero, steel, 0.45f, 0.45f, 1f);
 
             float tongueTipZ = railLen * 0.5f + 0.48f;
-            Build.Part("Tongue", PrimitiveType.Cube, t,
-                new Vector3(0f, frameY, (frontBunkZ + tongueTipZ) * 0.5f),
-                new Vector3(0.09f, 0.07f, tongueTipZ - frontBunkZ), steel);
-            Build.Part("JockeyPost", PrimitiveType.Cylinder, t,
-                new Vector3(0f, frameY * 0.5f, tongueTipZ - 0.10f),
-                new Vector3(0.07f, frameY * 0.5f, 0.07f), rimMat);
-            Build.Part("JockeyFoot", PrimitiveType.Cylinder, t,
-                new Vector3(0f, 0.02f, tongueTipZ - 0.10f),
-                new Vector3(0.18f, 0.02f, 0.18f), steel);
+            mb.AddBox(new Vector3(0f, frameY, (frontBunkZ + tongueTipZ) * 0.5f),
+                new Vector3(0.09f, 0.07f, tongueTipZ - frontBunkZ), Vector3.zero, steel, 0.45f, 0.45f, 1f);
+            mb.AddCylinder(new Vector3(0f, frameY * 0.5f, tongueTipZ - 0.10f), 0.035f, frameY, Vector3.zero, 10, rimCol, 0.80f, 0.65f, 1f);
+            mb.AddCylinder(new Vector3(0f, 0.02f, tongueTipZ - 0.10f), 0.09f, 0.04f, Vector3.zero, 12, steel, 0.45f, 0.45f, 1f);
+
+            _standMesh = mb.Build("BoatTrailerMesh", keepReadable: true);
+            _standRoot = Build.MeshObject("BoatTrailer", _turntableRoot, _standMesh, MatFactory.Crafted(Color.white), false);
+            ConfigureRenderersForTier(_standRoot, _builtTier);
         }
 
-        static void BuildBoatCradleBunk(Transform parent, string name, float z, float spanW,
-                                        float baseY, float topY, Material steel, Material padMat)
+        static void AddBoatCradleBunk(CraftedMeshBuilder mb, float z, float spanW,
+                                      float baseY, float topY, Color steel, Color padCol)
         {
-            var bunk = Build.Empty(name, parent, new Vector3(0f, 0f, z)).transform;
             float postH = Mathf.Max(0.10f, topY - baseY);
             float postX = spanW * 0.42f;
-
-            Build.Part("Post_L", PrimitiveType.Cube, bunk,
-                new Vector3(-postX, baseY + postH * 0.5f, 0f), new Vector3(0.08f, postH, 0.10f), steel);
-            Build.Part("Post_R", PrimitiveType.Cube, bunk,
-                new Vector3( postX, baseY + postH * 0.5f, 0f), new Vector3(0.08f, postH, 0.10f), steel);
-            Build.Part("KeelPad", PrimitiveType.Cube, bunk,
-                new Vector3(0f, topY - 0.02f, 0f), new Vector3(0.32f, 0.09f, 0.22f), padMat);
+            mb.AddBox(new Vector3(-postX, baseY + postH * 0.5f, z), new Vector3(0.08f, postH, 0.10f), Vector3.zero, steel, 0.45f, 0.45f, 1f);
+            mb.AddBox(new Vector3( postX, baseY + postH * 0.5f, z), new Vector3(0.08f, postH, 0.10f), Vector3.zero, steel, 0.45f, 0.45f, 1f);
+            mb.AddBox(new Vector3(0f, topY - 0.02f, z), new Vector3(0.32f, 0.09f, 0.22f), Vector3.zero, padCol, 0.18f, 0f, 1f);
 
             float bunkW = spanW * 0.54f;
-            Build.Part("Pad_L", PrimitiveType.Cube, bunk,
-                new Vector3(-postX * 0.88f, topY + 0.05f, 0f),
-                new Vector3(bunkW, 0.11f, 0.28f), padMat, new Vector3(0f, 0f, -22f));
-            Build.Part("Pad_R", PrimitiveType.Cube, bunk,
-                new Vector3( postX * 0.88f, topY + 0.05f, 0f),
-                new Vector3(bunkW, 0.11f, 0.28f), padMat, new Vector3(0f, 0f,  22f));
+            mb.AddBox(new Vector3(-postX * 0.88f, topY + 0.05f, z), new Vector3(bunkW, 0.11f, 0.28f), new Vector3(0f, 0f, -22f), padCol, 0.18f, 0f, 1f);
+            mb.AddBox(new Vector3( postX * 0.88f, topY + 0.05f, z), new Vector3(bunkW, 0.11f, 0.28f), new Vector3(0f, 0f,  22f), padCol, 0.18f, 0f, 1f);
         }
 
         void BuildPlaneStandAndChocks(Bounds planeBounds)
         {
-            _standRoot = Build.Empty("PlaneStand", _turntableRoot, Vector3.zero);
-            Transform t = _standRoot.transform;
-
             float length = Mathf.Clamp(planeBounds.size.z, 3.6f, 5.8f);
             float tailJackZ = -length * 0.34f;
 
@@ -2028,54 +1756,148 @@ namespace CartoonRacer
                 planeBounds.size.y * 0.36f);
             float jackHeight = Mathf.Clamp(measuredTailY + 0.02f, 0.42f, 0.92f);
 
-            Material steel = MatFactory.Solid(new Color(0.24f, 0.27f, 0.34f), 0.45f, 0.45f);
-            Material safetyYellow = MatFactory.Solid(Palette.Gold, 0.42f, 0.10f);
-            Material padMat = MatFactory.Solid(new Color(0.14f, 0.15f, 0.19f), 0.16f, 0f);
-            Material chrome = MatFactory.Solid(Palette.Chrome, 0.82f, 0.72f);
+            Color steel = new Color(0.24f, 0.27f, 0.34f);
+            Color safetyYellow = Palette.Gold;
+            Color padCol = new Color(0.14f, 0.15f, 0.19f);
+            Color chrome = Palette.Chrome;
 
-            var jack = Build.Empty("TailJack", t, new Vector3(0f, 0f, tailJackZ)).transform;
-            Build.Part("BaseBar_X", PrimitiveType.Cube, jack,
-                new Vector3(0f, 0.035f, 0f), new Vector3(0.76f, 0.07f, 0.12f), steel);
-            Build.Part("BaseBar_Z", PrimitiveType.Cube, jack,
-                new Vector3(0f, 0.035f, 0f), new Vector3(0.12f, 0.07f, 0.68f), steel);
+            var mb = new CraftedMeshBuilder(460);
+
+            mb.AddBox(new Vector3(0f, 0.035f, tailJackZ), new Vector3(0.76f, 0.07f, 0.12f), Vector3.zero, steel, 0.45f, 0.45f, 1f);
+            mb.AddBox(new Vector3(0f, 0.035f, tailJackZ), new Vector3(0.12f, 0.07f, 0.68f), Vector3.zero, steel, 0.45f, 0.45f, 1f);
 
             float sleeveH = jackHeight * 0.60f;
-            Build.Part("OuterColumn", PrimitiveType.Cylinder, jack,
-                new Vector3(0f, sleeveH * 0.5f + 0.04f, 0f),
-                new Vector3(0.14f, sleeveH * 0.5f, 0.14f), safetyYellow);
-            Build.Part("InnerScrew", PrimitiveType.Cylinder, jack,
-                new Vector3(0f, jackHeight * 0.5f, 0f),
-                new Vector3(0.085f, jackHeight * 0.5f, 0.085f), chrome);
+            mb.AddCylinder(new Vector3(0f, sleeveH * 0.5f + 0.04f, tailJackZ), 0.07f, sleeveH, Vector3.zero, 12, safetyYellow, 0.42f, 0.10f, 1f);
+            mb.AddCylinder(new Vector3(0f, jackHeight * 0.5f, tailJackZ), 0.0425f, jackHeight, Vector3.zero, 10, chrome, 0.82f, 0.72f, 1f);
 
             for (int side = -1; side <= 1; side += 2)
             {
-                Build.Part("Brace_" + (side < 0 ? "L" : "R"), PrimitiveType.Cube, jack,
-                    new Vector3(side * 0.18f, sleeveH * 0.42f, 0f),
-                    new Vector3(0.06f, sleeveH * 0.88f, 0.06f), steel, new Vector3(0f, 0f, side * 26f));
+                mb.AddBox(new Vector3(side * 0.18f, sleeveH * 0.42f, tailJackZ),
+                    new Vector3(0.06f, sleeveH * 0.88f, 0.06f), new Vector3(0f, 0f, side * 26f), steel, 0.45f, 0.45f, 1f);
             }
 
-            Build.Part("SaddleBase", PrimitiveType.Cube, jack,
-                new Vector3(0f, jackHeight, 0f), new Vector3(0.32f, 0.07f, 0.24f), padMat);
-            Build.Part("SaddleWing_L", PrimitiveType.Cube, jack,
-                new Vector3(-0.16f, jackHeight + 0.06f, 0f),
-                new Vector3(0.20f, 0.07f, 0.24f), padMat, new Vector3(0f, 0f, -32f));
-            Build.Part("SaddleWing_R", PrimitiveType.Cube, jack,
-                new Vector3( 0.16f, jackHeight + 0.06f, 0f),
-                new Vector3(0.20f, 0.07f, 0.24f), padMat, new Vector3(0f, 0f,  32f));
+            mb.AddBox(new Vector3(0f, jackHeight, tailJackZ), new Vector3(0.32f, 0.07f, 0.24f), Vector3.zero, padCol, 0.16f, 0f, 1f);
+            mb.AddBox(new Vector3(-0.16f, jackHeight + 0.06f, tailJackZ), new Vector3(0.20f, 0.07f, 0.24f), new Vector3(0f, 0f, -32f), padCol, 0.16f, 0f, 1f);
+            mb.AddBox(new Vector3( 0.16f, jackHeight + 0.06f, tailJackZ), new Vector3(0.20f, 0.07f, 0.24f), new Vector3(0f, 0f,  32f), padCol, 0.16f, 0f, 1f);
 
             // Yellow rubber wheel chocks flush on y = 0 hugging the measured main landing gear tyres.
-            float chockX, chockZ;
-            MeasurePlaneMainWheelXZ(_machineHolder.transform, _turntableRoot, planeBounds, out chockX, out chockZ);
+            MeasurePlaneMainWheelXZ(_machineHolder.transform, _turntableRoot, planeBounds, out _planeMainWheelX, out _planeMainWheelZ);
             for (int side = -1; side <= 1; side += 2)
             {
-                string tag = side < 0 ? "L" : "R";
-                Build.Part("ChockF_" + tag, PrimitiveType.Cube, t,
-                    new Vector3(side * chockX, 0.055f, chockZ + 0.26f),
-                    new Vector3(0.24f, 0.11f, 0.14f), safetyYellow, new Vector3(18f, 0f, 0f));
-                Build.Part("ChockR_" + tag, PrimitiveType.Cube, t,
-                    new Vector3(side * chockX, 0.055f, chockZ - 0.26f),
-                    new Vector3(0.24f, 0.11f, 0.14f), safetyYellow, new Vector3(-18f, 0f, 0f));
+                mb.AddBox(new Vector3(side * _planeMainWheelX, 0.055f, _planeMainWheelZ + 0.26f),
+                    new Vector3(0.24f, 0.11f, 0.14f), new Vector3(18f, 0f, 0f), safetyYellow, 0.42f, 0.10f, 1f);
+                mb.AddBox(new Vector3(side * _planeMainWheelX, 0.055f, _planeMainWheelZ - 0.26f),
+                    new Vector3(0.24f, 0.11f, 0.14f), new Vector3(-18f, 0f, 0f), safetyYellow, 0.42f, 0.10f, 1f);
             }
+
+            _standMesh = mb.Build("PlaneStandMesh", keepReadable: true);
+            _standRoot = Build.MeshObject("PlaneStand", _turntableRoot, _standMesh, MatFactory.Crafted(Color.white), false);
+            ConfigureRenderersForTier(_standRoot, _builtTier);
+        }
+
+        /// <summary>
+        /// Builds one batched soft blob shadow mesh on Light tier under the machine and every
+        /// floor-touching wheel, track, stand foot or landing gear tyre so all contact points look
+        /// firmly planted on the floor without a shadow map pass.
+        /// </summary>
+        void RebuildMachineBlobShadow(VehicleType vehicle, Bounds centeredMachine)
+        {
+            if (_machineBlobRoot != null)
+            {
+                DetachAndDestroy(_machineBlobRoot);
+                _machineBlobRoot = null;
+            }
+            DestroyOwnedMesh(ref _machineBlobMesh);
+
+            var verts = new List<Vector3>(36);
+            var norms = new List<Vector3>(36);
+            var uvs = new List<Vector2>(36);
+            var cols = new List<Color32>(36);
+            var tris = new List<int>(54);
+
+            Bounds b = _machineLocalBounds;
+            const float bodyY = 0.007f;
+            const float contactY = 0.010f;
+
+            switch (vehicle)
+            {
+                case VehicleType.Bike:
+                    AddBlobQuad(verts, norms, uvs, cols, tris, b.center.x, bodyY, b.center.z,
+                        Mathf.Max(1.05f, b.size.x * 1.35f), b.size.z * 1.05f, 0.62f);
+                    AddBlobQuad(verts, norms, uvs, cols, tris, 0f, contactY, b.min.z + 0.28f,
+                        0.72f, 0.62f, 0.78f);
+                    break;
+
+                case VehicleType.Tank:
+                    AddBlobQuad(verts, norms, uvs, cols, tris, b.center.x, bodyY, b.center.z,
+                        b.size.x * 1.16f, b.size.z * 1.08f, 0.72f);
+                    AddBlobQuad(verts, norms, uvs, cols, tris, -b.size.x * 0.36f, contactY, b.center.z,
+                        b.size.x * 0.42f, b.size.z * 0.94f, 0.95f);
+                    AddBlobQuad(verts, norms, uvs, cols, tris,  b.size.x * 0.36f, contactY, b.center.z,
+                        b.size.x * 0.42f, b.size.z * 0.94f, 0.95f);
+                    break;
+
+                case VehicleType.Plane:
+                {
+                    float len = Mathf.Clamp(centeredMachine.size.z, 3.6f, 5.8f);
+                    AddBlobQuad(verts, norms, uvs, cols, tris, 0f, bodyY, 0.25f,
+                        b.size.x * 1.02f, Mathf.Max(1.65f, b.size.z * 0.34f), 0.42f);
+                    AddBlobQuad(verts, norms, uvs, cols, tris, 0f, bodyY + 0.001f, -0.05f,
+                        Mathf.Max(1.50f, b.size.x * 0.34f), b.size.z * 0.94f, 0.56f);
+                    AddBlobQuad(verts, norms, uvs, cols, tris, -_planeMainWheelX, contactY, _planeMainWheelZ, 0.72f, 0.96f, 1.00f);
+                    AddBlobQuad(verts, norms, uvs, cols, tris,  _planeMainWheelX, contactY, _planeMainWheelZ, 0.72f, 0.96f, 1.00f);
+                    AddBlobQuad(verts, norms, uvs, cols, tris, 0f, contactY, -len * 0.34f, 0.95f, 0.90f, 0.92f);
+                    break;
+                }
+
+                case VehicleType.Boat:
+                case VehicleType.Speedboat:
+                {
+                    float len = Mathf.Clamp(centeredMachine.size.z, 3.2f, 5.6f);
+                    float w = Mathf.Clamp(centeredMachine.size.x, 1.3f, 2.2f);
+                    float halfRailX = w * 0.36f;
+                    float railLen = len * 0.68f;
+                    float rearBunkZ = -len * 0.24f;
+                    float axleZ = -len * 0.05f;
+                    float wheelX = halfRailX + 0.18f;
+                    float jockeyZ = railLen * 0.5f + 0.38f;
+                    AddBlobQuad(verts, norms, uvs, cols, tris, b.center.x, bodyY, b.center.z,
+                        b.size.x * 1.16f, b.size.z * 1.04f, 0.64f);
+                    AddBlobQuad(verts, norms, uvs, cols, tris, -wheelX, contactY, axleZ, 0.58f, 0.80f, 1.00f);
+                    AddBlobQuad(verts, norms, uvs, cols, tris,  wheelX, contactY, axleZ, 0.58f, 0.80f, 1.00f);
+                    AddBlobQuad(verts, norms, uvs, cols, tris, -halfRailX, contactY, rearBunkZ, 0.42f, 0.46f, 0.90f);
+                    AddBlobQuad(verts, norms, uvs, cols, tris,  halfRailX, contactY, rearBunkZ, 0.42f, 0.46f, 0.90f);
+                    AddBlobQuad(verts, norms, uvs, cols, tris, 0f, contactY, jockeyZ, 0.45f, 0.45f, 0.90f);
+                    break;
+                }
+
+                default: // Car
+                    AddBlobQuad(verts, norms, uvs, cols, tris, b.center.x, bodyY, b.center.z,
+                        b.size.x * 1.18f, b.size.z * 1.08f, 0.66f);
+                    break;
+            }
+
+            // Crisp contact patches under every active wheel so all four car wheels (or both bike tyres) sit firmly on the floor.
+            if (vehicle != VehicleType.Tank && vehicle != VehicleType.Plane && !vehicle.IsWater()
+                && _machineVisual != null && _machineVisual.Wheels != null && _machineVisual.Wheels.Length > 0)
+            {
+                for (int i = 0; i < _machineVisual.Wheels.Length; i++)
+                {
+                    Transform w = _machineVisual.Wheels[i];
+                    if (w == null || !w.gameObject.activeInHierarchy) continue;
+                    Vector3 wp = _turntableRoot.InverseTransformPoint(w.position);
+                    float radius = _machineVisual.CraftedWheelRadius > 0.05f ? _machineVisual.CraftedWheelRadius : 0.45f;
+                    if (_machineVisual.CraftedWheelRadii != null && i < _machineVisual.CraftedWheelRadii.Length && _machineVisual.CraftedWheelRadii[i] > 0.05f)
+                        radius = _machineVisual.CraftedWheelRadii[i];
+                    float blobW = vehicle == VehicleType.Bike ? 0.44f : Mathf.Clamp(radius * 1.55f, 0.66f, 0.96f);
+                    float blobL = Mathf.Clamp(radius * 2.25f, 0.84f, 1.38f);
+                    AddBlobQuad(verts, norms, uvs, cols, tris, wp.x, contactY, wp.z, blobW, blobL, 1.00f);
+                }
+            }
+
+            _machineBlobMesh = FinishBlobMesh("GarageMachineBlobShadow", verts, norms, uvs, cols, tris);
+            _machineBlobRoot = Build.MeshObject("MachineBlobShadow", _turntableRoot, _machineBlobMesh, LightBlobMaterial(), false);
+            ConfigureRenderersForTier(_machineBlobRoot, _builtTier);
         }
 
         void MeasurePlaneMainWheelXZ(Transform root, Transform refSpace, Bounds planeBounds,
@@ -2269,19 +2091,20 @@ namespace CartoonRacer
         }
 
         /// <summary>
-        /// Scans real machine + stand + upgrade vertices once in stage space at the hero yaw and
-        /// records the 14 directional extreme points on the actual surface (no empty-air AABB bloat).
+        /// Scans real machine + stand + upgrade vertices once in turntable-local space (yaw = 0)
+        /// and records the 14 directional extreme points on the actual surface so 360-degree
+        /// turntable framing projects true silhouette points with zero empty-air AABB bloat.
         /// </summary>
-        void BuildMachineHeroHull(Transform targetRoot, Transform stageSpace)
+        void BuildMachineLocalHull(Transform turntable)
         {
             for (int d = 0; d < HullDirCount; d++)
             {
                 _hullMaxDot[d] = float.NegativeInfinity;
-                _machineHullPoints[d] = Vector3.zero;
+                _machineLocalHullPoints[d] = Vector3.zero;
             }
             _hasMachineHull = false;
 
-            var renderers = targetRoot.GetComponentsInChildren<Renderer>(false);
+            var renderers = turntable.GetComponentsInChildren<Renderer>(false);
             for (int i = 0; i < renderers.Length; i++)
             {
                 Renderer r = renderers[i];
@@ -2290,14 +2113,14 @@ namespace CartoonRacer
                 MeshFilter mf = r.GetComponent<MeshFilter>();
                 if (mf != null && mf.sharedMesh != null)
                 {
-                    Matrix4x4 toStage = stageSpace.worldToLocalMatrix * r.transform.localToWorldMatrix;
+                    Matrix4x4 toTurn = turntable.worldToLocalMatrix * r.transform.localToWorldMatrix;
                     Mesh mesh = mf.sharedMesh;
 
                     if (mesh.isReadable)
                     {
                         Vector3[] verts = mesh.vertices;
                         for (int k = 0; k < verts.Length; k++)
-                            FeedHullPoint(toStage.MultiplyPoint3x4(verts[k]));
+                            FeedHullPoint(toTurn.MultiplyPoint3x4(verts[k]));
                         continue;
                     }
 
@@ -2306,7 +2129,7 @@ namespace CartoonRacer
                     if (TryGetCraftedSectionPositions(r, out craftedPos, out craftedOffset))
                     {
                         for (int k = 0; k < craftedPos.Length; k++)
-                            FeedHullPoint(toStage.MultiplyPoint3x4(craftedPos[k] - craftedOffset));
+                            FeedHullPoint(toTurn.MultiplyPoint3x4(craftedPos[k] - craftedOffset));
                         continue;
                     }
 
@@ -2316,19 +2139,18 @@ namespace CartoonRacer
                     for (int sx = -1; sx <= 1; sx += 2)
                         for (int sy = -1; sy <= 1; sy += 2)
                             for (int sz = -1; sz <= 1; sz += 2)
-                                FeedHullPoint(toStage.MultiplyPoint3x4(new Vector3(c.x + sx * e.x, c.y + sy * e.y, c.z + sz * e.z)));
+                                FeedHullPoint(toTurn.MultiplyPoint3x4(new Vector3(c.x + sx * e.x, c.y + sy * e.y, c.z + sz * e.z)));
                 }
             }
 
             if (!_hasMachineHull)
             {
-                Quaternion heroYaw = Quaternion.Euler(0f, DefaultMachineYawDeg, 0f);
                 Vector3 c = _machineLocalBounds.center;
                 Vector3 e = _machineLocalBounds.extents;
                 for (int sx = -1; sx <= 1; sx += 2)
                     for (int sy = -1; sy <= 1; sy += 2)
                         for (int sz = -1; sz <= 1; sz += 2)
-                            FeedHullPoint(heroYaw * new Vector3(c.x + sx * e.x, c.y + sy * e.y, c.z + sz * e.z));
+                            FeedHullPoint(new Vector3(c.x + sx * e.x, c.y + sy * e.y, c.z + sz * e.z));
             }
         }
 
@@ -2341,20 +2163,19 @@ namespace CartoonRacer
                 if (dot > _hullMaxDot[d])
                 {
                     _hullMaxDot[d] = dot;
-                    _machineHullPoints[d] = p;
+                    _machineLocalHullPoints[d] = p;
                 }
             }
         }
 
         /// <summary>
-        /// Finds the camera-closest ground-contact point (y = 0) of the wheels / tracks / stand
-        /// at the hero yaw so the front tyres sit cleanly on the target vertical screen line.
+        /// Computes the maximum horizontal radius of floor-contacting wheels, tracks or stand
+        /// feet in turntable-local space so vertical framing anchors the closest wheel line cleanly
+        /// across all 360-degree turntable angles.
         /// </summary>
-        Vector3 ComputeMachineFrontFloorContact(Transform turntable, Transform stageSpace)
+        float ComputeMachineFloorContactRadius(Transform turntable)
         {
-            float bestZ = float.MaxValue;
-            Vector3 bestPt = Vector3.zero;
-            bool found = false;
+            float maxSq = 0f;
 
             if (_machineVisual != null && _machineVisual.Wheels != null && _machineVisual.Wheels.Length > 0)
             {
@@ -2362,19 +2183,14 @@ namespace CartoonRacer
                 {
                     Transform w = _machineVisual.Wheels[i];
                     if (w == null || !w.gameObject.activeInHierarchy) continue;
-                    Vector3 sp = stageSpace.InverseTransformPoint(w.position);
-                    if (sp.z < bestZ)
-                    {
-                        bestZ = sp.z;
-                        bestPt = new Vector3(sp.x, 0f, sp.z);
-                        found = true;
-                    }
+                    Vector3 lp = turntable.InverseTransformPoint(w.position);
+                    float sq = lp.x * lp.x + lp.z * lp.z;
+                    if (sq > maxSq) maxSq = sq;
                 }
             }
 
-            if (!found)
+            if (maxSq < 0.04f)
             {
-                // Scan lowest ground-contact vertices (y <= 0.18 m) on wheels, tracks, trailer or plane gear.
                 var renderers = turntable.GetComponentsInChildren<Renderer>(false);
                 for (int i = 0; i < renderers.Length; i++)
                 {
@@ -2383,7 +2199,7 @@ namespace CartoonRacer
                     MeshFilter mf = r.GetComponent<MeshFilter>();
                     if (mf == null || mf.sharedMesh == null) continue;
 
-                    Matrix4x4 toStage = stageSpace.worldToLocalMatrix * r.transform.localToWorldMatrix;
+                    Matrix4x4 toTurn = turntable.worldToLocalMatrix * r.transform.localToWorldMatrix;
                     Bounds b = mf.sharedMesh.bounds;
                     Vector3 c = b.center;
                     Vector3 e = b.extents;
@@ -2391,18 +2207,17 @@ namespace CartoonRacer
                         for (int sy = -1; sy <= 1; sy += 2)
                             for (int sz = -1; sz <= 1; sz += 2)
                             {
-                                Vector3 sp = toStage.MultiplyPoint3x4(new Vector3(c.x + sx * e.x, c.y + sy * e.y, c.z + sz * e.z));
-                                if (sp.y <= 0.18f && sp.z < bestZ)
+                                Vector3 lp = toTurn.MultiplyPoint3x4(new Vector3(c.x + sx * e.x, c.y + sy * e.y, c.z + sz * e.z));
+                                if (lp.y <= 0.18f)
                                 {
-                                    bestZ = sp.z;
-                                    bestPt = new Vector3(sp.x, 0f, sp.z);
-                                    found = true;
+                                    float sq = lp.x * lp.x + lp.z * lp.z;
+                                    if (sq > maxSq) maxSq = sq;
                                 }
                             }
                 }
             }
 
-            return found ? bestPt : Vector3.zero;
+            return maxSq > 0.04f ? Mathf.Sqrt(maxSq) : Mathf.Min(_machineSpinRadius, 1.6f);
         }
 
         static void EncapsulatePoint(ref Bounds acc, ref bool hasBounds, Vector3 pt)
@@ -2603,6 +2418,8 @@ namespace CartoonRacer
             var rend = ps.GetComponent<ParticleSystemRenderer>();
             rend.shadowCastingMode = ShadowCastingMode.Off;
             rend.receiveShadows = false;
+            rend.reflectionProbeUsage = ReflectionProbeUsage.Off;
+            rend.lightProbeUsage = LightProbeUsage.Off;
             if (tier == LookTier.Classic)
             {
                 rend.sharedMaterial = MatFactory.Particle(Palette.Gold);
@@ -2618,12 +2435,16 @@ namespace CartoonRacer
                 rend.maxParticleSize = 0.10f;
             }
 
+            // Keep inactive when idle so Light submits zero transparent particle passes at rest.
+            go.SetActive(false);
             _upgradeSparks = ps;
         }
 
         void EmitUpgradeSparks(Vector3 worldPos)
         {
             if (_upgradeSparks == null) return;
+            if (!_upgradeSparks.gameObject.activeSelf)
+                _upgradeSparks.gameObject.SetActive(true);
             _upgradeSparks.transform.position = worldPos;
             _upgradeSparks.Emit(_builtTier >= LookTier.Best ? 24 : 16);
         }
@@ -2775,7 +2596,7 @@ namespace CartoonRacer
         }
 
         // ================================================================================
-        //  STANDING SHOWCASE RIDER (CRAFTED + CLASSIC FALLBACK)
+        //  STANDING SHOWCASE RIDER (SCULPTED ON ALL TIERS, NO CAPSULE FALLBACK)
         // ================================================================================
 
         void RebuildRider(string riderId, LookTier tier, bool triggerWave)
@@ -2785,39 +2606,29 @@ namespace CartoonRacer
                 DetachAndDestroy(_riderRoot.gameObject);
                 _riderRoot = null;
             }
+            DestroyOwnedMesh(ref _riderBlobMesh);
             _rider = default(RiderRigCache);
 
-            _riderRoot = Build.Empty("ShowcaseRider_" + riderId, _stageRoot.transform, _riderLocalPos).transform;
-            _riderRoot.localRotation = Quaternion.Euler(0f, RiderFacingYawDeg, 0f);
+            var holder = Build.Empty("ShowcaseRider_" + riderId, _stageRoot.transform, _riderLocalPos).transform;
+            holder.localRotation = Quaternion.Euler(0f, RiderFacingYawDeg, 0f);
 
-            bool builtCrafted = false;
-            if (tier != LookTier.Classic)
+            RiderRig rig = CreateStandingShowcaseRider(holder, riderId, tier);
+            if (rig == null)
             {
-                bool preferHi = tier >= LookTier.Balanced;
-                CraftedAsset asset = RiderCatalog.LoadAsset(riderId, preferHi);
-                if (asset == null && preferHi)
-                    asset = RiderCatalog.LoadAsset(riderId, false);
-
-                if (asset != null)
-                {
-                    var rigGo = Build.Empty("RiderRig", _riderRoot, Vector3.zero);
-                    var rig = rigGo.AddComponent<RiderRig>();
-                    if (rig.Init(asset, RiderCatalog.SectionsForShowcase(), Color.white, true))
-                    {
-                        var state = new RiderState { Vehicle = VehicleType.Car };
-                        rig.SetState(in state);
-                        CacheRiderBones(rig);
-                        builtCrafted = true;
-                    }
-                    else
-                    {
-                        DetachAndDestroy(rigGo);
-                    }
-                }
+                DetachAndDestroy(holder.gameObject);
+                _gesture = RiderGesture.None;
+                _gestureTimer = 0f;
+                return;
             }
 
-            if (!builtCrafted)
-                BuildFallbackStandingRider(_riderRoot, riderId);
+            _riderRoot = holder;
+            var state = new RiderState { Vehicle = VehicleType.Car };
+            rig.SetState(in state);
+            CacheRiderBones(rig);
+            ConfigureRenderersForTier(_riderRoot.gameObject, tier);
+
+            if (tier == LookTier.Classic)
+                RebuildRiderBlobShadow();
 
             _waveBlend = 0f;
             _fistBlend = 0f;
@@ -2840,6 +2651,79 @@ namespace CartoonRacer
                 _gesture = RiderGesture.None;
                 _gestureTimer = 0f;
             }
+        }
+
+        /// <summary>
+        /// Loads the sculpted standing rider from <see cref="RiderCatalog"/>. On Light tier,
+        /// prefers <c>_lo</c> if it contains a valid standing skeleton and otherwise loads <c>_hi</c>.
+        /// Returns null when assets are genuinely missing so no placeholder figure is ever shown.
+        /// </summary>
+        static RiderRig CreateStandingShowcaseRider(Transform parent, string riderId, LookTier tier)
+        {
+            bool isLight = tier == LookTier.Classic;
+            if (isLight)
+            {
+                RiderRig lo = TryCreateStandingShowcaseRig(parent, riderId, hi: false, isLight: true);
+                if (lo != null) return lo;
+                return TryCreateStandingShowcaseRig(parent, riderId, hi: true, isLight: true);
+            }
+
+            bool preferHi = tier >= LookTier.Balanced;
+            RiderRig primary = TryCreateStandingShowcaseRig(parent, riderId, hi: preferHi, isLight: false);
+            if (primary != null) return primary;
+            return TryCreateStandingShowcaseRig(parent, riderId, hi: !preferHi, isLight: false);
+        }
+
+        static RiderRig TryCreateStandingShowcaseRig(Transform parent, string riderId, bool hi, bool isLight)
+        {
+            CraftedAsset asset = CraftedAsset.Load(RiderCatalog.AssetName(riderId, hi));
+            if (asset == null) return null;
+
+            var rigGo = Build.Empty("RiderRig", parent, Vector3.zero);
+            var rig = rigGo.AddComponent<RiderRig>();
+            if (!rig.Init(asset, RiderCatalog.SectionsForShowcase(), Color.white, !isLight))
+            {
+                DetachAndDestroy(rigGo);
+                return null;
+            }
+
+            if (rig.HipsBone == null
+                || rig.GetBone("upArmL") == null || rig.GetBone("upArmR") == null
+                || rig.GetBone("thighL") == null || rig.GetBone("shinL") == null || rig.GetBone("footL") == null
+                || rig.GetBone("thighR") == null || rig.GetBone("shinR") == null || rig.GetBone("footR") == null)
+            {
+                DetachAndDestroy(rigGo);
+                return null;
+            }
+
+            return rig;
+        }
+
+        void RebuildRiderBlobShadow()
+        {
+            DestroyOwnedMesh(ref _riderBlobMesh);
+            if (_riderRoot == null) return;
+
+            var verts = new List<Vector3>(12);
+            var norms = new List<Vector3>(12);
+            var uvs = new List<Vector2>(12);
+            var cols = new List<Color32>(12);
+            var tris = new List<int>(18);
+
+            float footLX = _rider.FootLBindLocal.x - 0.042f;
+            float footLZ = _rider.FootLBindLocal.z + 0.098f;
+            float footRX = _rider.FootRBindLocal.x + 0.010f;
+            float footRZ = _rider.FootRBindLocal.z - 0.010f;
+            float midX = 0.5f * (footLX + footRX);
+            float midZ = 0.5f * (footLZ + footRZ);
+
+            AddBlobQuad(verts, norms, uvs, cols, tris, midX, 0.007f, midZ, 0.86f, 0.82f, 0.64f);
+            AddBlobQuad(verts, norms, uvs, cols, tris, footLX, 0.010f, footLZ, 0.34f, 0.44f, 1.00f);
+            AddBlobQuad(verts, norms, uvs, cols, tris, footRX, 0.010f, footRZ, 0.34f, 0.44f, 1.00f);
+
+            _riderBlobMesh = FinishBlobMesh("GarageRiderBlobShadow", verts, norms, uvs, cols, tris);
+            var blobGo = Build.MeshObject("RiderBlobShadow", _riderRoot, _riderBlobMesh, LightBlobMaterial(), false);
+            ConfigureRenderersForTier(blobGo, _builtTier);
         }
 
         void CacheRiderBones(RiderRig rig)
@@ -2897,49 +2781,6 @@ namespace CartoonRacer
             return chain;
         }
 
-        void BuildFallbackStandingRider(Transform parent, string riderId)
-        {
-            int idx = Mathf.Max(0, RiderCatalog.IndexOf(riderId));
-            Color suitCol = Palette.BodyColor(idx);
-            Color skinCol = DriverStyle.SkinTones[idx % DriverStyle.SkinTones.Length];
-            Color hairCol = idx == 4 ? new Color(0.86f, 0.86f, 0.90f)
-                          : idx == 2 ? new Color(0.28f, 0.20f, 0.16f)
-                          : new Color(0.16f, 0.12f, 0.10f);
-
-            Material suit = MatFactory.Solid(suitCol, 0.36f);
-            Material trim = MatFactory.Solid(Palette.Darker(suitCol, 0.35f), 0.30f);
-            Material skin = MatFactory.Solid(skinCol, 0.24f);
-            Material hair = MatFactory.Solid(hairCol, 0.22f);
-            Material boot = MatFactory.Solid(new Color(0.18f, 0.18f, 0.24f), 0.30f);
-
-            var hips = Build.Empty("Hips", parent, new Vector3(0f, 0.88f, 0f)).transform;
-            var legL = Build.Empty("LegL", hips, new Vector3(-0.13f, 0f, 0f)).transform;
-            Build.Part("Limb", PrimitiveType.Capsule, legL, new Vector3(0f, -0.44f, 0f), new Vector3(0.20f, 0.44f, 0.20f), boot);
-            var legR = Build.Empty("LegR", hips, new Vector3( 0.13f, 0f, 0f)).transform;
-            Build.Part("Limb", PrimitiveType.Capsule, legR, new Vector3(0f, -0.44f, 0f), new Vector3(0.20f, 0.44f, 0.20f), boot);
-
-            var torso = Build.Empty("Torso", hips, new Vector3(0f, 0.08f, 0f)).transform;
-            Build.Part("Chest", PrimitiveType.Capsule, torso, new Vector3(0f, 0.24f, 0f), new Vector3(0.46f, 0.36f, 0.32f), suit);
-            Build.Part("Belt", PrimitiveType.Cylinder, torso, new Vector3(0f, 0.02f, 0f), new Vector3(0.44f, 0.05f, 0.32f), trim);
-
-            var head = Build.Empty("Head", torso, new Vector3(0f, 0.66f, 0f)).transform;
-            Build.Part("Skull", PrimitiveType.Sphere, head, Vector3.zero, new Vector3(0.34f, 0.36f, 0.34f), skin);
-            Build.Part("Hair", PrimitiveType.Sphere, head, new Vector3(0f, 0.08f, -0.04f), new Vector3(0.37f, 0.30f, 0.36f), hair);
-
-            var armL = Build.Empty("ArmL", torso, new Vector3(-0.28f, 0.44f, 0f)).transform;
-            Build.Part("Limb", PrimitiveType.Capsule, armL, new Vector3(0f, -0.24f, 0f), new Vector3(0.14f, 0.26f, 0.14f), suit);
-            var armR = Build.Empty("ArmR", torso, new Vector3( 0.28f, 0.44f, 0f)).transform;
-            Build.Part("Limb", PrimitiveType.Capsule, armR, new Vector3(0f, -0.24f, 0f), new Vector3(0.14f, 0.26f, 0.14f), suit);
-
-            _rider.FallbackHips = hips;
-            _rider.FallbackTorso = torso;
-            _rider.FallbackHead = head;
-            _rider.FallbackArmL = armL;
-            _rider.FallbackArmR = armR;
-            _rider.FallbackLegL = legL;
-            _rider.FallbackLegR = legR;
-        }
-
         // ================================================================================
         //  RUNTIME ANIMATION (TURNTABLE, BOUNCE, BLENDED RIDER OVERLAY, ASPECT FIT)
         // ================================================================================
@@ -2954,6 +2795,9 @@ namespace CartoonRacer
             UpdateTurntable(udt);
             UpdateUpgradeBounce(udt);
             UpdateRiderTimers(udt);
+
+            if (_upgradeSparks != null && _upgradeSparks.gameObject.activeSelf && !_upgradeSparks.IsAlive(true))
+                _upgradeSparks.gameObject.SetActive(false);
         }
 
         void LateUpdate()
@@ -2973,13 +2817,8 @@ namespace CartoonRacer
                 }
             }
 
-            if (_riderRoot != null)
-            {
-                if (_rider.Rig != null && _rider.Rig.IsInitialized)
-                    ApplyCraftedRiderPose(udt);
-                else
-                    ApplyFallbackRiderPose(udt);
-            }
+            if (_riderRoot != null && _rider.Rig != null && _rider.Rig.IsInitialized)
+                ApplyCraftedRiderPose(udt);
         }
 
         void UpdateTurntable(float dt)
@@ -3278,55 +3117,6 @@ namespace CartoonRacer
             }
         }
 
-        void ApplyFallbackRiderPose(float dt)
-        {
-            if (_rider.FallbackHips == null) return;
-
-            float t = _animTime;
-            float breath = Mathf.Sin(t * 2.05f);
-            float sway = Mathf.Sin(t * 0.85f);
-
-            float targetHeadYaw, targetHeadPitch, targetHeadRoll, targetChestYaw, targetChestPitch;
-            ComputeDesiredLookAngles(out targetHeadYaw, out targetHeadPitch, out targetHeadRoll,
-                out targetChestYaw, out targetChestPitch);
-
-            float lookSmooth = 1f - Mathf.Exp(-6.8f * dt);
-            _curHeadYaw = Mathf.Lerp(_curHeadYaw, targetHeadYaw, lookSmooth);
-            _curHeadPitch = Mathf.Lerp(_curHeadPitch, targetHeadPitch, lookSmooth);
-            _curHeadRoll = Mathf.Lerp(_curHeadRoll, targetHeadRoll, lookSmooth);
-            _curChestYaw = Mathf.Lerp(_curChestYaw, targetChestYaw, lookSmooth);
-            _curChestPitch = Mathf.Lerp(_curChestPitch, targetChestPitch, lookSmooth);
-
-            _rider.FallbackHips.localPosition = new Vector3(0.04f + sway * 0.008f, 0.87f + breath * 0.008f, 0f);
-            _rider.FallbackHips.localRotation = Quaternion.Euler(0f, -4f, 4.5f);
-
-            if (_rider.FallbackLegL != null)
-                _rider.FallbackLegL.localRotation = Quaternion.Euler(-9f, -12f, -6f);
-            if (_rider.FallbackLegR != null)
-                _rider.FallbackLegR.localRotation = Quaternion.Euler(2f, 6f, -3f);
-
-            if (_rider.FallbackTorso != null)
-                _rider.FallbackTorso.localRotation = Quaternion.Euler(_curChestPitch, _curChestYaw, -4.5f);
-
-            if (_rider.FallbackHead != null)
-                _rider.FallbackHead.localRotation = Quaternion.Euler(_curHeadPitch, _curHeadYaw, _curHeadRoll);
-
-            if (_rider.FallbackArmL != null)
-                _rider.FallbackArmL.localRotation = Quaternion.Euler(4f - _fistBlend * 18f, 0f, -12f - breath * 1.5f);
-
-            if (_rider.FallbackArmR != null)
-            {
-                Quaternion idleRot = Quaternion.Euler(4f, 0f, 12f + breath * 1.5f);
-                Quaternion waveRot = Quaternion.Euler(-16f, 0f, 144f + Mathf.Sin(_gestureTimer * 9.6f) * 24f);
-                Quaternion fistRot = Quaternion.Euler(-95f - Mathf.Sin(_gestureTimer * 11.2f) * 22f, -12f, 18f);
-
-                Quaternion r = idleRot;
-                if (_waveBlend > 0.001f) r = Quaternion.Slerp(r, waveRot, _waveBlend);
-                if (_fistBlend > 0.001f) r = Quaternion.Slerp(r, fistRot, _fistBlend);
-                _rider.FallbackArmR.localRotation = r;
-            }
-        }
-
         static void SolveTwoBoneLimb(in LimbChain limb, Vector3 targetWorldPos, Vector3 poleWorldDir, float scale)
         {
             if (!limb.Valid || limb.Upper == null || limb.Lower == null) return;
@@ -3387,8 +3177,37 @@ namespace CartoonRacer
         }
 
         // ================================================================================
-        //  ASPECT-AWARE CAMERA FRAMING & LENS SHIFT (4:3 TO 21:9, ALL 6 MACHINES + UPGRADES)
+        //  360-DEGREE ASPECT-AWARE CAMERA FRAMING & LENS SHIFT (4:3 TO 21:9, ALL MACHINES)
         // ================================================================================
+
+        static void ComputeUiSafeCorridorX(bool isMenu, float safeAspect, out float uMin, out float uMax)
+        {
+            // Mirrors UiKit.CreateCanvas (1280x720, ScreenMatchMode.Expand) + MenuScreens / MenuScreens.Garage.
+            float canvasW = safeAspect >= (16f / 9f) ? (720f * safeAspect) : 1280f;
+            float canvasH = safeAspect >= (16f / 9f) ? 720f : (1280f / safeAspect);
+            bool wide = canvasW >= 1420f;
+
+            if (isMenu)
+            {
+                float leftMargin = wide ? 44f : 32f;
+                float stackW = wide ? 520f : Mathf.Clamp(canvasW * 0.37f, 436f, 480f);
+                float leftStackRight = leftMargin + stackW;
+                uMin = Mathf.Clamp((leftStackRight + 24f) / canvasW, 0.390f, 0.460f);
+                uMax = 0.960f;
+                return;
+            }
+
+            float margin = wide ? 32f : 24f;
+            float upgW = wide ? 432f : Mathf.Clamp(canvasW * 0.315f, 386f, 408f);
+            float riderSize = Mathf.Clamp(Mathf.Floor((canvasH - 144f - 48f) / 5f), 84f, 104f);
+            float riderRightEdge = margin + riderSize;
+            float cardsLeft = canvasW - margin - upgW;
+
+            // Keep generous clearance from both the left rider column/name and the right upgrade cards.
+            float leftPad = Mathf.Lerp(50f, 120f, Mathf.InverseLerp(1280f, 1600f, canvasW));
+            uMin = Mathf.Clamp((riderRightEdge + leftPad) / canvasW, 0.135f, 0.175f);
+            uMax = Mathf.Clamp((cardsLeft - 32f) / canvasW, 0.560f, 0.720f);
+        }
 
         void ComputeFraming(float aspect)
         {
@@ -3396,32 +3215,28 @@ namespace CartoonRacer
             _framedAspect = safeAspect;
 
             bool isMenu = _scene == Scene.Menu;
+            bool hasRider = _riderRoot != null;
             float pitchDeg = isMenu ? MenuPitchDeg : GaragePitchDeg;
             Quaternion camRot = Quaternion.Euler(pitchDeg, 0f, 0f);
             Vector3 camRight = camRot * Vector3.right;
             Vector3 camUp = camRot * Vector3.up;
             Vector3 camFwd = camRot * Vector3.forward;
 
-            BuildRiderFitCorners();
+            if (hasRider)
+                BuildRiderFitCorners();
 
             Vector3 focusLocal = new Vector3(0f, Mathf.Clamp(_machineLocalBounds.center.y, 0.62f, 1.15f), 0f);
-            Vector3 floorAnchorLocal = _machineFloorContactStage;
+            Vector3 floorAnchorLocal = new Vector3(0f, 0f, -_machineFloorContactRadius);
 
-            // Viewport target boxes (u = 0 left..1 right, v = 0 bottom..1 top; screen Y% = (1 - v) * 100):
-            // - Garage: combined rider+machine in [20.8%..71.8%], machine up to 45.5% width, wheels at ~78% Y (v = 0.22),
-            //           rider head >= 11% Y (v <= 0.89), machine top >= 12% Y (v <= 0.88), lowest foot/wheel <= 80% Y (v >= 0.20).
-            // - Menu:   machine up to 42.5% width centred near x = 70%, wheels at ~66% Y (v = 0.34, above Today's Race),
-            //           combined rider+machine in [39.5%..96.0%] (calm left 38% clear), rider head >= 6% Y (v <= 0.94),
-            //           machine top >= 11.5% Y (v <= 0.885, below star/coin pills), lowest foot/wheel <= 72.5% Y (v >= 0.275).
-            float uMin = isMenu ? 0.395f : 0.208f;
-            float uMax = isMenu ? 0.960f : 0.718f;
+            float uMin, uMax;
+            ComputeUiSafeCorridorX(isMenu, safeAspect, out uMin, out uMax);
             float maxCombinedW = (uMax - uMin) * 2f;
-            float maxMachineW = (isMenu ? 0.425f : 0.455f) * 2f;
+            float maxMachineW = isMenu ? Mathf.Min(maxCombinedW, 0.455f * 2f) : maxCombinedW;
 
             float vWheelTarget = isMenu ? 0.340f : 0.220f;
-            float vRiderHeadMax = isMenu ? 0.940f : 0.890f;
-            float vMachineTopMax = isMenu ? 0.885f : 0.880f;
-            float vBottomMin = isMenu ? 0.275f : 0.200f;
+            float vRiderHeadMax = isMenu ? 0.940f : 0.880f;
+            float vMachineTopMax = isMenu ? 0.885f : 0.875f;
+            float vBottomMin = isMenu ? 0.275f : 0.195f;
 
             float ndcMinX = 2f * uMin - 1f;
             float ndcMaxX = 2f * uMax - 1f;
@@ -3438,7 +3253,11 @@ namespace CartoonRacer
             float tanHalfV = Mathf.Tan(StageCameraFov * 0.5f * Mathf.Deg2Rad);
             float tanHalfH = tanHalfV * safeAspect;
 
-            float dist = 5.4f;
+            float minSafeDist = Mathf.Max(2.9f, _machineSpinRadius * 1.35f);
+            if (hasRider)
+                minSafeDist = Mathf.Max(minSafeDist, -_riderLocalPos.z + 1.85f);
+
+            float dist = Mathf.Max(5.4f, minSafeDist);
             float mPxMin = 0f, mPxMax = 0f, mPyMin = 0f, mPyMax = 0f;
             float rPxMin = 0f, rPxMax = 0f, rPyMin = 0f, rPyMax = 0f;
             float pyWheelAnchor = 0f;
@@ -3446,46 +3265,47 @@ namespace CartoonRacer
             for (int iter = 0; iter < 8; iter++)
             {
                 Vector3 camLocal = focusLocal - camFwd * dist;
-                EvaluateProjectedBounds(camLocal, camRight, camUp, camFwd, tanHalfH, tanHalfV,
-                    floorAnchorLocal,
+                EvaluateProjectedBounds360(camLocal, camRight, camUp, camFwd, tanHalfH, tanHalfV,
+                    floorAnchorLocal, hasRider,
                     out mPxMin, out mPxMax, out mPyMin, out mPyMax,
                     out rPxMin, out rPxMax, out rPyMin, out rPyMax,
                     out pyWheelAnchor);
 
-                float cPxMin = Mathf.Min(mPxMin, rPxMin);
-                float cPxMax = Mathf.Max(mPxMax, rPxMax);
-                float cPyMin = Mathf.Min(mPyMin, rPyMin);
+                float cPxMin = hasRider ? Mathf.Min(mPxMin, rPxMin) : mPxMin;
+                float cPxMax = hasRider ? Mathf.Max(mPxMax, rPxMax) : mPxMax;
+                float cPyMin = hasRider ? Mathf.Min(mPyMin, rPyMin) : mPyMin;
 
                 float ratioCombinedW = (cPxMax - cPxMin) / maxCombinedW;
                 float ratioMachineW = (mPxMax - mPxMin) / maxMachineW;
-                float ratioRiderH = (rPyMax - cPyMin) / allowRiderTotalH;
                 float ratioMachH = (mPyMax - cPyMin) / allowMachTotalH;
-                float ratioRiderAbove = (rPyMax - pyWheelAnchor) / allowRiderAbove;
                 float ratioMachAbove = (mPyMax - pyWheelAnchor) / allowMachAbove;
 
-                float ratioW = Mathf.Max(ratioCombinedW, ratioMachineW);
-                float ratioH = Mathf.Max(Mathf.Max(ratioRiderH, ratioMachH), Mathf.Max(ratioRiderAbove, ratioMachAbove));
-                float ratio = Mathf.Max(ratioW, ratioH);
+                float ratioH = Mathf.Max(ratioMachH, ratioMachAbove);
+                if (hasRider)
+                {
+                    float ratioRiderH = (rPyMax - cPyMin) / allowRiderTotalH;
+                    float ratioRiderAbove = (rPyMax - pyWheelAnchor) / allowRiderAbove;
+                    ratioH = Mathf.Max(ratioH, Mathf.Max(ratioRiderH, ratioRiderAbove));
+                }
 
-                // Keep rider strictly in front of near clip with safe depth margin.
-                float minSafeDist = Mathf.Max(2.9f, -_riderLocalPos.z + 1.85f);
-                dist = Mathf.Clamp(dist * Mathf.Clamp(ratio, 0.55f, 1.85f), minSafeDist, 18f);
+                float ratio = Mathf.Max(Mathf.Max(ratioCombinedW, ratioMachineW), ratioH);
+                dist = Mathf.Clamp(dist * Mathf.Clamp(ratio, 0.55f, 1.85f), minSafeDist, 24f);
             }
 
             Vector3 finalCamLocal = focusLocal - camFwd * dist;
-            EvaluateProjectedBounds(finalCamLocal, camRight, camUp, camFwd, tanHalfH, tanHalfV,
-                floorAnchorLocal,
+            EvaluateProjectedBounds360(finalCamLocal, camRight, camUp, camFwd, tanHalfH, tanHalfV,
+                floorAnchorLocal, hasRider,
                 out mPxMin, out mPxMax, out mPyMin, out mPyMax,
                 out rPxMin, out rPxMax, out rPyMin, out rPyMax,
                 out pyWheelAnchor);
 
-            float combPxMin = Mathf.Min(mPxMin, rPxMin);
-            float combPxMax = Mathf.Max(mPxMax, rPxMax);
-            float combPyMin = Mathf.Min(mPyMin, rPyMin);
+            float combPxMin = hasRider ? Mathf.Min(mPxMin, rPxMin) : mPxMin;
+            float combPxMax = hasRider ? Mathf.Max(mPxMax, rPxMax) : mPxMax;
+            float combPyMin = hasRider ? Mathf.Min(mPyMin, rPyMin) : mPyMin;
 
             // Horizontal lens shift:
-            // - Menu: aim machine centre at x = 70% while keeping rider >= 39.5% and machine right <= 96.0%.
-            // - Garage: centre rider+machine cleanly inside [20.8%..71.8%] between rider column and upgrade cards.
+            // - Menu: aim machine centre at x = 70% while keeping rider & 360-deg machine in [uMin..uMax].
+            // - Garage: centre 360-deg machine + rider cleanly inside [uMin..uMax] between portraits & cards.
             float minShiftX = ndcMinX - combPxMin;
             float maxShiftX = ndcMaxX - combPxMax;
             float shiftX;
@@ -3509,7 +3329,9 @@ namespace CartoonRacer
             // Vertical lens shift: pin wheel floor contact to 78% (Garage) or 66% (Menu) from top,
             // clamped so head/roof never clips top UI and feet/wheels never drop behind bottom UI.
             float shiftY = ndcWheelY - pyWheelAnchor;
-            float maxShiftY = Mathf.Min(ndcRiderHeadMaxY - rPyMax, ndcMachTopMaxY - mPyMax);
+            float maxShiftY = hasRider
+                ? Mathf.Min(ndcRiderHeadMaxY - rPyMax, ndcMachTopMaxY - mPyMax)
+                : (ndcMachTopMaxY - mPyMax);
             float minShiftY = ndcBottomMinY - combPyMin;
             if (minShiftY <= maxShiftY)
                 shiftY = Mathf.Clamp(shiftY, minShiftY, maxShiftY);
@@ -3540,10 +3362,10 @@ namespace CartoonRacer
                         _riderFitPoints[idx++] = new Vector3(rc.x + sx * re.x, rc.y + sy * re.y, rc.z + sz * re.z);
         }
 
-        void EvaluateProjectedBounds(
+        void EvaluateProjectedBounds360(
             Vector3 camLocal, Vector3 camRight, Vector3 camUp, Vector3 camFwd,
             float tanHalfH, float tanHalfV,
-            Vector3 floorAnchorLocal,
+            Vector3 floorAnchorLocal, bool hasRider,
             out float mPxMin, out float mPxMax, out float mPyMin, out float mPyMax,
             out float rPxMin, out float rPxMax, out float rPyMin, out float rPyMax,
             out float pyWheelAnchor)
@@ -3555,16 +3377,25 @@ namespace CartoonRacer
 
             if (_hasMachineHull)
             {
-                for (int i = 0; i < HullDirCount; i++)
+                // Project all 14 local surface hull points across 16 turntable yaws (with 1.02x XZ
+                // secant envelope) so both bumpers / propeller & rudder clear UI at EVERY angle.
+                for (int s = 0; s < TurntableSweepSteps; s++)
                 {
-                    Vector3 rel = _machineHullPoints[i] - camLocal;
-                    float cz = Mathf.Max(0.4f, Vector3.Dot(rel, camFwd));
-                    float px = Vector3.Dot(rel, camRight) / (cz * tanHalfH);
-                    float py = Vector3.Dot(rel, camUp) / (cz * tanHalfV);
-                    if (px < mPxMin) mPxMin = px;
-                    if (px > mPxMax) mPxMax = px;
-                    if (py < mPyMin) mPyMin = py;
-                    if (py > mPyMax) mPyMax = py;
+                    float cs = SweepCos[s] * YawSecantScale;
+                    float sn = SweepSin[s] * YawSecantScale;
+                    for (int i = 0; i < HullDirCount; i++)
+                    {
+                        Vector3 p = _machineLocalHullPoints[i];
+                        Vector3 rot = new Vector3(p.x * cs + p.z * sn, p.y, -p.x * sn + p.z * cs);
+                        Vector3 rel = rot - camLocal;
+                        float cz = Mathf.Max(0.4f, Vector3.Dot(rel, camFwd));
+                        float px = Vector3.Dot(rel, camRight) / (cz * tanHalfH);
+                        float py = Vector3.Dot(rel, camUp) / (cz * tanHalfV);
+                        if (px < mPxMin) mPxMin = px;
+                        if (px > mPxMax) mPxMax = px;
+                        if (py < mPyMin) mPyMin = py;
+                        if (py > mPyMax) mPyMax = py;
+                    }
                 }
             }
             else
@@ -3572,25 +3403,31 @@ namespace CartoonRacer
                 mPxMin = -0.3f; mPxMax = 0.3f; mPyMin = -0.3f; mPyMax = 0.3f;
             }
 
-            rPxMin = float.MaxValue;
-            rPxMax = float.MinValue;
-            rPyMin = float.MaxValue;
-            rPyMax = float.MinValue;
-
-            for (int i = 0; i < _riderFitPoints.Length; i++)
+            if (hasRider)
             {
-                Vector3 rel = _riderFitPoints[i] - camLocal;
-                float cz = Mathf.Max(0.4f, Vector3.Dot(rel, camFwd));
-                float px = Vector3.Dot(rel, camRight) / (cz * tanHalfH);
-                float py = Vector3.Dot(rel, camUp) / (cz * tanHalfV);
-                if (px < rPxMin) rPxMin = px;
-                if (px > rPxMax) rPxMax = px;
-                if (py < rPyMin) rPyMin = py;
-                if (py > rPyMax) rPyMax = py;
+                rPxMin = float.MaxValue;
+                rPxMax = float.MinValue;
+                rPyMin = float.MaxValue;
+                rPyMax = float.MinValue;
+
+                for (int i = 0; i < _riderFitPoints.Length; i++)
+                {
+                    Vector3 rel = _riderFitPoints[i] - camLocal;
+                    float cz = Mathf.Max(0.4f, Vector3.Dot(rel, camFwd));
+                    float px = Vector3.Dot(rel, camRight) / (cz * tanHalfH);
+                    float py = Vector3.Dot(rel, camUp) / (cz * tanHalfV);
+                    if (px < rPxMin) rPxMin = px;
+                    if (px > rPxMax) rPxMax = px;
+                    if (py < rPyMin) rPyMin = py;
+                    if (py > rPyMax) rPyMax = py;
+                }
+            }
+            else
+            {
+                rPxMin = mPxMin; rPxMax = mPxMax; rPyMin = mPyMin; rPyMax = mPyMax;
             }
 
             float pyFrontWheel = ProjectY(floorAnchorLocal - camLocal, camUp, camFwd, tanHalfV);
-            // Anchor on the lowest machine wheel/ground contact so tyres sit cleanly on the target line.
             pyWheelAnchor = Mathf.Min(pyFrontWheel, mPyMin);
         }
 
@@ -3639,6 +3476,225 @@ namespace CartoonRacer
 
             _boundCamera = null;
             _boundFollow = null;
+        }
+
+        // ================================================================================
+        //  SINGLE-MESH VERTEX-COLOURED CRAFTED GEOMETRY & BLOB SHADOW BUILDERS
+        // ================================================================================
+
+        static void AddBlobQuad(List<Vector3> verts, List<Vector3> norms, List<Vector2> uvs,
+                                List<Color32> cols, List<int> tris,
+                                float cx, float y, float cz, float width, float length, float alphaWeight)
+        {
+            float hw = width * 0.5f;
+            float hl = length * 0.5f;
+            byte a = (byte)Mathf.Clamp(Mathf.RoundToInt(alphaWeight * 255f), 0, 255);
+            var col = new Color32(255, 255, 255, a);
+            int idx = verts.Count;
+
+            verts.Add(new Vector3(cx - hw, y, cz - hl));
+            verts.Add(new Vector3(cx - hw, y, cz + hl));
+            verts.Add(new Vector3(cx + hw, y, cz + hl));
+            verts.Add(new Vector3(cx + hw, y, cz - hl));
+
+            norms.Add(Vector3.up); norms.Add(Vector3.up); norms.Add(Vector3.up); norms.Add(Vector3.up);
+            uvs.Add(new Vector2(0f, 0f));
+            uvs.Add(new Vector2(0f, 1f));
+            uvs.Add(new Vector2(1f, 1f));
+            uvs.Add(new Vector2(1f, 0f));
+            cols.Add(col); cols.Add(col); cols.Add(col); cols.Add(col);
+
+            tris.Add(idx); tris.Add(idx + 1); tris.Add(idx + 2);
+            tris.Add(idx); tris.Add(idx + 2); tris.Add(idx + 3);
+        }
+
+        static Mesh FinishBlobMesh(string meshName, List<Vector3> verts, List<Vector3> norms,
+                                   List<Vector2> uvs, List<Color32> cols, List<int> tris)
+        {
+            var mesh = new Mesh { name = meshName };
+            mesh.SetVertices(verts);
+            mesh.SetNormals(norms);
+            mesh.SetUVs(0, uvs);
+            mesh.SetColors(cols);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        /// <summary>
+        /// Accumulates boxes and cylinders into one <c>CartoonRacer/Crafted</c>-compatible
+        /// vertex-coloured mesh (COLOR = sRGB albedo + smoothness, UV0 = metallic / paintMask / AO / glow)
+        /// so room extensions and vehicle stands share <see cref="MatFactory.Crafted"/> with zero
+        /// extra SetPass calls on Light tier.
+        /// </summary>
+        sealed class CraftedMeshBuilder
+        {
+            readonly List<Vector3> _verts;
+            readonly List<Vector3> _norms;
+            readonly List<Color32> _cols;
+            readonly List<Vector4> _extra;
+            readonly List<int> _tris;
+
+            public CraftedMeshBuilder(int vertexCapacity)
+            {
+                _verts = new List<Vector3>(vertexCapacity);
+                _norms = new List<Vector3>(vertexCapacity);
+                _cols = new List<Color32>(vertexCapacity);
+                _extra = new List<Vector4>(vertexCapacity);
+                _tris = new List<int>(vertexCapacity * 2);
+            }
+
+            public void AddBox(Vector3 center, Vector3 size, Vector3 euler,
+                               Color srgbColor, float smoothness, float metallic, float ao)
+            {
+                Quaternion rot = euler.sqrMagnitude > 1e-6f ? Quaternion.Euler(euler) : Quaternion.identity;
+                Color32 col = PackColor(srgbColor, smoothness);
+                Vector4 ext = new Vector4(metallic, 0f, ao, 0f);
+                float hx = size.x * 0.5f;
+                float hy = size.y * 0.5f;
+                float hz = size.z * 0.5f;
+
+                // +Y top
+                AddQuad(center, rot,
+                    new Vector3(-hx,  hy, -hz), new Vector3(-hx,  hy,  hz),
+                    new Vector3( hx,  hy,  hz), new Vector3( hx,  hy, -hz),
+                    Vector3.up, col, ext);
+                // -Y bottom
+                AddQuad(center, rot,
+                    new Vector3(-hx, -hy,  hz), new Vector3(-hx, -hy, -hz),
+                    new Vector3( hx, -hy, -hz), new Vector3( hx, -hy,  hz),
+                    Vector3.down, col, ext);
+                // -Z front
+                AddQuad(center, rot,
+                    new Vector3(-hx, -hy, -hz), new Vector3(-hx,  hy, -hz),
+                    new Vector3( hx,  hy, -hz), new Vector3( hx, -hy, -hz),
+                    Vector3.back, col, ext);
+                // +Z back
+                AddQuad(center, rot,
+                    new Vector3( hx, -hy,  hz), new Vector3( hx,  hy,  hz),
+                    new Vector3(-hx,  hy,  hz), new Vector3(-hx, -hy,  hz),
+                    Vector3.forward, col, ext);
+                // +X right
+                AddQuad(center, rot,
+                    new Vector3( hx, -hy, -hz), new Vector3( hx,  hy, -hz),
+                    new Vector3( hx,  hy,  hz), new Vector3( hx, -hy,  hz),
+                    Vector3.right, col, ext);
+                // -X left
+                AddQuad(center, rot,
+                    new Vector3(-hx, -hy,  hz), new Vector3(-hx,  hy,  hz),
+                    new Vector3(-hx,  hy, -hz), new Vector3(-hx, -hy, -hz),
+                    Vector3.left, col, ext);
+            }
+
+            public void AddCylinder(Vector3 center, float radius, float height, Vector3 euler,
+                                    int segments, Color srgbColor, float smoothness, float metallic, float ao)
+            {
+                int segs = Mathf.Max(6, segments);
+                Quaternion rot = euler.sqrMagnitude > 1e-6f ? Quaternion.Euler(euler) : Quaternion.identity;
+                Color32 col = PackColor(srgbColor, smoothness);
+                Vector4 ext = new Vector4(metallic, 0f, ao, 0f);
+                float hh = height * 0.5f;
+                float step = (2f * Mathf.PI) / segs;
+
+                // Side shell (smooth radial normals)
+                int sideStart = _verts.Count;
+                for (int i = 0; i <= segs; i++)
+                {
+                    float a = i * step;
+                    float ca = Mathf.Cos(a);
+                    float sa = Mathf.Sin(a);
+                    Vector3 n = rot * new Vector3(ca, 0f, sa);
+                    AddVert(center + rot * new Vector3(ca * radius, -hh, sa * radius), n, col, ext);
+                    AddVert(center + rot * new Vector3(ca * radius,  hh, sa * radius), n, col, ext);
+                }
+                for (int i = 0; i < segs; i++)
+                {
+                    int b0 = sideStart + i * 2;
+                    int t0 = b0 + 1;
+                    int b1 = b0 + 2;
+                    int t1 = b0 + 3;
+                    _tris.Add(b0); _tris.Add(t0); _tris.Add(t1);
+                    _tris.Add(b0); _tris.Add(t1); _tris.Add(b1);
+                }
+
+                // +Y top cap
+                Vector3 topN = rot * Vector3.up;
+                int topCenter = AddVert(center + rot * new Vector3(0f, hh, 0f), topN, col, ext);
+                int topRing = _verts.Count;
+                for (int i = 0; i < segs; i++)
+                {
+                    float a = i * step;
+                    AddVert(center + rot * new Vector3(Mathf.Cos(a) * radius, hh, Mathf.Sin(a) * radius), topN, col, ext);
+                }
+                for (int i = 0; i < segs; i++)
+                {
+                    int p0 = topRing + i;
+                    int p1 = topRing + ((i + 1) % segs);
+                    _tris.Add(topCenter); _tris.Add(p1); _tris.Add(p0);
+                }
+
+                // -Y bottom cap
+                Vector3 botN = rot * Vector3.down;
+                int botCenter = AddVert(center + rot * new Vector3(0f, -hh, 0f), botN, col, ext);
+                int botRing = _verts.Count;
+                for (int i = 0; i < segs; i++)
+                {
+                    float a = i * step;
+                    AddVert(center + rot * new Vector3(Mathf.Cos(a) * radius, -hh, Mathf.Sin(a) * radius), botN, col, ext);
+                }
+                for (int i = 0; i < segs; i++)
+                {
+                    int p0 = botRing + i;
+                    int p1 = botRing + ((i + 1) % segs);
+                    _tris.Add(botCenter); _tris.Add(p0); _tris.Add(p1);
+                }
+            }
+
+            public Mesh Build(string meshName, bool keepReadable)
+            {
+                var mesh = new Mesh { name = meshName };
+                mesh.SetVertices(_verts);
+                mesh.SetNormals(_norms);
+                mesh.SetColors(_cols);
+                mesh.SetUVs(0, _extra);
+                mesh.SetTriangles(_tris, 0);
+                mesh.RecalculateBounds();
+                if (!keepReadable)
+                    mesh.UploadMeshData(true);
+                return mesh;
+            }
+
+            void AddQuad(Vector3 center, Quaternion rot,
+                         Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3,
+                         Vector3 localNormal, Color32 col, Vector4 ext)
+            {
+                Vector3 n = rot * localNormal;
+                int i0 = AddVert(center + rot * p0, n, col, ext);
+                int i1 = AddVert(center + rot * p1, n, col, ext);
+                int i2 = AddVert(center + rot * p2, n, col, ext);
+                int i3 = AddVert(center + rot * p3, n, col, ext);
+                _tris.Add(i0); _tris.Add(i1); _tris.Add(i2);
+                _tris.Add(i0); _tris.Add(i2); _tris.Add(i3);
+            }
+
+            int AddVert(Vector3 pos, Vector3 nrm, Color32 col, Vector4 ext)
+            {
+                int idx = _verts.Count;
+                _verts.Add(pos);
+                _norms.Add(nrm);
+                _cols.Add(col);
+                _extra.Add(ext);
+                return idx;
+            }
+
+            static Color32 PackColor(Color srgb, float smoothness)
+            {
+                return new Color32(
+                    (byte)Mathf.Clamp(Mathf.RoundToInt(srgb.r * 255f), 0, 255),
+                    (byte)Mathf.Clamp(Mathf.RoundToInt(srgb.g * 255f), 0, 255),
+                    (byte)Mathf.Clamp(Mathf.RoundToInt(srgb.b * 255f), 0, 255),
+                    (byte)Mathf.Clamp(Mathf.RoundToInt(smoothness * 255f), 0, 255));
+            }
         }
     }
 }

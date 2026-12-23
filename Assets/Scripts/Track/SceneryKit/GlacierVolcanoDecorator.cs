@@ -540,6 +540,7 @@ namespace CartoonRacer
                 if (!field.IsClearOfRoad(pos, half + 5.8f) || !field.IsClearOfShortcut(pos, 6.0f)) continue;
                 if (BiomePlaceUtil.IsInsideAnyBasin(layout.FrozenLakes, pos.x, pos.z, 2.5f)) continue;
                 if (!BiomePlaceUtil.HasSpace(placed, pos.x, pos.z, 2.5f)) continue;
+                if (!LightWorldHelper.KeepTreeOnLight()) continue;
 
                 pos.y = TrackTerrain.SampleHeight(pos.x, pos.z) - 0.18f;
                 float yaw = SceneryNoise.Hash(t, seed, 23) * 360f;
@@ -679,7 +680,7 @@ namespace CartoonRacer
             var baker = new BiomeSpatialChunkBaker(minX, maxX, minZ, maxZ, grid: 4);
 
             // 4 rings of clustered snow-covered alpine conifer stands, blue ice cliffs & exposed granite ridges!
-            const int rings = 4;
+            int rings = LightWorldHelper.IsLight ? 3 : 4;
             float baseRx = (field.TrackMax.x - field.TrackMin.x) * 0.5f;
             float baseRz = (field.TrackMax.z - field.TrackMin.z) * 0.5f;
 
@@ -1232,6 +1233,7 @@ namespace CartoonRacer
                     if (!field.IsClearOfRoad(pos, half + 8.5f) || !field.IsClearOfShortcut(pos, 8.0f)) continue;
                     if (IsInsideVolcanoLava(layout, pos.x, pos.z, 8.0f)) continue;
                     if (!BiomePlaceUtil.HasSpace(placed, pos.x, pos.z, 3.3f)) continue;
+                    if (!LightWorldHelper.KeepTreeOnLight()) continue;
 
                     pos.y = TrackTerrain.SampleHeight(pos.x, pos.z) - 0.18f;
                     float yawJit = (SceneryNoise.Hash(p, pSeed, 17) - 0.5f) * 26f;
@@ -1246,7 +1248,7 @@ namespace CartoonRacer
                 }
 
                 // 16 lush giant tropical ferns + jungle undergrowth blanketing each jungle patch floor!
-                int fernCount = 16;
+                int fernCount = LightWorldHelper.IsLight ? 7 : 16;
                 for (int f = 0; f < fernCount; f++)
                 {
                     float a = (f / (float)fernCount) * (Mathf.PI * 2f) + SceneryNoise.Hash(f, pSeed, 31) * 0.4f;
@@ -1280,7 +1282,7 @@ namespace CartoonRacer
             {
                 for (int side = -1; side <= 1; side += 2)
                 {
-                    int items = 2 + BiomePlaceUtil.ModHash(i * 19 + side + seed, 2);
+                    int items = LightWorldHelper.IsLight ? 1 : (2 + BiomePlaceUtil.ModHash(i * 19 + side + seed, 2));
                     for (int m = 0; m < items; m++)
                     {
                         float off = half + 2.8f + SceneryNoise.Hash(i * 13 + m, seed + side * 41, 5) * 12.0f;
@@ -1345,7 +1347,7 @@ namespace CartoonRacer
             float maxZ = field.TrackMax.z + 280f;
             var baker = new BiomeSpatialChunkBaker(minX, maxX, minZ, maxZ, grid: 4);
 
-            const int rings = 4;
+            int rings = LightWorldHelper.IsLight ? 3 : 4;
             float baseRx = (field.TrackMax.x - field.TrackMin.x) * 0.5f;
             float baseRz = (field.TrackMax.z - field.TrackMin.z) * 0.5f;
 

@@ -998,7 +998,9 @@ namespace CartoonRacer
             mf.sharedMesh = mesh;
             var mr = go.AddComponent<MeshRenderer>();
             mr.sharedMaterial = mat;
-            mr.shadowCastingMode = castShadows ? ShadowCastingMode.On : ShadowCastingMode.Off;
+            bool isLight = LightWorldHelper.IsLight;
+            mr.shadowCastingMode = (!isLight && castShadows) ? ShadowCastingMode.On : ShadowCastingMode.Off;
+            if (isLight) mr.receiveShadows = false;
             return go;
         }
 
@@ -1112,6 +1114,11 @@ namespace CartoonRacer
         public void Add(Mesh mesh, Vector3 pos, Quaternion rot, Vector3 scale, float normalUpBias = 0.20f)
         {
             if (mesh == null) return;
+            if (LightWorldHelper.IsLight)
+            {
+                if (LightWorldHelper.IsTreeMesh(mesh) && !LightWorldHelper.KeepTreeOnLight()) return;
+                if (LightWorldHelper.IsMicroClutterMesh(mesh) && !LightWorldHelper.KeepClutterOnLight()) return;
+            }
             UnpackedMesh data;
             if (!_cache.TryGetValue(mesh, out data))
             {

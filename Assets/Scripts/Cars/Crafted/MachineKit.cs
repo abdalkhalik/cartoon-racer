@@ -86,11 +86,12 @@ namespace CartoonRacer
 
         /// <summary>
         /// Loads <c>Machine_&lt;machineName&gt;_hi</c> or <c>_lo</c>, falling back to <c>_hi</c>
-        /// when <c>_lo</c> is absent. Returns null if neither asset exists.
+        /// when <c>_lo</c> is absent. On Light tier (<see cref="LookTier.Classic"/>) always loads <c>_lo</c>.
         /// </summary>
         public static CraftedAsset LoadMachine(string machineName, bool hi)
         {
             if (string.IsNullOrEmpty(machineName)) return null;
+            if (LookSettings.Current == LookTier.Classic) hi = false;
             string prefix = "Machine_" + machineName;
             CraftedAsset asset = CraftedAsset.Load(prefix + (hi ? "_hi" : "_lo"));
             if (asset == null && !hi)
@@ -100,13 +101,17 @@ namespace CartoonRacer
 
         /// <summary>
         /// Builds a crafted machine under <paramref name="parent"/>.
-        /// Shadows are enabled on all opaque sections for <paramref name="hi"/>, and only on the
-        /// <c>body</c> section for lo-res rivals. Returns null if <paramref name="asset"/> is empty.
+        /// Shadows are enabled on all opaque sections for <paramref name="hi"/>, on <c>body</c>
+        /// only for Standard/Best lo-res rivals, and disabled on Light tier (which also merges
+        /// glass sections as dark opaque onto the single machine material).
         /// </summary>
         public static MachineInstance Build(CraftedAsset asset, Transform parent, Color paint, bool hi)
         {
             if (asset == null || asset.Nodes == null || asset.Nodes.Length == 0 || asset.Sections == null)
                 return null;
+
+            bool isLight = LookSettings.Current == LookTier.Classic;
+            if (isLight) hi = false;
 
             int nodeCount = asset.Nodes.Length;
             var nodeTransforms = new Transform[nodeCount];
@@ -154,7 +159,8 @@ namespace CartoonRacer
                 CraftedSection sec = asset.Sections[s];
                 if (sec == null || sec.Skinned) continue;
 
-                Mesh mesh = asset.BuildStatic(sec);
+                bool opaqueGlass = sec.Glass && isLight;
+                Mesh mesh = opaqueGlass ? asset.BuildStaticOpaqueGlass(sec) : asset.BuildStatic(sec);
                 if (mesh == null) continue;
 
                 Transform host = (sec.NodeIndex >= 0 && sec.NodeIndex < nodeCount)
@@ -172,7 +178,7 @@ namespace CartoonRacer
                 mf.sharedMesh = mesh;
 
                 var mr = partGo.AddComponent<MeshRenderer>();
-                if (sec.Glass)
+                if (sec.Glass && !opaqueGlass)
                 {
                     if (glassMat == null) glassMat = MatFactory.CraftedGlass();
                     mr.sharedMaterial = glassMat;
@@ -183,9 +189,9 @@ namespace CartoonRacer
                 else
                 {
                     mr.sharedMaterial = opaqueMat;
-                    bool castShadow = hi || string.Equals(sec.Name, "body", StringComparison.OrdinalIgnoreCase);
+                    bool castShadow = !isLight && (hi || string.Equals(sec.Name, "body", StringComparison.OrdinalIgnoreCase));
                     mr.shadowCastingMode = castShadow ? ShadowCastingMode.On : ShadowCastingMode.Off;
-                    mr.receiveShadows = true;
+                    mr.receiveShadows = !isLight;
                     opaqueRenderers.Add(mr);
                 }
 
@@ -225,6 +231,9 @@ namespace CartoonRacer
         {
             if (visual == null || built == null) return;
 
+            bool isLight = LookSettings.Current == LookTier.Classic;
+            if (isLight) hi = false;
+
             var bodyRenderers = new List<MeshRenderer>(built.OpaqueRenderers.Length);
             var glassRenderers = new List<MeshRenderer>(built.GlassRenderers.Length);
             var tailLightRenderers = new List<MeshRenderer>(1);
@@ -236,13 +245,14 @@ namespace CartoonRacer
                 CraftedSection sec = built.RendererSections[i];
                 if (mr == null || sec == null) continue;
 
+                bool treatAsGlass = sec.Glass && !isLight;
                 bool isTailSec = IsBrakeSectionName(sec.Name);
                 if (isTailSec)
                 {
                     if (SectionHasGlow(sec))
                     {
                         glowBrakeRenderers.Add(mr);
-                        if (sec.Glass) glassRenderers.Add(mr);
+                        if (treatAsGlass) glassRenderers.Add(mr);
                         else bodyRenderers.Add(mr);
                     }
                     else
@@ -252,7 +262,7 @@ namespace CartoonRacer
                     continue;
                 }
 
-                if (sec.Glass) glassRenderers.Add(mr);
+                if (treatAsGlass) glassRenderers.Add(mr);
                 else bodyRenderers.Add(mr);
             }
 

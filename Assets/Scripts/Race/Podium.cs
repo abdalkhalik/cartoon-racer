@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -31,11 +32,43 @@ namespace CartoonRacer
 
         const float ConfettiInterval = 5.5f;
 
+        // Aspect-aware podium framing (keeps >= 1.6 including 20:9 pixel-for-pixel unchanged).
+        const float NarrowAspectThreshold = 1.6f;        // below 1.6 move camera back & up into panel gap
+        const float NarrowHalfSpanX = 2.48f;             // m: covers 2nd/3rd place riders + waving arm
+        const float NarrowFreeHalfNdcX = 0.35f;          // leaves outer 31%+ panels clear on both sides (x in 32.5%..67.5%)
+        const float NarrowFloorTargetScreenY = 0.795f;   // step front base sits at ~79.5% (<= 80%, above bottom bar)
+        const float NarrowMaxFov = 50f;                  // deg: mild FOV assist only below 4:3 (e.g. 1:1 split screen)
+        const float AspectSmoothRate = 8.0f;             // 1/s: smooth camera refit on rotation / split screen
+
         static readonly Color GoldTrim = Palette.Gold;
         static readonly Color SilverTrim = new Color(0.76f, 0.82f, 0.90f);
         static readonly Color BronzeTrim = new Color(0.84f, 0.54f, 0.28f);
         static readonly Color StepBodyColor = new Color(0.94f, 0.95f, 0.98f);
         static readonly Color PlaqueBgColor = new Color(0.11f, 0.14f, 0.24f);
+
+        static Material _lightBlobMat;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            _lightBlobMat = null;
+        }
+
+        static Material LightBlobMaterial()
+        {
+            if (_lightBlobMat == null)
+            {
+                _lightBlobMat = MatFactory.TransparentSurface(
+                    FXTextures.SoftPuff,
+                    new Color(0.04f, 0.06f, 0.12f, 0.56f),
+                    additive: false,
+                    doubleSided: false,
+                    queueOffset: 0,
+                    camNear: 0.10f,
+                    camFar: 0.30f);
+            }
+            return _lightBlobMat;
+        }
 
         // ---- public state --------------------------------------------------------------
         public bool IsVisible { get; private set; }
@@ -44,7 +77,7 @@ namespace CartoonRacer
         public Pose CameraPose { get; private set; }
 
         /// <summary>Recommended vertical FOV when framing the podium with the game camera.</summary>
-        public float CameraFov { get { return DefaultCameraFov; } }
+        public float CameraFov { get { return _currentCameraFov; } }
 
         /// <summary>World-space focal centre of the podium stage.</summary>
         public Vector3 StageCenter { get { return StageOrigin + new Vector3(0f, 1.55f, -0.40f); } }
@@ -79,10 +112,6 @@ namespace CartoonRacer
             public Transform Head;
             public ArmBind ArmL;
             public ArmBind ArmR;
-            // Primitive fallback pivots when crafted rider assets are absent
-            public Transform FallbackArmL;
-            public Transform FallbackArmR;
-            public Transform FallbackHead;
             public float PhaseOffset;
         }
 
@@ -91,6 +120,8 @@ namespace CartoonRacer
 
         GameObject _stageRoot;
         Mesh _backdropMesh;
+        Mesh _stageBlobMesh;
+        Mesh _machineBlobMesh;
         ParticleSystem _confetti;
         Color _confettiColorA;
         Color _confettiColorB;
@@ -103,6 +134,9 @@ namespace CartoonRacer
         bool _savedFollowEnabled;
         float _savedCameraFov = 62f;
         bool _cameraBound;
+        float _currentCameraFov = DefaultCameraFov;
+        float _smoothAspect = 16f / 9f;
+        float _framedAspect = -1f;
 
         void OnDisable()
         {
@@ -158,8 +192,8 @@ namespace CartoonRacer
             if (cf != null) cf.enabled = false;
             _cameraBound = true;
 
-            cam.transform.SetPositionAndRotation(CameraPose.position, CameraPose.rotation);
-            cam.fieldOfView = DefaultCameraFov;
+            _smoothAspect = ResolveCameraAspect(cam);
+            ApplyAspectFraming(_smoothAspect, true);
         }
 
         /// <summary>Tears down the podium stage, particles, procedural meshes and restores the camera.</summary>
@@ -189,6 +223,18 @@ namespace CartoonRacer
                 Build.SafeDestroy(_backdropMesh);
                 _backdropMesh = null;
             }
+
+            if (_stageBlobMesh != null)
+            {
+                Build.SafeDestroy(_stageBlobMesh);
+                _stageBlobMesh = null;
+            }
+
+            if (_machineBlobMesh != null)
+            {
+                Build.SafeDestroy(_machineBlobMesh);
+                _machineBlobMesh = null;
+            }
         }
 
         // ================================================================================
@@ -201,6 +247,7 @@ namespace CartoonRacer
             Hide();
 
             TrackDefinition def = ResolveLevelDefinition(levelDef);
+            bool isLight = LookSettings.Current == LookTier.Classic;
             bool richLook = LookSettings.Current >= LookTier.Best;
 
             _stageRoot = new GameObject("PodiumStage");
@@ -212,13 +259,24 @@ namespace CartoonRacer
             BuildBackdropAndFloor(root, def);
             BuildSteps(root, def);
             BuildLighting(root, def);
-            BuildParkedMachine(root, vehicleType, paint, paintIndex, richLook);
-            BuildRiders(root, riderIds, playerId, richLook);
+            BuildParkedMachine(root, vehicleType, paint, paintIndex, richLook, isLight);
+            BuildRiders(root, riderIds, playerId, richLook, isLight);
 
-            // Compute camera pose framing the stage from +Z looking toward -Z.
-            Vector3 camWorldPos = StageOrigin + new Vector3(0f, 2.10f, 7.85f);
-            Vector3 lookTarget = StageOrigin + new Vector3(0f, 1.58f, -0.45f);
-            CameraPose = new Pose(camWorldPos, Quaternion.LookRotation(lookTarget - camWorldPos, Vector3.up));
+            if (isLight)
+            {
+                BuildStageBlobShadows(root);
+                ConfigureRenderersForLight(_stageRoot);
+            }
+
+            // Compute camera pose framing the stage from +Z looking toward -Z (aspect-aware below 1.6).
+            _framedAspect = -1f;
+            _smoothAspect = ResolveCameraAspect(_boundCamera != null ? _boundCamera : Camera.main);
+            Pose initPose;
+            float initFov;
+            ComputeCameraFramingForAspect(_smoothAspect, out initPose, out initFov);
+            CameraPose = initPose;
+            _currentCameraFov = initFov;
+            _framedAspect = _smoothAspect;
 
             _confettiColorA = def != null ? def.DecorA : Palette.Gold;
             _confettiColorB = def != null ? def.DecorB : new Color(0.35f, 0.85f, 1f);
@@ -238,10 +296,10 @@ namespace CartoonRacer
             Color floorBase = def != null ? Color.Lerp(def.Road, def.Ground, 0.30f) : Palette.Road;
             Color accentCol = def != null ? def.Curb : Palette.Gold;
 
-            // Calm matte stage floor disc.
+            // Calm matte stage floor disc (sized wide enough for 4:3 pull-back and 21:9 ultrawide).
             Material floorMat = MatFactory.Solid(Palette.Darker(floorBase, 0.18f), 0.15f, 0f);
             var floor = Build.Part("Floor", PrimitiveType.Cylinder, root,
-                new Vector3(0f, -0.10f, -0.8f), new Vector3(22f, 0.10f, 22f), floorMat);
+                new Vector3(0f, -0.10f, -0.8f), new Vector3(34f, 0.10f, 34f), floorMat);
             var floorMr = floor.GetComponent<MeshRenderer>();
             if (floorMr != null)
             {
@@ -270,8 +328,8 @@ namespace CartoonRacer
                 trimMr.receiveShadows = false;
             }
 
-            // Plain smooth curved backdrop wall in the level's sky/palette colour.
-            _backdropMesh = BuildCurvedBackdropMesh(12.8f, 12.0f, 175f, 24);
+            // Plain smooth curved backdrop wall in the level's sky/palette colour (wraps wide for 4:3 & 21:9).
+            _backdropMesh = BuildCurvedBackdropMesh(16.0f, 15.5f, 205f, 28);
             Color backdropCol = Color.Lerp(skyCol, new Color(0.18f, 0.22f, 0.32f), 0.14f);
             Material backdropMat = MatFactory.Solid(backdropCol, 0.06f, 0f);
             var backdropGo = Build.MeshObject("Backdrop", root, _backdropMesh, backdropMat, false);
@@ -417,7 +475,7 @@ namespace CartoonRacer
             }
         }
 
-        void BuildParkedMachine(Transform root, VehicleType vehicleType, Color paint, int paintIndex, bool richLook)
+        void BuildParkedMachine(Transform root, VehicleType vehicleType, Color paint, int paintIndex, bool richLook, bool isLight)
         {
             Vector3 parkPos;
             Vector3 parkEuler;
@@ -485,9 +543,7 @@ namespace CartoonRacer
                         visual = TankVisualBuilder.Create(machineRoot.transform, paint);
                         break;
                     default:
-                        visual = LookSettings.Current == LookTier.Classic
-                            ? CarVisualBuilder.Create(machineRoot.transform, paint)
-                            : CarKitBuilder.Create(machineRoot.transform, paint, archetype);
+                        visual = CarKitBuilder.Create(machineRoot.transform, paint, archetype);
                         break;
                 }
             }
@@ -498,13 +554,16 @@ namespace CartoonRacer
                 DriverVisualBuilder.NextVehicleType = prevVehicle;
             }
 
-            // Remove seated driver from the parked vehicle so the rider is only on the podium step.
+            // Detach & destroy seated driver from the parked vehicle so the rider is only on the step.
             if (visual != null && visual.Driver != null)
             {
-                Build.SafeDestroy(visual.Driver.gameObject);
+                DetachAndDestroy(visual.Driver.gameObject);
                 visual.Driver = null;
                 visual.Rider = null;
             }
+            var strayRigs = machineRoot.GetComponentsInChildren<RiderRig>(true);
+            for (int i = 0; i < strayRigs.Length; i++)
+                if (strayRigs[i] != null) DetachAndDestroy(strayRigs[i].gameObject);
 
             // Strip any colliders or audio sources defensively.
             var cols = machineRoot.GetComponentsInChildren<Collider>(true);
@@ -514,9 +573,12 @@ namespace CartoonRacer
 
             if (!richLook)
                 Build.NoShadowRecursive(machineRoot);
+
+            if (isLight)
+                BuildParkedMachineBlobShadow(root, parkPos, parkEuler.y, visual, vehicleType);
         }
 
-        void BuildRiders(Transform root, string[] riderIds, string playerId, bool richLook)
+        void BuildRiders(Transform root, string[] riderIds, string playerId, bool richLook, bool isLight)
         {
             string fallbackPlayer = string.IsNullOrEmpty(playerId) ? RiderCatalog.Selected : RiderCatalog.NormalizeId(playerId);
 
@@ -563,11 +625,9 @@ namespace CartoonRacer
                     PhaseOffset = i * 1.15f
                 };
 
-                // Crafted showcase rider (podium section set: body, face, hair).
-                // Hi model for all three on the Best (Rich) look tier, lo otherwise.
-                RiderRig rig = DriverVisualBuilder.CreateShowcase(
-                    holder, id, Color.white, richLook, "PodiumRider_" + id);
-
+                // Sculpted showcase rider (podium section set: body, face, hair).
+                // On Light: _lo if it holds a standing skeleton, else _hi. Never capsule placeholders.
+                RiderRig rig = CreateStandingPodiumRider(holder, id, richLook, isLight);
                 if (rig != null && rig.IsInitialized)
                 {
                     rig.transform.localPosition = Vector3.zero;
@@ -590,13 +650,197 @@ namespace CartoonRacer
                     slot.ArmL = CaptureArmBind(rig.GetBone("upArmL"), rig.GetBone("foreArmL"), rig.GetBone("handL"));
                     slot.ArmR = CaptureArmBind(rig.GetBone("upArmR"), rig.GetBone("foreArmR"), rig.GetBone("handR"));
                 }
-                else
-                {
-                    BuildFallbackStandingRider(holder, i, ref slot);
-                }
 
                 _slots[_slotCount++] = slot;
             }
+        }
+
+        static RiderRig CreateStandingPodiumRider(Transform parent, string riderId, bool richLook, bool isLight)
+        {
+            if (isLight)
+            {
+                RiderRig lo = TryCreateStandingRig(parent, riderId, hi: false, isLight: true);
+                if (lo != null) return lo;
+                return TryCreateStandingRig(parent, riderId, hi: true, isLight: true);
+            }
+
+            RiderRig primary = TryCreateStandingRig(parent, riderId, hi: richLook, isLight: false);
+            if (primary != null) return primary;
+            return TryCreateStandingRig(parent, riderId, hi: !richLook, isLight: false);
+        }
+
+        static RiderRig TryCreateStandingRig(Transform parent, string riderId, bool hi, bool isLight)
+        {
+            CraftedAsset asset = CraftedAsset.Load(RiderCatalog.AssetName(riderId, hi));
+            if (asset == null) return null;
+
+            var go = Build.Empty("PodiumRider_" + riderId, parent, Vector3.zero);
+            var rig = go.AddComponent<RiderRig>();
+            if (!rig.Init(asset, RiderCatalog.SectionsForShowcase(), Color.white, !isLight && hi))
+            {
+                DetachAndDestroy(go);
+                return null;
+            }
+
+            // Ensure the asset contains the standing upper/lower skeleton needed for podium poses.
+            if (rig.HipsBone == null
+                || rig.GetBone("upArmL") == null || rig.GetBone("upArmR") == null
+                || rig.GetBone("footL") == null || rig.GetBone("footR") == null)
+            {
+                DetachAndDestroy(go);
+                return null;
+            }
+
+            return rig;
+        }
+
+        void BuildStageBlobShadows(Transform root)
+        {
+            var verts = new List<Vector3>(36);
+            var norms = new List<Vector3>(36);
+            var uvs = new List<Vector2>(36);
+            var cols = new List<Color32>(36);
+            var tris = new List<int>(54);
+
+            // Soft base shadows anchoring the three podium steps on the floor.
+            AddBlobQuad(verts, norms, uvs, cols, tris, 0f, 0.008f, 0f, Step1Radius * 2.55f, Step1Radius * 2.55f, 0.62f);
+            AddBlobQuad(verts, norms, uvs, cols, tris, SideStepX, 0.008f, SideStepZ, Step2Radius * 2.55f, Step2Radius * 2.55f, 0.62f);
+            AddBlobQuad(verts, norms, uvs, cols, tris, -SideStepX, 0.008f, SideStepZ, Step3Radius * 2.55f, Step3Radius * 2.55f, 0.62f);
+
+            // Soft body + boot contact shadows directly under each standing rider on their step top.
+            for (int i = 0; i < _slotCount; i++)
+            {
+                if (_slots[i].Rig == null || _slots[i].Root == null) continue;
+                Vector3 sp = _slots[i].Root.localPosition;
+                Vector3 right = _slots[i].Root.localRotation * Vector3.right;
+                float topY = sp.y + 0.008f;
+                AddBlobQuad(verts, norms, uvs, cols, tris, sp.x, topY, sp.z, 0.86f, 0.82f, 0.72f);
+                AddBlobQuad(verts, norms, uvs, cols, tris, sp.x - right.x * 0.14f, topY + 0.002f, sp.z - right.z * 0.14f, 0.34f, 0.44f, 1.00f);
+                AddBlobQuad(verts, norms, uvs, cols, tris, sp.x + right.x * 0.14f, topY + 0.002f, sp.z + right.z * 0.14f, 0.34f, 0.44f, 1.00f);
+            }
+
+            _stageBlobMesh = FinishBlobMesh("PodiumStageBlobShadows", verts, norms, uvs, cols, tris);
+            Build.MeshObject("StageBlobShadows", root, _stageBlobMesh, LightBlobMaterial(), false);
+        }
+
+        void BuildParkedMachineBlobShadow(Transform stageRoot, Vector3 parkPos, float parkYawDeg,
+                                          CarVisual visual, VehicleType vehicleType)
+        {
+            var shadowGo = Build.Empty("MachineBlobShadow", stageRoot, new Vector3(parkPos.x, 0f, parkPos.z));
+            shadowGo.transform.localRotation = Quaternion.Euler(0f, parkYawDeg, 0f);
+            Transform shadowTf = shadowGo.transform;
+
+            var verts = new List<Vector3>(24);
+            var norms = new List<Vector3>(24);
+            var uvs = new List<Vector2>(24);
+            var cols = new List<Color32>(24);
+            var tris = new List<int>(36);
+
+            float y = 0.008f;
+            switch (vehicleType)
+            {
+                case VehicleType.Bike:
+                    AddBlobQuad(verts, norms, uvs, cols, tris, 0f, y, 0f, 1.30f, 3.10f, 0.72f);
+                    break;
+                case VehicleType.Tank:
+                    AddBlobQuad(verts, norms, uvs, cols, tris, 0f, y, 0f, 3.10f, 4.90f, 0.72f);
+                    AddBlobQuad(verts, norms, uvs, cols, tris, -0.92f, y + 0.003f, 0f, 1.05f, 4.30f, 0.95f);
+                    AddBlobQuad(verts, norms, uvs, cols, tris,  0.92f, y + 0.003f, 0f, 1.05f, 4.30f, 0.95f);
+                    break;
+                case VehicleType.Plane:
+                    AddBlobQuad(verts, norms, uvs, cols, tris, 0f, y, 0.25f, 4.60f, 1.80f, 0.48f);
+                    AddBlobQuad(verts, norms, uvs, cols, tris, 0f, y + 0.002f, -0.10f, 1.65f, 4.80f, 0.62f);
+                    break;
+                case VehicleType.Boat:
+                case VehicleType.Speedboat:
+                    AddBlobQuad(verts, norms, uvs, cols, tris, 0f, y, 0f, 2.30f, 5.20f, 0.74f);
+                    break;
+                default:
+                    AddBlobQuad(verts, norms, uvs, cols, tris, 0f, y, 0f, 2.50f, 4.50f, 0.72f);
+                    break;
+            }
+
+            // Add tight wheel contact ovals in horizontal floor space so tyres sit firmly even when tilted.
+            if (vehicleType != VehicleType.Tank && vehicleType != VehicleType.Plane && !vehicleType.IsWater()
+                && visual != null && visual.Wheels != null && visual.Wheels.Length > 0)
+            {
+                float blobW = vehicleType == VehicleType.Bike ? 0.44f : 0.72f;
+                for (int i = 0; i < visual.Wheels.Length; i++)
+                {
+                    Transform w = visual.Wheels[i];
+                    if (w == null || !w.gameObject.activeInHierarchy) continue;
+                    Vector3 lp = shadowTf.InverseTransformPoint(w.position);
+                    AddBlobQuad(verts, norms, uvs, cols, tris, lp.x, y + 0.003f, lp.z, blobW, 1.00f, 1.00f);
+                }
+            }
+
+            _machineBlobMesh = FinishBlobMesh("PodiumMachineBlobShadow", verts, norms, uvs, cols, tris);
+            var mf = shadowGo.AddComponent<MeshFilter>();
+            mf.sharedMesh = _machineBlobMesh;
+            var mr = shadowGo.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = LightBlobMaterial();
+        }
+
+        static void AddBlobQuad(List<Vector3> verts, List<Vector3> norms, List<Vector2> uvs,
+                                List<Color32> cols, List<int> tris,
+                                float cx, float y, float cz, float width, float length, float alphaWeight)
+        {
+            float hw = width * 0.5f;
+            float hl = length * 0.5f;
+            byte a = (byte)Mathf.Clamp(Mathf.RoundToInt(alphaWeight * 255f), 0, 255);
+            var col = new Color32(255, 255, 255, a);
+            int idx = verts.Count;
+
+            verts.Add(new Vector3(cx - hw, y, cz - hl));
+            verts.Add(new Vector3(cx - hw, y, cz + hl));
+            verts.Add(new Vector3(cx + hw, y, cz + hl));
+            verts.Add(new Vector3(cx + hw, y, cz - hl));
+
+            norms.Add(Vector3.up); norms.Add(Vector3.up); norms.Add(Vector3.up); norms.Add(Vector3.up);
+            uvs.Add(new Vector2(0f, 0f));
+            uvs.Add(new Vector2(0f, 1f));
+            uvs.Add(new Vector2(1f, 1f));
+            uvs.Add(new Vector2(1f, 0f));
+            cols.Add(col); cols.Add(col); cols.Add(col); cols.Add(col);
+
+            tris.Add(idx); tris.Add(idx + 1); tris.Add(idx + 2);
+            tris.Add(idx); tris.Add(idx + 2); tris.Add(idx + 3);
+        }
+
+        static Mesh FinishBlobMesh(string meshName, List<Vector3> verts, List<Vector3> norms,
+                                   List<Vector2> uvs, List<Color32> cols, List<int> tris)
+        {
+            var mesh = new Mesh { name = meshName };
+            mesh.SetVertices(verts);
+            mesh.SetNormals(norms);
+            mesh.SetUVs(0, uvs);
+            mesh.SetColors(cols);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        static void ConfigureRenderersForLight(GameObject root)
+        {
+            if (root == null) return;
+            var renderers = root.GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer r = renderers[i];
+                if (r == null) continue;
+                r.shadowCastingMode = ShadowCastingMode.Off;
+                r.receiveShadows = false;
+                r.reflectionProbeUsage = ReflectionProbeUsage.Off;
+                r.lightProbeUsage = LightProbeUsage.Off;
+            }
+        }
+
+        static void DetachAndDestroy(GameObject go)
+        {
+            if (go == null) return;
+            go.transform.SetParent(null, false);
+            go.SetActive(false);
+            Build.SafeDestroy(go);
         }
 
         static ArmBind CaptureArmBind(Transform upper, Transform lower, Transform hand)
@@ -616,32 +860,6 @@ namespace CartoonRacer
             bind.LowerAxis = lVec / lLen;
             bind.Valid = true;
             return bind;
-        }
-
-        static void BuildFallbackStandingRider(Transform parent, int slotIndex, ref RiderSlot slot)
-        {
-            Color suitCol = Palette.BodyColor(slotIndex);
-            Color skinCol = DriverStyle.SkinTones[slotIndex % DriverStyle.SkinTones.Length];
-            Material suit = MatFactory.Solid(suitCol, 0.35f);
-            Material skin = MatFactory.Solid(skinCol, 0.25f);
-            Material dark = MatFactory.Solid(new Color(0.18f, 0.18f, 0.24f), 0.3f);
-
-            Build.Part("LegL", PrimitiveType.Capsule, parent, new Vector3(-0.14f, 0.44f, 0f), new Vector3(0.20f, 0.44f, 0.20f), dark);
-            Build.Part("LegR", PrimitiveType.Capsule, parent, new Vector3( 0.14f, 0.44f, 0f), new Vector3(0.20f, 0.44f, 0.20f), dark);
-            Build.Part("Torso", PrimitiveType.Capsule, parent, new Vector3(0f, 1.05f, 0f), new Vector3(0.46f, 0.36f, 0.32f), suit);
-
-            var headPivot = Build.Empty("Head", parent, new Vector3(0f, 1.52f, 0f)).transform;
-            Build.Part("Skull", PrimitiveType.Sphere, headPivot, Vector3.zero, new Vector3(0.34f, 0.36f, 0.34f), skin);
-
-            var armL = Build.Empty("ArmL", parent, new Vector3(-0.28f, 1.32f, 0f)).transform;
-            Build.Part("Limb", PrimitiveType.Capsule, armL, new Vector3(0f, -0.24f, 0f), new Vector3(0.14f, 0.26f, 0.14f), suit);
-
-            var armR = Build.Empty("ArmR", parent, new Vector3(0.28f, 1.32f, 0f)).transform;
-            Build.Part("Limb", PrimitiveType.Capsule, armR, new Vector3(0f, -0.24f, 0f), new Vector3(0.14f, 0.26f, 0.14f), suit);
-
-            slot.FallbackHead = headPivot;
-            slot.FallbackArmL = armL;
-            slot.FallbackArmR = armR;
         }
 
         // ================================================================================
@@ -670,24 +888,30 @@ namespace CartoonRacer
         {
             if (!IsVisible) return;
 
+            if (_cameraBound && _boundCamera != null)
+            {
+                float udt = Mathf.Clamp(Time.unscaledDeltaTime, 0f, 0.05f);
+                float liveAspect = ResolveCameraAspect(_boundCamera);
+                if (Mathf.Abs(liveAspect - _smoothAspect) < 0.0005f)
+                    _smoothAspect = liveAspect;
+                else
+                    _smoothAspect = Mathf.Lerp(_smoothAspect, liveAspect, 1f - Mathf.Exp(-AspectSmoothRate * udt));
+
+                if (Mathf.Abs(_smoothAspect - _framedAspect) > 0.001f)
+                    ApplyAspectFraming(_smoothAspect, false);
+            }
+
             for (int i = 0; i < _slotCount; i++)
             {
                 RiderSlot slot = _slots[i];
-                if (slot.Root == null) continue;
+                if (slot.Root == null || slot.Rig == null) continue;
 
                 float t = _animTime + slot.PhaseOffset;
-                if (slot.Rig != null)
-                {
-                    if (slot.Pose == PodiumPoseKind.Wave)
-                        ApplyWaveOverlay(in slot, t);
-                    else if (slot.Pose == PodiumPoseKind.Clap)
-                        ApplyClapOverlay(in slot, t);
-                    // PodiumPoseKind.Cheer is driven natively by RiderRig (RiderState.Celebrate = true).
-                }
-                else
-                {
-                    ApplyFallbackPose(in slot, t);
-                }
+                if (slot.Pose == PodiumPoseKind.Wave)
+                    ApplyWaveOverlay(in slot, t);
+                else if (slot.Pose == PodiumPoseKind.Clap)
+                    ApplyClapOverlay(in slot, t);
+                // PodiumPoseKind.Cheer is driven natively by RiderRig (RiderState.Celebrate = true).
             }
         }
 
@@ -826,33 +1050,6 @@ namespace CartoonRacer
                 arm.Lower.rotation = Quaternion.FromToRotation(curLowerDir.normalized, lowerDir) * arm.Lower.rotation;
         }
 
-        static void ApplyFallbackPose(in RiderSlot slot, float t)
-        {
-            if (slot.FallbackArmL == null || slot.FallbackArmR == null) return;
-
-            switch (slot.Pose)
-            {
-                case PodiumPoseKind.Cheer:
-                    float pump = Mathf.Sin(t * 8.5f) * 18f;
-                    slot.FallbackArmR.localRotation = Quaternion.Euler(0f, 0f, 155f + pump);
-                    slot.FallbackArmL.localRotation = Quaternion.Euler(0f, 0f, -18f);
-                    break;
-                case PodiumPoseKind.Wave:
-                    float wave = Mathf.Sin(t * 7.2f) * 24f;
-                    slot.FallbackArmR.localRotation = Quaternion.Euler(0f, 0f, 145f + wave);
-                    slot.FallbackArmL.localRotation = Quaternion.Euler(0f, 0f, -15f);
-                    break;
-                case PodiumPoseKind.Clap:
-                    float clap = (0.5f - 0.5f * Mathf.Cos(t * 10.5f)) * 22f;
-                    slot.FallbackArmL.localRotation = Quaternion.Euler(-65f, 26f - clap, 0f);
-                    slot.FallbackArmR.localRotation = Quaternion.Euler(-65f, -26f + clap, 0f);
-                    break;
-            }
-
-            if (slot.FallbackHead != null)
-                slot.FallbackHead.localRotation = Quaternion.Euler(Mathf.Sin(t * 4f) * 5f, Mathf.Sin(t * 2f) * 10f, 0f);
-        }
-
         // ================================================================================
         //  CONFETTI, CAMERA RESTORE & HELPERS
         // ================================================================================
@@ -867,6 +1064,68 @@ namespace CartoonRacer
             // FX.Confetti offsets its emitter by +9 m Y; subtract 3.4 m so streamers fall from +5.6 m.
             Vector3 emitterAnchor = StageOrigin + new Vector3(0f, -3.4f, -0.25f);
             _confetti = FX.Confetti(emitterAnchor, _confettiColorA, _confettiColorB, 5.2f);
+        }
+
+        void ApplyAspectFraming(float aspect, bool force)
+        {
+            if (!force && Mathf.Abs(aspect - _framedAspect) <= 0.001f) return;
+
+            Pose pose;
+            float fov;
+            ComputeCameraFramingForAspect(aspect, out pose, out fov);
+            CameraPose = pose;
+            _currentCameraFov = fov;
+            _framedAspect = aspect;
+
+            if (_cameraBound && _boundCamera != null)
+            {
+                _boundCamera.transform.SetPositionAndRotation(CameraPose.position, CameraPose.rotation);
+                _boundCamera.fieldOfView = _currentCameraFov;
+            }
+        }
+
+        static void ComputeCameraFramingForAspect(float aspect, out Pose pose, out float fov)
+        {
+            // Keep >= 1.6 (including 16:9, 20:9 phones and 21:9 ultrawide) pixel-for-pixel unchanged.
+            if (aspect >= NarrowAspectThreshold)
+            {
+                Vector3 camPos = StageOrigin + new Vector3(0f, 2.10f, 7.85f);
+                Vector3 lookTarget = StageOrigin + new Vector3(0f, 1.58f, -0.45f);
+                pose = new Pose(camPos, Quaternion.LookRotation(lookTarget - camPos, Vector3.up));
+                fov = DefaultCameraFov;
+                return;
+            }
+
+            // Below aspect 1.6 (e.g. 4:3 tablet), move back and up so all three riders with raised
+            // arms fit horizontally inside the free gap between the outer 31% panels and vertically
+            // inside y 38%..80% of screen height (above the bottom coins/actions bar).
+            float safeAspect = Mathf.Clamp(aspect, 0.75f, NarrowAspectThreshold);
+            float narrowFovT = Mathf.Clamp01((1.30f - safeAspect) / 0.35f);
+            fov = Mathf.Lerp(DefaultCameraFov, NarrowMaxFov, narrowFovT);
+
+            float tanHalfV = Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad);
+            float tanHalfH = tanHalfV * safeAspect;
+
+            float zCam = Mathf.Clamp(NarrowHalfSpanX / Mathf.Max(0.05f, NarrowFreeHalfNdcX * tanHalfH), 9.6f, 16.2f);
+            float camY = 2.10f + (zCam - 7.85f) * 0.28f;
+
+            // Solve downward pitch so Step 1's front floor edge sits at NarrowFloorTargetScreenY (~79.5%).
+            float floorHoriz = Mathf.Max(1f, zCam - Step1Radius);
+            float alphaFloor = Mathf.Atan2(camY, floorHoriz);
+            float betaFloor = Mathf.Atan((2f * NarrowFloorTargetScreenY - 1f) * tanHalfV);
+            float pitchRad = Mathf.Clamp(alphaFloor - betaFloor, 0.01f, 0.35f);
+            float lookY = camY - (zCam + 0.45f) * Mathf.Tan(pitchRad);
+
+            Vector3 narrowCamPos = StageOrigin + new Vector3(0f, camY, zCam);
+            Vector3 narrowLookTarget = StageOrigin + new Vector3(0f, lookY, -0.45f);
+            pose = new Pose(narrowCamPos, Quaternion.LookRotation(narrowLookTarget - narrowCamPos, Vector3.up));
+        }
+
+        static float ResolveCameraAspect(Camera cam)
+        {
+            if (cam != null && cam.aspect > 0.1f) return cam.aspect;
+            if (UnityEngine.Screen.height > 0) return UnityEngine.Screen.width / (float)UnityEngine.Screen.height;
+            return 16f / 9f;
         }
 
         void RestoreBoundCamera()

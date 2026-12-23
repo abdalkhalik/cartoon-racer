@@ -49,7 +49,7 @@ namespace CartoonRacer
             DriverVisualBuilder.NextRiderId = string.IsNullOrEmpty(riderId)
                 ? (isPlayer ? RiderCatalog.Selected : RiderCatalog.RivalFor(colorIndex))
                 : riderId;
-            DriverVisualBuilder.NextRiderHi = isPlayer;
+            DriverVisualBuilder.NextRiderHi = isPlayer && LookSettings.Current != LookTier.Classic;
             DriverVisualBuilder.NextVehicleType = vehicle;
 
             CarArchetype archetype = CarArchetypes.ForIndex(colorIndex);
@@ -62,9 +62,7 @@ namespace CartoonRacer
                 case VehicleType.Speedboat: visual = SpeedboatVisualBuilder.Create(go.transform, color); break;
                 case VehicleType.Tank: visual = TankVisualBuilder.Create(go.transform, color); break;
                 default:
-                    visual = LookSettings.Current == LookTier.Classic
-                        ? CarVisualBuilder.Create(go.transform, color)
-                        : CarKitBuilder.Create(go.transform, color, archetype);
+                    visual = CarKitBuilder.Create(go.transform, color, archetype);
                     break;
             }
 
@@ -79,6 +77,8 @@ namespace CartoonRacer
                 if (visual.Rider != null && visual.SteeringWheel != null && !visual.CraftedSteeringWheel)
                     visual.Rider.BindSteeringWheel(visual.SteeringWheel);
                 UpgradeParts.Apply(visual, engineUpgrade, tyresUpgrade, springsUpgrade, bodyUpgrade);
+                if (LookSettings.Current == LookTier.Classic && vehicle != VehicleType.Plane)
+                    visual.AttachLightBlobShadow(vehicle);
             }
 
             // Compound colliders hug the silhouette, so contacts land where the bodywork actually

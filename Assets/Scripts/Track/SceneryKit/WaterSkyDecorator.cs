@@ -800,7 +800,8 @@ namespace CartoonRacer
                         Vector3 pPos = line[i] + outDir * push;
                         pPos.y = centers[i].y + (zones[i] == 1 ? 1.8f : 1.45f);
                         if (TrackDecorator.ClearOfRoad(centers, pPos, half + 5.2f)
-                            && BiomePlaceUtil.HasSpace(placed, pPos.x, pPos.z, 4.2f))
+                            && BiomePlaceUtil.HasSpace(placed, pPos.x, pPos.z, 4.2f)
+                            && LightWorldHelper.KeepTreeOnLight())
                         {
                             float yaw = Mathf.Atan2(-outDir.x, -outDir.z) * Mathf.Rad2Deg + (roll - 0.22f) * 90f;
                             float sc = 0.88f + SceneryNoise.Hash(i, seed, 29) * 0.42f;
@@ -1097,7 +1098,8 @@ namespace CartoonRacer
                         Vector3 tPos = line[i] + outDir * push;
                         tPos.y = centers[i].y + 2.4f;
                         if (TrackDecorator.ClearOfRoad(centers, tPos, half + 6.5f)
-                            && BiomePlaceUtil.HasSpace(placed, tPos.x, tPos.z, 4.4f))
+                            && BiomePlaceUtil.HasSpace(placed, tPos.x, tPos.z, 4.4f)
+                            && LightWorldHelper.KeepTreeOnLight())
                         {
                             Mesh treeMesh = (roll < 0.34f)
                                 ? WaterSkyMeshes.CoastalPine((i + side) % 3)
@@ -1153,7 +1155,7 @@ namespace CartoonRacer
             }
 
             // 5. Moody Thunder Bay Sky: Smooth Dark-Bottomed Storm Clouds + Distant Rain Shafts (NO lightning flashes!)
-            const int stormClouds = 18;
+            int stormClouds = LightWorldHelper.IsLight ? 10 : 18;
             for (int c = 0; c < stormClouds; c++)
             {
                 float ang = (c / (float)stormClouds) * (Mathf.PI * 2f) + 0.18f;
@@ -1519,6 +1521,7 @@ namespace CartoonRacer
                 // Pair of leafy meadow trees framing the floating island edge!
                 for (int t = 0; t < 2; t++)
                 {
+                    if (!LightWorldHelper.KeepTreeOnLight()) continue;
                     float ta = (t == 0 ? 1.8f : -1.9f);
                     Vector3 treeOff = rot * new Vector3(Mathf.Sin(ta) * 5.2f * sc, 0f, Mathf.Cos(ta) * 4.2f * sc);
                     Vector3 tPos = new Vector3(pos.x + treeOff.x, deckY - 0.15f, pos.z + treeOff.z);

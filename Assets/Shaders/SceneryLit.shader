@@ -80,11 +80,11 @@ Shader "CartoonRacer/SceneryLit"
             #pragma vertex vert
             #pragma fragment frag
 
-            #pragma multi_compile _ _CR_RICH
-            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
-            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
+            #pragma multi_compile_fragment _ _CR_LIGHT _CR_RICH
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
-            #pragma multi_compile_fog
+            #pragma multi_compile _ FOG_LINEAR
             #pragma multi_compile_instancing
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
@@ -181,6 +181,19 @@ Shader "CartoonRacer/SceneryLit"
                 //   0.952..0.985   : retro-reflective roadside sign face (zero sway, lit like scenery + night/fog legibility)
                 half isFoliage = step(input.color.a, 0.94h);
                 half isSignFace = step(0.952h, input.color.a) * step(input.color.a, 0.985h);
+
+            #if defined(_CR_LIGHT)
+                Light mainLight = GetMainLight();
+                half ndotl = dot(normalWS, mainLight.direction);
+                half wrap = isFoliage > 0.5h ? max(saturate(_Wrap), 0.42h) : saturate(_Wrap);
+                half wrapped = saturate((ndotl + wrap) / (1.0h + wrap));
+                half diff = lerp(saturate(ndotl), wrapped, 0.72h);
+                half3 color = albedo * (mainLight.color * diff + SampleSH(normalWS));
+                if (isSignFace > 0.5h)
+                    color = max(color, albedo * 0.58h);
+                color = MixFog(color, input.fogFactor);
+                return half4(color, 1.0h);
+            #else
                 half leafTransSample = 0.5h;
 
                 if (isFoliage > 0.5h)
@@ -322,6 +335,7 @@ Shader "CartoonRacer/SceneryLit"
                     color = fogged;
                 }
                 return half4(color, 1.0h);
+            #endif
             }
             ENDHLSL
         }
@@ -344,12 +358,10 @@ Shader "CartoonRacer/SceneryLit"
             #pragma vertex ShadowVert
             #pragma fragment ShadowFrag
             #pragma multi_compile_instancing
-            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
 
             float3 _LightDirection;
-            float3 _LightPosition;
 
             struct Attributes
             {
@@ -376,13 +388,7 @@ Shader "CartoonRacer/SceneryLit"
                 float3 positionWS = ApplyFoliageWindWS(TransformObjectToWorld(input.positionOS.xyz), input.color.a);
                 float3 normalWS = TransformObjectToWorldNormal(input.normalOS);
 
-            #if _CASTING_PUNCTUAL_LIGHT_SHADOW
-                float3 lightDirectionWS = normalize(_LightPosition - positionWS);
-            #else
-                float3 lightDirectionWS = _LightDirection;
-            #endif
-
-                float4 positionCS = TransformWorldToHClip(ApplyShadowBias(positionWS, normalWS, lightDirectionWS));
+                float4 positionCS = TransformWorldToHClip(ApplyShadowBias(positionWS, normalWS, _LightDirection));
             #if UNITY_REVERSED_Z
                 positionCS.z = min(positionCS.z, UNITY_NEAR_CLIP_VALUE);
             #else

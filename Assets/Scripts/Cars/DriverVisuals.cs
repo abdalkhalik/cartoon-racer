@@ -454,15 +454,16 @@ namespace CartoonRacer
         }
 
         /// <summary>
-        /// Builds a driver under <paramref name="parent"/> and reports its animated bits. Uses a
-        /// crafted <see cref="RiderRig"/> when the rider asset loads, falling back to primitives.
+        /// Builds a sculpted crafted <see cref="RiderRig"/> under <paramref name="parent"/> for all
+        /// graphics tiers (forcing <c>_lo</c> on Light), falling back to a minimal empty pivot only
+        /// if the crafted rider file is absent.
         /// </summary>
         public static Transform Create(Transform parent, Vector3 seatPos, DriverStyle style,
                                        DriverPose pose, float scale, out Transform head,
                                        out Transform[] arms, string name = "Driver")
         {
             string riderId = string.IsNullOrEmpty(NextRiderId) ? RiderCatalog.Selected : NextRiderId;
-            bool hi = NextRiderHi;
+            bool hi = NextRiderHi && LookSettings.Current != LookTier.Classic;
             VehicleType vehicle = NextVehicleType.HasValue
                 ? NextVehicleType.Value
                 : InferVehicle(pose, style.Cap);
@@ -471,30 +472,30 @@ namespace CartoonRacer
             NextRiderHi = true;
             NextVehicleType = null;
 
-            // Classic look tier stays strictly on the original primitive driver visuals.
-            if (LookSettings.Current != LookTier.Classic)
+            CraftedAsset asset = RiderCatalog.LoadAsset(riderId, hi);
+            if (asset != null)
             {
-                CraftedAsset asset = RiderCatalog.LoadAsset(riderId, hi);
-                if (asset != null)
+                var rigRoot = Build.Empty(name, parent, Vector3.zero).transform;
+                var rig = rigRoot.gameObject.AddComponent<RiderRig>();
+
+                // Rider outfits keep their own vertex colours; never tint with vehicle paint.
+                string[] sections = RiderCatalog.SectionsFor(vehicle);
+                if (rig.Init(asset, sections, Color.white, hi))
                 {
-                    var rigRoot = Build.Empty(name, parent, Vector3.zero).transform;
-                    var rig = rigRoot.gameObject.AddComponent<RiderRig>();
-
-                    // Rider outfits keep their own vertex colours; never tint with vehicle paint.
-                    string[] sections = RiderCatalog.SectionsFor(vehicle);
-                    if (rig.Init(asset, sections, Color.white, hi))
-                    {
-                        rig.Seat(DefaultSeatFor(parent, seatPos, pose, vehicle));
-                        head = rig.HeadBone;
-                        arms = System.Array.Empty<Transform>();
-                        return rigRoot;
-                    }
-
-                    Build.SafeDestroy(rigRoot.gameObject);
+                    rig.Seat(DefaultSeatFor(parent, seatPos, pose, vehicle));
+                    head = rig.HeadBone;
+                    arms = System.Array.Empty<Transform>();
+                    return rigRoot;
                 }
+
+                Build.SafeDestroy(rigRoot.gameObject);
             }
 
-            return CreatePrimitives(parent, seatPos, style, pose, scale, out head, out arms, name);
+            // Minimal pivot fallback if crafted rider asset is unavailable (e.g. isolated edit-mode tests).
+            var fallbackRoot = Build.Empty(name, parent, seatPos).transform;
+            head = Build.Empty("Head", fallbackRoot, new Vector3(0f, 0.70f, 0.03f)).transform;
+            arms = System.Array.Empty<Transform>();
+            return fallbackRoot;
         }
 
         /// <summary>
@@ -505,12 +506,13 @@ namespace CartoonRacer
                                               bool hi = true, string name = "RiderShowcase")
         {
             string id = string.IsNullOrEmpty(riderId) ? RiderCatalog.Selected : riderId;
-            CraftedAsset asset = RiderCatalog.LoadAsset(id, hi);
+            bool useHi = hi && LookSettings.Current != LookTier.Classic;
+            CraftedAsset asset = RiderCatalog.LoadAsset(id, useHi);
             if (asset == null) return null;
 
             var go = Build.Empty(name, parent, Vector3.zero);
             var rig = go.AddComponent<RiderRig>();
-            if (!rig.Init(asset, RiderCatalog.SectionsForShowcase(), paintColor, hi))
+            if (!rig.Init(asset, RiderCatalog.SectionsForShowcase(), paintColor, useHi))
             {
                 Build.SafeDestroy(go);
                 return null;
@@ -659,82 +661,6 @@ namespace CartoonRacer
             }
 
             return seat;
-        }
-
-        static Transform CreatePrimitives(Transform parent, Vector3 seatPos, DriverStyle style,
-                                          DriverPose pose, float scale, out Transform head,
-                                          out Transform[] arms, string name)
-        {
-            var root = Build.Empty(name, parent, seatPos).transform;
-            root.localScale = Vector3.one * scale;
-
-            Material skin = MatFactory.Solid(style.Skin, 0.25f);
-            Material suit = MatFactory.Solid(style.Suit, 0.4f);
-            Material helmet = MatFactory.Solid(style.Helmet, 0.55f);
-            Material glove = MatFactory.Solid(style.Glove, 0.3f);
-            Material dark = MatFactory.Solid(new Color(0.16f, 0.16f, 0.20f), 0.4f);
-            Material lens = MatFactory.Glass(new Color(0.55f, 0.85f, 1f), 0.45f);
-
-            float torsoLean, armPitch, armReach, armLift;
-            switch (pose)
-            {
-                case DriverPose.Handlebars: torsoLean = 34f; armPitch = 58f; armReach = 0.52f; armLift = 0.02f; break;
-                case DriverPose.Yoke:       torsoLean = -6f; armPitch = 68f; armReach = 0.40f; armLift = -0.04f; break;
-                case DriverPose.Helm:       torsoLean = 4f;  armPitch = 62f; armReach = 0.44f; armLift = 0.06f; break;
-                default:                    torsoLean = 12f; armPitch = 64f; armReach = 0.46f; armLift = 0.00f; break;
-            }
-
-            // Body: a capsule torso leaning into the job.
-            Build.Part("Torso", PrimitiveType.Capsule, root, new Vector3(0f, 0.30f, 0f),
-                new Vector3(0.46f, 0.34f, 0.42f), suit, new Vector3(torsoLean, 0f, 0f));
-            Build.Part("Shoulders", PrimitiveType.Sphere, root, new Vector3(0f, 0.50f, 0.02f),
-                new Vector3(0.54f, 0.34f, 0.44f), suit);
-
-            // Head assembly rides its own pivot so it can turn into the corners.
-            var headPivot = Build.Empty("Head", root, new Vector3(0f, 0.70f, 0.03f)).transform;
-            Build.Part("Face", PrimitiveType.Sphere, headPivot, new Vector3(0f, 0f, 0.02f),
-                new Vector3(0.34f, 0.36f, 0.34f), skin);
-            if (style.Cap)
-            {
-                Build.Part("Cap", PrimitiveType.Cylinder, headPivot, new Vector3(0f, 0.16f, 0f),
-                    new Vector3(0.40f, 0.09f, 0.40f), helmet);
-                Build.Part("Peak", PrimitiveType.Cube, headPivot, new Vector3(0f, 0.11f, 0.22f),
-                    new Vector3(0.34f, 0.05f, 0.20f), helmet);
-            }
-            else
-            {
-                Build.Part("Helmet", PrimitiveType.Sphere, headPivot, new Vector3(0f, 0.06f, 0f),
-                    new Vector3(0.46f, 0.44f, 0.46f), helmet);
-                Build.Part("Stripe", PrimitiveType.Cube, headPivot, new Vector3(0f, 0.24f, 0f),
-                    new Vector3(0.08f, 0.10f, 0.44f), glove);
-                Build.Part("Goggles", PrimitiveType.Cube, headPivot, new Vector3(0f, 0.07f, 0.19f),
-                    new Vector3(0.36f, 0.11f, 0.10f), dark);
-                Build.Part("Lens_L", PrimitiveType.Sphere, headPivot, new Vector3(-0.10f, 0.07f, 0.23f),
-                    new Vector3(0.13f, 0.11f, 0.05f), lens);
-                Build.Part("Lens_R", PrimitiveType.Sphere, headPivot, new Vector3(0.10f, 0.07f, 0.23f),
-                    new Vector3(0.13f, 0.11f, 0.05f), lens);
-            }
-
-            // Arms on their own pivots so they can sway with the steering.
-            var armL = Build.Empty("Arm_L", root, new Vector3(-0.26f, 0.46f, 0.04f)).transform;
-            var armR = Build.Empty("Arm_R", root, new Vector3(0.26f, 0.46f, 0.04f)).transform;
-            armL.localRotation = Quaternion.Euler(armPitch, 0f, 14f);
-            armR.localRotation = Quaternion.Euler(armPitch, 0f, -14f);
-            BuildArm(armL, armReach, armLift, suit, glove);
-            BuildArm(armR, armReach, armLift, suit, glove);
-
-            head = headPivot;
-            arms = new[] { armL, armR };
-            Build.NoShadowRecursive(root.gameObject);
-            return root;
-        }
-
-        static void BuildArm(Transform pivot, float reach, float lift, Material suit, Material glove)
-        {
-            Build.Part("Upper", PrimitiveType.Capsule, pivot, new Vector3(0f, 0f, reach * 0.45f),
-                new Vector3(0.15f, reach * 0.55f, 0.15f), suit, new Vector3(90f, 0f, 0f));
-            Build.Part("Glove", PrimitiveType.Sphere, pivot, new Vector3(0f, lift, reach),
-                new Vector3(0.19f, 0.19f, 0.19f), glove);
         }
     }
 }

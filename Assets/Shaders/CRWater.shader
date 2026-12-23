@@ -154,11 +154,11 @@ Shader "CartoonRacer/Water"
             #pragma vertex vert
             #pragma fragment frag
 
-            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
-            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
+            #pragma multi_compile_fragment _ _CR_LIGHT
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
-            #pragma multi_compile_fog
-            #pragma multi_compile_instancing
+            #pragma multi_compile _ FOG_LINEAR
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
@@ -275,6 +275,36 @@ Shader "CartoonRacer/Water"
                 float camDist = length(toCam);
                 half3 viewDirWS = half3(toCam / max(camDist, 0.0001));
 
+            #if defined(_CR_LIGHT)
+                half3 normalWS = normalize(input.normalWS);
+                half ndotv = saturate(dot(normalWS, viewDirWS));
+                half depthMask = saturate(input.color.r);
+                half accentMask = saturate(input.color.b);
+                half deepFactor = saturate(depthMask * 0.76h + (1.0h - ndotv) * 0.34h);
+                half3 waterAlbedo = lerp(_ShallowColor.rgb, _DeepColor.rgb, deepFactor);
+                waterAlbedo = lerp(waterAlbedo, _AccentColor.rgb, accentMask);
+
+                Light mainLight = GetMainLight();
+                half ndotl = dot(normalWS, mainLight.direction);
+                half diff = saturate((ndotl + 0.38h) / 1.38h);
+                half3 ambient = SampleSH(normalWS);
+                half3 litBody = waterAlbedo * (mainLight.color * diff + ambient * 0.92h + 0.10h);
+
+                half oneMinusNdotV = 1.0h - ndotv;
+                half fresnel = oneMinusNdotV * oneMinusNdotV * oneMinusNdotV * _FresnelStrength;
+                half reflMask = saturate(fresnel * (1.0h - accentMask * 0.50h));
+                half3 litWater = lerp(litBody, _SkyTintColor.rgb, reflMask);
+
+                half3 halfVec = normalize(mainLight.direction + viewDirWS);
+                half ndoth = saturate(dot(normalWS, halfVec));
+                half3 glint = _SunGlintColor.rgb * mainLight.color * (pow(max(ndoth, 1e-4h), 40.0h) * _GlintIntensity * 0.85h);
+
+                half foam = saturate(smoothstep(0.42h, 0.78h, saturate(input.color.g)) * _FoamStrength);
+                half3 foamLit = _FoamColor.rgb * (mainLight.color * (diff * 0.62h) + ambient * 0.78h + 0.26h);
+                half3 color = lerp(litWater + glint * (1.0h - foam * 0.85h), foamLit, foam);
+                color = MixFog(color, input.fogFactor);
+                return half4(color, 1.0h);
+            #else
                 // Fade micro-ripples smoothly into distance so horizon water stays crisp on phones.
                 half rippleFade = (half)saturate(1.0 - (camDist - 42.0) / 170.0);
                 float rippleTime = _CRWave0.w > 0.001 ? _CRWaveTime : _Time.y;
@@ -389,6 +419,7 @@ Shader "CartoonRacer/Water"
 
                 color = MixFog(color, input.fogFactor);
                 return half4(color, 1.0h);
+            #endif
             }
             ENDHLSL
         }
@@ -410,13 +441,10 @@ Shader "CartoonRacer/Water"
             #pragma target 3.0
             #pragma vertex ShadowVert
             #pragma fragment ShadowFrag
-            #pragma multi_compile_instancing
-            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
 
             float3 _LightDirection;
-            float3 _LightPosition;
 
             struct Attributes
             {
@@ -448,13 +476,7 @@ Shader "CartoonRacer/Water"
                 EvalCRWaterWave(positionWS, (float)input.color.a, waveOffset, waveNormWS, dummySlope, dummyCrest);
                 positionWS.y += waveOffset;
 
-            #if _CASTING_PUNCTUAL_LIGHT_SHADOW
-                float3 lightDirectionWS = normalize(_LightPosition - positionWS);
-            #else
-                float3 lightDirectionWS = _LightDirection;
-            #endif
-
-                float4 positionCS = TransformWorldToHClip(ApplyShadowBias(positionWS, waveNormWS, lightDirectionWS));
+                float4 positionCS = TransformWorldToHClip(ApplyShadowBias(positionWS, waveNormWS, _LightDirection));
             #if UNITY_REVERSED_Z
                 positionCS.z = min(positionCS.z, UNITY_NEAR_CLIP_VALUE);
             #else
@@ -490,7 +512,6 @@ Shader "CartoonRacer/Water"
             #pragma target 3.0
             #pragma vertex DepthOnlyVert
             #pragma fragment DepthOnlyFrag
-            #pragma multi_compile_instancing
 
             struct Attributes
             {
@@ -549,7 +570,6 @@ Shader "CartoonRacer/Water"
             #pragma target 3.0
             #pragma vertex DepthNormalsVert
             #pragma fragment DepthNormalsFrag
-            #pragma multi_compile_instancing
 
             struct Attributes
             {

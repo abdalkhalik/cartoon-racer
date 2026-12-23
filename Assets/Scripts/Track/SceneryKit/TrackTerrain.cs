@@ -145,13 +145,17 @@ namespace CartoonRacer
                 CurrentMine = FantasyWorldLayout.ComputeMineLayout(field, centers, trackRights, fantasySeed);
             }
 
-            float fineStep = (def.Theme == TrackTheme.Farm || def.Theme == TrackTheme.Swamp
-                || def.Theme == TrackTheme.Dunes || def.Theme == TrackTheme.Beach
-                || def.Theme == TrackTheme.Glacier || def.Theme == TrackTheme.Volcano
-                || def.Theme == TrackTheme.CandyCanyon || def.Theme == TrackTheme.RobotFactory
-                || def.Theme == TrackTheme.NeonCity || def.Theme == TrackTheme.Mine) ? 4.5f : FineStep;
-            float[] xs = BuildAxisCoords(field.TrackMin.x, field.TrackMax.x, fineStep);
-            float[] zs = BuildAxisCoords(field.TrackMin.z, field.TrackMax.z, fineStep);
+            bool isLight = LightWorldHelper.IsLight;
+            float fineStep = isLight
+                ? 11.0f
+                : ((def.Theme == TrackTheme.Farm || def.Theme == TrackTheme.Swamp
+                    || def.Theme == TrackTheme.Dunes || def.Theme == TrackTheme.Beach
+                    || def.Theme == TrackTheme.Glacier || def.Theme == TrackTheme.Volcano
+                    || def.Theme == TrackTheme.CandyCanyon || def.Theme == TrackTheme.RobotFactory
+                    || def.Theme == TrackTheme.NeonCity || def.Theme == TrackTheme.Mine) ? 4.5f : FineStep);
+            int skirtSteps = isLight ? 6 : SkirtSteps;
+            float[] xs = BuildAxisCoords(field.TrackMin.x, field.TrackMax.x, fineStep, skirtSteps);
+            float[] zs = BuildAxisCoords(field.TrackMin.z, field.TrackMax.z, fineStep, skirtSteps);
             int nx = xs.Length;
             int nz = zs.Length;
             int total = nx * nz;
@@ -559,16 +563,17 @@ namespace CartoonRacer
             var terrainRoot = CartoonRacer.Build.Empty("VisualTerrain", surfacesRoot).transform;
             Material mat = MatFactory.TrackTerrainSurface(def);
 
+            int chunksPerAxis = isLight ? 2 : ChunksPerAxis;
             int quadsX = nx - 1;
             int quadsZ = nz - 1;
-            for (int cz = 0; cz < ChunksPerAxis; cz++)
+            for (int cz = 0; cz < chunksPerAxis; cz++)
             {
-                int zStart = (cz * quadsZ) / ChunksPerAxis;
-                int zEnd = ((cz + 1) * quadsZ) / ChunksPerAxis;
-                for (int cx = 0; cx < ChunksPerAxis; cx++)
+                int zStart = (cz * quadsZ) / chunksPerAxis;
+                int zEnd = ((cz + 1) * quadsZ) / chunksPerAxis;
+                for (int cx = 0; cx < chunksPerAxis; cx++)
                 {
-                    int xStart = (cx * quadsX) / ChunksPerAxis;
-                    int xEnd = ((cx + 1) * quadsX) / ChunksPerAxis;
+                    int xStart = (cx * quadsX) / chunksPerAxis;
+                    int xEnd = ((cx + 1) * quadsX) / chunksPerAxis;
                     if (xEnd <= xStart || zEnd <= zStart) continue;
 
                     Mesh chunkMesh = BuildChunkMesh(xs, zs, ys, normals, colors, nx, xStart, xEnd, zStart, zEnd);
@@ -578,28 +583,31 @@ namespace CartoonRacer
                     go.isStatic = true;
                     var mr = go.GetComponent<MeshRenderer>();
                     if (mr != null)
+                    {
                         mr.shadowCastingMode = ShadowCastingMode.Off;
+                        if (isLight) mr.receiveShadows = false;
+                    }
                 }
             }
 
             return field;
         }
 
-        static float[] BuildAxisCoords(float minTrack, float maxTrack, float fineStep)
+        static float[] BuildAxisCoords(float minTrack, float maxTrack, float fineStep, int skirtSteps)
         {
             float fineMin = minTrack - FineMargin;
             float fineMax = maxTrack + FineMargin;
             int fineSegs = Mathf.Max(8, Mathf.CeilToInt((fineMax - fineMin) / fineStep));
             float step = (fineMax - fineMin) / fineSegs;
 
-            int count = SkirtSteps + (fineSegs + 1) + SkirtSteps;
+            int count = skirtSteps + (fineSegs + 1) + skirtSteps;
             var coords = new float[count];
             int idx = 0;
 
             // Negative outer skirt (stretched smoothly from OuterSkirt back down to fineMin).
-            for (int k = SkirtSteps; k >= 1; k--)
+            for (int k = skirtSteps; k >= 1; k--)
             {
-                float u = k / (float)SkirtSteps;
+                float u = k / (float)skirtSteps;
                 float off = OuterSkirt * (0.28f * u + 0.72f * u * u);
                 coords[idx++] = fineMin - off;
             }
@@ -609,9 +617,9 @@ namespace CartoonRacer
                 coords[idx++] = fineMin + i * step;
 
             // Positive outer skirt.
-            for (int k = 1; k <= SkirtSteps; k++)
+            for (int k = 1; k <= skirtSteps; k++)
             {
-                float u = k / (float)SkirtSteps;
+                float u = k / (float)skirtSteps;
                 float off = OuterSkirt * (0.28f * u + 0.72f * u * u);
                 coords[idx++] = fineMax + off;
             }

@@ -831,6 +831,7 @@ namespace CartoonRacer
 
             if (_paused) return;
 
+            UpdateResultsResponsiveLayout();
             UpdateHud();
         }
     }
