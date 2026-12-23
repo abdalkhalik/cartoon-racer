@@ -39,7 +39,7 @@ mine and neon city — plus meadow, candy canyon, robot factory, open sky and op
   loop, resamples it to uniform 3 m spacing, and extrudes road, curb, edge-line and wall ribbons.
   `Track/SceneryKit` builds each world's scenery. `Cars/Crafted` loads the sculpted riders and
   machines, paints them, poses the rider (`RiderRig`) and adds upgrade parts, mud and dents.
-- **Three graphics levels** (`Look/LookSettings`): Classic for old phones, Balanced (default) and Best.
+- **Graphics levels** (`Look/LookSettings`, `Look/DeviceTier`): Light for old phones, Standard and Best. Automatic picks one for the phone and is the default.
 - **Materials come from templates.** Runtime `new Material(Shader.Find(...))` renders as nothing
   in an Android build because the shader variants get stripped, so `MatFactory` clones template
   assets in `Assets/Resources/CRMats/` instead.
