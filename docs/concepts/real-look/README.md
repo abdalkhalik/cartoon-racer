@@ -1,7 +1,7 @@
 # Real look: concept paintings (2026-12-24)
 
 Targets for the look and feel, not game pictures. Painted by agy's image generator, partly over real 1.3 captures. Never use them in the app, the store page or adverts.
-Waiting for the owner's choice. Nothing here is built.
+The first step is built (2026-12-24): `built-1-race-and-driver.jpg` and `built-2-car-and-street.jpg` are real game pictures, 1.3 on the left and the new look on the right. Other levels, vehicles, drivers and the garage wait for the owner's word. Spec: `docs/REAL.md`.
 
 ## Why 1.3 still looks like a toy
 Checked in the project: no surface textures on vehicles, riders or world (only menu pictures), no animation clips, no imported 3D models. Every surface is one flat vertex colour, so metal, skin, cloth and stone all look like plastic.
