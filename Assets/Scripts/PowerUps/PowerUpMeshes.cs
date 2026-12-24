@@ -11,7 +11,7 @@ namespace CartoonRacer
     public static class PowerUpMeshes
     {
         // =====================================================================================
-        //  ITEM BOX — glossy rounded cube + 6-face question-free star & sparkle-pip emblem
+        //  ITEM BOX — glossy rounded cube + a question-free star on all six faces
         // =====================================================================================
 
         public static Mesh ItemBoxCube()
@@ -51,8 +51,8 @@ namespace CartoonRacer
             };
 
             const float faceDist = 0.684f;
-            const float starOuter = 0.42f;
-            const float starWaist = 0.135f;
+            const float starOuter = 0.47f;
+            const float starWaist = 0.205f;
             const float starApex = 0.060f;
             const float starRimLift = 0.012f;
 
@@ -61,17 +61,18 @@ namespace CartoonRacer
                 Vector3 fn = normals[f];
                 Vector3 fu = axisU[f];
                 Vector3 fv = axisV[f];
-                Vector3 center = fn * faceDist;
+                Vector3 center = fn * faceDist - fv * 0.035f;
 
-                // Plump 4-point cartoon star (center apex + 8 perimeter points alternating tip/waist).
+                // Plump five-pointed star, one tip up (center apex + 10 rim points, tip and waist in turn).
+                // Never four points: from far away that reads as a cross.
                 int apexIdx = verts.Count;
                 verts.Add(center + fn * starApex);
                 uvs.Add(new Vector2(0.5f, 0.5f));
 
                 int rimStart = verts.Count;
-                for (int k = 0; k < 8; k++)
+                for (int k = 0; k < 10; k++)
                 {
-                    float ang = (k / 8f) * (Mathf.PI * 2f);
+                    float ang = Mathf.PI * 0.5f + (k / 10f) * (Mathf.PI * 2f);
                     bool isTip = (k & 1) == 0;
                     float rad = isTip ? starOuter : starWaist;
                     float lift = isTip ? starRimLift : starRimLift + 0.012f;
@@ -80,36 +81,10 @@ namespace CartoonRacer
                     uvs.Add(new Vector2(0.5f + Mathf.Cos(ang) * 0.5f, 0.5f + Mathf.Sin(ang) * 0.5f));
                 }
 
-                for (int k = 0; k < 8; k++)
+                for (int k = 0; k < 10; k++)
                 {
-                    int kNext = (k + 1) % 8;
+                    int kNext = (k + 1) % 10;
                     AddTriOutward(verts, tris, apexIdx, rimStart + k, rimStart + kNext, fn);
-                }
-
-                // Four tiny diagonal sparkle-diamond pips around the star (swirl constellation, no text).
-                float[] sx = { 0.34f, -0.34f, -0.34f, 0.34f };
-                float[] sy = { 0.34f, 0.34f, -0.34f, -0.34f };
-                for (int p = 0; p < 4; p++)
-                {
-                    Vector3 pc = center + fu * sx[p] + fv * sy[p];
-                    const float pipR = 0.075f;
-                    int pApex = verts.Count;
-                    verts.Add(pc + fn * 0.036f);
-                    uvs.Add(new Vector2(0.5f, 0.5f));
-
-                    int pBase = verts.Count;
-                    verts.Add(pc + fu * pipR + fn * 0.008f);
-                    verts.Add(pc + fv * pipR + fn * 0.008f);
-                    verts.Add(pc - fu * pipR + fn * 0.008f);
-                    verts.Add(pc - fv * pipR + fn * 0.008f);
-                    uvs.Add(Vector2.right); uvs.Add(Vector2.up);
-                    uvs.Add(Vector2.zero);  uvs.Add(Vector2.one);
-
-                    for (int edge = 0; edge < 4; edge++)
-                    {
-                        int edgeNext = (edge + 1) % 4;
-                        AddTriOutward(verts, tris, pApex, pBase + edge, pBase + edgeNext, fn);
-                    }
                 }
             }
 

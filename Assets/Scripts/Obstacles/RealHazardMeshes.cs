@@ -26,6 +26,7 @@ namespace CartoonRacer
         static void ResetStatics()
         {
             Cache.Clear();
+            Pools.Clear();
             _realCraftedMat = null;
         }
 
@@ -566,6 +567,32 @@ namespace CartoonRacer
             float u = x / 3.06f, w = z / 2.40f;
             float lobe = PuddleLobe(Mathf.Atan2(w, u), Mod(variant, 3));
             return u * u + w * w < lobe * lobe;
+        }
+
+        struct Pool { public Vector3 At; public Quaternion Back; public int Variant; }
+        static readonly List<Pool> Pools = new List<Pool>(16);
+
+        /// <summary>Forgets the puddles of the last level.</summary>
+        internal static void ClearPools() { Pools.Clear(); }
+
+        /// <summary>Remembers where a puddle lies, for <see cref="OverPool"/>.</summary>
+        internal static void AddPool(Vector3 at, Quaternion turn, int variant)
+        {
+            Pools.Add(new Pool { At = at, Back = Quaternion.Inverse(turn), Variant = variant });
+        }
+
+        /// <summary>True when a point of the road lies under a puddle: a tyre leaves no mark on water.</summary>
+        public static bool OverPool(Vector3 p)
+        {
+            for (int i = 0; i < Pools.Count; i++)
+            {
+                Pool pool = Pools[i];
+                float dx = p.x - pool.At.x, dz = p.z - pool.At.z;
+                if (dx * dx + dz * dz > 16f || Mathf.Abs(p.y - pool.At.y) > 1.5f) continue;
+                Vector3 l = pool.Back * new Vector3(dx, 0f, dz);
+                if (InsidePuddle(l.x, l.z, pool.Variant)) return true;
+            }
+            return false;
         }
 
         /// <summary>Flat water with five rings, so <c>ObstacleManager.LayOnRoad</c> can lay it over a bend in the road.</summary>
@@ -3545,13 +3572,13 @@ namespace CartoonRacer
             b.SurfaceShade = 0.14f;
             AddUvEllipsoid(b, Vector3.zero, new Vector3(1.92f, 1.92f, 1.92f), Quaternion.identity, 16, 10, hullCol, darkCol, Palette.Lighter(hullCol, 0.08f));
 
-            // Heavy riveted equatorial & meridian steel flange straps with chipped hazard paint!
+            // Riveted hoops, all parallel like on a harbour buoy: hoops at right angles read as a cross.
             b.Surface = RealLook.TreadPlate;
             b.SurfaceTint = 0.24f;
             b.SurfaceShade = 0.10f;
             AddCylinder(b, Vector3.zero, 1.99f, 1.99f, 0.46f, 16, 1, warnCol, warnCol);
-            AddCylinder(b, Vector3.zero, 1.98f, 1.98f, 0.36f, 16, 0, darkCol, darkCol);
-            AddCylinder(b, Vector3.zero, 1.98f, 1.98f, 0.36f, 16, 2, darkCol, darkCol);
+            AddCylinder(b, new Vector3(0f, 1.02f, 0f), 1.80f, 1.58f, 0.32f, 16, 1, darkCol, darkCol);
+            AddCylinder(b, new Vector3(0f, -1.02f, 0f), 1.58f, 1.80f, 0.32f, 16, 1, darkCol, darkCol);
 
             // Rivet bolt studs around equatorial ring and polar caps.
             b.Surface = RealLook.RustMetal;
@@ -3562,7 +3589,15 @@ namespace CartoonRacer
                 Vector3 d = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
                 AddBox(b, d * 2.00f + Vector3.up * 0.16f, new Vector3(0.14f, 0.12f, 0.14f), boltCol, 0.10f);
                 AddBox(b, d * 2.00f - Vector3.up * 0.16f, new Vector3(0.14f, 0.12f, 0.14f), boltCol, 0.10f);
+                if ((k & 1) == 0)
+                {
+                    AddBox(b, d * 1.70f + Vector3.up * 1.02f, new Vector3(0.13f, 0.12f, 0.13f), boltCol, 0.10f);
+                    AddBox(b, d * 1.70f - Vector3.up * 1.02f, new Vector3(0.13f, 0.12f, 0.13f), boltCol, 0.10f);
+                }
             }
+            // Round hatch on both poles, so that the ball is seen to roll.
+            AddCylinder(b, new Vector3(0f, 1.88f, 0f), 0.62f, 0.50f, 0.14f, 14, 1, warnCol, boltCol);
+            AddCylinder(b, new Vector3(0f, -1.88f, 0f), 0.50f, 0.62f, 0.14f, 14, 1, warnCol, boltCol);
             b.SurfaceShade = 0f;
         }
 

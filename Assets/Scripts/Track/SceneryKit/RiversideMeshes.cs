@@ -4227,13 +4227,29 @@ namespace CartoonRacer
             if (variant == 0)
             {
                 AddOrientedBeam(b, new Vector3(0f, 4.15f, 0f), new Vector3(0f, 4.48f, 0.72f), 0.042f, 0.042f, IronDark, ironMid, Vector3.up);
+                if (SceneryMeshBuilder.BakeSurfaces)
+                {
+                    // Curved iron stay under the arm, and a ring that holds the lantern.
+                    Vector3 last = new Vector3(0f, 3.62f, 0.06f);
+                    for (int i = 1; i <= 5; i++)
+                    {
+                        float a = i / 5f * Mathf.PI * 0.5f;
+                        Vector3 next = new Vector3(0f, 3.62f + Mathf.Sin(a) * 0.70f, 0.06f + (1f - Mathf.Cos(a)) * 0.44f);
+                        AddOrientedBeam(b, last, next, 0.022f, 0.022f, IronDark, ironMid, Vector3.right);
+                        last = next;
+                    }
+                }
                 AddLanternHead(b, new Vector3(0f, 3.92f, 0.70f), 1.0f, IronDark, glassWarm);
             }
             else
             {
+                // No ladder bar under the lantern: a bar across the post looks like a cross from far away.
                 AddLanternHead(b, new Vector3(0f, 4.35f, 0f), 1.12f, IronDark, glassWarm);
-                SetSurf(b, RealLook.RustMetal, 0.1f);
-                AddOrientedBeam(b, new Vector3(-0.34f, 4.12f, 0f), new Vector3(0.34f, 4.12f, 0f), 0.032f, 0.032f, IronDark, ironMid, Vector3.up);
+                if (SceneryMeshBuilder.BakeSurfaces)
+                {
+                    SetSurf(b, RealLook.RustMetal, 0.1f);
+                    AddCylinder(b, new Vector3(0f, 4.18f, 0f), new Vector3(0f, 4.36f, 0f), 0.066f, 0.150f, 6, IronDark, ironMid, true, false);
+                }
             }
 
             SetSurf(b, 0);
@@ -4292,6 +4308,19 @@ namespace CartoonRacer
                 SetSurf(b, RealLook.RustMetal, 0.1f);
             AddCylinder(b, basePos + Vector3.up * (h + 0.03f * scale), basePos + Vector3.up * (h + 0.24f * scale),
                 r * 1.28f, 0.02f * scale, 4, frameCol, frameCol, capTop: false, capBot: false);
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                // Metal floor, four corner bars and a knob, so the glass sits in a frame.
+                AddCylinder(b, basePos, basePos + Vector3.up * (0.045f * scale), r * 0.80f, r * 0.84f, 4, frameCol, frameCol, true, true);
+                for (int i = 0; i < 4; i++)
+                {
+                    Vector3 corner = new Vector3(i == 0 ? 1f : (i == 1 ? -1f : 0f), 0f, i == 2 ? 1f : (i == 3 ? -1f : 0f));
+                    AddOrientedBeam(b, basePos + corner * (r * 0.74f) + Vector3.up * (0.03f * scale),
+                        basePos + corner * (r * 1.03f) + Vector3.up * (h + 0.05f * scale), 0.013f * scale, 0.013f * scale, frameCol, frameCol, Vector3.forward);
+                }
+                AddCylinder(b, basePos + Vector3.up * (h + 0.21f * scale), basePos + Vector3.up * (h + 0.30f * scale),
+                    0.034f * scale, 0.016f * scale, 5, frameCol, frameCol, true, true);
+            }
             SetSurf(b, 0);
         }
 

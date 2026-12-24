@@ -76,11 +76,21 @@ for i in range(17):
     for k in range(6): put(C, pk(PET), x, y, U(.055, .075), k * 60 + U(-12, 12), dark=1.1)
 cards.append(C); C = tuft(BG, 34, .60, .98, 12, .30, [(.95, 1, .75), (1.1, 1.05, .8)])
 for i in range(6): x = .5 + U(-.27, .27); y = U(.05, .25); stem(C, [(.5 + (x - .5) * .8, 1), (x, y + .02)], 7, 5, (.50, .50, .28)); stem(C, [(x, y + .17), (x, y + .02)], 26, 26, (.30, .19, .11))
-cards.append(C); C = tuft(BD, 30, .45, .80, 10, .34, [(1.1, 1, .72), (1.0, .9, .62)])
-for i in range(26):
-    x = .5 + U(-.38, .38); y = U(.10, .34); stem(C, [(.5 + (x - .5) * .9, 1), (x, y + .15)], 4, 3, (.80, .66, .36))
-    for k in range(9):
-        for s in (-1, 1): put(C, pk(IL[3:5]), x, y + .17 - k * .017, .045, s * 24, (1.9, 1.25, .75), dark=U(.85, 1.1))
+cards.append(C)
+def grain():                                                            # ripe wheat: thin straw, nodding ears of husks (leaf photos in grey, tinted) with bristles
+    thin = [cv2.resize(p, (max(6, p.shape[1] // 3), p.shape[0]), interpolation=cv2.INTER_AREA) for p in BD]; husk = []
+    for p in IL[3:5]: q = p.copy(); g = q[..., :3].mean(2, keepdims=True); q[..., :3] = .55 + .45 * g / g[q[..., 3] > .5].mean(); husk.append(q)
+    C = tuft(thin, 44, .40, .74, 13, .42, [(1.12, 1.02, .80), (.98, .88, .66)])
+    for i in range(30):
+        x = .5 + U(-.41, .41); y = U(.13, .36); a = U(-16, 16); r = np.deg2rad(a); dx, dy = np.sin(r), -np.cos(r); d = .72 + .42 * i / 30; straw = np.array([(.90, .74, .44), (.84, .67, .37), (.93, .79, .52)][i % 3]) * d
+        fx, fy = x - dx * .085, y - dy * .085; stem(C, [(.5 + (x - .5) * .94, 1), (fx - dx * .16, fy + .20), (fx, fy)], 4, 3, straw * .92)
+        for k in range(9):
+            u = k / 8; px, py = fx + dx * .145 * u, fy + dy * .145 * u
+            for s in (-1, 1):
+                b = np.deg2rad(a + s * (15 - 8 * u) + U(-4, 4)); L_ = U(.075, .115); stem(C, [(px + np.sin(b) * .02, py - np.cos(b) * .02), (px + np.sin(b) * L_, py - np.cos(b) * L_)], 2, 1, straw * 1.10)
+                put(C, pk(husk), px, py, .043 * (1 - .25 * u), a + s * (25 - 8 * u), straw * U(.92, 1.12))
+    return C
+state = rng.bit_generator.state; rng = np.random.default_rng(14); U = rng.uniform; C = grain(); rng = np.random.default_rng(5); rng.bit_generator.state = state; rng.bit_generator.advance(930); U = rng.uniform   # own random row: the other cards stay as they are
 cards.append(C); C = new()
 def bare(x, y, a, l, w, d):
     r = np.deg2rad(a); x2, y2 = x + np.sin(r) * l, y - np.cos(r) * l; xm, ym = (x + x2) / 2 + U(-.02, .02), (y + y2) / 2 + U(-.02, .02); stem(C, [(x, y), (xm, ym), (x2, y2)], w, w * .7, (.40, .33, .27))

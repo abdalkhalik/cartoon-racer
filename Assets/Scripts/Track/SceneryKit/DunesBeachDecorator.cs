@@ -47,12 +47,14 @@ namespace CartoonRacer
             if (m.HasProperty("_FoamColor")) m.SetColor("_FoamColor", new Color(0.86f, 0.83f, 0.74f));
             if (m.HasProperty("_SunGlintColor")) m.SetColor("_SunGlintColor", new Color(1.00f, 0.91f, 0.68f));
             if (m.HasProperty("_WaveAmp")) m.SetFloat("_WaveAmp", 0f);
+            if (m.HasProperty("_RealWater")) m.SetFloat("_RealWater", WaterSkyDecorator.RealRipples);
             if (m.HasProperty("_RippleScale")) m.SetFloat("_RippleScale", 0.068f);
-            if (m.HasProperty("_RippleStrength")) m.SetFloat("_RippleStrength", 0.34f);
+            if (m.HasProperty("_RippleStrength")) m.SetFloat("_RippleStrength", 0.22f);
+            if (m.HasProperty("_BankMirror")) m.SetColor("_BankMirror", new Color(0.64f, 0.52f, 0.34f, 0.15f));
             if (m.HasProperty("_RippleSpeedA")) m.SetVector("_RippleSpeedA", new Vector4(0.018f, 0.010f, 0f, 0f));
             if (m.HasProperty("_RippleSpeedB")) m.SetVector("_RippleSpeedB", new Vector4(-0.014f, 0.016f, 0f, 0f));
             if (m.HasProperty("_FresnelPower")) m.SetFloat("_FresnelPower", 3.8f);
-            if (m.HasProperty("_FresnelStrength")) m.SetFloat("_FresnelStrength", 0.56f);
+            if (m.HasProperty("_FresnelStrength")) m.SetFloat("_FresnelStrength", 0.80f);
             if (m.HasProperty("_GlintPower")) m.SetFloat("_GlintPower", 68f);
             if (m.HasProperty("_GlintIntensity")) m.SetFloat("_GlintIntensity", 0.92f);
             if (m.HasProperty("_FoamScale")) m.SetFloat("_FoamScale", 0.18f);
@@ -72,6 +74,7 @@ namespace CartoonRacer
             if (m.HasProperty("_FoamColor")) m.SetColor("_FoamColor", new Color(0.93f, 0.95f, 0.96f));
             if (m.HasProperty("_SunGlintColor")) m.SetColor("_SunGlintColor", new Color(1.00f, 0.96f, 0.82f));
             if (m.HasProperty("_WaveAmp")) m.SetFloat("_WaveAmp", 0f);
+            if (m.HasProperty("_RealWater")) m.SetFloat("_RealWater", WaterSkyDecorator.RealRipples);
             if (m.HasProperty("_RippleScale")) m.SetFloat("_RippleScale", 0.072f);
             if (m.HasProperty("_RippleStrength")) m.SetFloat("_RippleStrength", 0.42f);
             if (m.HasProperty("_RippleSpeedA")) m.SetVector("_RippleSpeedA", new Vector4(0.036f, 0.022f, 0f, 0f));

@@ -32,12 +32,14 @@ Shader "CartoonRacer/Water"
         _FoamSpeed ("Foam Scroll Speed", Float) = 0.42
         _FoamStrength ("Foam Strength", Range(0.0, 1.5)) = 1.0
 
-        // Real-look photographic water & chocolate controls (0 = legacy stylized / Tigris river).
+        // Real-look photographic water & chocolate controls (0 = 1.3 look, 0.25 = rivers, ponds and lagoons
+        // of the real look with broken wind ripples, 1 = sea and chocolate).
         _RealWater ("Real Water Mode", Range(0.0, 1.0)) = 0.0
         _ChocoAmount ("Chocolate Flow Amount", Range(0.0, 1.0)) = 0.0
         _StormFactor ("Base Storm Roughness", Range(0.0, 1.0)) = 0.0
         _SeabedColor ("Shallow Seabed Color", Color) = (0.64, 0.58, 0.42, 1)
         _CreamColor ("Chocolate Cream Swirl Color", Color) = (0.85, 0.74, 0.55, 1)
+        _BankMirror ("Banks And Trees Mirrored In Calm Water (alpha = height)", Color) = (0, 0, 0, 0)
     }
 
     SubShader
@@ -110,6 +112,7 @@ Shader "CartoonRacer/Water"
             half   _StormFactor;
             half4  _SeabedColor;
             half4  _CreamColor;
+            half4  _BankMirror;
         CBUFFER_END
 
         void EvalCRSingleWave(float4 w, float2 xz, float t, inout float h, inout float dhdx, inout float dhdz)
@@ -361,20 +364,21 @@ Shader "CartoonRacer/Water"
                           + float2(n1b.y * 0.31 - n1b.z * 0.14, n1b.y * 0.23 + n1b.z * 0.29) * 0.62;
                 float2 g1WS = wDir * g1.x + wPerp * g1.y;
 
-                // Scale 2: Small wind waves in long parallel lines (damped in storms so rough seas stay chaotic, never striped).
-                float2 p2A = float2(along * 1.08 - ts * 1.45 + warpB * 0.65, across * 0.19 + warpA * 0.18);
-                float2 p2B = float2(along * 1.72 + across * 0.22 - ts * 2.10 + warpA * 0.42, across * 0.31 - warpB * 0.28);
-                float3 n2A = ValueNoiseGrad2D(p2A);
-                float3 n2B = ValueNoiseGrad2D(p2B);
-                // Two crossing trains with short wandering crests: one straight train looked like corduroy in the sun.
-                float crest = ValueNoise2D(float2(across * 0.23 + 7.3, along * 0.09 - ts * 0.07));
-                float lineEnv = smoothstep(0.18, 0.80, ValueNoise2D(float2(along * 0.17 - ts * 0.15, across * 0.13 + 3.1))) * 0.85 + 0.15;
-                float calmLines = lerp(1.0, 0.10, stormAmt) * lineEnv;
-                float bend = (crest - 0.5) * 6.5 + warpB * 1.65;
-                float lineA = cos(along * 2.15 + across * 0.52 + bend - ts * 2.85) * 0.27 * calmLines;
-                float lineB = cos(along * 1.58 - across * 0.71 - bend * 0.8 - ts * 2.30) * 0.23 * calmLines;
-                float2 g2 = float2(n2A.y * 1.08 * 0.36 + n2B.y * 1.72 * 0.24 + lineA + lineB,
-                                   n2A.z * 0.19 * 0.44 + n2B.z * 0.31 * 0.32 + lineA * 0.24 - lineB * 0.45);
+                // Scale 2: short wind waves. Three trains of short-crested noise, each turned a little against the
+                // others, with its own length and speed. Cosine trains, straight or crossing, look woven in the sun.
+                float2 dB = float2(along * 0.875 + across * 0.485, across * 0.875 - along * 0.485);
+                float2 dC = float2(along * 0.934 - across * 0.358, across * 0.934 + along * 0.358);
+                float3 n2A = ValueNoiseGrad2D(float2(along * 1.02 - ts * 1.35 + warpB * 0.65, across * 0.41 + warpA * 0.18));
+                float3 n2B = ValueNoiseGrad2D(float2(dB.x * 1.63 - ts * 1.95 + warpA * 0.30 + 17.3, dB.y * 0.62 + 4.1));
+                float3 n2C = ValueNoiseGrad2D(float2(dC.x * 2.47 - ts * 2.60 + 31.7, dC.y * 0.98 - 9.4));
+                float2 gA = float2(n2A.y * 1.02, n2A.z * 0.41) * 0.40;
+                float2 gB = float2(n2B.y * 1.63, n2B.z * 0.62) * 0.27;
+                float2 gC = float2(n2C.y * 2.47, n2C.z * 0.98) * 0.17;
+                float2 g2 = gA + float2(gB.x * 0.875 - gB.y * 0.485, gB.x * 0.485 + gB.y * 0.875)
+                               + float2(gC.x * 0.934 + gC.y * 0.358, gC.y * 0.934 - gC.x * 0.358);
+                // Gusts: rough patches next to smoother ones.
+                float gust = 0.50 + 0.65 * smoothstep(0.25, 0.75, ValueNoise2D(float2(along * 0.11 - ts * 0.16, across * 0.07 + 3.1)));
+                g2 *= lerp(gust, 1.0, stormAmt);
                 float2 g2WS = wDir * g2.x + wPerp * g2.y;
                 windLineMask = (half)saturate(n2A.x * 0.55 + n2B.x * 0.45);
 
@@ -465,6 +469,55 @@ Shader "CartoonRacer/Water"
                 gradB = half2(
                     (half)(-cB0 * 0.82 + cB1 * 0.49 * 0.75),
                     (half)( cB0 * 0.57 + cB1 * 0.87 * 0.75));
+            }
+
+            // One train of short, broken wind ripples. The slope does not depend on the wave length.
+            float2 RippleTrain(float2 p, float2 dir, float freq, float stretch)
+            {
+                float2 side = float2(-dir.y, dir.x);
+                float3 n = ValueNoiseGrad2D(float2(dot(p, dir) * freq, dot(p, side) * freq * stretch));
+                return dir * n.y + side * (n.z * stretch);
+            }
+
+            // Rivers, ponds and lagoons of the real look. Crossing cosine trains look like a woven net, above all
+            // from far away, so these are three trains of noise that blow roughly one way, bent by slow eddies.
+            // Ripples smaller than a pixel fade out instead of flickering; 'lost' tells how much roughness that was.
+            void EvalRealRipples(float2 xz, float t, float scale, float2 speedA, float2 speedB,
+                                 out half2 gradA, out half2 gradB, out half lost)
+            {
+                float fA = max(0.35, scale * 32.0) * 0.30;
+                float fB = max(0.55, scale * 58.0) * 0.32;
+                float2 foot = max(abs(ddx(xz)), abs(ddy(xz)));
+                float pixel = max(foot.x, foot.y);
+                float keepA = saturate(1.55 - pixel * fA * 1.9);
+                float keepB = saturate(1.45 - pixel * fB * 1.9);
+                float fC = fB * 2.7;
+                float keepC = saturate(1.40 - pixel * fC * 1.9);
+
+                float2 pA = xz + t * (speedA * 22.0);
+                float2 pB = xz + t * (speedB * 24.0);
+                float2 eddy = ValueNoiseGrad2D(xz * 0.071 + t * 0.021).yz * 1.7;
+
+                // Cat's paws: rough and smooth patches, drawn out along the flow.
+                float gust = ValueNoise2D(float2(xz.x * 0.023 - t * 0.030, xz.y * 0.068)) * 0.62
+                           + ValueNoise2D(float2(xz.x * 0.081 - t * 0.052 + 5.7, xz.y * 0.190 + 2.3)) * 0.38;
+                float rough = 0.42 + 0.95 * smoothstep(0.30, 0.70, gust);
+
+                float2 a = float2(0.0, 0.0);
+                float2 b = float2(0.0, 0.0);
+                if (keepA > 0.01)
+                    a = RippleTrain(pA + eddy + t * float2(0.42, 0.31), float2(0.788, 0.616), fA, 0.36) * 1.75
+                      + RippleTrain(pA - eddy * 0.7 + t * float2(0.47, 0.06), float2(0.978, 0.208), fA * 1.37, 0.42) * 1.15;
+                if (keepB > 0.01)
+                    b = RippleTrain(pB + eddy * 0.5 + t * float2(0.22, 0.36), float2(0.485, 0.875), fB, 0.45) * 1.95;
+                // Small ripples close to the camera: without them near water has large smooth patches, like oil.
+                UNITY_BRANCH
+                if (keepC > 0.01)
+                    b += (RippleTrain(pA - eddy * 0.4 + t * float2(0.26, 0.10), float2(0.906, 0.423), fC, 0.50) * 1.45
+                        + RippleTrain(pB + eddy * 0.3 + t * float2(0.12, 0.17), float2(0.643, 0.766), fC * 1.83, 0.56) * 1.15) * keepC;
+                gradA = half2(a * (rough * keepA));
+                gradB = half2(b * (rough * keepB));
+                lost = (half)(rough * (1.0 - 0.42 * (keepA + keepB) - 0.16 * keepC));
             }
 
             Varyings vert(Attributes input)
@@ -770,14 +823,25 @@ Shader "CartoonRacer/Water"
 
                 half2 gradA;
                 half2 gradB;
-                EvalProceduralRipples(input.positionWS.xz, rippleTime, _RippleScale,
-                                      _RippleSpeedA.xy, _RippleSpeedB.xy, gradA, gradB);
+                half lostRipples = 0.0h;
+                UNITY_BRANCH
+                if (_RealWater > 0.1h)
+                {
+                    EvalRealRipples(input.positionWS.xz, rippleTime, _RippleScale,
+                                    _RippleSpeedA.xy, _RippleSpeedB.xy, gradA, gradB, lostRipples);
+                }
+                else
+                {
+                    EvalProceduralRipples(input.positionWS.xz, rippleTime, _RippleScale,
+                                          _RippleSpeedA.xy, _RippleSpeedB.xy, gradA, gradB);
+                }
 
                 half2 ripGrad = (gradA + gradB * 0.82h) * (_RippleStrength * 0.24h * rippleFade);
                 half3 baseN = normalize(input.normalWS);
                 half3 normalWS = normalize(half3(baseN.x - ripGrad.x, baseN.y, baseN.z - ripGrad.y));
 
-                half ndotv = saturate(dot(normalWS, viewDirWS));
+                // Ripples too small to draw still turn some water towards the eye: rough patches far away look darker.
+                half ndotv = saturate(dot(normalWS, viewDirWS) + lostRipples * _RippleStrength * 0.16h);
                 half depthMask = saturate(input.color.r);
                 half crestNorm = saturate(input.waveData.x);
                 half slopeMag  = input.waveData.y;
@@ -785,7 +849,8 @@ Shader "CartoonRacer/Water"
                 // Deep teal to turquoise blend driven by both water depth and view angle.
                 half rippleTint = (ripGrad.x + ripGrad.y) * 0.14h;
                 half deepFactor = saturate(depthMask * 0.76h + (1.0h - ndotv) * 0.34h + rippleTint);
-                half3 tealDeep = lerp(_DeepColor.rgb, half3(0.03h, 0.30h, 0.42h), 0.32h);
+                // Ponds, brooks and swamps with their own mirrored banks keep their own colour, without the teal.
+                half3 tealDeep = lerp(_DeepColor.rgb, half3(0.03h, 0.30h, 0.42h), 0.32h * step(_BankMirror.a, 0.1h));
                 half3 waterAlbedo = lerp(_ShallowColor.rgb, tealDeep, deepFactor);
 
                 // Sunlit turquoise scatter glowing through thin wave crests.
@@ -800,6 +865,17 @@ Shader "CartoonRacer/Water"
                 half3 reflDir = reflect(-viewDirWS, normalWS);
                 half skyGrad = saturate(reflDir.y * 0.85h + 0.25h);
                 half3 skyRefl = lerp(_SkyTintColor.rgb * 0.92h, _SkyTintColor.rgb * 1.12h, skyGrad);
+
+                // Calm water of the real look mirrors the sky photo, and low down its own banks and trees.
+                half bankMask = 0.0h;
+                UNITY_BRANCH
+                if (_RealWater > 0.1h)
+                {
+                    skyRefl = lerp(skyRefl, SampleWaterPhotoSky(float3(reflDir.x, max(reflDir.y, 0.06h), reflDir.z)), 0.60h);
+                    // Tree tops and houses are uneven, so the mirrored edge is too.
+                    half bankTop = _BankMirror.a * (0.62h + 0.76h * (half)ValueNoise2D(float2(atan2(reflDir.x, reflDir.z) * 19.0, 3.7)));
+                    bankMask = (1.0h - smoothstep(bankTop * 0.55h, bankTop * 1.25h + 0.01h, reflDir.y)) * step(0.001h, _BankMirror.a);
+                }
                 half fresnel = pow(1.0h - ndotv, _FresnelPower) * _FresnelStrength;
                 half reflMask = saturate(fresnel * (1.0h - accentMask * 0.50h));
 
@@ -830,7 +906,9 @@ Shader "CartoonRacer/Water"
                 half3 ambient = SampleSH(normalWS) * indirectAO;
 
                 half3 litBody = waterAlbedo * (direct + ambient * 0.92h + 0.10h);
-                half3 litWater = lerp(litBody, skyRefl * (0.55h + 0.45h * atten), reflMask);
+                half3 mirror = skyRefl * (0.55h + 0.45h * atten);
+                mirror = lerp(mirror, _BankMirror.rgb * (mainLight.color * 0.42h + ambient * 0.80h), bankMask);
+                half3 litWater = lerp(litBody, mirror, reflMask);
 
                 // Sun glitter (broad shimmer path + tight specular + animated procedural sparkle).
                 half3 halfVec = normalize(mainLight.direction + viewDirWS);

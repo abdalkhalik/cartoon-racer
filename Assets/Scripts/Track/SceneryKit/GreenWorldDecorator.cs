@@ -59,7 +59,7 @@ namespace CartoonRacer
 
             m.enableInstancing = true;
             if (m.HasProperty("_RealWater"))
-                m.SetFloat("_RealWater", 0.0f);
+                m.SetFloat("_RealWater", WaterSkyDecorator.RealRipples);
             if (m.HasProperty("_RippleNormalMap"))
                 m.SetTexture("_RippleNormalMap", FXTextures.WaterRippleNormal);
 
@@ -75,11 +75,12 @@ namespace CartoonRacer
                 m.SetColor("_SunGlintColor", new Color(1.00f, 0.94f, 0.78f));
                 m.SetFloat("_WaveAmp", 0f);
                 m.SetFloat("_RippleScale", 0.095f);
-                m.SetFloat("_RippleStrength", 0.34f);
+                m.SetFloat("_RippleStrength", 0.20f);
+                m.SetColor("_BankMirror", new Color(0.21f, 0.27f, 0.13f, 0.17f));
                 m.SetVector("_RippleSpeedA", new Vector4(0.014f, 0.008f, 0f, 0f));
                 m.SetVector("_RippleSpeedB", new Vector4(-0.010f, 0.012f, 0f, 0f));
                 m.SetFloat("_FresnelPower", 3.8f);
-                m.SetFloat("_FresnelStrength", 0.68f);
+                m.SetFloat("_FresnelStrength", 0.86f);
                 m.SetFloat("_GlintPower", 70f);
                 m.SetFloat("_GlintIntensity", 0.82f);
                 m.SetFloat("_FoamScale", 0.16f);
@@ -98,11 +99,12 @@ namespace CartoonRacer
                 m.SetColor("_SunGlintColor", new Color(0.95f, 0.93f, 0.80f));
                 m.SetFloat("_WaveAmp", 0f);
                 m.SetFloat("_RippleScale", 0.135f);
-                m.SetFloat("_RippleStrength", 0.44f);
+                m.SetFloat("_RippleStrength", 0.36f);
+                m.SetColor("_BankMirror", new Color(0.13f, 0.18f, 0.10f, 0.30f));
                 m.SetVector("_RippleSpeedA", new Vector4(0.032f, 0.018f, 0f, 0f));
                 m.SetVector("_RippleSpeedB", new Vector4(-0.018f, 0.036f, 0f, 0f));
                 m.SetFloat("_FresnelPower", 3.6f);
-                m.SetFloat("_FresnelStrength", 0.62f);
+                m.SetFloat("_FresnelStrength", 0.80f);
                 m.SetFloat("_GlintPower", 64f);
                 m.SetFloat("_GlintIntensity", 0.70f);
                 m.SetFloat("_FoamScale", 0.20f);
@@ -121,7 +123,8 @@ namespace CartoonRacer
                 m.SetColor("_SunGlintColor", new Color(0.88f, 0.85f, 0.70f));
                 m.SetFloat("_WaveAmp", 0f);
                 m.SetFloat("_RippleScale", 0.068f);
-                m.SetFloat("_RippleStrength", 0.28f);
+                m.SetFloat("_RippleStrength", 0.20f);
+                m.SetColor("_BankMirror", new Color(0.19f, 0.21f, 0.13f, 0.15f));
                 m.SetVector("_RippleSpeedA", new Vector4(0.008f, 0.005f, 0f, 0f));
                 m.SetVector("_RippleSpeedB", new Vector4(-0.006f, 0.009f, 0f, 0f));
                 m.SetFloat("_FresnelPower", 3.5f);
@@ -4581,6 +4584,20 @@ namespace CartoonRacer
             }
         }
 
+        /// <summary>Standing wheat along a line: cards side by side, each about as wide as high, so that the ears keep their shape.</summary>
+        static void AddWheatStrip(SceneryMeshBuilder gb, System.Random rng, Vector3 foot, Vector3 along, float length, int count,
+                                  float hLo, float hHi, Vector3 lean, float swayFoot, float shade, Color tintA, Color tintB)
+        {
+            float w = length / count;
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 p = foot + along * (((i + 0.5f) / count - 0.5f) * length + SceneryNoise.Range(rng, -0.10f, 0.10f));
+                float flip = rng.NextDouble() < 0.5 ? -1f : 1f;
+                gb.AddLeafCard(p, Vector3.up * SceneryNoise.Range(rng, hLo, hHi) + lean, along * (flip * w * 1.28f), RealPlants.CardGrain,
+                    Color.Lerp(tintA, tintB, (float)rng.NextDouble()), p - Vector3.up * 8.0f, swayFoot, 0.58f, shade, 0);
+            }
+        }
+
         static void PlaceFarmRealDetails(Transform root, Transform shadowTr, Material mat, TrackDefinition def,
                                          float half, List<Vector3> centers, List<Vector3> rights,
                                          TrackField field, List<PlacedFootprint> placed, int layoutSeed)
@@ -4710,8 +4727,8 @@ namespace CartoonRacer
             Color wheatCrest = new Color(0.77f, 0.65f, 0.41f);
             Color wheatEdge  = new Color(0.56f, 0.46f, 0.27f);
             Color tramCol    = new Color(0.45f, 0.38f, 0.24f);
-            Color grainCardA = new Color(0.83f, 0.77f, 0.60f);
-            Color grainCardB = new Color(0.74f, 0.67f, 0.49f);
+            Color grainCardA = new Color(1.00f, 0.97f, 0.88f);
+            Color grainCardB = new Color(0.88f, 0.83f, 0.70f);
             Color soilDark   = new Color(0.24f, 0.17f, 0.11f);
             Color soilTop    = new Color(0.42f, 0.31f, 0.21f);
             Color stubbleA   = new Color(0.76f, 0.71f, 0.56f);
@@ -4846,27 +4863,19 @@ namespace CartoonRacer
                                 if (edgeOut.sqrMagnitude > 1e-4f) edgeOut.Normalize();
 
                                 Vector3 foot = new Vector3(wxMid, gyMid - 0.04f, wzMid) + edgeOut * (stepActual * 0.26f);
-                                float cardH = SceneryNoise.Range(rng, 0.94f, 1.18f);
-                                Vector3 up = Vector3.up * cardH + edgeOut * SceneryNoise.Range(rng, 0.04f, 0.14f);
-                                Color tint = Color.Lerp(grainCardA, grainCardB, (float)rng.NextDouble());
-                                gb.AddLeafCard(foot, up, edgeTan * (stepActual * 1.18f), RealPlants.CardGrain, tint,
-                                    foot - Vector3.up * 8.0f, swayFoot: 0f, swayTop: 0.56f, shade: 0.10f, bend: 0);
+                                AddWheatStrip(gb, rng, foot, edgeTan, stepActual, dist < 44f ? 3 : 2, 0.94f, 1.18f,
+                                    edgeOut * 0.09f, 0f, 0.10f, grainCardA, grainCardB);
                             }
                             else
                             {
-                                // Interior grain rows spaced every 2.5 m across; thin slightly along rows beyond 38 m for budget.
-                                int alongIdx = alongX ? ix : iz;
-                                bool emitInterior = (dist < 38f) || ((alongIdx & 1) == 0);
-                                if (emitInterior)
+                                // Two rows in every cell near the road, one further out.
+                                int rows = dist < 28f ? 2 : 1;
+                                for (int r = 0; r < rows; r++)
                                 {
-                                    float jx = SceneryNoise.Range(rng, -0.35f, 0.35f);
-                                    float jz = SceneryNoise.Range(rng, -0.35f, 0.35f);
-                                    Vector3 foot = new Vector3(wxMid + jx, gyMid + 0.24f, wzMid + jz);
-                                    float cardH = SceneryNoise.Range(rng, 0.68f, 0.88f);
-                                    Vector3 up = Vector3.up * cardH + perpDir * SceneryNoise.Range(rng, -0.10f, 0.10f);
-                                    Color tint = Color.Lerp(grainCardA, grainCardB, (float)rng.NextDouble());
-                                    gb.AddLeafCard(foot, up, rowDir * (stepActual * 1.16f), RealPlants.CardGrain, tint,
-                                        foot - Vector3.up * 8.0f, swayFoot: 0.08f, swayTop: 0.58f, shade: 0.08f, bend: 0);
+                                    float off = (rows == 1 ? 0f : (r == 0 ? -0.62f : 0.62f)) + SceneryNoise.Range(rng, -0.24f, 0.24f);
+                                    AddWheatStrip(gb, rng, new Vector3(wxMid, gyMid + 0.24f, wzMid) + perpDir * off, rowDir, stepActual,
+                                        dist < 44f ? 3 : 2, 0.68f, 0.90f, perpDir * SceneryNoise.Range(rng, -0.10f, 0.10f), 0.08f, 0.08f,
+                                        grainCardA, grainCardB);
                                 }
                             }
                         }

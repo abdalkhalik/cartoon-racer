@@ -2486,6 +2486,19 @@ namespace CartoonRacer
             public bool IsLooseFurrow;
         }
 
+        /// <summary>
+        /// Tyre marks are drawn without lighting and their numbers count as linear light. So the colour is converted and
+        /// dimmed with the daylight, or rubber shines like chalk on a dark road. Furrows in dry sand, earth and snow
+        /// catch the sun and stay a little lighter than the ground.
+        /// </summary>
+        static Color32 RealMarkColor(Color32 rgb, byte alpha, RealGroundStyle ground)
+        {
+            bool dryFurrow = ground.IsLooseFurrow && !ground.IsMud && !ground.IsRainSpray;
+            Color c = ((Color)rgb).linear * FX.RealAir() * (dryFurrow ? 1.5f : 1f);
+            return new Color32((byte)(Mathf.Clamp01(c.r) * 255f + 0.5f), (byte)(Mathf.Clamp01(c.g) * 255f + 0.5f),
+                (byte)(Mathf.Clamp01(c.b) * 255f + 0.5f), alpha);
+        }
+
         static RealGroundStyle ResolveRealGround(TrackTheme theme, SurfaceType surf, bool offRoad, float rainWet01)
         {
             if (theme == TrackTheme.Riverside)
@@ -2903,7 +2916,7 @@ namespace CartoonRacer
                 float ribOffset = (groundStyle.IsLooseFurrow ? 0.068f : 0.052f) * scaleX * tankWidthMul;
                 float singleThinHalfW = (groundStyle.IsLooseFurrow ? 0.128f : 0.096f) * scaleX * tankWidthMul;
 
-                if (!allowSkids || onKerb || kerbCrossed || groundSpeed < 1.6f)
+                if (!allowSkids || onKerb || kerbCrossed || groundSpeed < 1.6f || RealHazardMeshes.OverPool(contactPos))
                 {
                     if (_skids[i].Active)
                         SkidMarks.EndStrip(ref _skids[i], true, contactPos - sideAxis * ribOffset, normal, ribHalfW, true);
@@ -2930,12 +2943,12 @@ namespace CartoonRacer
                         if (emitWet)
                         {
                             byte a = (byte)Mathf.Clamp(Mathf.RoundToInt(wetAlpha * groundStyle.WetSkidRgb.a), 0, 175);
-                            markCol = new Color32(groundStyle.WetSkidRgb.r, groundStyle.WetSkidRgb.g, groundStyle.WetSkidRgb.b, a);
+                            markCol = RealMarkColor(groundStyle.WetSkidRgb, a, groundStyle);
                         }
                         else
                         {
                             byte a = (byte)Mathf.Clamp(Mathf.RoundToInt(dryAlpha * groundStyle.DrySkidRgb.a), 0, 185);
-                            markCol = new Color32(groundStyle.DrySkidRgb.r, groundStyle.DrySkidRgb.g, groundStyle.DrySkidRgb.b, a);
+                            markCol = RealMarkColor(groundStyle.DrySkidRgb, a, groundStyle);
                         }
 
                         if (useDualRibs && (!emitWet || _car.IsPlayer))

@@ -1524,7 +1524,7 @@ namespace CartoonRacer
                             var col = BiomePlaceUtil.PlaceSceneryMesh("MesaButte", shadowRoot,
                                 colM, sceneryMat,
                                 pos, rimRot, Vector3.one * (sc * 0.72f), castShadows: true);
-                            BiomePlaceUtil.AddSimpleBoxCollider(col, new Vector3(0f, 2.4f, 0f), new Vector3(3.4f, 4.8f, 3.4f));
+                            BiomePlaceUtil.AddSimpleBoxCollider(CollisionPart(col, yaw), new Vector3(0f, 2.4f, 0f), new Vector3(3.4f, 4.8f, 3.4f));
                             placed.Add(new BiomeFootprint(pos.x, pos.z, 3.0f));
                         }
                         else
@@ -1590,6 +1590,20 @@ namespace CartoonRacer
             }
         }
 
+        /// <summary>
+        /// The real look turns some rocks so that their glowing side faces the lava. Their collision box keeps the
+        /// direction it always had, on a child object, so that the race stays the same.
+        /// </summary>
+        static GameObject CollisionPart(GameObject rock, float yaw)
+        {
+            if (!SceneryMeshBuilder.BakeSurfaces) return rock;
+            var box = new GameObject(rock.name);
+            box.layer = rock.layer;
+            box.transform.SetParent(rock.transform, false);
+            box.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            return box;
+        }
+
         static void BuildBasaltFormations(Transform shadowRoot, Transform detailRoot, TrackDefinition def,
                                           TrackField field, BiomeWorldLayout.VolcanoLayoutData layout,
                                           List<Vector3> centers, List<Vector3> rights, List<BiomeFootprint> placed,
@@ -1639,7 +1653,7 @@ namespace CartoonRacer
                     var basalt = BiomePlaceUtil.PlaceSceneryMesh("MesaButte", shadowRoot,
                         colMesh, mat,
                         pos, colRot, Vector3.one * sc, castShadows: true);
-                    BiomePlaceUtil.AddSimpleBoxCollider(basalt, new Vector3(0f, 3.4f, 0f), new Vector3(4.6f, 6.8f, 4.6f));
+                    BiomePlaceUtil.AddSimpleBoxCollider(CollisionPart(basalt, yaw), new Vector3(0f, 3.4f, 0f), new Vector3(4.6f, 6.8f, 4.6f));
                     placed.Add(new BiomeFootprint(pos.x, pos.z, 3.8f * sc));
                 }
             }
@@ -1866,7 +1880,7 @@ namespace CartoonRacer
                             var stub = BiomePlaceUtil.PlaceSceneryMesh("MesaButte", shadowRoot,
                                 sMesh, mat, pos - Vector3.up * 0.15f,
                                 sRot, Vector3.one * sc, castShadows: true);
-                            BiomePlaceUtil.AddSimpleBoxCollider(stub, new Vector3(0f, 1.8f, 0f), new Vector3(3.2f, 3.6f, 3.2f));
+                            BiomePlaceUtil.AddSimpleBoxCollider(CollisionPart(stub, yaw), new Vector3(0f, 1.8f, 0f), new Vector3(3.2f, 3.6f, 3.2f));
                             placed.Add(new BiomeFootprint(pos.x, pos.z, 2.8f));
                         }
                         else

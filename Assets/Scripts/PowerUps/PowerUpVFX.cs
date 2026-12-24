@@ -378,6 +378,7 @@ namespace CartoonRacer
                 var pEm = entry.Puffs.emission;
                 _singleBurst[0] = new ParticleSystem.Burst(0f, (short)(IsBest ? 9 : 6));
                 pEm.SetBursts(_singleBurst);
+                DressPuffs(entry.Puffs, true);
                 entry.Puffs.Play();
             }
         }
@@ -673,6 +674,7 @@ namespace CartoonRacer
             var fbEm = e.Fireball.emission;
             _singleBurst[0] = new ParticleSystem.Burst(0f, (short)(IsBest ? 16 : 11));
             fbEm.SetBursts(_singleBurst);
+            DressPuffs(e.Fireball, true);
             e.Fireball.Play();
 
             // 3. Billowing smoke.
@@ -683,6 +685,7 @@ namespace CartoonRacer
             var smEm = e.Smoke.emission;
             _singleBurst[0] = new ParticleSystem.Burst(0f, (short)(IsBest ? 14 : 9));
             smEm.SetBursts(_singleBurst);
+            DressPuffs(e.Smoke);
             e.Smoke.Play();
 
             // 4. Arcing hot sparks.
@@ -908,6 +911,7 @@ namespace CartoonRacer
             var dEm = e.DustRing.emission;
             _singleBurst[0] = new ParticleSystem.Burst(0f, (short)(IsBest ? 28 : 18));
             dEm.SetBursts(_singleBurst);
+            DressPuffs(e.DustRing);
             e.DustRing.Play();
 
             e.Sparks.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -1080,6 +1084,7 @@ namespace CartoonRacer
             var snEm = e.SnowPuffs.emission;
             _singleBurst[0] = new ParticleSystem.Burst(0f, (short)(IsBest ? 16 : 10));
             snEm.SetBursts(_singleBurst);
+            DressPuffs(e.SnowPuffs);
             e.SnowPuffs.Play();
 
             e.Glints.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -1286,6 +1291,7 @@ namespace CartoonRacer
             var pEm = e.Puffs.emission;
             _singleBurst[0] = new ParticleSystem.Burst(0f, (short)(IsBest ? 24 : 16));
             pEm.SetBursts(_singleBurst);
+            DressPuffs(e.Puffs);
             e.Puffs.Play();
 
             e.Sparkles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -1692,6 +1698,7 @@ namespace CartoonRacer
             rot.z = new ParticleSystem.MinMaxCurve(-2.2f, 2.2f);
 
             ConfigureParticleRenderer(ps, MatFactory.ParticleAlpha(FXTextures.SoftPuff), 0.14f);
+            DressPuffs(ps);
             return ps;
         }
 
@@ -1800,6 +1807,7 @@ namespace CartoonRacer
             rot.z = new ParticleSystem.MinMaxCurve(-3f, 3f);
 
             ConfigureParticleRenderer(ps, MatFactory.ParticleAlpha(FXTextures.SoftPuff), 0.14f);
+            DressPuffs(ps);
             return ps;
         }
 
@@ -2165,6 +2173,34 @@ namespace CartoonRacer
             var ps = go.AddComponent<ParticleSystem>();
             ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             return ps;
+        }
+
+        /// <summary>
+        /// Smoke, dust, snow and fire of a power-up: lumpy real puffs in the light of the place when the real look is
+        /// on, otherwise the soft ball of 1.3. Called before every burst, because the pool outlives a level.
+        /// </summary>
+        static void DressPuffs(ParticleSystem ps, bool glowing = false)
+        {
+            bool real = RealLook.Active && LookSettings.Current != LookTier.Classic && FXTextures.HasRealPuffs;
+            Material mat;
+            if (real)
+            {
+                Color air = glowing ? Color.white : FX.RealAir();
+                // Rounded, so that lightning does not make a new material for every flash.
+                air = new Color(Mathf.Round(air.r * 10f) * 0.1f, Mathf.Round(air.g * 10f) * 0.1f, Mathf.Round(air.b * 10f) * 0.1f, 1f);
+                mat = MatFactory.TransparentSurface(FXTextures.RealPuffs, air, glowing, false, glowing ? 5 : 0, 3.0f, 5.2f);
+            }
+            else mat = glowing ? MatFactory.ParticleAdditive(FXTextures.SoftPuff) : MatFactory.ParticleAlpha(FXTextures.SoftPuff);
+
+            var rend = ps.GetComponent<ParticleSystemRenderer>();
+            if (rend.sharedMaterial == mat) return;
+            rend.sharedMaterial = mat;
+            if (real) FX.ConfigureRealPuffsSheet(ps, 0, 7);
+            else
+            {
+                var sheet = ps.textureSheetAnimation;
+                sheet.enabled = false;
+            }
         }
 
         static void ConfigureParticleRenderer(ParticleSystem ps, Material mat, float maxParticleSize)

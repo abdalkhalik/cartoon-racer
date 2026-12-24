@@ -1747,7 +1747,7 @@ namespace CartoonRacer
 
             int seed = (def.Name != null ? def.Name.GetHashCode() : 41) ^ ((int)def.Theme * 7919);
 
-            // Riverside stays strictly unchanged (exact same code path and helpers as before).
+            // Riverside has a far town instead of hills.
             if (def.Theme == TrackTheme.Riverside)
             {
                 var rivBuilder = new SceneryMeshBuilder();
@@ -1991,15 +1991,13 @@ namespace CartoonRacer
             b.SurfaceShade = 0f;
         }
 
-        // Riverside real skyline (kept strictly unchanged).
+        // Far town of old Baghdad: flat brick houses with rows of windows, date palms between them.
         static void BuildRealRiversideSkyline(SceneryMeshBuilder b, Vector3 mid, float baseY,
                                               float innerRx, float innerRz, float outerRx, float outerRz, int seed)
         {
             Color hazeBase  = new Color(0.755f, 0.700f, 0.595f);
             Color hazeTop   = new Color(0.835f, 0.790f, 0.700f);
             Color hazeAlt   = new Color(0.795f, 0.745f, 0.645f);
-            Color hazePalm  = new Color(0.560f, 0.615f, 0.535f);
-            Color hazePalmT = new Color(0.655f, 0.695f, 0.625f);
             Color outerLow  = new Color(0.820f, 0.795f, 0.745f);
             Color outerHigh = new Color(0.870f, 0.855f, 0.810f);
 
@@ -2019,10 +2017,16 @@ namespace CartoonRacer
                 float bd = Mathf.Lerp(10f, 18f, SceneryNoise.Hash(i, 23, seed));
                 float bh = Mathf.Lerp(9f, southRiverVista ? 19f : 16f, SceneryNoise.Hash(i, 29, seed));
 
-                b.Surface = (i % 2 == 0) ? RealLook.WornPlaster : RealLook.YellowBrick;
-                b.SurfaceTint = 0.22f;
+                // Fine brick only: the patches of the plaster photo repeat like wallpaper on a whole house.
+                float warm = SceneryNoise.Hash(i, 47, seed);
+                Color wall = Color.Lerp((i % 2 == 0) ? hazeBase : hazeAlt, new Color(0.700f, 0.585f, 0.470f), warm * 0.55f);
+                b.Surface = RealLook.YellowBrick;
+                b.SurfaceTint = 0.10f;
                 b.SurfaceShade = 0.06f;
-                AddFlatHorizonBlock(b, pos, tangent, inward, bw, bh, bd, (i % 2 == 0) ? hazeBase : hazeAlt, hazeTop);
+                AddFlatHorizonBlock(b, pos, tangent, inward, bw, bh, bd, wall, hazeTop);
+                AddRealHorizonWindows(b, pos, tangent, inward, bw, bh, bd, wall, seed + i * 31);
+                b.Surface = RealLook.YellowBrick;
+                b.SurfaceShade = 0.06f;
 
                 if (SceneryNoise.Hash(i, 37, seed) > 0.45f)
                 {
@@ -2041,7 +2045,7 @@ namespace CartoonRacer
                         float sideOff = (p == 0 ? 1f : -1f) * (bw * 0.52f + 4f + SceneryNoise.Hash(i, 61 + p, seed) * 6f);
                         Vector3 pp = pos + tangent * sideOff + inward * 6f;
                         float ph = Mathf.Lerp(16f, 25f, SceneryNoise.Hash(i, 71 + p, seed));
-                        AddHorizonPalmSilhouette(b, pp, tangent, inward, ph, hazePalm, hazePalmT);
+                        AddRealHorizonPalm(b, pp, tangent, inward, ph * 0.86f, seed + i * 17 + p * 5);
                     }
                 }
             }
@@ -2049,6 +2053,95 @@ namespace CartoonRacer
             b.Surface = RealLook.None;
             AddRealRidgedRing(b, mid, baseY - 2f, outerRx, outerRz, 56, 7f, 15f, 34f,
                 0.78f, 0.25f, RealLook.None, 0.06f, outerLow, outerHigh, outerHigh, seed + 991);
+        }
+
+        /// <summary>Rows of small shaded windows and a parapet line on the side of a far house that faces the track.</summary>
+        static void AddRealHorizonWindows(SceneryMeshBuilder b, Vector3 baseCenter, Vector3 right, Vector3 fwd,
+                                          float width, float height, float depth, Color wall, int seed)
+        {
+            b.Surface = RealLook.None;
+            b.SurfaceShade = 0f;
+            Color pane = Color.Lerp(wall, new Color(0.24f, 0.19f, 0.15f), 0.72f);
+            Color line = Color.Lerp(wall, new Color(0.42f, 0.34f, 0.27f), 0.45f);
+            Vector3 face = baseCenter + fwd * (depth * 0.5f + 0.18f);
+            // The lowest four metres stand behind the river bank.
+            int floors = Mathf.Max(1, Mathf.FloorToInt((height - 5.2f) / 3.5f) + 1);
+            int cols = Mathf.Max(2, Mathf.FloorToInt((width - 2.4f) / 3.1f));
+            float stepX = (width - 2.4f) / cols;
+            for (int f = 0; f < floors; f++)
+            {
+                float y = height - 2.9f - f * 3.5f;
+                if (y < 1.5f) break;
+                for (int c = 0; c < cols; c++)
+                {
+                    float pick = SceneryNoise.Hash(c + f * 41, 13, seed);
+                    if (pick < 0.24f) continue;
+                    float x = -width * 0.5f + 1.2f + (c + 0.5f) * stepX;
+                    float hw = pick > 0.86f ? 0.92f : 0.50f;
+                    Vector3 lo = face + right * x + Vector3.up * y;
+                    Vector3 hi = lo + Vector3.up * 1.55f;
+                    b.AddFlatQuad(lo + right * hw, hi + right * hw, hi - right * hw, lo - right * hw, pane, pane, pane, pane);
+                }
+            }
+            Vector3 p0 = face + Vector3.up * (height - 0.75f);
+            b.AddFlatQuad(p0 + right * (width * 0.5f), p0 + right * (width * 0.5f) + Vector3.up * 0.32f,
+                p0 - right * (width * 0.5f) + Vector3.up * 0.32f, p0 - right * (width * 0.5f), line, line, line, line);
+        }
+
+        /// <summary>Far date palm: a thin bent trunk and fifteen drooping fronds with hanging leaflets, drawn in the plane
+        /// that faces the track. The four broad leaves of the 1.3 silhouette read as a dark cross against the sky.</summary>
+        static void AddRealHorizonPalm(SceneryMeshBuilder b, Vector3 basePos, Vector3 tangent, Vector3 inward,
+                                       float height, int seed)
+        {
+            Color trunkLow = new Color(0.460f, 0.390f, 0.310f);
+            Color trunkTop = new Color(0.575f, 0.500f, 0.395f);
+            Color leafLow  = new Color(0.330f, 0.385f, 0.250f);
+            Color leafSun  = new Color(0.560f, 0.605f, 0.365f);
+            Color leafDry  = new Color(0.620f, 0.560f, 0.395f);
+
+            Vector3 lean = tangent * ((SceneryNoise.Hash(seed, 1, 77) - 0.5f) * height * 0.16f);
+            Vector3 mid = basePos + Vector3.up * (height * 0.46f) + lean * 0.30f;
+            Vector3 crown = basePos + Vector3.up * (height * 0.84f) + lean;
+            float r0 = height * 0.020f, r1 = height * 0.014f;
+            b.AddFlatQuad(basePos + tangent * r0, mid + tangent * r1, mid - tangent * r1, basePos - tangent * r0, trunkLow, trunkTop, trunkTop, trunkLow);
+            b.AddFlatQuad(mid + tangent * r1, crown + tangent * r1, crown - tangent * r1, mid - tangent * r1, trunkTop, trunkTop, trunkTop, trunkTop);
+
+            const int fronds = 15;
+            const int steps = 4;
+            for (int k = 0; k < fronds; k++)
+            {
+                // Every second frond from the outside in, so the light upright ones lie on top of the hanging ones.
+                float u = k / (float)(fronds - 1);
+                float side = (k & 1) == 0 ? -1f : 1f;
+                float open = Mathf.Lerp(-0.42f, 1.42f, u) + (SceneryNoise.Hash(seed, k, 5) - 0.5f) * 0.18f;
+                float len = height * Mathf.Lerp(0.225f, 0.275f, SceneryNoise.Hash(seed, k, 9)) * Mathf.Lerp(0.82f, 1f, Mathf.Cos(open) * 0.5f + 0.5f);
+                Vector3 dir = tangent * (side * Mathf.Cos(open)) + Vector3.up * Mathf.Sin(open);
+                Vector3 root = crown + inward * (0.06f * k);
+                Color sun = u < 0.16f ? leafDry : Color.Lerp(leafLow, leafSun, 0.30f + 0.70f * u);
+                Color low = Color.Lerp(sun, leafLow, 0.62f);
+
+                Vector3 lastTop = root, lastLow = root - Vector3.up * (len * 0.03f);
+                for (int s = 1; s <= steps; s++)
+                {
+                    float q = s / (float)steps;
+                    Vector3 top = root + dir * (len * q) - Vector3.up * (len * 0.52f * q * q);
+                    float hang = len * 0.24f * Mathf.Sin(Mathf.PI * Mathf.Min(1f, 0.10f + q * 0.90f));
+                    Vector3 low2 = top - Vector3.up * hang + tangent * (side * hang * 0.30f);
+                    AddFacingTriangle(b, lastTop, top, low2, inward, sun, sun, low);
+                    AddFacingTriangle(b, lastTop, low2, lastLow, inward, sun, low, low);
+                    lastTop = top;
+                    lastLow = low2;
+                }
+            }
+        }
+
+        static void AddFacingTriangle(SceneryMeshBuilder b, Vector3 p0, Vector3 p1, Vector3 p2, Vector3 facing,
+                                      Color c0, Color c1, Color c2)
+        {
+            if (Vector3.Dot(Vector3.Cross(p1 - p0, p2 - p0), facing) >= 0f)
+                b.AddFlatTriangle(p0, p1, p2, c0, c1, c2, normalUpBias: 0.85f);
+            else
+                b.AddFlatTriangle(p0, p2, p1, c0, c2, c1, normalUpBias: 0.85f);
         }
 
         // =====================================================================================
@@ -3471,14 +3564,14 @@ namespace CartoonRacer
                 Style = RealTerrainStyle.BeachIslands,
                 RidgedWeight = 0.54f, FbmWeight = 0.46f, RidgedFreq = 0.0040f, FbmFreq = 0.0022f,
                 WarpAmp = 54f, WarpFreq = 0.0028f, GullyStrength = 0.18f, GullyBaseFreq = 0.0085f,
-                SurfaceId = RealLook.MossCliff, TileMetres = 24f,
+                SurfaceId = RealLook.MossCliff, TileMetres = 40f, // close to the road: a smaller photo shows its repeats
                 FlatColA   = new Color(0.14f, 0.24f, 0.14f), // lush tropical headland forest
                 FlatColB   = new Color(0.19f, 0.28f, 0.17f),
                 SteepCol   = new Color(0.17f, 0.18f, 0.19f), // dark coastal volcanic cliffs
                 ScreeCol   = new Color(0.36f, 0.32f, 0.23f), // sandy beach cove edge
                 AccentColA = new Color(0.16f, 0.22f, 0.18f),
                 AccentColB = new Color(0.20f, 0.24f, 0.22f),
-                HazeColor = hazeCol, SkyHorizon = skyHor, HazeMix = 0.28f, BaseOcclusion = 0.06f,
+                HazeColor = hazeCol, SkyHorizon = skyHor, HazeMix = 0.36f, BaseOcclusion = 0.06f,
                 ClipY = clipY, CapToSky = true
             };
             AddRealTerrainRing(acc, in headlandSpec);

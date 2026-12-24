@@ -222,11 +222,13 @@ namespace CartoonRacer
             return GetOrCreate("PricklyPear_" + v, () => BuildPricklyPear(v));
         }
 
+        /// <summary>Wind-beaten grass of the storm coast. Its tint is muted: untinted grass glows white under the dark sky.</summary>
         public static Mesh GrassTuft(int kind, int seed)
         {
             int k = Mathf.Clamp(kind, CardGrass, CardGrain);
             int v = Mod(seed, 6);
-            return GetOrCreate("GrassTuft_" + k + "_" + v, () => BuildGrassTuftCard(k, 74000 + k * 977 + v * 131, Color.white));
+            Color tint = k == CardDryGrass ? new Color(0.46f, 0.44f, 0.33f) : new Color(0.50f, 0.56f, 0.42f);
+            return GetOrCreate("GrassTuft_" + k + "_" + v, () => BuildGrassTuftCard(k, 74000 + k * 977 + v * 131, tint));
         }
 
         public static Mesh GreenGrassTuft(int variant, int paletteId)

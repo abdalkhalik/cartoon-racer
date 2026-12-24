@@ -16,6 +16,9 @@ namespace CartoonRacer
         const string WaterMatTemplatePath = "CRMats/CR_Water";
         const string WaterShaderName = "CartoonRacer/Water";
 
+        /// <summary>Value of _RealWater for rivers, ponds and lagoons in the real look: broken wind ripples.</summary>
+        internal const float RealRipples = 0.25f;
+
         static readonly Dictionary<string, Material> WaterMaterials = new Dictionary<string, Material>();
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -67,6 +70,8 @@ namespace CartoonRacer
             }
 
             mat.enableInstancing = true;
+            // After every solid thing: the lid inside an open boat (CarVisual.KeepAfloat) must be drawn before the sea.
+            mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Geometry + 20;
             if (mat.HasProperty("_RippleNormalMap"))
                 mat.SetTexture("_RippleNormalMap", FXTextures.WaterRippleNormal);
 
@@ -75,7 +80,7 @@ namespace CartoonRacer
                 // Afternoon Tigris river: earthy green-brown (#5b6046 deep via _AccentColor + #7c7a58 shallow,
                 // darkened slightly for afternoon sun/exposure), visible long thin ripples, restrained Fresnel
                 // (power 4, strength 0.62) with muted blue-grey sky tint so mid-river reads ~55% water / ~45% mirror.
-                if (mat.HasProperty("_RealWater")) mat.SetFloat("_RealWater", 0.0f);
+                if (mat.HasProperty("_RealWater")) mat.SetFloat("_RealWater", RealRipples);
                 mat.SetColor("_ShallowColor", new Color(0.390f, 0.390f, 0.260f));
                 mat.SetColor("_DeepColor", new Color(0.360f, 0.240f, 0.010f));
                 mat.SetColor("_AccentColor", new Color(0.220f, 0.250f, 0.140f));
@@ -96,6 +101,7 @@ namespace CartoonRacer
                 mat.SetFloat("_FoamScale", 0.14f);
                 mat.SetFloat("_FoamSpeed", 0.16f);
                 mat.SetFloat("_FoamStrength", 0.08f);
+                if (mat.HasProperty("_BankMirror")) mat.SetColor("_BankMirror", new Color(0.52f, 0.43f, 0.31f, 0.045f));
 
                 WaterMaterials[key] = mat;
                 return mat;

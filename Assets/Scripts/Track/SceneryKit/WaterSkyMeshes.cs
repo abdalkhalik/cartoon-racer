@@ -4125,11 +4125,12 @@ namespace CartoonRacer
 
             if (SceneryMeshBuilder.BakeSurfaces)
             {
-                // Painted riveted steel aerial gate keeping exact opening & clear readable colours!
-                // Sky Factory uses PaintedSteel + RustMetal; Sky Meadow uses RustMetal at low tint (within SunnyMeadow's 20 loaded layers).
-                int steelSurf = factoryStyle ? RealLook.PaintedSteel : RealLook.RustMetal;
-                float steelTint = factoryStyle ? 0.24f : 0.18f;
-                Color steelBolt = factoryStyle ? new Color(0.24f, 0.27f, 0.32f) : new Color(0.56f, 0.60f, 0.66f);
+                // Same opening as before. Sky Factory: painted steel. Sky Meadow: painted canvas over a steel frame, like the
+                // gates of an air show (the rust photo under white paint looks like lichen).
+                int steelSurf = factoryStyle ? RealLook.PaintedSteel : RealLook.Linen;
+                float steelTint = factoryStyle ? 0.24f : 0.12f;
+                Color steelBolt = factoryStyle ? new Color(0.24f, 0.27f, 0.32f) : new Color(0.44f, 0.46f, 0.50f);
+                if (!factoryStyle) frameDark = new Color(0.30f, 0.32f, 0.36f);
                 Color housingDk = new Color(0.16f, 0.18f, 0.22f);
 
                 for (int k = 0; k < arcSteps; k++)
@@ -4155,9 +4156,9 @@ namespace CartoonRacer
                             0.14f, 0.18f, Color.white, Color.white, Vector3.forward);
                         if (k == 3 || k == 6 || k == 7 || k == 10)
                         {
-                            Vector3 tipPos = midOut + radDir * 1.18f;
-                            GreenWorldMeshes.AddAxisBox(b, tipPos.x - 0.24f, tipPos.x + 0.24f, tipPos.y - 0.24f, tipPos.y + 0.24f,
-                                -0.26f, 0.26f, Color.white, Color.white, Color.white, includeBottom: true);
+                            // Lamp in the holder that the body pass mounts on the ring.
+                            GreenWorldMeshes.AddOrientedBeam(b, midOut + radDir * 0.62f, midOut + radDir * 0.92f,
+                                0.13f, 0.13f, Color.white, Color.white, Vector3.forward);
                         }
                     }
                     else
@@ -4179,6 +4180,20 @@ namespace CartoonRacer
                         {
                             Vector3 bp = p0 + rad0 * 0.10f + Vector3.forward * (bz * 0.58f);
                             GreenWorldMeshes.AddAxisBox(b, bp.x - 0.07f, bp.x + 0.07f, bp.y - 0.07f, bp.y + 0.07f, bp.z - 0.05f, bp.z + 0.05f, housingDk, steelBolt, steelBolt);
+                        }
+
+                        if (k == 3 || k == 6 || k == 7 || k == 10)
+                        {
+                            // Lamp holder on the ring: foot plate, four bars and a cap around the lamp.
+                            Vector3 tan = Vector3.Cross(Vector3.forward, radDir).normalized;
+                            GreenWorldMeshes.AddOrientedBeam(b, midOut + radDir * 0.34f, midOut + radDir * 0.60f, 0.20f, 0.20f, housingDk, housingDk, Vector3.forward);
+                            GreenWorldMeshes.AddOrientedBeam(b, midOut + radDir * 0.92f, midOut + radDir * 1.02f, 0.21f, 0.21f, housingDk, housingDk, Vector3.forward);
+                            for (int ca = -1; ca <= 1; ca += 2)
+                                for (int cb = -1; cb <= 1; cb += 2)
+                                {
+                                    Vector3 co = tan * (ca * 0.17f) + Vector3.forward * (cb * 0.17f);
+                                    GreenWorldMeshes.AddOrientedBeam(b, midOut + radDir * 0.58f + co, midOut + radDir * 0.94f + co, 0.022f, 0.022f, housingDk, housingDk, Vector3.forward);
+                                }
                         }
 
                         // Dark steel hooded lamp bezel behind each inner guide lamp.

@@ -144,8 +144,9 @@ namespace CartoonRacer
             var iceRootGo = Build.Empty("IceShell", visualRoot, new Vector3(0f, 1.12f, 0f));
             _iceBlock = iceRootGo.transform;
 
+            // Frosted in the real look: the strong sun turns a whole mirror-smooth facet into a white triangle.
             var crystalGo = Build.MeshObject("CrystalHull", _iceBlock, PowerUpMeshes.IceShell(),
-                MatFactory.Glass(new Color(0.54f, 0.90f, 1.00f), 0.36f), false);
+                MatFactory.Glass(new Color(0.54f, 0.90f, 1.00f), 0.36f, RealLook.Active ? 0.52f : 0.85f), false);
             Build.NoShadowRecursive(crystalGo);
             _iceGlassRend = crystalGo.GetComponent<MeshRenderer>();
 

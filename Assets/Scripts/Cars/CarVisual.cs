@@ -92,6 +92,8 @@ namespace CartoonRacer
         {
             _brakeMpb = null;
             _blobShadowMat = null;
+            _hullLidMesh = null;
+            _hullLidMat = null;
         }
 
         Transform _blobShadow;
@@ -359,6 +361,117 @@ namespace CartoonRacer
             _bankRoll = Mathf.Lerp(_bankRoll, -steer * rollDegrees, 5f * dt);
             _bankPitch = Mathf.Lerp(_bankPitch, Mathf.Clamp(-verticalVel * 3f, -12f, 12f), 4f * dt);
             Root.localRotation = Quaternion.Euler(_bankPitch, 0f, _bankRoll);
+
+            EnsureController();
+            if (_controller != null && _controller.Vehicle.IsWater()) KeepAfloat(dt);
+        }
+
+        // ---- Boats: the picture always floats --------------------------------------------------------------
+        // In steep waves the hull of the physics dips so deep that the sea showed inside the open boat and over its
+        // stern (also in 1.3). The picture alone is lifted until its rim is clear of the water, and an invisible lid
+        // hides what water is left inside the hull. Body, colliders and camera stay where they are.
+
+        // Rim of the hulls in metres, right side; the left side is the mirror image.
+        static readonly Vector3[] RiverboatRim =
+        {
+            new Vector3(0.92f, 1.03f, -2.20f), new Vector3(1.02f, 1.07f, -0.60f),
+            new Vector3(0.83f, 1.20f, 1.00f), new Vector3(0.36f, 1.39f, 2.20f)
+        };
+        static readonly Vector3[] SpeedboatRim =
+        {
+            new Vector3(0.86f, 0.97f, -2.20f), new Vector3(0.88f, 1.01f, -0.60f),
+            new Vector3(0.74f, 1.13f, 1.00f), new Vector3(0.22f, 1.29f, 2.60f)
+        };
+
+        // Lid of the open riverboat from stern to bow: half width, height, length position.
+        static readonly Vector3[] RiverboatLid =
+        {
+            new Vector3(0.86f, 1.01f, -2.16f), new Vector3(0.94f, 1.03f, -1.40f), new Vector3(0.97f, 1.05f, -0.60f),
+            new Vector3(0.92f, 1.10f, 0.20f), new Vector3(0.90f, 1.14f, 0.60f), new Vector3(0.78f, 1.18f, 1.00f),
+            new Vector3(0.67f, 1.24f, 1.40f), new Vector3(0.48f, 1.31f, 1.80f), new Vector3(0.29f, 1.37f, 2.20f),
+            new Vector3(0.05f, 1.40f, 2.38f)
+        };
+
+        const float RimClearance = 0.30f;       // m: the water stays this far below the rim
+        const float MaxFloatLift = 0.90f;       // m
+        static Mesh _hullLidMesh;
+        static Material _hullLidMat;
+        MeshRenderer _hullLid;
+        float _floatLift;
+
+        void KeepAfloat(float dt)
+        {
+            CacheRootRestPose();
+            Root.localPosition = _rootRestPos;
+
+            bool openBoat = _controller.Vehicle == VehicleType.Boat;
+            if (openBoat && _hullLid == null) AddHullLid();
+
+            float need = 0f;
+            if (WaterSurface.HasTrackField && Root.up.y > 0.35f)
+            {
+                Vector3[] rim = openBoat ? RiverboatRim : SpeedboatRim;
+                float clear = RimClearance * Root.lossyScale.y;
+                float time = WaterSurface.Now;
+                for (int i = 0; i < rim.Length; i++)
+                {
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        Vector3 p = Root.TransformPoint(new Vector3(rim[i].x * side, rim[i].y, rim[i].z));
+                        float over = WaterSurface.BaseHeight(p.x, p.z) + WaterSurface.Height(p.x, p.z, time) + clear - p.y;
+                        if (over > need) need = over;
+                    }
+                }
+                need = Mathf.Min(need, MaxFloatLift);
+            }
+
+            // Quick up, slow down, so that the boat rides the wave instead of twitching.
+            _floatLift = Mathf.Lerp(_floatLift, need, 1f - Mathf.Exp(-(need > _floatLift ? 16f : 4f) * dt));
+            if (_floatLift > 0.001f) Root.position += Vector3.up * _floatLift;
+        }
+
+        /// <summary>Lid that only writes depth: drawn after the boat and before the sea, it hides the water inside the hull.</summary>
+        void AddHullLid()
+        {
+            if (_hullLidMesh == null)
+            {
+                int n = RiverboatLid.Length;
+                var verts = new Vector3[n * 2];
+                var tris = new int[(n - 1) * 6];
+                for (int i = 0; i < n; i++)
+                {
+                    verts[i * 2] = new Vector3(-RiverboatLid[i].x, RiverboatLid[i].y, RiverboatLid[i].z);
+                    verts[i * 2 + 1] = RiverboatLid[i];
+                    if (i == n - 1) break;
+                    int t = i * 6, a = i * 2;
+                    tris[t] = a; tris[t + 1] = a + 2; tris[t + 2] = a + 3;
+                    tris[t + 3] = a; tris[t + 4] = a + 3; tris[t + 5] = a + 1;
+                }
+                _hullLidMesh = new Mesh { name = "HullLid", vertices = verts, triangles = tris };
+                _hullLidMesh.RecalculateNormals();
+                _hullLidMesh.RecalculateBounds();
+            }
+            if (_hullLidMat == null)
+            {
+                _hullLidMat = new Material(MatFactory.Crafted(Color.white)) { name = "CR_HullLid" };
+                _hullLidMat.SetFloat("_SrcBlend", (float)BlendMode.Zero);
+                _hullLidMat.SetFloat("_DstBlend", (float)BlendMode.One);
+                _hullLidMat.SetFloat("_ZWrite", 1f);
+                _hullLidMat.renderQueue = (int)RenderQueue.Geometry + 10;
+                _hullLidMat.SetShaderPassEnabled("ShadowCaster", false);
+                _hullLidMat.SetShaderPassEnabled("DepthOnly", false);
+                _hullLidMat.SetShaderPassEnabled("DepthNormals", false);
+            }
+
+            var go = Build.Empty("HullLid", Root);
+            go.AddComponent<MeshFilter>().sharedMesh = _hullLidMesh;
+            _hullLid = go.AddComponent<MeshRenderer>();
+            _hullLid.sharedMaterial = _hullLidMat;
+            _hullLid.shadowCastingMode = ShadowCastingMode.Off;
+            _hullLid.receiveShadows = false;
+            _hullLid.lightProbeUsage = LightProbeUsage.Off;
+            _hullLid.reflectionProbeUsage = ReflectionProbeUsage.Off;
+            _hullLid.enabled = !_isGhosted;
         }
 
         /// <summary>Snapshots rest transforms of crafted suspension, steering, aero and turret nodes.</summary>
@@ -1310,6 +1423,7 @@ namespace CartoonRacer
         public void SetGhosted(bool on, Color bodyColor)
         {
             _isGhosted = on;
+            if (_hullLid != null) _hullLid.enabled = !on;
             _ghostColor = bodyColor;
             CurrentPaintColor = bodyColor;
 

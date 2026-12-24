@@ -236,11 +236,24 @@ namespace CartoonRacer
             go.transform.position = position;
             go.transform.rotation = Quaternion.LookRotation(direction, Vector3.up);
 
-            Build.Part("Slug", PrimitiveType.Capsule, go.transform, Vector3.zero,
-                new Vector3(0.28f, 0.34f, 0.28f), MatFactory.Glow(new Color(1f, 0.78f, 0.28f), 2.2f),
-                new Vector3(90f, 0f, 0f));
-            Build.Part("Tip", PrimitiveType.Sphere, go.transform, new Vector3(0f, 0f, 0.32f),
-                new Vector3(0.26f, 0.26f, 0.26f), MatFactory.Solid(new Color(0.5f, 0.5f, 0.55f), 0.8f, 0.6f));
+            if (RealLook.Active)
+            {
+                // Dull brass slug with a short orange trail, not a shining white capsule.
+                Build.Part("Slug", PrimitiveType.Capsule, go.transform, Vector3.zero,
+                    new Vector3(0.21f, 0.27f, 0.21f), MatFactory.Solid(new Color(0.46f, 0.35f, 0.18f), 0.55f, 0.75f),
+                    new Vector3(90f, 0f, 0f));
+                Build.Part("Trail", PrimitiveType.Capsule, go.transform, new Vector3(0f, 0f, -0.66f),
+                    new Vector3(0.08f, 0.52f, 0.08f), MatFactory.Glow(new Color(1f, 0.42f, 0.10f), 1.3f),
+                    new Vector3(90f, 0f, 0f));
+            }
+            else
+            {
+                Build.Part("Slug", PrimitiveType.Capsule, go.transform, Vector3.zero,
+                    new Vector3(0.28f, 0.34f, 0.28f), MatFactory.Glow(new Color(1f, 0.78f, 0.28f), 2.2f),
+                    new Vector3(90f, 0f, 0f));
+                Build.Part("Tip", PrimitiveType.Sphere, go.transform, new Vector3(0f, 0f, 0.32f),
+                    new Vector3(0.26f, 0.26f, 0.26f), MatFactory.Solid(new Color(0.5f, 0.5f, 0.55f), 0.8f, 0.6f));
+            }
 
             var col = go.AddComponent<SphereCollider>();
             col.radius = 0.42f;

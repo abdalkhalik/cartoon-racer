@@ -104,7 +104,7 @@ namespace CartoonRacer
             var cubeMr = cubeGo.GetComponent<MeshRenderer>();
             if (cubeMr != null) cubeMr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
 
-            // Softly glowing question-free star & sparkle-pip emblem on all six faces.
+            // Softly glowing question-free star on all six faces.
             var emblemGo = Build.MeshObject("Emblems", _craftedVisual, PowerUpMeshes.ItemBoxEmblems(),
                 real ? MatFactory.Glow(new Color(1.00f, 0.90f, 0.62f), 1.05f)
                      : MatFactory.Glow(new Color(0.56f, 0.96f, 1.00f), 1.85f), false);

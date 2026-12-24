@@ -313,9 +313,9 @@ namespace CartoonRacer
         }
 
         /// <summary>Transparent material for windows, shields and slow-zone puddles.</summary>
-        public static Material Glass(Color c, float alpha = 0.45f)
+        public static Material Glass(Color c, float alpha = 0.45f, float smoothness = 0.85f)
         {
-            string key = string.Format("T|{0:F3}|{1:F3}|{2:F3}|{3:F2}", c.r, c.g, c.b, alpha);
+            string key = string.Format("T|{0:F3}|{1:F3}|{2:F3}|{3:F2}|{4:F2}", c.r, c.g, c.b, alpha, smoothness);
             Material cached;
             if (Cache.TryGetValue(key, out cached) && cached != null) return cached;
 
@@ -323,7 +323,7 @@ namespace CartoonRacer
             var m = FromTemplate("CR_Lit_Transparent", Lit);
             m.name = "CR_Glass";
             SetColor(m, col);
-            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 0.85f);
+            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smoothness);
 
             // URP transparent setup (harmless on the Standard fallback).
             if (m.HasProperty("_Surface")) m.SetFloat("_Surface", 1f);

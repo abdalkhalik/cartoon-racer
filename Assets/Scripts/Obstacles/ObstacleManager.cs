@@ -62,6 +62,7 @@ namespace CartoonRacer
             // On ice (surface grip < 0.5), all swinging obstacles run at 60% speed for fairness & readability.
             _swingSpeedScale = roadGrip < 0.5f ? 0.60f : 1.0f;
             _variantSeq = 0;
+            RealHazardMeshes.ClearPools();
             _staticBatchRoot = UseCrafted ? Build.Empty("StaticHazardVisuals", _root).transform : null;
             float half = wp.Width * 0.5f;
 
@@ -858,6 +859,7 @@ namespace CartoonRacer
                     CraftedPart("StandingWater", LayOnRoad(RealHazardMeshes.PuddleWater(_theme, variant), pool, roadTurn), go.transform,
                         Vector3.zero, RealHazardMeshes.RealCraftedMat(), false, true, roadEuler);
                     CutPaint(pool, roadTurn, variant);
+                    RealHazardMeshes.AddPool(pool, roadTurn, variant);
 
                     // Visual-only hazard marker at the roadside edge (no collider).
                     float stakeSide = latOffset >= 0f ? 1f : -1f;

@@ -361,8 +361,29 @@ then mirrors the whole sky from the side and shows the mud when looking straight
 height of the road, so a puddle in a bend is not cut off, and `CutPaint` removes the painted lines inside it.
 The rim takes the colour of the road of that world (`RealHazardMeshes.PuddleRoadColor`), darker where it is wet.
 
-**Waves.** `EvalRealWaterNormals` in `CRWater.shader` uses two wave trains that cross and whose crests wander and
-end. One straight train makes a river look like corduroy.
+**Waves.** Never build waves from cosine trains: one train looks like corduroy and crossing trains look like a
+woven net, above all from far away. `_RealWater` in `CRWater.shader` picks the code: 0 is the 1.3 look, 1 the sea
+and the chocolate (`EvalRealWaterNormals`), 0.25 (`WaterSkyDecorator.RealRipples`) rivers, ponds, swamps and
+lagoons (`EvalRealRipples`). Both real versions use short crests made of noise, rough and smooth patches, and fade
+ripples that are smaller than a pixel. Rivers and ponds also carry two finer trains of ripples close to the camera
+(under about 0.5 m long): without them near water shows big smooth patches and looks like oil. `_BankMirror` is the colour of the banks and trees that calm water mirrors
+low down; its alpha is their height (0 = none). Without it a pond looks like a flat blue disc.
+
+**Boats.** The body that takes part in the race still cuts through wave crests as in 1.3, and that used to put the sea
+inside the open boat. Now only the picture is lifted (`CarVisual.KeepAfloat`) until the whole rim is 0.30 m clear of the
+water, and an invisible lid in the open hull (`AddHullLid`) keeps any water out of it. The sea is therefore drawn after
+the lid (`renderQueue` Geometry + 20). Both looks have this; the physics are untouched.
+
+**Ice.** The ice around a frozen car is frosted (smoothness 0.52). Smooth as a mirror, one of its flat faces threw the
+whole sun back and showed as a white triangle.
+
+**Tyre marks.** Their strips are drawn without lighting and their numbers count as linear light, so `WheelFX.RealMarkColor`
+converts the colour and dims it with the daylight. Rubber must never be lighter than the road, at night too. Only
+furrows in dry sand, earth and snow are a little lighter than the ground.
+A tyre leaves no mark on a puddle: `RealHazardMeshes.OverPool` knows the outline of every puddle on the road.
+
+**Wheat.** Leaf cards must keep their shape: a card is about as wide as it is high. One card stretched over a whole
+field cell turns every ear into a plank. `AddWheatStrip` sets several cards side by side.
 
 **Contact shadows.** `FX/ContactShadow.cs` lays a soft dark spot under every tyre or track and a wide faint one
 under the body. The shadow map only shows the shadow the sun throws to the side; without the spots a car
@@ -370,8 +391,10 @@ seems to hover over a bright road.
 
 **No cross shapes.** Nothing in the game may look like a religious sign: a mast has a slanted boom and stays
 instead of a crossbeam, a telegraph pole carries one arm at the very top and an equal one below it, an antenna
-has four short arms, and the chin strap of a helmet is dark leather (a light strap over the light stripe made a
-white cross on the back of every helmet, also in 1.3).
+has four short arms, a street lamp has no ladder bar under its lantern, and the chin strap of a helmet is dark
+leather (a light strap over the light stripe made a white cross on the back of every helmet, also in 1.3). The star
+on the power-up boxes has five points and no dots around it (both looks), and the hoops of the steel ball are all
+parallel: two hoops at right angles are a cross.
 
 **Level cards.** The menu shows `Resources/UI/Levels/l<nn>_real.jpg` (640x360, real game pictures from the
 driving camera without buttons) when the real look is on, else the 1.3 card `l<nn>.jpg`.
@@ -383,6 +406,20 @@ driving camera without buttons) when the real look is on, else the 1.3 card `l<n
 so the longer levers of a grown vehicle turned it too hard and a giant tank shook itself up into the sky.
 `CarController.SpringPushPoint` divides the lever by the square of the scale, and the springs grow with the
 vehicle so that its wheels stand on the road. At normal size nothing is different.
+
+**The race is that of 1.3.** Every collider of every level is the same in both looks: when the picture of a thing turns
+or grows, its collision box keeps the old place and direction on a child object (`CollisionPart`). Checked for all 28
+levels by writing down every collider in both looks. The only difference left: some house boxes of Neon Downtown are a
+little taller or lower than before, high above the road. Race results still differ a little late in a race, because the physics engine
+rounds differently as soon as anything in the scene changes: the 1.3 look differs from itself just as much
+(65 of 308 result lines) when a few boxes are put far outside the track.
+
+**Phones.** The Android version draws with OpenGL ES 3 only. After a shader change, build the Windows test version with
+`GraphicsDeviceType.OpenGLCore` added and start it with `-force-glcore`: all 28 levels were checked this way in the
+Balanced quality on 2026-12-25. A phone allows 16 textures and 15 outputs per vertex in one shader (used: at most 5 own
+textures and 8 outputs). Positions, photo coordinates and time stay in `float`, because phones calculate `half` with 16
+bits. Compared with 1.3 on the same PC, Balanced needs about the same processor time and 30 to 70 percent more graphics
+time. `DeviceTier` starts weak phones on Light and steps down when a phone gets slow.
 
 **Limits.** At most 1.2 million vertices in the scene of one level on Best (count of all mesh renderers),
 and no level slower than 1.3 on the Light tier, which never shows the real look.
