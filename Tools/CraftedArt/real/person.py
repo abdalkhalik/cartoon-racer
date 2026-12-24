@@ -341,7 +341,7 @@ def hairdo(secs, hi):
 def collar(sec, hi, r0, R0, col, bump): # a rolled collar round the neck, open at the front for the jacket
     n, m = ((72, 16) if KIND == 'pilot' else (40, 12)) if hi else (18, 6); P, Q, UV, T = [], [], [], []; neck = V0[np.unique(F[(ch == TORSO) | (ch == HEAD)])]; neck = neck[(np.abs(neck[:, 1] - 1.492 - .10 * neck[:, 2]) < .010) & (np.abs(neck[:, 0]) < .09)]; cx, cz = 0, (neck[:, 2].max() + neck[:, 2].min()) / 2; wx, wz = np.abs(neck[:, 0]).max() + .006, np.ptp(neck[:, 2]) / 2 + .008; print('neck', wx, wz); gap = .30 if KIND == 'pilot' else 0
     for i in range(n + 1):
-        f = gap + (2 * np.pi - 2 * gap) * i / n; fade = 1 if not gap else np.clip(min(i, n - i) / 2.5 + .35, 0, 1); d = np.array([np.sin(f), 0, np.cos(f)]); c = np.array([cx + d[0] * (wx * .98 + r0 * .30), 1.446 - .20 * d[2] * wz - (.012 if gap else 0) * max(0, d[2]), cz + d[2] * (wz * .98 + r0 * .30)])
+        f = gap + (2 * np.pi - 2 * gap) * i / n; fade = 1 if not gap else np.sqrt(np.clip(min(i, n - i) / 3.5, .0004, 1)); d = np.array([np.sin(f), 0, np.cos(f)]); c = np.array([cx + d[0] * (wx * .98 + r0 * .30), 1.446 - .20 * d[2] * wz - (.012 if gap else 0) * max(0, d[2]), cz + d[2] * (wz * .98 + r0 * .30)])
         for j in range(m + 1): a = 2 * np.pi * j / m; v = d * np.cos(a) + np.array([0, 1., 0]) * np.sin(a); rr_ = r0 * fade + bump * (float(noise1(np.array([[f * 7, a * 1.6 + 5, 3.]]))[0]) + .8 * float(noise1(np.array([[f * 19, a * 3.5 + 5, 8.]]))[0]) - .9) * 2; P.append(c + v * rr_ * [1, 1.15, 1]); Q.append(v); UV.append([f * .065 / .25, a * r0 / .25])
     for i in range(n):
         for j in range(m): a = i * (m + 1) + j; T += [[a, a + 1, a + m + 1], [a + 1, a + m + 2, a + m + 1]]

@@ -126,7 +126,7 @@ export function buildRider(id) {
   const gs = (x, y, z) => { const zz = z - 0.104 + x * x * 7.5, w = 0.069, hh = 0.036 - 0.010 * Math.exp(-((x / 0.016) ** 2)) * (y < 0.004 ? 1 : 0); const a = Math.abs(x) - w + 0.02, b = Math.abs(y - 0.004) - hh + 0.02; return [Math.hypot(Math.max(a, 0), Math.max(b, 0)) + Math.min(Math.max(a, b), 0) - 0.02, zz]; };
   P({ sec: 'goggles', f: HD((x, y, z) => { const [a, zz] = gs(x, y, z); return smax(smax(a, Math.abs(zz) - 0.0135, 0.006), -(a + 0.0085), 0.003); }), lo: L(-0.08, -0.045, 0.04), hi: L(0.08, 0.055, 0.13), h: 0.0042, tris: 620, mat: M(r.suit === 'jacket' ? '#7a5530' : '#1d1f26', 0.45), bones: ['head'] });
   P({ sec: 'goggles', f: HD((x, y, z) => { const [a, zz] = gs(x, y, z); return smax(a + 0.006, Math.abs(zz - 0.007) - 0.0016, 0.001); }), lo: L(-0.08, -0.045, 0.045), hi: L(0.08, 0.055, 0.13), h: 0.0045, tris: 200, mat: LENS, bones: ['head'] });
-  band('helmet', hO, M(r.b, 0.3), M(r.d, 0.3));
+  band('helmet', hO, M('#3a2415', 0.3), M(r.d, 0.3)); // dark leather: a light strap across the light stripe looks like a cross
   const fc = U(0.02, grow(skull, 0.0145), both(ell([0.076, -0.03, 0.002], [0.017, 0.05, 0.036]))), fcap = cut(0.006, fc, grow(skull, 0.004), rot(box([0, 0, 0.1], [0.062, 0.078, 0.12], 0.04), [0, -0.025, 0.022], 0), (x, y, z) => y + 0.088 - z * 0.3);
   P({ sec: 'flycap', f: HD(wrinkle(fcap, 0.002, [[[0, 0.08, 0], [1, 0, 0], 0.1, 60, 0.6]])), lo: L(-0.115, -0.11, -0.13), hi: L(0.115, 0.15, 0.12), h: 0.0052, tris: 1500, mat: M('#6a3c1f', 0.45), regions: [{ g: (x) => 0.0035 * hs - Math.abs(Math.abs(x - C[0]) - 0.026 * hs), m: M('#4a2914', 0.4) }], bones: ['head'], sharp: 6 });
   band('flycap', fc, M('#3c2413', 0.3), M(r.d, 0.3));
