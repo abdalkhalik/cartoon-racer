@@ -49,3 +49,7 @@ crashlytics-build.properties
 # Crafted art tool: three.js is only used for previews (npm install)
 /Tools/CraftedArt/node_modules/
 /Tools/CraftedArt/out/
+
+# Downloaded sources for the real look (CC0, about 430 MB): Poly Haven photos, MakeHuman body and assets
+/Tools/CraftedArt/real/source/
+/Tools/CraftedArt/real/__pycache__/
