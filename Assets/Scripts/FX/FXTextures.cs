@@ -26,6 +26,10 @@ namespace CartoonRacer
         static Texture2D _scorchMark;
         static Texture2D _portalSwirl;
         static Texture2D _vortexRing;
+        static Texture2D _realDustSheet;
+        static Texture2D _realWaterDrop;
+        static Texture2D _realSplashFan;
+        static Texture2D _realLensDrop;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics()
@@ -45,6 +49,10 @@ namespace CartoonRacer
             _scorchMark = null;
             _portalSwirl = null;
             _vortexRing = null;
+            _realDustSheet = null;
+            _realWaterDrop = null;
+            _realSplashFan = null;
+            _realLensDrop = null;
         }
 
         /// <summary>Destroys the generated textures while the graphics device is still alive.</summary>
@@ -56,6 +64,8 @@ namespace CartoonRacer
             Release(ref _hexGrid); Release(ref _fresnelRim); Release(ref _sparkleStar);
             Release(ref _oilSlick); Release(ref _scorchMark); Release(ref _portalSwirl);
             Release(ref _vortexRing);
+            Release(ref _realDustSheet); Release(ref _realWaterDrop);
+            Release(ref _realSplashFan); Release(ref _realLensDrop);
         }
 
         static void Release(ref Texture2D tex)
@@ -211,6 +221,49 @@ namespace CartoonRacer
             {
                 if (_vortexRing == null) _vortexRing = BuildVortexRing();
                 return _vortexRing;
+            }
+        }
+
+        /// <summary>
+        /// 4x4 atlas of 128 px soft, irregular street-dust/smoke frames built from layered turbulent
+        /// noise (512x512, straight alpha) with sunlit upper billows and darker undersides.
+        /// </summary>
+        public static Texture2D RealDustSheet
+        {
+            get
+            {
+                if (_realDustSheet == null) _realDustSheet = BuildRealDustSheet();
+                return _realDustSheet;
+            }
+        }
+
+        /// <summary>Stretched water droplet with a bright refractive core and darker contrasting rim.</summary>
+        public static Texture2D RealWaterDrop
+        {
+            get
+            {
+                if (_realWaterDrop == null) _realWaterDrop = BuildRealWaterDrop();
+                return _realWaterDrop;
+            }
+        }
+
+        /// <summary>128x128 opening fan splash sheet breaking into irregular fingers and stray drops.</summary>
+        public static Texture2D RealSplashFan
+        {
+            get
+            {
+                if (_realSplashFan == null) _realSplashFan = BuildRealSplashFan();
+                return _realSplashFan;
+            }
+        }
+
+        /// <summary>64x64 tiny refractive water bead for Best-tier camera lens splashes.</summary>
+        public static Texture2D RealLensDrop
+        {
+            get
+            {
+                if (_realLensDrop == null) _realLensDrop = BuildRealLensDrop();
+                return _realLensDrop;
             }
         }
 
@@ -824,6 +877,228 @@ namespace CartoonRacer
             }
 
             return MakeSizedTexture("FX_Tex_VortexRing", res, pixels, TextureWrapMode.Clamp, TextureWrapMode.Clamp, 1);
+        }
+
+        static Texture2D BuildRealDustSheet()
+        {
+            const int tiles = 4;
+            const int cell = 128;
+            const int atlasRes = tiles * cell; // 512x512
+            var pixels = new Color32[atlasRes * atlasRes];
+            float invCell = 1f / (cell - 1);
+
+            for (int ty = 0; ty < tiles; ty++)
+            {
+                for (int tx = 0; tx < tiles; tx++)
+                {
+                    int frame = ty * tiles + tx;
+                    float seedX = 17.3f + Hash2D(frame * 7 + 3, 19) * 140f;
+                    float seedY = 31.7f + Hash2D(frame * 11 + 5, 43) * 140f;
+                    float stretchX = Mathf.Lerp(0.86f, 1.18f, Hash2D(frame, 61));
+                    float stretchY = Mathf.Lerp(0.86f, 1.16f, Hash2D(frame, 83));
+                    float shiftX = (Hash2D(frame, 101) - 0.5f) * 0.16f;
+                    float shiftY = (Hash2D(frame, 127) - 0.5f) * 0.12f;
+                    float rot = (Hash2D(frame, 149) - 0.5f) * 1.2f;
+                    float cr = Mathf.Cos(rot);
+                    float sr = Mathf.Sin(rot);
+
+                    int baseX = tx * cell;
+                    int baseY = ty * cell;
+
+                    for (int ly = 0; ly < cell; ly++)
+                    {
+                        float ny = ly * invCell * 2f - 1f;
+                        int py = baseY + ly;
+                        int row = py * atlasRes;
+
+                        for (int lx = 0; lx < cell; lx++)
+                        {
+                            float nx = lx * invCell * 2f - 1f;
+                            float qx = (nx - shiftX) * stretchX;
+                            float qy = (ny - shiftY) * stretchY;
+                            float rx = qx * cr - qy * sr;
+                            float ry = qx * sr + qy * cr;
+
+                            // Domain-warped 4-octave layered turbulent noise for wispy irregular dust.
+                            float warpX = SmoothNoise(rx * 2.2f + seedX, ry * 2.2f + seedY) - 0.5f;
+                            float warpY = SmoothNoise(rx * 2.2f + seedX + 23.4f, ry * 2.2f + seedY + 11.8f) - 0.5f;
+                            float wx = rx + warpX * 0.48f;
+                            float wy = ry + warpY * 0.48f;
+
+                            float n1 = SmoothNoise(wx * 2.1f + seedX + 4.1f, wy * 2.1f + seedY + 7.9f);
+                            float n2 = SmoothNoise(wx * 4.3f + seedX + 19.3f, wy * 4.3f + seedY + 2.7f);
+                            float n3 = SmoothNoise(wx * 8.6f + seedX + 37.5f, wy * 8.6f + seedY + 15.2f);
+                            float n4 = SmoothNoise(wx * 16.5f + seedX + 53.1f, wy * 16.5f + seedY + 41.3f);
+                            float fbm = n1 * 0.46f + n2 * 0.28f + n3 * 0.16f + n4 * 0.10f;
+
+                            // Turbulent ridge variation breaks up circular symmetry into organic smoke lobes.
+                            float turb = 1f - Mathf.Abs(n2 * 2f - 1f);
+                            float rad = Mathf.Sqrt(rx * rx + ry * ry);
+                            float perturbed = rad + (0.52f - fbm) * 0.62f + (0.45f - turb) * 0.18f;
+
+                            float body = 1f - SmoothStep(0.14f, 0.86f, perturbed);
+                            float wispy = Mathf.Lerp(0.55f, 1.0f, SmoothStep(0.24f, 0.78f, fbm));
+
+                            // Generous zero-alpha guard inside every 128 px tile prevents atlas bleeding across mips.
+                            float cellEdge = Mathf.Max(Mathf.Abs(nx), Mathf.Abs(ny));
+                            float borderGuard = 1f - SmoothStep(0.76f, 0.90f, cellEdge);
+                            float radialGuard = 1f - SmoothStep(0.78f, 0.94f, Mathf.Sqrt(nx * nx + ny * ny));
+                            float alpha = Mathf.Clamp01(body * wispy * borderGuard * radialGuard);
+                            alpha = alpha * alpha * (3f - 2f * alpha);
+
+                            // Straight-alpha directional shading: bright sunlit upper lobes, darker lower side.
+                            float topGrad = Mathf.Clamp01(0.5f + ny * 0.55f);
+                            float billow = Mathf.Clamp01((n1 - n2) * 0.65f + 0.5f);
+                            float shade = Mathf.Lerp(0.56f, 1.00f, topGrad * 0.72f + billow * 0.28f);
+                            // Subtle warm sunlit top vs slightly cooler-shadowed underside (kept neutral enough for tinting).
+                            float rCol = Mathf.Clamp01(shade * Mathf.Lerp(0.95f, 1.04f, topGrad));
+                            float gCol = Mathf.Clamp01(shade * Mathf.Lerp(0.94f, 1.01f, topGrad));
+                            float bCol = Mathf.Clamp01(shade * Mathf.Lerp(0.93f, 0.97f, topGrad));
+
+                            pixels[row + baseX + lx] = new Color32(ToByte(rCol), ToByte(gCol), ToByte(bCol), ToByte(alpha));
+                        }
+                    }
+                }
+            }
+
+            return MakeSizedTexture("FX_Tex_RealDustSheet", atlasRes, pixels, TextureWrapMode.Clamp, TextureWrapMode.Clamp, 1);
+        }
+
+        static Texture2D BuildRealWaterDrop()
+        {
+            // Stretched billboard aligns U (X) with velocity; fake refractive look via bright core + dark rim.
+            var pixels = new Color32[Size * Size];
+            float inv = 1f / (Size - 1);
+
+            for (int y = 0; y < Size; y++)
+            {
+                float ny = y * inv * 2f - 1f;
+                float ay = Mathf.Abs(ny);
+                for (int x = 0; x < Size; x++)
+                {
+                    float nx = x * inv * 2f - 1f;
+                    float ax = Mathf.Abs(nx);
+
+                    // Teardrop-stretched outline: wider toward +X head, tapering smoothly to -X tail.
+                    float headT = Mathf.Clamp01((nx + 0.92f) / 1.84f);
+                    float halfWidth = Mathf.Lerp(0.08f, 0.54f, Mathf.Pow(headT, 0.65f))
+                                    * (1f - SmoothStep(0.55f, 0.96f, nx));
+                    float wobble = (SmoothNoise(nx * 4.5f + 9.1f, ny * 4.5f + 3.7f) - 0.5f) * 0.08f;
+                    float yNorm = halfWidth > 0.005f ? (ay + wobble) / halfWidth : 4f;
+
+                    float shape = (1f - SmoothStep(0.68f, 1.02f, yNorm))
+                                * SmoothStep(-0.95f, -0.72f, nx)
+                                * (1f - SmoothStep(0.76f, 0.95f, nx));
+                    float border = (1f - SmoothStep(0.84f, 0.98f, ax)) * (1f - SmoothStep(0.84f, 0.98f, ay));
+                    float alpha = Mathf.Clamp01(shape * border);
+
+                    // Bright refractive highlight core with a crisp darker silhouette rim.
+                    float core = 1f - SmoothStep(0.18f, 0.68f, yNorm);
+                    float rim = SmoothStep(0.54f, 0.88f, yNorm);
+                    float lum = Mathf.Clamp01(0.98f * core + 0.30f * (1f - core) - 0.14f * rim);
+                    float rCol = Mathf.Clamp01(lum * 0.92f + 0.06f * core);
+                    float gCol = Mathf.Clamp01(lum * 0.96f + 0.04f * core);
+                    float bCol = Mathf.Clamp01(lum * 1.00f + 0.02f * core);
+
+                    pixels[y * Size + x] = new Color32(ToByte(rCol), ToByte(gCol), ToByte(bCol), ToByte(alpha * 0.92f));
+                }
+            }
+
+            return MakeTexture("FX_Tex_RealWaterDrop", pixels, TextureWrapMode.Clamp, TextureWrapMode.Clamp, 1);
+        }
+
+        static Texture2D BuildRealSplashFan()
+        {
+            // Opening fan sheet of breaking water ribbons and stray drops (base near bottom-center, arcs upward).
+            const int res = 128;
+            var pixels = new Color32[res * res];
+            float inv = 1f / (res - 1);
+
+            for (int y = 0; y < res; y++)
+            {
+                float ny = y * inv * 2f - 1f;
+                for (int x = 0; x < res; x++)
+                {
+                    float nx = x * inv * 2f - 1f;
+                    float dx = nx;
+                    float dy = ny + 0.84f; // fan pivot near bottom-center
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    float ang = Mathf.Atan2(dx, Mathf.Max(0.001f, dy)); // 0 straight up, +-1 rad sideways
+
+                    // Fan sector +-62 deg from +Y with organic wavy edges.
+                    float angNoise = (SmoothNoise(ang * 5.2f + 4.3f, r * 2.4f + 8.1f) - 0.5f) * 0.24f;
+                    float sector = 1f - SmoothStep(0.76f, 1.08f, Mathf.Abs(ang) + angNoise);
+
+                    // Radial water fingers & lacy holes that break apart cleanly toward the outer arc.
+                    float streaks = SmoothNoise(ang * 14.0f + 12.7f, r * 3.2f + 1.9f);
+                    float fine = SmoothNoise(nx * 10.5f + 29.1f, ny * 10.5f + 17.4f);
+                    float outerReach = 1.48f + (streaks - 0.5f) * 0.42f + (fine - 0.5f) * 0.20f;
+
+                    float radialIn = SmoothStep(0.06f, 0.28f, r);
+                    float radialOut = 1f - SmoothStep(outerReach * 0.58f, outerReach, r);
+                    float sheetDensity = SmoothStep(0.24f + r * 0.22f, 0.78f, streaks * 0.65f + fine * 0.35f);
+
+                    // Detached spray droplets along the breaking fan crest.
+                    float crestBand = SmoothStep(0.72f, 1.05f, r) * (1f - SmoothStep(1.22f, 1.68f, r));
+                    float specks = SmoothStep(0.68f, 0.84f, fine) * crestBand * sector;
+
+                    float edgeGuard = (1f - SmoothStep(0.84f, 0.98f, Mathf.Abs(nx)))
+                                    * (1f - SmoothStep(0.84f, 0.98f, Mathf.Abs(ny)));
+                    float body = sector * radialIn * radialOut * (0.28f + 0.72f * sheetDensity);
+                    float alpha = Mathf.Clamp01((body + specks * 0.85f) * edgeGuard);
+
+                    // Bright sunlit spray core with darker refractive edges on water fingers.
+                    float coreMask = SmoothStep(0.32f, 0.76f, body + specks * 0.6f);
+                    float rimDark = SmoothStep(0.08f, 0.35f, alpha) * (1f - coreMask);
+                    float lum = Mathf.Clamp01(Mathf.Lerp(0.42f, 0.98f, coreMask) - rimDark * 0.18f);
+                    float rCol = Mathf.Clamp01(lum * 0.93f);
+                    float gCol = Mathf.Clamp01(lum * 0.97f);
+                    float bCol = Mathf.Clamp01(lum * 1.00f);
+
+                    pixels[y * res + x] = new Color32(ToByte(rCol), ToByte(gCol), ToByte(bCol), ToByte(alpha * 0.82f));
+                }
+            }
+
+            return MakeSizedTexture("FX_Tex_RealSplashFan", res, pixels, TextureWrapMode.Clamp, TextureWrapMode.Clamp, 1);
+        }
+
+        static Texture2D BuildRealLensDrop()
+        {
+            var pixels = new Color32[Size * Size];
+            float inv = 1f / (Size - 1);
+
+            for (int y = 0; y < Size; y++)
+            {
+                float ny = y * inv * 2f - 1f;
+                for (int x = 0; x < Size; x++)
+                {
+                    float nx = x * inv * 2f - 1f;
+                    // Subtle gravity-weighted bead profile.
+                    float rx = nx * (1.0f + Mathf.Max(0f, ny) * 0.16f);
+                    float r = Mathf.Sqrt(rx * rx + ny * ny);
+
+                    float inside = 1f - SmoothStep(0.74f, 0.92f, r);
+                    float outerRim = SmoothStep(0.58f, 0.80f, r) * inside;
+                    float specDist = Mathf.Sqrt((nx + 0.26f) * (nx + 0.26f) + (ny - 0.28f) * (ny - 0.28f));
+                    float spec = 1f - SmoothStep(0.06f, 0.30f, specDist);
+                    float causticDist = Mathf.Sqrt(nx * nx + (ny + 0.44f) * (ny + 0.44f));
+                    float caustic = (1f - SmoothStep(0.04f, 0.44f, causticDist)) * inside;
+
+                    float border = 1f - SmoothStep(0.86f, 0.98f, Mathf.Sqrt(nx * nx + ny * ny));
+                    float alpha = Mathf.Clamp01((inside * 0.14f + outerRim * 0.48f + spec * 0.78f + caustic * 0.42f) * border);
+
+                    // Dark refractive rim with crisp white specular glint and warm lower caustic.
+                    float bright = Mathf.Clamp01(spec * 1.0f + caustic * 0.75f);
+                    float baseLum = Mathf.Lerp(0.32f, 0.98f, bright);
+                    float rCol = Mathf.Clamp01(baseLum * 0.94f + caustic * 0.06f);
+                    float gCol = Mathf.Clamp01(baseLum * 0.97f + caustic * 0.03f);
+                    float bCol = Mathf.Clamp01(baseLum * 1.00f);
+
+                    pixels[y * Size + x] = new Color32(ToByte(rCol), ToByte(gCol), ToByte(bCol), ToByte(alpha));
+                }
+            }
+
+            return MakeTexture("FX_Tex_RealLensDrop", pixels, TextureWrapMode.Clamp, TextureWrapMode.Clamp, 1);
         }
 
         static Texture2D MakeSizedTexture(string name, int res, Color32[] pixels, TextureWrapMode wrapU, TextureWrapMode wrapV, int aniso)

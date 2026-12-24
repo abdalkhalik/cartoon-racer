@@ -99,6 +99,7 @@ namespace CartoonRacer
 
         CarController _controller;
         bool _controllerChecked;
+        int _awakeFrame = -1;
         bool _craftedRestCached;
         Vector3 _forkRestPos;
         Quaternion _forkRestRot = Quaternion.identity;
@@ -125,9 +126,32 @@ namespace CartoonRacer
         // Per-wheel rest pose, suspension smoothing & multi-radius spin buffers (allocated once).
         bool _wheelCachesReady;
         Vector3[] _wheelRestPos;
+        Vector3[] _wheelRestCarPos;
         float[] _wheelComp;
+        float[] _wheelVertOffset;
         float[] _wheelSpins;
+        float[] _wheelYawDeg;
         bool[] _wheelIsFront;
+        bool[] _wheelIsGrounded;
+        bool[] _wheelWasGrounded;
+        float[] _wheelRemainders;
+        float[] _wheelFloorRemainders;
+        float _wheelbaseMidZ;
+
+        // Real-look sprung body motion & wheel brake-lock state (allocated lazily only when RealLook.Active).
+        const float AirWheelDroopM = 0.09f;
+        const float AckermannInnerBoost = 1.15f;
+        const float HardBrakeLockThresholdMs2 = 9.0f;
+        const float HardBrakeSpinRatio = 0.35f;
+        const float MaxSteerAtBumpLimitDeg = 20.0f;
+        const float SteerLimitTopM = 0.045f;
+        BodyMotion _bodyMotion;
+        bool _bodyMotionApplied;
+        bool _rootRestCached;
+        Vector3 _rootRestPos;
+        Quaternion _rootRestRot = Quaternion.identity;
+        float _frontBrakeLock;
+        float _rearBrakeLock;
 
         // Base vs active upgrade renderer tracking so UpgradeParts.Apply can replace parts cleanly.
         MeshRenderer[] _baseBodyRenderers;
@@ -148,8 +172,50 @@ namespace CartoonRacer
 
         void Awake()
         {
+            _awakeFrame = Time.frameCount;
             if (Root == null) Root = transform;
             BaseScale = Root.localScale;
+            CacheRootRestPose();
+        }
+
+        void CacheRootRestPose()
+        {
+            if (_rootRestCached || Root == null) return;
+            _rootRestPos = Root.localPosition;
+            _rootRestRot = Root.localRotation;
+            _rootRestCached = true;
+        }
+
+        bool IsRealCar()
+        {
+            if (!RealLook.Active) return false;
+            EnsureController();
+            return _controller != null && _controller.Vehicle == VehicleType.Car;
+        }
+
+        /// <summary>Resets sprung body motion state (e.g. after teleport or respawn).</summary>
+        public void ResetBodyMotion()
+        {
+            if (_bodyMotion != null) _bodyMotion.Reset();
+            _frontBrakeLock = 0f;
+            _rearBrakeLock = 0f;
+            if (_wheelVertOffset != null)
+            {
+                for (int i = 0; i < _wheelVertOffset.Length; i++)
+                {
+                    _wheelVertOffset[i] = 0f;
+                    if (_wheelIsGrounded != null && i < _wheelIsGrounded.Length) _wheelIsGrounded[i] = false;
+                    if (_wheelWasGrounded != null && i < _wheelWasGrounded.Length) _wheelWasGrounded[i] = false;
+                    if (_wheelRemainders != null && i < _wheelRemainders.Length) _wheelRemainders[i] = 0f;
+                    if (_wheelFloorRemainders != null && i < _wheelFloorRemainders.Length) _wheelFloorRemainders[i] = 0f;
+                }
+            }
+            if (_bodyMotionApplied && Root != null && _rootRestCached)
+            {
+                Root.localPosition = _rootRestPos;
+                Root.localRotation = _rootRestRot;
+                _bodyMotionApplied = false;
+            }
         }
 
         float _bankRoll;
@@ -159,6 +225,137 @@ namespace CartoonRacer
         public void ApplyBank(float steer, float verticalVel, float rollDegrees, float dt)
         {
             if (Root == null) return;
+
+            if (IsRealCar())
+            {
+                CacheRootRestPose();
+                if (!_wheelCachesReady || _wheelRestCarPos == null || _wheelRestCarPos.Length != (Wheels != null ? Wheels.Length : 0))
+                    CacheWheelBuffers();
+
+                if (_bodyMotion == null) _bodyMotion = new BodyMotion();
+                bool onPaving = _controller.IsGrounded && !_controller.IsOffRoad;
+                _bodyMotion.Step(
+                    dt,
+                    _controller.AccelLocal,
+                    _controller.WheelCompression,
+                    _controller.IsGrounded,
+                    _controller.LandImpact,
+                    _controller.HitLocal,
+                    _controller.SpeedFactor,
+                    onPaving);
+
+                // Measure upward arch remainders against the base sprung pose and lift the body
+                // at those corners with a fast bump-stop spring so tyres neither cut the wings
+                // nor sink into the road.
+                Vector3 pivot = BodyPivot();
+                Quaternion baseRot = Quaternion.Euler(_bodyMotion.BasePitchDeg, 0f, _bodyMotion.BaseRollDeg);
+                Vector3 baseUp = baseRot * Vector3.up;
+                float invBaseUpY = 1f / Mathf.Max(0.25f, baseUp.y);
+                int wheelCount = Wheels != null ? Wheels.Length : 0;
+
+                for (int i = 0; i < wheelCount; i++)
+                {
+                    if (Wheels[i] == null || !_wheelIsGrounded[i])
+                    {
+                        _wheelRemainders[i] = 0f;
+                        continue;
+                    }
+                    float desiredCarY = _wheelRestCarPos[i].y + _wheelVertOffset[i];
+                    float rawRelUp = MeasureWheelRelUp(i, desiredCarY, pivot, baseRot, baseUp, _bodyMotion.BaseHeave);
+                    float clampedRelUp = BodyMotion.SoftClamp(
+                        rawRelUp,
+                        -BodyMotion.MaxWheelDownRelM,
+                        BodyMotion.MaxWheelUpRelM,
+                        BodyMotion.WheelSoftClampZoneM);
+                    _wheelRemainders[i] = rawRelUp > clampedRelUp ? (rawRelUp - clampedRelUp) * invBaseUpY : 0f;
+                }
+
+                float bumpTargetHeave, bumpTargetPitchDeg, bumpTargetRollDeg;
+                SolveBumpStopTargets(
+                    _wheelRemainders,
+                    0f,
+                    0f,
+                    out bumpTargetHeave,
+                    out bumpTargetPitchDeg,
+                    out bumpTargetRollDeg);
+
+                _bodyMotion.StepBumpStop(dt, bumpTargetHeave, bumpTargetPitchDeg, bumpTargetRollDeg);
+
+                // If a sudden bump/landing still pushes any grounded wheel above its arch limit
+                // before the fast spring finishes rising, engage the bump-stop floor so the tyre
+                // bottom stays within 0.01 m of the road while grounded.
+                Quaternion bodyRot = Quaternion.Euler(_bodyMotion.PitchDeg, 0f, _bodyMotion.RollDeg);
+                Vector3 bodyUp = bodyRot * Vector3.up;
+                float invBodyUpY = 1f / Mathf.Max(0.25f, bodyUp.y);
+                bool needFloor = false;
+
+                for (int i = 0; i < wheelCount; i++)
+                {
+                    if (Wheels[i] == null || !_wheelIsGrounded[i])
+                    {
+                        _wheelFloorRemainders[i] = 0f;
+                        continue;
+                    }
+                    float desiredCarY = _wheelRestCarPos[i].y + _wheelVertOffset[i];
+                    float rawRelUp = MeasureWheelRelUp(i, desiredCarY, pivot, bodyRot, bodyUp, _bodyMotion.Heave);
+                    float over = rawRelUp - BodyMotion.MaxWheelUpRelM;
+                    if (over > 0.0005f)
+                    {
+                        _wheelFloorRemainders[i] = over * invBodyUpY;
+                        needFloor = true;
+                    }
+                    else
+                    {
+                        _wheelFloorRemainders[i] = 0f;
+                    }
+                }
+
+                if (needFloor)
+                {
+                    float addHeave, addPitchDeg, addRollDeg;
+                    SolveBumpStopTargets(
+                        _wheelFloorRemainders,
+                        _bodyMotion.BumpPitchDeg,
+                        _bodyMotion.BumpRollDeg,
+                        out addHeave,
+                        out addPitchDeg,
+                        out addRollDeg);
+                    _bodyMotion.EnforceBumpStopFloor(addHeave, addPitchDeg, addRollDeg);
+
+                    bodyRot = Quaternion.Euler(_bodyMotion.PitchDeg, 0f, _bodyMotion.RollDeg);
+                    bodyUp = bodyRot * Vector3.up;
+
+                    float maxResidual = 0f;
+                    for (int i = 0; i < wheelCount; i++)
+                    {
+                        if (Wheels[i] == null || !_wheelIsGrounded[i]) continue;
+                        float desiredCarY = _wheelRestCarPos[i].y + _wheelVertOffset[i];
+                        float rawRelUp = MeasureWheelRelUp(i, desiredCarY, pivot, bodyRot, bodyUp, _bodyMotion.Heave);
+                        float over = rawRelUp - BodyMotion.MaxWheelUpRelM;
+                        if (over > maxResidual) maxResidual = over;
+                    }
+                    if (maxResidual > 0.0005f)
+                    {
+                        _bodyMotion.EnforceBumpStopFloor(maxResidual / Mathf.Max(0.25f, bodyUp.y), 0f, 0f);
+                        bodyRot = Quaternion.Euler(_bodyMotion.PitchDeg, 0f, _bodyMotion.RollDeg);
+                    }
+                }
+
+                Root.localRotation = bodyRot * _rootRestRot;
+                Root.localPosition = pivot + bodyRot * (_rootRestPos - pivot) + new Vector3(0f, _bodyMotion.Heave, 0f);
+                _bodyMotionApplied = true;
+
+                // Keep all wheel nodes counter-transformed under the sprung body on the same frame.
+                ApplyRealWheelTransforms();
+                return;
+            }
+
+            if (_bodyMotionApplied)
+            {
+                if (_rootRestCached) Root.localPosition = _rootRestPos;
+                _bodyMotionApplied = false;
+            }
+
             _bankRoll = Mathf.Lerp(_bankRoll, -steer * rollDegrees, 5f * dt);
             _bankPitch = Mathf.Lerp(_bankPitch, Mathf.Clamp(-verticalVel * 3f, -12f, 12f), 4f * dt);
             Root.localRotation = Quaternion.Euler(_bankPitch, 0f, _bankRoll);
@@ -197,25 +394,49 @@ namespace CartoonRacer
 
         void CacheWheelBuffers()
         {
+            CacheRootRestPose();
             int count = Wheels != null ? Wheels.Length : 0;
             _wheelRestPos = new Vector3[count];
+            _wheelRestCarPos = new Vector3[count];
             _wheelComp = new float[count];
+            _wheelVertOffset = new float[count];
             _wheelSpins = new float[count];
+            _wheelYawDeg = new float[count];
             _wheelIsFront = new bool[count];
+            _wheelIsGrounded = new bool[count];
+            _wheelWasGrounded = new bool[count];
+            _wheelRemainders = new float[count];
+            _wheelFloorRemainders = new float[count];
+
+            Transform carSpace = Root != null && Root.parent != null ? Root.parent : Root;
+            float zSum = 0f;
+            int zCount = 0;
+
             for (int i = 0; i < count; i++)
             {
                 Transform w = Wheels[i];
                 _wheelRestPos[i] = w != null ? w.localPosition : Vector3.zero;
+                _wheelRestCarPos[i] = (w != null && carSpace != null)
+                    ? carSpace.InverseTransformPoint(w.position)
+                    : _wheelRestPos[i];
                 _wheelIsFront[i] = w != null && FrontWheels != null && System.Array.IndexOf(FrontWheels, w) >= 0;
+                if (w != null)
+                {
+                    zSum += _wheelRestCarPos[i].z;
+                    zCount++;
+                }
             }
+            _wheelbaseMidZ = zCount > 0 ? zSum / zCount : 0f;
             _wheelCachesReady = true;
         }
 
         void EnsureController()
         {
+            if (_controller != null) return;
             if (_controllerChecked) return;
             _controller = GetComponentInParent<CarController>();
-            _controllerChecked = true;
+            if (_controller != null || Time.frameCount != _awakeFrame)
+                _controllerChecked = true;
         }
 
         /// <summary>Records the base crafted renderer arrays so upgrades can be swapped cleanly.</summary>
@@ -331,6 +552,28 @@ namespace CartoonRacer
                 return;
             }
 
+            if (IsRealCar())
+            {
+                if (!_wheelCachesReady || _wheelRestCarPos == null || _wheelRestCarPos.Length != Wheels.Length)
+                    CacheWheelBuffers();
+
+                _steerAngle = Mathf.Lerp(_steerAngle, steer * 26f, 12f * safeDt);
+                float frontSpinScale, rearSpinScale;
+                ComputeRealBrakeLockScales(forwardSpeed, safeDt, out frontSpinScale, out rearSpinScale);
+                UpdateRealPerWheelSuspension(safeDt);
+
+                for (int i = 0; i < Wheels.Length; i++)
+                {
+                    if (Wheels[i] == null) continue;
+                    bool isFront = _wheelIsFront[i];
+                    float spinScale = isFront ? frontSpinScale : rearSpinScale;
+                    _wheelSpins[i] += forwardSpeed * spinScale * 1.6f * Mathf.Rad2Deg * safeDt / 60f;
+                    _wheelYawDeg[i] = isFront ? ApplyAckermann(_steerAngle, _wheelRestCarPos[i].x) : 0f;
+                }
+                ApplyRealWheelTransforms();
+                return;
+            }
+
             _wheelSpin += forwardSpeed * 1.6f * Mathf.Rad2Deg * safeDt / 60f;
             _steerAngle = Mathf.Lerp(_steerAngle, steer * 26f, 12f * safeDt);
 
@@ -428,6 +671,30 @@ namespace CartoonRacer
             float defaultRadius = Mathf.Max(0.05f, CraftedWheelRadius);
             bool hasPerWheelRadii = CraftedWheelRadii != null && CraftedWheelRadii.Length > 0;
 
+            if (IsRealCar())
+            {
+                float frontSpinScale, rearSpinScale;
+                ComputeRealBrakeLockScales(forwardSpeed, safeDt, out frontSpinScale, out rearSpinScale);
+
+                for (int i = 0; i < Wheels.Length; i++)
+                {
+                    if (Wheels[i] == null) continue;
+                    float r = (hasPerWheelRadii && i < CraftedWheelRadii.Length)
+                        ? Mathf.Max(0.05f, CraftedWheelRadii[i])
+                        : defaultRadius;
+                    bool isFront = _wheelIsFront[i];
+                    float spinScale = isFront ? frontSpinScale : rearSpinScale;
+                    _wheelSpins[i] = Mathf.Repeat(_wheelSpins[i] + (forwardSpeed * spinScale / r) * Mathf.Rad2Deg * safeDt, 360f);
+                    _wheelYawDeg[i] = (steerFrontNodes && isFront)
+                        ? ApplyAckermann(_steerAngle, _wheelRestCarPos[i].x)
+                        : 0f;
+                }
+
+                UpdateRealPerWheelSuspension(safeDt);
+                ApplyRealWheelTransforms();
+                return;
+            }
+
             // Crafted wheels spin about local X only (positive X rolls top forward along +Z).
             if (!hasPerWheelRadii)
                 _wheelSpin = Mathf.Repeat(_wheelSpin + (forwardSpeed / defaultRadius) * Mathf.Rad2Deg * safeDt, 360f);
@@ -503,10 +770,319 @@ namespace CartoonRacer
             }
         }
 
+        static float ApplyAckermann(float steerDeg, float wheelLocalX)
+        {
+            bool isInner = (steerDeg > 0f && wheelLocalX > 0f) || (steerDeg < 0f && wheelLocalX < 0f);
+            return isInner ? steerDeg * AckermannInnerBoost : steerDeg;
+        }
+
+        void ComputeRealBrakeLockScales(float forwardSpeed, float safeDt, out float frontSpinScale, out float rearSpinScale)
+        {
+            float targetFrontLock = 0f;
+            float targetRearLock = 0f;
+            if (_controller != null && _controller.IsGrounded && forwardSpeed > 0.5f)
+            {
+                bool braking = _controller.Input.Throttle < -0.05f || _controller.Input.Handbrake;
+                float brakeDecel = braking ? Mathf.Max(0f, -_controller.AccelLocal.z) : 0f;
+                if (brakeDecel > HardBrakeLockThresholdMs2)
+                {
+                    targetFrontLock = 1f;
+                    targetRearLock = _controller.Input.Handbrake ? 1f : 0.5f;
+                }
+                else if (_controller.Input.Handbrake)
+                {
+                    targetRearLock = 1f;
+                }
+            }
+
+            if (safeDt > 0f)
+            {
+                float blend = 1f - Mathf.Exp(-24f * safeDt);
+                _frontBrakeLock = Mathf.Lerp(_frontBrakeLock, targetFrontLock, blend);
+                _rearBrakeLock = Mathf.Lerp(_rearBrakeLock, targetRearLock, blend);
+            }
+            else
+            {
+                _frontBrakeLock = targetFrontLock;
+                _rearBrakeLock = targetRearLock;
+            }
+
+            frontSpinScale = Mathf.Lerp(1f, HardBrakeSpinRatio, _frontBrakeLock);
+            rearSpinScale = Mathf.Lerp(1f, HardBrakeSpinRatio, _rearBrakeLock);
+        }
+
+        float GetWheelRadius(int index)
+        {
+            if (CraftedWheels)
+            {
+                if (CraftedWheelRadii != null && index >= 0 && index < CraftedWheelRadii.Length)
+                    return Mathf.Max(0.05f, CraftedWheelRadii[index]);
+                return Mathf.Max(0.05f, CraftedWheelRadius);
+            }
+            if (_wheelRestCarPos != null && index >= 0 && index < _wheelRestCarPos.Length && _wheelRestCarPos[index].y > 0.05f)
+                return _wheelRestCarPos[index].y;
+            return CarVisualBuilder.WheelRadius;
+        }
+
+        Vector3 BodyPivot()
+        {
+            return new Vector3(0f, BodyMotion.RollCentreHeight, _wheelbaseMidZ);
+        }
+
+        float MeasureWheelRelUp(int wheelIndex, float desiredCarY, Vector3 pivot, Quaternion bodyRot, Vector3 bodyUp, float heave)
+        {
+            Vector3 restCarPos = _wheelRestCarPos[wheelIndex];
+            Vector3 bodyCornerPos = pivot + bodyRot * (restCarPos - pivot);
+            bodyCornerPos.y += heave;
+
+            Vector3 desiredPos = restCarPos;
+            desiredPos.y = desiredCarY;
+            return Vector3.Dot(desiredPos - bodyCornerPos, bodyUp);
+        }
+
+        void SolveBumpStopTargets(
+            float[] remainders,
+            float existingPitchDeg,
+            float existingRollDeg,
+            out float targetHeave,
+            out float targetPitchDeg,
+            out float targetRollDeg)
+        {
+            int count = Wheels != null ? Wheels.Length : 0;
+            float sumR = 0f;
+            float sumRZ = 0f;
+            float sumRX = 0f;
+            float sumZ2 = 0f;
+            float sumX2 = 0f;
+            int validCount = 0;
+
+            for (int i = 0; i < count; i++)
+            {
+                if (Wheels[i] == null) continue;
+                float r = remainders[i];
+                float x = _wheelRestCarPos[i].x;
+                float dz = _wheelRestCarPos[i].z - _wheelbaseMidZ;
+
+                sumR += r;
+                sumRZ += -dz * r; // +pitch lifts rear (dz < 0)
+                sumRX += x * r;   // +roll lifts right (x > 0)
+                sumZ2 += dz * dz;
+                sumX2 += x * x;
+                validCount++;
+            }
+
+            if (validCount == 0 || sumR <= 1e-6f)
+            {
+                targetHeave = 0f;
+                targetPitchDeg = 0f;
+                targetRollDeg = 0f;
+                return;
+            }
+
+            float h = sumR / validCount;
+            float pitchRad = sumZ2 > 1e-4f ? (sumRZ / sumZ2) : 0f;
+            float rollRad = sumX2 > 1e-4f ? (sumRX / sumX2) : 0f;
+
+            float minPitchRad = (-BodyMotion.MaxBumpLiftPitchDeg - existingPitchDeg) * Mathf.Deg2Rad;
+            float maxPitchRad = (BodyMotion.MaxBumpLiftPitchDeg - existingPitchDeg) * Mathf.Deg2Rad;
+            float minRollRad = (-BodyMotion.MaxBumpLiftRollDeg - existingRollDeg) * Mathf.Deg2Rad;
+            float maxRollRad = (BodyMotion.MaxBumpLiftRollDeg - existingRollDeg) * Mathf.Deg2Rad;
+            pitchRad = Mathf.Clamp(pitchRad, minPitchRad, maxPitchRad);
+            rollRad = Mathf.Clamp(rollRad, minRollRad, maxRollRad);
+
+            // Guarantee every wheel corner receives at least its needed lift (and no corner dips
+            // below zero due to diagonal twist or tilt limits).
+            float maxDeficit = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                if (Wheels[i] == null) continue;
+                float x = _wheelRestCarPos[i].x;
+                float dz = _wheelRestCarPos[i].z - _wheelbaseMidZ;
+                float achieved = h - dz * pitchRad + x * rollRad;
+                float deficit = remainders[i] - achieved;
+                if (deficit > maxDeficit) maxDeficit = deficit;
+            }
+
+            targetHeave = Mathf.Max(0f, h + maxDeficit);
+            targetPitchDeg = pitchRad * Mathf.Rad2Deg;
+            targetRollDeg = rollRad * Mathf.Rad2Deg;
+        }
+
+        void UpdateRealPerWheelSuspension(float safeDt)
+        {
+            if (Wheels == null || Wheels.Length == 0 || !_wheelCachesReady) return;
+            EnsureController();
+
+            float[] comps = _controller != null ? _controller.WheelCompression : null;
+            bool[] groundedArr = _controller != null ? _controller.WheelGrounded : null;
+            Vector3[] points = _controller != null ? _controller.WheelPoint : null;
+            Vector3[] normals = _controller != null ? _controller.WheelNormal : null;
+            bool anyGrounded = _controller != null && _controller.IsGrounded;
+            bool hasSpringMap = WheelSpringIndices != null && WheelSpringIndices.Length > 0;
+            Transform carSpace = Root != null && Root.parent != null ? Root.parent : null;
+
+            for (int i = 0; i < Wheels.Length; i++)
+            {
+                if (Wheels[i] == null) continue;
+                int springIdx = hasSpringMap && i < WheelSpringIndices.Length ? WheelSpringIndices[i] : i;
+                bool hasSpring = springIdx >= 0 && springIdx < 4;
+                bool wGrounded = (groundedArr != null && hasSpring && springIdx < groundedArr.Length)
+                    ? groundedArr[springIdx]
+                    : anyGrounded;
+
+                float restY = _wheelRestCarPos[i].y;
+                float wheelRadius = GetWheelRadius(i);
+                bool usedGroundPoint = false;
+                float targetOffset;
+
+                if (wGrounded)
+                {
+                    if (carSpace != null && points != null && hasSpring && springIdx < points.Length)
+                    {
+                        Vector3 gLocal = carSpace.InverseTransformPoint(points[springIdx]);
+                        float dx = _wheelRestCarPos[i].x - gLocal.x;
+                        float dz = _wheelRestCarPos[i].z - gLocal.z;
+                        if (dx * dx + dz * dz < 4.0f)
+                        {
+                            float groundY = gLocal.y;
+                            if (normals != null && springIdx < normals.Length)
+                            {
+                                Vector3 nLocal = carSpace.InverseTransformDirection(normals[springIdx]);
+                                if (nLocal.y > 0.25f)
+                                    groundY -= (nLocal.x * dx + nLocal.z * dz) / nLocal.y;
+                            }
+
+                            if (groundY > -1.0f && groundY < 1.0f)
+                            {
+                                targetOffset = Mathf.Max((groundY + wheelRadius) - restY, -0.35f);
+                                usedGroundPoint = true;
+                            }
+                            else
+                            {
+                                float comp = (comps != null && springIdx < comps.Length)
+                                    ? Mathf.Clamp01(comps[springIdx])
+                                    : 0f;
+                                targetOffset = comp * WheelSuspensionTravel;
+                            }
+                        }
+                        else
+                        {
+                            float comp = (comps != null && springIdx < comps.Length)
+                                ? Mathf.Clamp01(comps[springIdx])
+                                : 0f;
+                            targetOffset = comp * WheelSuspensionTravel;
+                        }
+                    }
+                    else
+                    {
+                        float comp = (comps != null && hasSpring && springIdx < comps.Length)
+                            ? Mathf.Clamp01(comps[springIdx])
+                            : 0f;
+                        targetOffset = comp * WheelSuspensionTravel;
+                    }
+                }
+                else
+                {
+                    // Wheels droop 0.09 m downwards when airborne.
+                    targetOffset = -AirWheelDroopM;
+                }
+
+                if (wGrounded && usedGroundPoint)
+                {
+                    // Track the actual road contact immediately so the tyre bottom stays within
+                    // 0.01 m of the ground point; ease downward extension smoothly only on the
+                    // frame an airborne wheel first touches ground.
+                    if (targetOffset >= _wheelVertOffset[i] || _wheelWasGrounded[i] || safeDt <= 0f)
+                        _wheelVertOffset[i] = targetOffset;
+                    else
+                        _wheelVertOffset[i] = Mathf.Lerp(_wheelVertOffset[i], targetOffset, 1f - Mathf.Exp(-25f * safeDt));
+                }
+                else if (safeDt > 0f)
+                {
+                    float rate = targetOffset > _wheelVertOffset[i] ? SuspensionCompressRate : SuspensionReboundRate;
+                    _wheelVertOffset[i] = Mathf.Lerp(_wheelVertOffset[i], targetOffset, 1f - Mathf.Exp(-rate * safeDt));
+                }
+                else
+                {
+                    _wheelVertOffset[i] = targetOffset;
+                }
+
+                _wheelIsGrounded[i] = wGrounded;
+                _wheelWasGrounded[i] = wGrounded;
+            }
+        }
+
+        void ApplyRealWheelTransforms()
+        {
+            if (Wheels == null || !_wheelCachesReady || _wheelRestCarPos == null) return;
+            Transform carSpace = Root != null && Root.parent != null ? Root.parent : null;
+
+            Vector3 pivot = BodyPivot();
+            float heave = (_bodyMotionApplied && _bodyMotion != null) ? _bodyMotion.Heave : 0f;
+            Quaternion bodyRot = (_bodyMotionApplied && _bodyMotion != null)
+                ? Quaternion.Euler(_bodyMotion.PitchDeg, 0f, _bodyMotion.RollDeg)
+                : Quaternion.identity;
+            Vector3 bodyUp = bodyRot * Vector3.up;
+            float invBodyUpY = 1f / Mathf.Max(0.25f, bodyUp.y);
+            float uncompSteerMaxDeg = Mathf.Max(
+                26f,
+                (CraftedWheels ? CraftedFrontSteerMaxDeg : 26f) * AckermannInnerBoost);
+
+            for (int i = 0; i < Wheels.Length; i++)
+            {
+                Transform w = Wheels[i];
+                if (w == null) continue;
+                Transform parent = w.parent;
+                if (parent == null) continue;
+
+                Vector3 carPos = _wheelRestCarPos[i];
+                float desiredCarY = carPos.y + _wheelVertOffset[i];
+
+                float rawRelUp = MeasureWheelRelUp(i, desiredCarY, pivot, bodyRot, bodyUp, heave);
+                float clampedRelUp = BodyMotion.SoftClamp(
+                    rawRelUp,
+                    -BodyMotion.MaxWheelDownRelM,
+                    BodyMotion.MaxWheelUpRelM,
+                    BodyMotion.WheelSoftClampZoneM);
+                carPos.y = desiredCarY + (clampedRelUp - rawRelUp) * invBodyUpY;
+
+                float yawDeg = _wheelYawDeg[i];
+                if (_wheelIsFront[i] && clampedRelUp > 0f)
+                {
+                    float t = Mathf.Clamp01(clampedRelUp / SteerLimitTopM);
+                    float ease = 1f - (1f - t) * (1f - t);
+                    float maxYawDeg = Mathf.Lerp(uncompSteerMaxDeg, MaxSteerAtBumpLimitDeg, ease);
+                    yawDeg = Mathf.Clamp(yawDeg, -maxYawDeg, maxYawDeg);
+                }
+
+                Quaternion carRot = CraftedWheels
+                    ? Quaternion.Euler(0f, yawDeg, 0f) * Quaternion.Euler(_wheelSpins[i], 0f, 0f)
+                    : Quaternion.Euler(0f, yawDeg, 90f) * Quaternion.Euler(0f, _wheelSpins[i], 0f);
+
+                if (carSpace != null)
+                {
+                    Vector3 worldPos = carSpace.TransformPoint(carPos);
+                    Quaternion worldRot = carSpace.rotation * carRot;
+                    w.localPosition = parent.InverseTransformPoint(worldPos);
+                    w.localRotation = Quaternion.Inverse(parent.rotation) * worldRot;
+                }
+                else
+                {
+                    w.localPosition = parent.InverseTransformPoint(carPos);
+                    w.localRotation = Quaternion.Inverse(parent.rotation) * carRot;
+                }
+            }
+        }
+
         /// <summary>Cartoon squash and stretch: stretch when accelerating, squash when landing.</summary>
         public void ApplySquash(float stretch, float squash, float dt)
         {
             if (Root == null) return;
+            if (RealLook.Active)
+            {
+                if (Root.localScale != BaseScale) Root.localScale = BaseScale;
+                return;
+            }
             var target = new Vector3(
                 BaseScale.x * (1f - stretch * 0.10f + squash * 0.16f),
                 BaseScale.y * (1f + stretch * 0.06f - squash * 0.24f),
@@ -554,7 +1130,9 @@ namespace CartoonRacer
         {
             CurrentPaintColor = color;
             var mat = CraftedBody
-                ? MatFactory.Crafted(color)
+                ? (CraftedMachine != null && CraftedMachine.Asset != null
+                    ? MatFactory.Crafted(color, CraftedMachine.Asset)
+                    : MatFactory.Crafted(color))
                 : MatFactory.Solid(color, PaintSmoothness, PaintMetallic);
             for (int i = 0; i < BodyRenderers.Length; i++)
                 if (BodyRenderers[i] != null) BodyRenderers[i].sharedMaterial = mat;
@@ -592,7 +1170,8 @@ namespace CartoonRacer
                 }
                 else
                 {
-                    SteeringWheel.localRotation = _wheelBase * Quaternion.Euler(0f, 0f, -_driverSteer * 62f);
+                    float maxDeg = RealLook.Active ? 110f : 62f;
+                    SteeringWheel.localRotation = _wheelBase * Quaternion.Euler(0f, 0f, -_driverSteer * maxDeg);
                 }
             }
 

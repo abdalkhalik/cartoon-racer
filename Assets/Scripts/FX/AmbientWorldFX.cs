@@ -12,11 +12,37 @@ namespace CartoonRacer
     {
         const int BestMaxLive = 58;
         const int BalancedMaxLive = 38;
+        const int RealRiversideDustCap = 60;
+        const int SwallowCount = 12;
         const float MinCamDist = 4.0f;
         const float MinCamDistSq = MinCamDist * MinCamDist;
         const float MaxCamDistSq = 38f * 38f;
         const float SpawnNearDist = 5.4f;
         const float SpawnFarDist = 25.0f;
+
+        // 2 thin bread-oven smoke columns far behind the old-Baghdad houses (clear of all roads).
+        static readonly Vector3[] RealOvenOrigins =
+        {
+            new Vector3( 92f, 10.5f,  74f), // deep inside infield courtyard quarter, >115 m from every lane
+            new Vector3(-58f, 10.5f, 266f)  // far behind northern old-town terrace houses
+        };
+        static readonly Vector3 SwallowFlockCenter = new Vector3(72f, 30.0f, -128f); // high over mid-Tigris
+
+        struct SwallowBird
+        {
+            public Transform Root;
+            public Transform WingL;
+            public Transform WingR;
+            public float RadiusX;
+            public float RadiusZ;
+            public float AngularSpeed;
+            public float Angle;
+            public float BaseAltOffset;
+            public float WaveAmp;
+            public float WaveFreq;
+            public float Phase;
+            public float FlapPhase;
+        }
 
         struct ChannelSpec
         {
@@ -47,13 +73,26 @@ namespace CartoonRacer
         static AnimationCurve _sizeBellCurve;
         static Gradient _fadeSoftGrad;
         static Gradient _fadeSparkleGrad;
+        static AnimationCurve _ovenSmokeSizeCurve;
+        static Gradient _ovenSmokeAlphaGrad;
+        static Mesh _swallowBodyMesh;
+        static Mesh _swallowWingLMesh;
+        static Mesh _swallowWingRMesh;
 
         ParticleSystem _primary;
         ParticleSystem _secondary;
         Camera _camera;
         TrackTheme _theme;
         LookTier _tier;
+        bool _realRiverside;
         bool _configured;
+
+        // World-anchored Riverside real-look extras (oven smoke columns + river swallows; null otherwise).
+        GameObject _realWorldRoot;
+        ParticleSystem _ovenSmokePS;
+        float _ovenSmokeAccum;
+        SwallowBird[] _swallows;
+        float _swallowClock;
 
         ChannelSpec _primarySpec;
         ChannelSpec _secondarySpec;
@@ -70,6 +109,11 @@ namespace CartoonRacer
             _sizeBellCurve = null;
             _fadeSoftGrad = null;
             _fadeSparkleGrad = null;
+            _ovenSmokeSizeCurve = null;
+            _ovenSmokeAlphaGrad = null;
+            _swallowBodyMesh = null;
+            _swallowWingLMesh = null;
+            _swallowWingRMesh = null;
         }
 
         static void EnsureCurves()
@@ -137,6 +181,7 @@ namespace CartoonRacer
 
         void OnDestroy()
         {
+            DestroyRealWorldExtras();
             if (_instance == this)
                 _instance = null;
         }
@@ -164,7 +209,7 @@ namespace CartoonRacer
             main.startSize = 0.2f;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.playOnAwake = false;
-            main.maxParticles = BestMaxLive;
+            main.maxParticles = RealRiversideDustCap;
 
             var emission = ps.emission;
             emission.enabled = false;
@@ -191,20 +236,31 @@ namespace CartoonRacer
         void Configure(TrackTheme theme, Camera cam, LookTier tier)
         {
             EnsureSystems();
-            bool changed = !_configured || _theme != theme || _tier != tier;
+            bool realRiverside = theme == TrackTheme.Riverside && RealLook.Active;
+            bool changed = !_configured || _theme != theme || _tier != tier || _realRiverside != realRiverside;
             _camera = cam;
             _theme = theme;
             _tier = tier;
+            _realRiverside = realRiverside;
             _configured = true;
 
             if (!changed) return;
 
             bool isBest = tier == LookTier.Best;
-            _liveCap = isBest ? BestMaxLive : BalancedMaxLive;
+            _liveCap = realRiverside ? RealRiversideDustCap : (isBest ? BestMaxLive : BalancedMaxLive);
             _accumPrimary = 0f;
             _accumSecondary = 0f;
 
-            BuildThemeSpecs(theme, out _primarySpec, out _secondarySpec);
+            if (realRiverside)
+            {
+                BuildRealRiversideDustSpec(out _primarySpec, out _secondarySpec);
+                SetupRealWorldExtras();
+            }
+            else
+            {
+                DestroyRealWorldExtras();
+                BuildThemeSpecs(theme, out _primarySpec, out _secondarySpec);
+            }
 
             int primCap = _secondarySpec.Enabled ? (_liveCap * 58) / 100 : _liveCap;
             int secCap = _secondarySpec.Enabled ? _liveCap - primCap : 0;
@@ -231,7 +287,7 @@ namespace CartoonRacer
 
             ps.gameObject.SetActive(true);
             var main = ps.main;
-            main.maxParticles = Mathf.Min(maxParticles, BestMaxLive);
+            main.maxParticles = Mathf.Min(maxParticles, RealRiversideDustCap);
             main.startLifetime = (spec.LifeMin + spec.LifeMax) * 0.5f;
             main.gravityModifier = 0f;
 
@@ -304,6 +360,11 @@ namespace CartoonRacer
             {
                 if (_primary != null) _primary.Clear();
                 if (_secondary != null) _secondary.Clear();
+                if (_realWorldRoot != null)
+                {
+                    DestroyRealWorldExtras();
+                    _realRiverside = false;
+                }
                 return;
             }
 
@@ -324,8 +385,21 @@ namespace CartoonRacer
             if (dt <= 0.0001f) return;
             if (dt > 0.06f) dt = 0.06f;
 
+            if (_realRiverside)
+            {
+                if (!RealLook.Active)
+                {
+                    Configure(_theme, cam, currentTier);
+                }
+                else
+                {
+                    UpdateRealOvenSmoke(dt);
+                    UpdateRealSwallows(dt);
+                }
+            }
+
             bool isBest = currentTier == LookTier.Best;
-            int cap = isBest ? BestMaxLive : BalancedMaxLive;
+            int cap = _realRiverside ? RealRiversideDustCap : (isBest ? BestMaxLive : BalancedMaxLive);
             float weatherScale = 1f;
             if (Weather.ReducedEffects)
             {
@@ -768,6 +842,392 @@ namespace CartoonRacer
                     };
                     break;
             }
+        }
+
+        // =====================================================================================
+        //  REAL-LOOK RIVERSIDE AMBIENCE (FLOATING SUNLIGHT DUST, 2 BREAD-OVEN SMOKE COLUMNS,
+        //  12 SWALLOWS CIRCLING HIGH OVER THE TIGRIS) — ONLY WHEN RealLook.Active
+        // =====================================================================================
+
+        static void BuildRealRiversideDustSpec(out ChannelSpec primary, out ChannelSpec secondary)
+        {
+            secondary = default(ChannelSpec);
+            // Sparse, tiny floating dust motes catching warm Baghdad afternoon sunlight (cap 60).
+            primary = new ChannelSpec
+            {
+                Enabled = true,
+                Texture = FXTextures.Droplet,
+                Additive = true,
+                ColorA = new Color(1.00f, 0.92f, 0.72f, 0.44f),
+                ColorB = new Color(0.98f, 0.88f, 0.66f, 0.38f),
+                ColorC = new Color(1.00f, 0.96f, 0.84f, 0.34f),
+                SizeMin = 0.042f, SizeMax = 0.088f,
+                LifeMin = 3.6f, LifeMax = 5.4f,
+                RateBest = 14f, RateBalanced = 12f,
+                VelMin = new Vector3(-0.22f, -0.06f, -0.20f),
+                VelMax = new Vector3( 0.32f,  0.10f,  0.22f),
+                HeightMin = -2.0f, HeightMax = 6.2f,
+                SpinSpeed = 24f, NoiseStrength = 0.20f, NoiseFreq = 0.35f,
+                MaxScreenSize = 0.025f
+            };
+        }
+
+        void SetupRealWorldExtras()
+        {
+            DestroyRealWorldExtras();
+            if (FXShutdown.Quitting) return;
+
+            EnsureRealAmbientAssets();
+            _realWorldRoot = new GameObject("CR_RealRiversideAmbient");
+            _realWorldRoot.transform.position = Vector3.zero;
+            _ovenSmokeAccum = 0f;
+            _swallowClock = 0f;
+
+            // 1. Two thin bread-oven smoke columns rising far behind the houses.
+            var smokeGo = new GameObject("BreadOvenSmoke");
+            smokeGo.transform.SetParent(_realWorldRoot.transform, false);
+            var ps = smokeGo.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+            var main = ps.main;
+            main.loop = true;
+            main.duration = 6f;
+            main.startLifetime = 9.5f;
+            main.startSpeed = 0f;
+            main.startSize = 2.0f;
+            main.gravityModifier = 0f;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.playOnAwake = false;
+            main.maxParticles = 44;
+
+            var em = ps.emission;
+            em.enabled = false;
+            var sh = ps.shape;
+            sh.enabled = false;
+
+            var size = ps.sizeOverLifetime;
+            size.enabled = true;
+            size.size = new ParticleSystem.MinMaxCurve(1f, _ovenSmokeSizeCurve);
+
+            var col = ps.colorOverLifetime;
+            col.enabled = true;
+            col.color = new ParticleSystem.MinMaxGradient(_ovenSmokeAlphaGrad);
+
+            var noise = ps.noise;
+            noise.enabled = true;
+            noise.strength = 0.38f;
+            noise.frequency = 0.16f;
+            noise.scrollSpeed = 0.14f;
+            noise.damping = true;
+            noise.quality = ParticleSystemNoiseQuality.Low;
+
+            var sheet = ps.textureSheetAnimation;
+            sheet.enabled = true;
+            sheet.mode = ParticleSystemAnimationMode.Grid;
+            sheet.numTilesX = 4;
+            sheet.numTilesY = 4;
+            sheet.animation = ParticleSystemAnimationType.WholeSheet;
+            sheet.frameOverTime = new ParticleSystem.MinMaxCurve(0f);
+            sheet.startFrame = new ParticleSystem.MinMaxCurve(0f, 15.99f / 16f);
+
+            var rend = ps.GetComponent<ParticleSystemRenderer>();
+            rend.sharedMaterial = MatFactory.TransparentSurface(
+                FXTextures.RealDustSheet, Color.white, false, false, -2, 4.0f, 10.0f);
+            rend.renderMode = ParticleSystemRenderMode.Billboard;
+            rend.alignment = ParticleSystemRenderSpace.View;
+            rend.maxParticleSize = 0.14f;
+            rend.shadowCastingMode = ShadowCastingMode.Off;
+            rend.receiveShadows = false;
+
+            ps.Play();
+            _ovenSmokePS = ps;
+
+            // Prewarm both smoke columns vertically so they read cleanly on frame 1.
+            for (int c = 0; c < RealOvenOrigins.Length; c++)
+            {
+                Vector3 origin = RealOvenOrigins[c];
+                for (int k = 0; k < 9; k++)
+                {
+                    float ageFrac = (k + 0.5f) / 9f;
+                    float life = 9.5f;
+                    Vector3 vel = new Vector3(0.75f, 2.75f, 0.35f);
+                    Vector3 pos = origin + vel * (ageFrac * life * 0.85f);
+                    EmitOvenSmokePuff(pos, vel, life * (1f - ageFrac * 0.72f), Mathf.Lerp(1.6f, 4.6f, ageFrac));
+                }
+            }
+
+            // 2. One distant flock of 12 swallows circling high over the Tigris river.
+            Material mat = RealLook.Surface();
+            var flockGo = new GameObject("RiverSwallows");
+            flockGo.transform.SetParent(_realWorldRoot.transform, false);
+
+            _swallows = new SwallowBird[SwallowCount];
+            for (int i = 0; i < SwallowCount; i++)
+            {
+                var bGo = new GameObject("Swallow_" + i);
+                bGo.transform.SetParent(flockGo.transform, false);
+                float sc = Mathf.Lerp(1.15f, 1.55f, SceneryNoise.Hash(i, 7, 19));
+                bGo.transform.localScale = Vector3.one * sc;
+
+                var bmf = bGo.AddComponent<MeshFilter>();
+                bmf.sharedMesh = _swallowBodyMesh;
+                var bmr = bGo.AddComponent<MeshRenderer>();
+                bmr.sharedMaterial = mat;
+                bmr.shadowCastingMode = ShadowCastingMode.Off;
+                bmr.receiveShadows = false;
+
+                Transform wL = CreateSwallowWing(bGo.transform, "WingL", _swallowWingLMesh, mat, new Vector3(-0.04f, 0.01f, 0.02f));
+                Transform wR = CreateSwallowWing(bGo.transform, "WingR", _swallowWingRMesh, mat, new Vector3( 0.04f, 0.01f, 0.02f));
+
+                float h0 = SceneryNoise.Hash(i, 11, 31);
+                float h1 = SceneryNoise.Hash(i, 23, 47);
+                float h2 = SceneryNoise.Hash(i, 37, 61);
+                float h3 = SceneryNoise.Hash(i, 53, 79);
+
+                _swallows[i] = new SwallowBird
+                {
+                    Root = bGo.transform,
+                    WingL = wL,
+                    WingR = wR,
+                    RadiusX = Mathf.Lerp(20f, 36f, h0),
+                    RadiusZ = Mathf.Lerp(16f, 28f, h1),
+                    AngularSpeed = Mathf.Lerp(0.24f, 0.36f, h2),
+                    Angle = (i / (float)SwallowCount) * (Mathf.PI * 2f) + h3 * 0.5f,
+                    BaseAltOffset = Mathf.Lerp(-3.5f, 5.5f, h3),
+                    WaveAmp = Mathf.Lerp(1.2f, 3.0f, h1),
+                    WaveFreq = Mathf.Lerp(0.45f, 0.85f, h2),
+                    Phase = h0 * 6.283f,
+                    FlapPhase = h1 * 6.283f
+                };
+            }
+
+            UpdateRealSwallows(0.016f);
+        }
+
+        void DestroyRealWorldExtras()
+        {
+            _ovenSmokePS = null;
+            _swallows = null;
+            if (_realWorldRoot != null)
+            {
+                Build.SafeDestroy(_realWorldRoot);
+                _realWorldRoot = null;
+            }
+        }
+
+        void UpdateRealOvenSmoke(float dt)
+        {
+            if (_ovenSmokePS == null) return;
+            // ~2.0 puffs/sec per oven column => thin, airy wisps well inside maxParticles = 44.
+            _ovenSmokeAccum += 2.0f * dt;
+            int emit = (int)_ovenSmokeAccum;
+            if (emit <= 0) return;
+            if (emit > 2) emit = 2;
+            _ovenSmokeAccum -= emit;
+
+            Vector3 wind = Weather.Active ? Weather.WindVector * 0.20f : Vector3.zero;
+            for (int e = 0; e < emit; e++)
+            {
+                for (int c = 0; c < RealOvenOrigins.Length; c++)
+                {
+                    Vector3 origin = RealOvenOrigins[c] + new Vector3(
+                        Random.Range(-0.35f, 0.35f),
+                        Random.Range(0f, 0.35f),
+                        Random.Range(-0.35f, 0.35f));
+                    Vector3 vel = new Vector3(
+                        0.72f + wind.x + Random.Range(-0.18f, 0.18f),
+                        Random.Range(2.45f, 3.15f),
+                        0.32f + wind.z + Random.Range(-0.18f, 0.18f));
+                    EmitOvenSmokePuff(origin, vel, Random.Range(8.0f, 11.2f), Random.Range(1.5f, 2.2f));
+                }
+            }
+        }
+
+        void EmitOvenSmokePuff(Vector3 pos, Vector3 vel, float life, float startSize)
+        {
+            if (_ovenSmokePS == null) return;
+            var ep = new ParticleSystem.EmitParams();
+            ep.position = pos;
+            ep.velocity = vel;
+            ep.startSize = startSize;
+            ep.startLifetime = life;
+            ep.startColor = new Color(0.84f, 0.81f, 0.76f, Random.Range(0.09f, 0.14f));
+            ep.rotation = Random.Range(-22f, 22f);
+            ep.angularVelocity = Random.Range(-10f, 10f);
+            _ovenSmokePS.Emit(ep, 1);
+        }
+
+        void UpdateRealSwallows(float dt)
+        {
+            if (_swallows == null) return;
+            _swallowClock += dt;
+
+            for (int i = 0; i < _swallows.Length; i++)
+            {
+                ref SwallowBird s = ref _swallows[i];
+                if (s.Root == null) continue;
+
+                s.Angle += s.AngularSpeed * dt;
+                float ca = Mathf.Cos(s.Angle);
+                float sa = Mathf.Sin(s.Angle);
+
+                float x = SwallowFlockCenter.x + ca * s.RadiusX;
+                float z = SwallowFlockCenter.z + sa * s.RadiusZ;
+                float y = SwallowFlockCenter.y + s.BaseAltOffset
+                        + Mathf.Sin(_swallowClock * s.WaveFreq + s.Phase) * s.WaveAmp;
+
+                // Analytic tangent for exact smooth heading and natural circling bank angle.
+                float vx = -sa * s.RadiusX * s.AngularSpeed;
+                float vz =  ca * s.RadiusZ * s.AngularSpeed;
+                float vy = Mathf.Cos(_swallowClock * s.WaveFreq + s.Phase) * s.WaveAmp * s.WaveFreq;
+
+                Vector3 vel = new Vector3(vx, vy, vz);
+                s.Root.position = new Vector3(x, y, z);
+                if (vel.sqrMagnitude > 1e-4f)
+                {
+                    Quaternion look = Quaternion.LookRotation(vel.normalized, Vector3.up);
+                    float bank = 28f + Mathf.Sin(_swallowClock * 0.7f + s.Phase) * 8f;
+                    s.Root.rotation = look * Quaternion.Euler(0f, 0f, bank);
+                }
+
+                // Quick darting 10 Hz swallow wingbeats alternating with graceful crescent glides.
+                bool glide = Mathf.Sin(_swallowClock * 2.4f + s.Phase) > 0.25f;
+                float flapDeg;
+                if (glide)
+                {
+                    flapDeg = 6f;
+                }
+                else
+                {
+                    s.FlapPhase += dt * 10.5f * Mathf.PI * 2f;
+                    flapDeg = Mathf.Sin(s.FlapPhase) * 44f;
+                }
+
+                s.WingL.localRotation = Quaternion.Euler(0f, 0f,  flapDeg);
+                s.WingR.localRotation = Quaternion.Euler(0f, 0f, -flapDeg);
+            }
+        }
+
+        static Transform CreateSwallowWing(Transform parent, string name, Mesh mesh, Material mat, Vector3 localPos)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPos;
+            var mf = go.AddComponent<MeshFilter>();
+            mf.sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = mat;
+            mr.shadowCastingMode = ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+            return go.transform;
+        }
+
+        static void EnsureRealAmbientAssets()
+        {
+            if (_ovenSmokeSizeCurve == null)
+            {
+                _ovenSmokeSizeCurve = new AnimationCurve(
+                    new Keyframe(0.0f, 0.72f, 0.6f, 0.6f),
+                    new Keyframe(0.45f, 1.55f, 0.9f, 0.9f),
+                    new Keyframe(1.0f, 2.75f, 0.5f, 0.5f));
+
+                _ovenSmokeAlphaGrad = new Gradient();
+                _ovenSmokeAlphaGrad.SetKeys(
+                    new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                    new[]
+                    {
+                        new GradientAlphaKey(0.0f, 0.00f),
+                        new GradientAlphaKey(0.95f, 0.14f),
+                        new GradientAlphaKey(0.75f, 0.52f),
+                        new GradientAlphaKey(0.0f, 1.00f)
+                    });
+            }
+
+            if (_swallowBodyMesh != null) return;
+
+            bool prevBake = SceneryMeshBuilder.BakeSurfaces;
+            SceneryMeshBuilder.BakeSurfaces = true;
+            try
+            {
+                _swallowBodyMesh = BuildSwallowBodyMesh();
+                _swallowWingLMesh = BuildSwallowWingMesh(-1f);
+                _swallowWingRMesh = BuildSwallowWingMesh( 1f);
+            }
+            finally
+            {
+                SceneryMeshBuilder.BakeSurfaces = prevBake;
+            }
+        }
+
+        static Mesh BuildSwallowBodyMesh()
+        {
+            var b = new SceneryMeshBuilder();
+            b.Surface = RealLook.None;
+
+            Color darkBack = new Color(0.14f, 0.16f, 0.22f);
+            Color paleBelly = new Color(0.78f, 0.76f, 0.72f);
+
+            // Sleek pointed torso + classic swallow forked tail.
+            Vector3 nose = new Vector3(0f, 0.01f,  0.22f);
+            Vector3 midT = new Vector3(0f, 0.05f,  0.02f);
+            Vector3 midB = new Vector3(0f, -0.04f, 0.02f);
+            Vector3 midL = new Vector3(-0.055f, 0f, 0.02f);
+            Vector3 midR = new Vector3( 0.055f, 0f, 0.02f);
+            Vector3 rear = new Vector3(0f, 0.00f, -0.16f);
+
+            b.AddFlatTriangle(midL, nose, midT, darkBack, darkBack, darkBack);
+            b.AddFlatTriangle(midT, nose, midR, darkBack, darkBack, darkBack);
+            b.AddFlatTriangle(midB, nose, midL, paleBelly, darkBack, paleBelly);
+            b.AddFlatTriangle(midR, nose, midB, paleBelly, darkBack, paleBelly);
+
+            b.AddFlatTriangle(midT, rear, midL, darkBack, darkBack, darkBack);
+            b.AddFlatTriangle(midR, rear, midT, darkBack, darkBack, darkBack);
+            b.AddFlatTriangle(midL, rear, midB, paleBelly, darkBack, paleBelly);
+            b.AddFlatTriangle(midB, rear, midR, paleBelly, darkBack, paleBelly);
+
+            // Twin forked tail streamers.
+            Vector3 forkL = new Vector3(-0.09f, 0.0f, -0.34f);
+            Vector3 forkR = new Vector3( 0.09f, 0.0f, -0.34f);
+            Vector3 tailBaseL = new Vector3(-0.02f, 0.0f, -0.14f);
+            Vector3 tailBaseR = new Vector3( 0.02f, 0.0f, -0.14f);
+            b.AddFlatTriangle(rear, forkL, tailBaseL, darkBack, darkBack, darkBack);
+            b.AddFlatTriangle(tailBaseL, forkL, rear, darkBack, darkBack, darkBack);
+            b.AddFlatTriangle(rear, tailBaseR, forkR, darkBack, darkBack, darkBack);
+            b.AddFlatTriangle(forkR, tailBaseR, rear, darkBack, darkBack, darkBack);
+
+            return b.ToMesh("RealSwallowBody");
+        }
+
+        static Mesh BuildSwallowWingMesh(float sideSign)
+        {
+            var b = new SceneryMeshBuilder();
+            b.Surface = RealLook.None;
+
+            Color darkTop = new Color(0.14f, 0.16f, 0.22f);
+            Color paleUnder = new Color(0.54f, 0.54f, 0.56f);
+
+            Vector3 rLead  = new Vector3(0f, 0f,  0.07f);
+            Vector3 rTrail = new Vector3(0f, 0f, -0.05f);
+            Vector3 elbowL = new Vector3(sideSign * 0.22f, 0.02f,  0.03f);
+            Vector3 elbowT = new Vector3(sideSign * 0.20f, 0.01f, -0.07f);
+            Vector3 tip    = new Vector3(sideSign * 0.48f, -0.01f, -0.14f);
+
+            if (sideSign > 0f)
+            {
+                b.AddFlatQuad(rTrail, rLead, elbowL, elbowT, darkTop, darkTop, darkTop, darkTop);
+                b.AddFlatTriangle(elbowT, elbowL, tip, darkTop, darkTop, darkTop);
+                b.AddFlatQuad(elbowT, elbowL, rLead, rTrail, paleUnder, paleUnder, paleUnder, paleUnder);
+                b.AddFlatTriangle(tip, elbowL, elbowT, paleUnder, paleUnder, paleUnder);
+            }
+            else
+            {
+                b.AddFlatQuad(elbowT, elbowL, rLead, rTrail, darkTop, darkTop, darkTop, darkTop);
+                b.AddFlatTriangle(tip, elbowL, elbowT, darkTop, darkTop, darkTop);
+                b.AddFlatQuad(rTrail, rLead, elbowL, elbowT, paleUnder, paleUnder, paleUnder, paleUnder);
+                b.AddFlatTriangle(elbowT, elbowL, tip, paleUnder, paleUnder, paleUnder);
+            }
+
+            return b.ToMesh(sideSign < 0f ? "RealSwallowWingL" : "RealSwallowWingR");
         }
     }
 }

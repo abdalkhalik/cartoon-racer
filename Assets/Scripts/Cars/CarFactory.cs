@@ -161,6 +161,7 @@ namespace CartoonRacer
             }
 
             go.AddComponent<CarStatusFX>();
+            if (RealLook.Active) go.AddComponent<CarGrime>();
             return go;
         }
     }

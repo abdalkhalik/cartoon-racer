@@ -159,41 +159,55 @@ namespace CartoonRacer
 
             var body = Build.Empty("Body", go.transform);
 
-            Color skin = new Color(0.72f, 0.52f, 0.95f);
-            Color belly = new Color(0.92f, 0.82f, 1f);
-            Material skinMat = MatFactory.Solid(skin, 0.45f);
-            Material bellyMat = MatFactory.Solid(belly, 0.5f);
-
-            // Big squashy body with a belly patch.
-            Build.Part("Torso", PrimitiveType.Sphere, body.transform,
-                new Vector3(0f, 2.1f, 0f), new Vector3(4.4f, 4.0f, 3.8f), skinMat);
-            Build.Part("Belly", PrimitiveType.Sphere, body.transform,
-                new Vector3(0f, 1.7f, 1.35f), new Vector3(2.8f, 2.6f, 1.6f), bellyMat);
-
-            // Giant friendly eyes.
-            for (int s = -1; s <= 1; s += 2)
+            if (RealLook.Active)
             {
-                Build.Part("Eye", PrimitiveType.Sphere, body.transform,
-                    new Vector3(s * 0.85f, 3.3f, 1.55f), new Vector3(1.05f, 1.05f, 0.7f),
-                    MatFactory.Solid(Color.white, 0.7f));
-                Build.Part("Pupil", PrimitiveType.Sphere, body.transform,
-                    new Vector3(s * 0.85f, 3.28f, 1.95f), new Vector3(0.45f, 0.45f, 0.3f),
-                    MatFactory.Solid(new Color(0.15f, 0.12f, 0.2f), 0.6f));
+                var effigy = Build.MeshObject("Effigy", body.transform,
+                    RealHazardMeshes.RoadMonster(), RealLook.Surface(), false);
+                var emr = effigy.GetComponent<MeshRenderer>();
+                if (emr != null)
+                {
+                    emr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+                    emr.receiveShadows = true;
+                }
             }
+            else
+            {
+                Color skin = new Color(0.72f, 0.52f, 0.95f);
+                Color belly = new Color(0.92f, 0.82f, 1f);
+                Material skinMat = MatFactory.Solid(skin, 0.45f);
+                Material bellyMat = MatFactory.Solid(belly, 0.5f);
 
-            // Stubby horns, arms and feet.
-            Build.Part("Horn_L", PrimitiveType.Sphere, body.transform,
-                new Vector3(-1.1f, 4.15f, 0f), new Vector3(0.6f, 0.8f, 0.6f), MatFactory.Glow(Palette.Gold, 1.2f));
-            Build.Part("Horn_R", PrimitiveType.Sphere, body.transform,
-                new Vector3(1.1f, 4.15f, 0f), new Vector3(0.6f, 0.8f, 0.6f), MatFactory.Glow(Palette.Gold, 1.2f));
-            Build.Part("Arm_L", PrimitiveType.Capsule, body.transform,
-                new Vector3(-2.15f, 2.0f, 0.6f), new Vector3(0.7f, 0.9f, 0.7f), skinMat, new Vector3(0f, 0f, 35f));
-            Build.Part("Arm_R", PrimitiveType.Capsule, body.transform,
-                new Vector3(2.15f, 2.0f, 0.6f), new Vector3(0.7f, 0.9f, 0.7f), skinMat, new Vector3(0f, 0f, -35f));
-            Build.Part("Foot_L", PrimitiveType.Sphere, body.transform,
-                new Vector3(-1.0f, 0.4f, 0.4f), new Vector3(1.3f, 0.8f, 1.5f), skinMat);
-            Build.Part("Foot_R", PrimitiveType.Sphere, body.transform,
-                new Vector3(1.0f, 0.4f, 0.4f), new Vector3(1.3f, 0.8f, 1.5f), skinMat);
+                // Big squashy body with a belly patch.
+                Build.Part("Torso", PrimitiveType.Sphere, body.transform,
+                    new Vector3(0f, 2.1f, 0f), new Vector3(4.4f, 4.0f, 3.8f), skinMat);
+                Build.Part("Belly", PrimitiveType.Sphere, body.transform,
+                    new Vector3(0f, 1.7f, 1.35f), new Vector3(2.8f, 2.6f, 1.6f), bellyMat);
+
+                // Giant friendly eyes.
+                for (int s = -1; s <= 1; s += 2)
+                {
+                    Build.Part("Eye", PrimitiveType.Sphere, body.transform,
+                        new Vector3(s * 0.85f, 3.3f, 1.55f), new Vector3(1.05f, 1.05f, 0.7f),
+                        MatFactory.Solid(Color.white, 0.7f));
+                    Build.Part("Pupil", PrimitiveType.Sphere, body.transform,
+                        new Vector3(s * 0.85f, 3.28f, 1.95f), new Vector3(0.45f, 0.45f, 0.3f),
+                        MatFactory.Solid(new Color(0.15f, 0.12f, 0.2f), 0.6f));
+                }
+
+                // Stubby horns, arms and feet.
+                Build.Part("Horn_L", PrimitiveType.Sphere, body.transform,
+                    new Vector3(-1.1f, 4.15f, 0f), new Vector3(0.6f, 0.8f, 0.6f), MatFactory.Glow(Palette.Gold, 1.2f));
+                Build.Part("Horn_R", PrimitiveType.Sphere, body.transform,
+                    new Vector3(1.1f, 4.15f, 0f), new Vector3(0.6f, 0.8f, 0.6f), MatFactory.Glow(Palette.Gold, 1.2f));
+                Build.Part("Arm_L", PrimitiveType.Capsule, body.transform,
+                    new Vector3(-2.15f, 2.0f, 0.6f), new Vector3(0.7f, 0.9f, 0.7f), skinMat, new Vector3(0f, 0f, 35f));
+                Build.Part("Arm_R", PrimitiveType.Capsule, body.transform,
+                    new Vector3(2.15f, 2.0f, 0.6f), new Vector3(0.7f, 0.9f, 0.7f), skinMat, new Vector3(0f, 0f, -35f));
+                Build.Part("Foot_L", PrimitiveType.Sphere, body.transform,
+                    new Vector3(-1.0f, 0.4f, 0.4f), new Vector3(1.3f, 0.8f, 1.5f), skinMat);
+                Build.Part("Foot_R", PrimitiveType.Sphere, body.transform,
+                    new Vector3(1.0f, 0.4f, 0.4f), new Vector3(1.3f, 0.8f, 1.5f), skinMat);
+            }
 
             // The grab zone.
             var trigger = go.AddComponent<SphereCollider>();

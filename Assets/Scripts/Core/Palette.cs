@@ -496,6 +496,51 @@ namespace CartoonRacer
         }
 
         /// <summary>
+        /// Opaque crafted mesh material for a specific <see cref="CraftedAsset"/>.
+        /// Version 1 assets reuse <see cref="Crafted(Color)"/> unchanged; version 2 assets enable
+        /// real-look surface detail and bind <c>Resources/CRReal/&lt;baseName&gt;_Skin</c> when present.
+        /// </summary>
+        public static Material Crafted(Color paint, CraftedAsset asset)
+        {
+            if (asset == null || asset.Version < 2)
+                return Crafted(paint);
+
+            string baseName = asset.Name ?? string.Empty;
+            if (baseName.EndsWith("_hi", System.StringComparison.OrdinalIgnoreCase) ||
+                baseName.EndsWith("_lo", System.StringComparison.OrdinalIgnoreCase))
+                baseName = baseName.Substring(0, baseName.Length - 3);
+
+            string skinPath = string.IsNullOrEmpty(baseName) ? string.Empty : ("CRReal/" + baseName + "_Skin");
+            string key = string.Format("CR2|{0:F3}|{1:F3}|{2:F3}|{3}", paint.r, paint.g, paint.b, skinPath);
+            Material cached;
+            if (Cache.TryGetValue(key, out cached) && cached != null) return cached;
+
+            var m = FromTemplate("CR_Crafted", CraftedShader);
+            m.name = "CR_Crafted_Real";
+            if (m.HasProperty("_PaintColor")) m.SetColor("_PaintColor", paint);
+            if (m.HasProperty("_IsGlass")) m.SetFloat("_IsGlass", 0f);
+            if (m.HasProperty("_SrcBlend")) m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.One);
+            if (m.HasProperty("_DstBlend")) m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.Zero);
+            if (m.HasProperty("_ZWrite")) m.SetFloat("_ZWrite", 1f);
+            m.DisableKeyword("_CRAFTED_GLASS");
+
+            if (m.HasProperty("_RealDetail")) m.SetFloat("_RealDetail", 1f);
+            if (!string.IsNullOrEmpty(skinPath) && m.HasProperty("_SkinTex"))
+            {
+                Texture2D skin = Resources.Load<Texture2D>(skinPath);
+                if (skin != null) m.SetTexture("_SkinTex", skin);
+            }
+            if (m.HasProperty("_SkinNTex"))
+            {
+                Texture2D skinN = !string.IsNullOrEmpty(skinPath) ? Resources.Load<Texture2D>(skinPath + "N") : null;
+                m.SetTexture("_SkinNTex", skinN != null ? skinN : Texture2D.linearGrayTexture);
+            }
+
+            Cache[key] = m;
+            return m;
+        }
+
+        /// <summary>
         /// Transparent crafted glass material (dark tint, strong Fresnel reflection) for visors,
         /// goggles and canopies. Cloned from <c>CRMats/CR_CraftedGlass</c> and cached.
         /// </summary>

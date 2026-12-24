@@ -10,7 +10,7 @@ namespace CartoonRacerEditor
 {
     /// <summary>
     /// Headless AI race audit, run via:
-    /// Unity.exe -batchmode -quit -executeMethod CartoonRacerEditor.AIRaceAudit.Run [-aiLevels 0,16,18,23,21,27]
+    /// Unity.exe -batchmode -quit -executeMethod CartoonRacerEditor.AIRaceAudit.Run [-aiLevels 0,16,18,23,21,27] [-auditReal]
     /// or from the menu "Cartoon Racer/AI Race Audit".
     /// Spawns a full 5-car race grid (with the player slot AI-driven as in AutoShot) on each
     /// requested level under Classic and Tyre handling, simulates 30 s headlessly at 0.02 s steps,
@@ -46,6 +46,9 @@ namespace CartoonRacerEditor
 
         static int _failures;
         static StringBuilder _report;
+        static bool _auditReal;
+        static bool _logRealLine;
+        static SavedRealLookState _savedRealState;
 
         class CarRecord
         {
@@ -202,16 +205,33 @@ namespace CartoonRacerEditor
             }
         }
 
+        struct SavedRealLookState
+        {
+            public bool Attempted;
+            public bool Installed;
+            public bool Loaded;
+            public bool LoadAttempted;
+            public Texture2DArray ColorArray;
+            public Texture2DArray DetailArray;
+            public Texture2D Sky;
+            public Texture2DArray DummyArray;
+            public Texture2D DummySky;
+        }
+
         [MenuItem("Cartoon Racer/AI Race Audit")]
         public static void Run()
         {
             _failures = 0;
             _report = new StringBuilder("\n===== AI RACE AUDIT =====\n");
+            _auditReal = HasFlag("-auditReal");
+            _logRealLine = false;
+            _savedRealState = default(SavedRealLookState);
 
             var previousSim = Physics.simulationMode;
             var previousRandom = Random.state;
             var previousRender = SavedRenderSettings.Capture();
             var previousRaceManager = RaceManager.Instance;
+            LookTier? previousLookOverride = LookSettings.Override;
             Physics.simulationMode = SimulationMode.Script;
 
             List<int> levelIndices = ResolveLevels();
@@ -226,6 +246,8 @@ namespace CartoonRacerEditor
 
             try
             {
+                if (_auditReal) LookSettings.Override = LookTier.Balanced;
+
                 for (int i = 0; i < levelIndices.Count; i++)
                 {
                     int levelIndex = levelIndices[i];
@@ -239,10 +261,12 @@ namespace CartoonRacerEditor
                     }
 
                     PhysicsSettings.TyreModelOverride = false;
+                    _logRealLine = true;
                     RunSummary classic = RunLevelModel(levelIndex, "Classic");
                     classicSummaries[levelIndex] = classic;
 
                     PhysicsSettings.TyreModelOverride = true;
+                    _logRealLine = false;
                     RunSummary tyre = RunLevelModel(levelIndex, "Tyre");
                     tyreSummaries[levelIndex] = tyre;
 
@@ -259,6 +283,14 @@ namespace CartoonRacerEditor
             finally
             {
                 PhysicsSettings.TyreModelOverride = null;
+                if (_auditReal)
+                {
+                    RealLook.Begin(null);
+                    RestoreHeadlessRealTextures();
+                    LookSettings.Override = previousLookOverride;
+                }
+                _auditReal = false;
+                _logRealLine = false;
                 SetRaceManagerInstance(previousRaceManager);
                 Physics.simulationMode = previousSim;
                 Random.state = previousRandom;
@@ -291,6 +323,8 @@ namespace CartoonRacerEditor
 
             try
             {
+                if (_auditReal) BeginRealLookForAudit(def);
+
                 Random.InitState(FixedSeed + levelIndex * 997);
 
                 BuiltTrack track = TrackBuilder.Generate(def, root.transform);
@@ -306,6 +340,16 @@ namespace CartoonRacerEditor
                 carsRoot.SetParent(root.transform, false);
 
                 var cars = SpawnGrid(track, level, raceManager, carsRoot);
+
+                if (_logRealLine)
+                {
+                    int colliderCount, triggerCount;
+                    CountWorldColliders(root, out colliderCount, out triggerCount);
+                    bool realActive = _auditReal && RealLook.Active;
+                    _report.AppendFormat(CultureInfo.InvariantCulture,
+                        "REAL L{0:00} {1} active={2} colliders={3} triggers={4}\n",
+                        levelIndex, level.Name, realActive, colliderCount, triggerCount);
+                }
 
                 // Prepare edit-mode hazard steppers (fixing rigidbodies whose Awake/Start did not run).
                 var movingHazards = CollectMovingHazards(root);
@@ -474,6 +518,7 @@ namespace CartoonRacerEditor
             {
                 SetRaceManagerInstance(null);
                 if (root != null) Object.DestroyImmediate(root);
+                if (_auditReal) RealLook.Begin(null);
             }
 
             return summary;
@@ -1423,6 +1468,18 @@ namespace CartoonRacerEditor
             return result;
         }
 
+        static bool HasFlag(string flag)
+        {
+            string[] args = System.Environment.GetCommandLineArgs();
+            if (args == null) return false;
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (string.Equals(args[i], flag, System.StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
         static bool TryGetArg(string flag, out string value)
         {
             value = null;
@@ -1481,6 +1538,136 @@ namespace CartoonRacerEditor
                 BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
             var setter = prop != null ? prop.GetSetMethod(true) : null;
             if (setter != null) setter.Invoke(progress, new object[] { car });
+        }
+
+        static void BeginRealLookForAudit(TrackDefinition def)
+        {
+            RealLook.Begin(def);
+            if (RealLook.Active || def == null || def.Theme != TrackTheme.Riverside || !RealLook.Enabled)
+                return;
+
+            // If RealLook.EnsureLoaded() could not load photo textures in -nographics mode,
+            // try installing minimal dummy textures via reflection so both RealLook.Active and
+            // RealLook.ActiveFor(def) become true without modifying RealLook.cs.
+            if (TryInstallHeadlessRealTextures())
+                RealLook.Begin(def);
+        }
+
+        static bool TryInstallHeadlessRealTextures()
+        {
+            if (_savedRealState.Attempted) return _savedRealState.Installed;
+            _savedRealState.Attempted = true;
+
+            const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+            System.Type t = typeof(RealLook);
+            FieldInfo fLoaded = t.GetField("_loaded", flags);
+            FieldInfo fLoadAttempted = t.GetField("_loadAttempted", flags);
+            FieldInfo fColor = t.GetField("_colorArray", flags);
+            FieldInfo fDetail = t.GetField("_detailArray", flags);
+            FieldInfo fSky = t.GetField("_sky", flags);
+            if (fLoaded == null || fLoadAttempted == null || fColor == null || fDetail == null || fSky == null)
+                return false;
+
+            var origColor = fColor.GetValue(null) as Texture2DArray;
+            var origDetail = fDetail.GetValue(null) as Texture2DArray;
+            var origSky = fSky.GetValue(null) as Texture2D;
+            bool origLoaded = fLoaded.GetValue(null) is bool bLoaded && bLoaded;
+            bool origAttempted = fLoadAttempted.GetValue(null) is bool bAtt && bAtt;
+
+            Texture2DArray dummyArray = null;
+            Texture2D dummySky = null;
+            try
+            {
+                if (origColor == null || origDetail == null)
+                {
+                    dummyArray = new Texture2DArray(4, 4, 1, TextureFormat.RGBA32, false);
+                    dummyArray.hideFlags = HideFlags.HideAndDontSave;
+                }
+                if (origSky == null)
+                {
+                    dummySky = new Texture2D(4, 4, TextureFormat.RGBA32, false);
+                    dummySky.hideFlags = HideFlags.HideAndDontSave;
+                }
+            }
+            catch
+            {
+                if (dummyArray != null) Object.DestroyImmediate(dummyArray);
+                if (dummySky != null) Object.DestroyImmediate(dummySky);
+                return false;
+            }
+
+            Texture2DArray finalColor = origColor != null ? origColor : dummyArray;
+            Texture2DArray finalDetail = origDetail != null ? origDetail : dummyArray;
+            Texture2D finalSky = origSky != null ? origSky : dummySky;
+
+            if (finalColor == null || finalDetail == null || finalSky == null)
+            {
+                if (dummyArray != null) Object.DestroyImmediate(dummyArray);
+                if (dummySky != null) Object.DestroyImmediate(dummySky);
+                return false;
+            }
+
+            _savedRealState.Installed = true;
+            _savedRealState.Loaded = origLoaded;
+            _savedRealState.LoadAttempted = origAttempted;
+            _savedRealState.ColorArray = origColor;
+            _savedRealState.DetailArray = origDetail;
+            _savedRealState.Sky = origSky;
+            _savedRealState.DummyArray = dummyArray;
+            _savedRealState.DummySky = dummySky;
+
+            fColor.SetValue(null, finalColor);
+            fDetail.SetValue(null, finalDetail);
+            fSky.SetValue(null, finalSky);
+            fLoadAttempted.SetValue(null, true);
+            fLoaded.SetValue(null, true);
+            return true;
+        }
+
+        static void RestoreHeadlessRealTextures()
+        {
+            if (!_savedRealState.Installed)
+            {
+                _savedRealState = default(SavedRealLookState);
+                return;
+            }
+
+            const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+            System.Type t = typeof(RealLook);
+            FieldInfo fLoaded = t.GetField("_loaded", flags);
+            FieldInfo fLoadAttempted = t.GetField("_loadAttempted", flags);
+            FieldInfo fColor = t.GetField("_colorArray", flags);
+            FieldInfo fDetail = t.GetField("_detailArray", flags);
+            FieldInfo fSky = t.GetField("_sky", flags);
+
+            if (fColor != null) fColor.SetValue(null, _savedRealState.ColorArray);
+            if (fDetail != null) fDetail.SetValue(null, _savedRealState.DetailArray);
+            if (fSky != null) fSky.SetValue(null, _savedRealState.Sky);
+            if (fLoadAttempted != null) fLoadAttempted.SetValue(null, _savedRealState.LoadAttempted);
+            if (fLoaded != null) fLoaded.SetValue(null, _savedRealState.Loaded);
+
+            Shader.SetGlobalTexture("_CRRealColor", _savedRealState.ColorArray);
+            Shader.SetGlobalTexture("_CRRealDetail", _savedRealState.DetailArray);
+            Shader.SetGlobalTexture("_CRRealSky", _savedRealState.Sky);
+
+            if (_savedRealState.DummyArray != null) Object.DestroyImmediate(_savedRealState.DummyArray);
+            if (_savedRealState.DummySky != null) Object.DestroyImmediate(_savedRealState.DummySky);
+            _savedRealState = default(SavedRealLookState);
+        }
+
+        static void CountWorldColliders(GameObject root, out int colliders, out int triggers)
+        {
+            colliders = 0;
+            triggers = 0;
+            if (root == null) return;
+            var cols = root.GetComponentsInChildren<Collider>(false);
+            for (int i = 0; i < cols.Length; i++)
+            {
+                var col = cols[i];
+                if (col == null || !col.enabled) continue;
+                colliders++;
+                if (col.isTrigger) triggers++;
+            }
         }
     }
 }

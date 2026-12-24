@@ -1,10 +1,13 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Text;
+using Unity.Profiling;
 using UnityEngine;
+using UnityEngine.Profiling;
 using UnityEngine.Rendering;
 
 namespace CartoonRacer
@@ -23,7 +26,16 @@ namespace CartoonRacer
         const string ArgScreens = "-autoshotScreens";   // capture countdown, pause, finish replay, podium and results on level 1
         const string ArgCup = "-autoshotCup";           // start first cup, capture cup countdown and cup standings
         const string ArgTier = "-autoshotTier";         // LookTier override: 0=Classic, 1=Balanced, 2=Best
+        const string ArgViews = "-autoshotViews";       // capture v1..v8 close-up/street views + 5 s perf log
+        const string ArgRes = "-autoshotRes";           // optional WxH resolution override during the 5 s perf log
         const string MobileQualityName = "Mobile";
+
+        const float ViewDriveGapSeconds = 0.5f;
+        const int ViewPreCaptureFrames = 3;
+        const float ViewWallCheckRadius = 0.3f;
+        const float PuddleSightClearRadius = 0.85f;
+        const float PerfSampleSeconds = 5.0f;
+        const int PerfResSettleFrames = 10;
 
         const float MenuWaitSeconds = 2f;
         const float GarageWaitSeconds = 1.2f;
@@ -71,14 +83,41 @@ namespace CartoonRacer
             public int Value;
         }
 
+        enum ViewCamMode
+        {
+            None = 0,
+            CarRelative,
+            FixedWorldLookAtCar,
+            CarUpwardAngle,
+            FixedWorldLookAtPoint
+        }
+
+        struct CanvasSnap
+        {
+            public Canvas Canvas;
+            public bool WasEnabled;
+        }
+
         string _outDir;
         string _levelsArg;
         LookTier _lookTier = LookTier.Balanced;
+        int _perfWidth;
+        int _perfHeight;
         bool _quitting;
         float _safetyDeadline;
         Coroutine _safetyRoutine;
         readonly List<IntPrefSnap> _prefSnaps = new List<IntPrefSnap>(16);
         bool _hasPrefSnapshot;
+
+        // Rigid camera-lock state driven from LateUpdate while capturing -autoshotViews.
+        ViewCamMode _viewMode = ViewCamMode.None;
+        Camera _viewCam;
+        Transform _viewTarget;
+        Vector3 _viewLocalPos;
+        Vector3 _viewLocalLook;
+        Vector3 _viewWorldPos;
+        Vector3 _viewWorldLook;
+        float _viewFov = 56f;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics()
@@ -113,6 +152,15 @@ namespace CartoonRacer
                 }
             }
 
+            int perfW = 0;
+            int perfH = 0;
+            string resArg;
+            if (TryGetArg(ArgRes, out resArg))
+            {
+                if (!TryParseResolution(resArg, out perfW, out perfH))
+                    Debug.LogWarning("[AutoShot] Ignoring invalid -autoshotRes value: '" + resArg + "' (expected WxH, e.g. 2400x1080).");
+            }
+
             Active = true;
             SuppressSaves = true;
             Application.runInBackground = true;
@@ -128,6 +176,8 @@ namespace CartoonRacer
             runner._outDir = outDir;
             runner._levelsArg = levelsArg;
             runner._lookTier = lookTier;
+            runner._perfWidth = perfW;
+            runner._perfHeight = perfH;
         }
 
         void Start()
@@ -214,9 +264,11 @@ namespace CartoonRacer
 
                 bool captureScreens = HasFlag(ArgScreens);
                 bool captureCup = HasFlag(ArgCup);
+                bool captureViews = HasFlag(ArgViews);
 
                 List<int> levelIndices = ResolveLevels(_levelsArg);
-                float extraBudget = (captureScreens ? 60f : 0f) + (captureCup ? 60f : 0f);
+                float extraBudget = (captureScreens ? 60f : 0f) + (captureCup ? 60f : 0f)
+                                  + (captureViews ? levelIndices.Count * 50f : 0f);
                 _safetyDeadline = Mathf.Max(_safetyDeadline, Time.realtimeSinceStartup + 120f + levelIndices.Count * 90f + extraBudget);
                 Debug.Log("[AutoShot] Capturing " + levelIndices.Count + " level(s): " + string.Join(",", levelIndices));
 
@@ -273,6 +325,9 @@ namespace CartoonRacer
                     else
                         yield return null;
                     yield return StartCoroutine(CaptureShot(prefix + "-b.png"));
+
+                    if (captureViews)
+                        yield return StartCoroutine(CaptureViewsAndPerf(director, level, levelIndex, prefix));
 
                     if (doScreens && ui != null)
                     {
@@ -494,6 +549,798 @@ namespace CartoonRacer
             }
             _prefSnaps.Clear();
             if (dirty) PlayerPrefs.Save();
+        }
+
+        void LateUpdate()
+        {
+            if (_viewMode != ViewCamMode.None)
+                ApplyViewCamera();
+        }
+
+        void ApplyViewCamera()
+        {
+            if (_viewCam == null) return;
+            Transform camT = _viewCam.transform;
+
+            switch (_viewMode)
+            {
+                case ViewCamMode.CarRelative:
+                    if (_viewTarget == null) return;
+                    Vector3 worldPos = _viewTarget.TransformPoint(_viewLocalPos);
+                    Vector3 worldLook = _viewTarget.TransformPoint(_viewLocalLook);
+                    camT.position = worldPos;
+                    Vector3 dir = worldLook - worldPos;
+                    camT.rotation = dir.sqrMagnitude > 1e-6f
+                        ? Quaternion.LookRotation(dir, Vector3.up)
+                        : _viewTarget.rotation;
+                    break;
+
+                case ViewCamMode.FixedWorldLookAtCar:
+                    if (_viewTarget == null) return;
+                    camT.position = _viewWorldPos;
+                    Vector3 toCar = (_viewTarget.position + Vector3.up * 0.9f) - _viewWorldPos;
+                    camT.rotation = toCar.sqrMagnitude > 1e-6f
+                        ? Quaternion.LookRotation(toCar, Vector3.up)
+                        : Quaternion.identity;
+                    break;
+
+                case ViewCamMode.CarUpwardAngle:
+                    if (_viewTarget == null) return;
+                    camT.position = _viewTarget.position + Vector3.up * 1.7f;
+                    Vector3 flatFwd = _viewTarget.forward;
+                    flatFwd.y = 0f;
+                    if (flatFwd.sqrMagnitude < 1e-4f) flatFwd = Vector3.forward;
+                    else flatFwd.Normalize();
+                    camT.rotation = Quaternion.LookRotation(flatFwd, Vector3.up) * Quaternion.Euler(-8f, 35f, 0f);
+                    break;
+
+                case ViewCamMode.FixedWorldLookAtPoint:
+                    camT.position = _viewWorldPos;
+                    Vector3 toPt = _viewWorldLook - _viewWorldPos;
+                    camT.rotation = toPt.sqrMagnitude > 1e-6f
+                        ? Quaternion.LookRotation(toPt, Vector3.up)
+                        : Quaternion.identity;
+                    break;
+            }
+
+            _viewCam.fieldOfView = _viewFov;
+            if (RealLook.Active)
+                RealLook.UpdatePuddles(camT.position);
+        }
+
+        IEnumerator CaptureViewsAndPerf(GameDirector director, LevelDef level, int levelIndex, string prefix)
+        {
+            Camera cam = Camera.main;
+            CarController playerCar = director != null ? director.PlayerCar : null;
+            if (playerCar == null && RaceManager.Instance != null && RaceManager.Instance.PlayerProgress != null)
+                playerCar = RaceManager.Instance.PlayerProgress.Car;
+
+            if (cam == null || playerCar == null)
+            {
+                Debug.LogWarning("[AutoShot] Skipping -autoshotViews: missing Camera.main or PlayerCar.");
+                yield break;
+            }
+
+            CameraFollow camFollow = cam.GetComponent<CameraFollow>();
+            bool origFollowEnabled = camFollow != null && camFollow.enabled;
+            float origFov = cam.fieldOfView;
+
+            // Hide every active Canvas (the whole HUD canvas) for v1..v8, always restored in finally.
+            var hiddenCanvases = new List<CanvasSnap>(8);
+            Canvas[] canvases = FindObjectsByType<Canvas>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+            for (int i = 0; i < canvases.Length; i++)
+            {
+                if (canvases[i] != null && canvases[i].enabled)
+                {
+                    hiddenCanvases.Add(new CanvasSnap { Canvas = canvases[i], WasEnabled = true });
+                    canvases[i].enabled = false;
+                }
+            }
+
+            try
+            {
+                // v1 front three-quarter low
+                yield return StartCoroutine(CaptureCarRelativeView(
+                    cam, camFollow, origFollowEnabled, origFov, playerCar.transform,
+                    new Vector3(2.6f, 1.0f, 5.2f), new Vector3(0f, 0.8f, 0.3f), 34f, prefix + "-v1.png"));
+
+                // v2 driver close
+                yield return StartCoroutine(CaptureCarRelativeView(
+                    cam, camFollow, origFollowEnabled, origFov, playerCar.transform,
+                    new Vector3(1.15f, 1.75f, 1.35f), new Vector3(0f, 1.45f, -0.5f), 38f, prefix + "-v2.png"));
+
+                // v3 side
+                yield return StartCoroutine(CaptureCarRelativeView(
+                    cam, camFollow, origFollowEnabled, origFov, playerCar.transform,
+                    new Vector3(6.0f, 1.0f, 0.2f), new Vector3(0f, 0.75f, 0f), 36f, prefix + "-v3.png"));
+
+                // v4 rear three-quarter low
+                yield return StartCoroutine(CaptureCarRelativeView(
+                    cam, camFollow, origFollowEnabled, origFov, playerCar.transform,
+                    new Vector3(-2.6f, 1.1f, -5.4f), new Vector3(0f, 0.8f, 0f), 38f, prefix + "-v4.png"));
+
+                // v5 over the shoulder
+                yield return StartCoroutine(CaptureCarRelativeView(
+                    cam, camFollow, origFollowEnabled, origFov, playerCar.transform,
+                    new Vector3(0.55f, 1.95f, -1.9f), new Vector3(0f, 1.2f, 3.0f), 60f, prefix + "-v5.png"));
+
+                // v6 street from the kerb: fixed world camera 1.6 m above road edge, 14 m ahead, looking back at car
+                yield return StartCoroutine(CaptureKerbView(
+                    director, cam, camFollow, origFollowEnabled, origFov, playerCar, prefix + "-v6.png"));
+
+                // v7 street upward: car pos + 1.7 m, looking 35 deg right and 8 deg up
+                yield return StartCoroutine(CaptureUpwardView(
+                    cam, camFollow, origFollowEnabled, origFov, playerCar.transform, prefix + "-v7.png"));
+
+                // v8 puddle: fixed world camera 1.2 m high, 5 m before nearest puddle ahead, looking at it along road
+                yield return StartCoroutine(CapturePuddleView(
+                    director, cam, camFollow, origFollowEnabled, origFov, playerCar, prefix + "-v8.png"));
+            }
+            finally
+            {
+                _viewMode = ViewCamMode.None;
+                _viewCam = null;
+                _viewTarget = null;
+                if (cam != null) cam.fieldOfView = origFov;
+                if (camFollow != null) camFollow.enabled = origFollowEnabled;
+                for (int i = 0; i < hiddenCanvases.Count; i++)
+                {
+                    if (hiddenCanvases[i].Canvas != null)
+                        hiddenCanvases[i].Canvas.enabled = hiddenCanvases[i].WasEnabled;
+                }
+            }
+
+            // Let normal camera & HUD settle for a frame, then run the 5-second uncapped speed log.
+            yield return null;
+            yield return StartCoroutine(RunPerfLog(SanitizeName(level.Name, levelIndex)));
+        }
+
+        IEnumerator CaptureCarRelativeView(
+            Camera cam, CameraFollow camFollow, bool origFollowEnabled, float origFov,
+            Transform carT, Vector3 localPos, Vector3 localLook, float fov, string fileName)
+        {
+            yield return StartCoroutine(WaitRealtime(ViewDriveGapSeconds));
+            if (cam == null || carT == null) yield break;
+
+            Vector3 chosenPos = localPos;
+            if (Physics.CheckSphere(carT.TransformPoint(chosenPos), ViewWallCheckRadius, ~0, QueryTriggerInteraction.Ignore))
+                chosenPos.x = -chosenPos.x;
+
+            if (camFollow != null) camFollow.enabled = false;
+            try
+            {
+                _viewCam = cam;
+                _viewTarget = carT;
+                _viewLocalPos = chosenPos;
+                _viewLocalLook = localLook;
+                _viewFov = fov;
+                _viewMode = ViewCamMode.CarRelative;
+                ApplyViewCamera();
+
+                for (int f = 0; f < ViewPreCaptureFrames; f++)
+                    yield return null;
+
+                yield return StartCoroutine(CaptureShot(fileName));
+            }
+            finally
+            {
+                _viewMode = ViewCamMode.None;
+                if (cam != null) cam.fieldOfView = origFov;
+                if (camFollow != null) camFollow.enabled = origFollowEnabled;
+            }
+        }
+
+        IEnumerator CaptureKerbView(
+            GameDirector director, Camera cam, CameraFollow camFollow, bool origFollowEnabled, float origFov,
+            CarController playerCar, string fileName)
+        {
+            yield return StartCoroutine(WaitRealtime(ViewDriveGapSeconds));
+            if (cam == null || playerCar == null) yield break;
+
+            Transform carT = playerCar.transform;
+            Vector3 kerbPos;
+            WaypointTrack wp = playerCar.TrackRef != null
+                ? playerCar.TrackRef
+                : (director != null && director.Track != null ? director.Track.Waypoints : null);
+
+            if (wp != null && wp.Count > 4)
+            {
+                int idx = wp.NearestIndex(carT.position);
+                int aheadIdx = AdvanceWaypointsByMetres(wp, idx, 14f);
+                Vector3 center = wp.Point(aheadIdx);
+                Vector3 right = wp.Right(aheadIdx);
+                right.y = 0f;
+                if (right.sqrMagnitude < 1e-4f) right = Vector3.right;
+                else right.Normalize();
+
+                float sideX = wp.Width * 0.5f;
+                kerbPos = center + right * sideX + Vector3.up * 1.6f;
+                if (Physics.CheckSphere(kerbPos, ViewWallCheckRadius, ~0, QueryTriggerInteraction.Ignore))
+                    kerbPos = center - right * sideX + Vector3.up * 1.6f;
+            }
+            else
+            {
+                Vector3 flatFwd = carT.forward;
+                flatFwd.y = 0f;
+                if (flatFwd.sqrMagnitude < 1e-4f) flatFwd = Vector3.forward;
+                else flatFwd.Normalize();
+                Vector3 flatRight = Vector3.Cross(Vector3.up, flatFwd).normalized;
+                float sideX = 7.0f;
+                kerbPos = carT.position + flatFwd * 14f + flatRight * sideX + Vector3.up * 1.6f;
+                if (Physics.CheckSphere(kerbPos, ViewWallCheckRadius, ~0, QueryTriggerInteraction.Ignore))
+                    kerbPos = carT.position + flatFwd * 14f - flatRight * sideX + Vector3.up * 1.6f;
+            }
+
+            if (camFollow != null) camFollow.enabled = false;
+            try
+            {
+                _viewCam = cam;
+                _viewTarget = carT;
+                _viewWorldPos = kerbPos;
+                _viewFov = 40f;
+                _viewMode = ViewCamMode.FixedWorldLookAtCar;
+                ApplyViewCamera();
+
+                for (int f = 0; f < ViewPreCaptureFrames; f++)
+                    yield return null;
+
+                yield return StartCoroutine(CaptureShot(fileName));
+            }
+            finally
+            {
+                _viewMode = ViewCamMode.None;
+                if (cam != null) cam.fieldOfView = origFov;
+                if (camFollow != null) camFollow.enabled = origFollowEnabled;
+            }
+        }
+
+        IEnumerator CaptureUpwardView(
+            Camera cam, CameraFollow camFollow, bool origFollowEnabled, float origFov,
+            Transform carT, string fileName)
+        {
+            yield return StartCoroutine(WaitRealtime(ViewDriveGapSeconds));
+            if (cam == null || carT == null) yield break;
+
+            if (camFollow != null) camFollow.enabled = false;
+            try
+            {
+                _viewCam = cam;
+                _viewTarget = carT;
+                _viewFov = 62f;
+                _viewMode = ViewCamMode.CarUpwardAngle;
+                ApplyViewCamera();
+
+                for (int f = 0; f < ViewPreCaptureFrames; f++)
+                    yield return null;
+
+                yield return StartCoroutine(CaptureShot(fileName));
+            }
+            finally
+            {
+                _viewMode = ViewCamMode.None;
+                if (cam != null) cam.fieldOfView = origFov;
+                if (camFollow != null) camFollow.enabled = origFollowEnabled;
+            }
+        }
+
+        IEnumerator CapturePuddleView(
+            GameDirector director, Camera cam, CameraFollow camFollow, bool origFollowEnabled, float origFov,
+            CarController playerCar, string fileName)
+        {
+            if (!RealLook.Active || cam == null || playerCar == null)
+                yield break;
+
+            WaypointTrack wp = playerCar.TrackRef != null
+                ? playerCar.TrackRef
+                : (director != null && director.Track != null ? director.Track.Waypoints : null);
+
+            yield return StartCoroutine(WaitRealtime(ViewDriveGapSeconds));
+            if (cam == null || playerCar == null) yield break;
+
+            Vector3 camPos;
+            Vector3 puddleCenter;
+            if (!TryFindClearPuddleViewAhead(wp, playerCar.transform.position, out camPos, out puddleCenter))
+            {
+                Debug.Log("[AutoShot] Skipping v8: no puddle with a clear 5 m sightline found ahead via RealLook.PuddleAt.");
+                yield break;
+            }
+
+            if (camFollow != null) camFollow.enabled = false;
+            try
+            {
+                _viewCam = cam;
+                _viewTarget = null;
+                _viewWorldPos = camPos;
+                _viewWorldLook = puddleCenter;
+                _viewFov = 50f;
+                _viewMode = ViewCamMode.FixedWorldLookAtPoint;
+                ApplyViewCamera();
+
+                for (int f = 0; f < ViewPreCaptureFrames; f++)
+                    yield return null;
+
+                yield return StartCoroutine(CaptureShot(fileName));
+            }
+            finally
+            {
+                _viewMode = ViewCamMode.None;
+                if (cam != null) cam.fieldOfView = origFov;
+                if (camFollow != null) camFollow.enabled = origFollowEnabled;
+            }
+        }
+
+        /// <summary>
+        /// Scans forward along <paramref name="wp"/> using <see cref="RealLook.PuddleAt"/> (public API only)
+        /// and picks the first puddle whose 5 m camera-to-puddle line of sight is free of walls, cars and
+        /// colliderless <see cref="RealStreet"/> loose market props (baskets, stools, crates).
+        /// </summary>
+        static bool TryFindClearPuddleViewAhead(
+            WaypointTrack wp, Vector3 carPos, out Vector3 outCamPos, out Vector3 outPuddleCenter)
+        {
+            outCamPos = Vector3.zero;
+            outPuddleCenter = Vector3.zero;
+
+            if (!RealLook.Active || wp == null || wp.Count < 4) return false;
+
+            RealStreet street = FindFirstObjectByType<RealStreet>();
+            MeshRenderer[] streetRenderers = street != null
+                ? street.GetComponentsInChildren<MeshRenderer>(false)
+                : null;
+
+            int startIdx = wp.NearestIndex(carPos);
+            float halfW = Mathf.Max(2f, wp.Width * 0.5f);
+            const int lateralSamples = 11;
+            var testedPuddles = new HashSet<int>();
+
+            for (int step = 1; step <= wp.Count; step++)
+            {
+                int wpA = wp.Wrap(startIdx + step);
+                int wpB = wp.Wrap(startIdx + step + 1);
+                Vector3 pA = wp.Point(wpA);
+                Vector3 pB = wp.Point(wpB);
+                Vector3 rA = wp.Right(wpA);
+                rA.y = 0f;
+                if (rA.sqrMagnitude < 1e-4f) rA = Vector3.right;
+                else rA.Normalize();
+
+                for (int sub = 0; sub < 2; sub++)
+                {
+                    Vector3 basePt = sub == 0 ? pA : (pA + pB) * 0.5f;
+                    for (int lane = 0; lane < lateralSamples; lane++)
+                    {
+                        float frac = ((lane / (float)(lateralSamples - 1)) * 2f - 1f) * 0.92f;
+                        Vector3 probe = basePt + rA * (frac * halfW);
+                        int pIdx;
+                        float depth;
+                        if (!RealLook.PuddleAt(probe, out pIdx, out depth)) continue;
+                        if (!testedPuddles.Add(pIdx)) continue;
+
+                        // Refine puddle centre to peak depth01 (1.0 at exact centre).
+                        Vector3 center = probe;
+                        float bestDepth = depth;
+                        RefinePuddleCenter(pIdx, center, 3.0f, 0.75f, ref center, ref bestDepth);
+                        RefinePuddleCenter(pIdx, center, 0.75f, 0.25f, ref center, ref bestDepth);
+
+                        int centerWp = wp.NearestIndex(center, wpA, 12);
+                        Vector3 roadBase = wp.Point(centerWp);
+                        Vector3 roadFwd = wp.Forward(centerWp);
+                        roadFwd.y = 0f;
+                        if (roadFwd.sqrMagnitude < 1e-4f) roadFwd = Vector3.forward;
+                        else roadFwd.Normalize();
+                        Vector3 roadRight = wp.Right(centerWp);
+                        roadRight.y = 0f;
+                        if (roadRight.sqrMagnitude < 1e-4f) roadRight = Vector3.Cross(Vector3.up, roadFwd).normalized;
+                        else roadRight.Normalize();
+
+                        Vector3 camPos = center - roadFwd * 5.0f;
+                        camPos.y = center.y + 1.2f;
+                        if (Physics.CheckSphere(camPos, ViewWallCheckRadius, ~0, QueryTriggerInteraction.Ignore))
+                        {
+                            Vector3 baseBack = roadBase - roadFwd * 5.0f;
+                            float lat = Vector3.Dot(camPos - baseBack, roadRight);
+                            camPos -= roadRight * (2f * lat);
+                            if (Physics.CheckSphere(camPos, ViewWallCheckRadius, ~0, QueryTriggerInteraction.Ignore))
+                                continue;
+                        }
+
+                        if (!IsPuddleSightlineClear(camPos, center, streetRenderers))
+                            continue;
+
+                        outCamPos = camPos;
+                        outPuddleCenter = center;
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        static bool IsPuddleSightlineClear(Vector3 camPos, Vector3 puddleCenter, MeshRenderer[] streetRenderers)
+        {
+            Vector3 target = puddleCenter + Vector3.up * 0.15f;
+            Vector3 seg = target - camPos;
+            float dist = seg.magnitude;
+            if (dist < 0.5f) return false;
+            Vector3 dir = seg / dist;
+
+            // 1. Check solid colliders (walls, barriers, obstacles, vehicles) along the 5 m corridor.
+            float castDist = Mathf.Max(0.25f, dist - 0.35f);
+            RaycastHit[] hits = Physics.SphereCastAll(
+                camPos, 0.35f, dir, castDist, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < hits.Length; i++)
+            {
+                Collider col = hits[i].collider;
+                if (col == null || IsRoadOrGroundCollider(col)) continue;
+                return false;
+            }
+
+            // 2. Check colliderless RealStreet loose props (baskets, stools, crates, pots, pigeons).
+            if (streetRenderers != null)
+            {
+                Vector3 segFlat = puddleCenter - camPos;
+                float segLenSq = segFlat.sqrMagnitude;
+                float clearSq = PuddleSightClearRadius * PuddleSightClearRadius;
+                for (int i = 0; i < streetRenderers.Length; i++)
+                {
+                    MeshRenderer mr = streetRenderers[i];
+                    if (mr == null || !mr.enabled || !mr.gameObject.activeInHierarchy) continue;
+                    Bounds b = mr.bounds;
+                    if (b.size.sqrMagnitude < 1e-6f) continue;
+
+                    float u = segLenSq > 1e-5f ? Vector3.Dot(b.center - camPos, segFlat) / segLenSq : 0f;
+                    if (u < -0.15f || u > 1.10f) continue;
+
+                    Vector3 closestOnSeg = camPos + segFlat * Mathf.Clamp01(u);
+                    Vector3 closestOnBox = b.ClosestPoint(closestOnSeg);
+                    if ((closestOnBox - closestOnSeg).sqrMagnitude < clearSq)
+                        return false;
+                }
+            }
+
+            return true;
+        }
+
+        static bool IsRoadOrGroundCollider(Collider col)
+        {
+            if (col == null) return false;
+            if (col.TryGetComponent(out OffRoadSurface _)) return true;
+            string n = col.gameObject.name;
+            if (n == "Road" || n == "Ground" || n == "Floor" || n == "DirtPath"
+                || n == "Shoulder_L" || n == "Shoulder_R")
+                return true;
+            Transform p = col.transform.parent;
+            if (p != null)
+            {
+                string pn = p.name;
+                if (pn == "Surfaces" || pn == "Shortcut" || pn == "Ramp")
+                    return true;
+            }
+            return false;
+        }
+
+        static void RefinePuddleCenter(
+            int targetIdx, Vector3 origin, float halfSpan, float step,
+            ref Vector3 bestPos, ref float bestDepth)
+        {
+            for (float dx = -halfSpan; dx <= halfSpan + 0.001f; dx += step)
+            {
+                for (float dz = -halfSpan; dz <= halfSpan + 0.001f; dz += step)
+                {
+                    Vector3 probe = new Vector3(origin.x + dx, origin.y, origin.z + dz);
+                    int idx;
+                    float depth;
+                    if (RealLook.PuddleAt(probe, out idx, out depth) && idx == targetIdx && depth > bestDepth)
+                    {
+                        bestDepth = depth;
+                        bestPos = probe;
+                    }
+                }
+            }
+        }
+
+        static int AdvanceWaypointsByMetres(WaypointTrack wp, int startIdx, float metres)
+        {
+            float accum = 0f;
+            int cur = startIdx;
+            int limit = Mathf.Min(wp.Count, 64);
+            for (int i = 0; i < limit; i++)
+            {
+                int next = wp.Wrap(cur + 1);
+                accum += Vector3.Distance(wp.Point(cur), wp.Point(next));
+                cur = next;
+                if (accum >= metres) break;
+            }
+            return cur;
+        }
+
+        IEnumerator RunPerfLog(string levelName)
+        {
+            int oldTargetFps = Application.targetFrameRate;
+            int oldVSync = QualitySettings.vSyncCount;
+            int oldW = UnityEngine.Screen.width;
+            int oldH = UnityEngine.Screen.height;
+            FullScreenMode oldMode = UnityEngine.Screen.fullScreenMode;
+            bool changedRes = false;
+
+            ProfilerRecorder recCpuMain = default(ProfilerRecorder);
+            ProfilerRecorder recCpuRender = default(ProfilerRecorder);
+            ProfilerRecorder recGpu = default(ProfilerRecorder);
+            ProfilerRecorder recDrawCalls = default(ProfilerRecorder);
+            ProfilerRecorder recTotalDraws = default(ProfilerRecorder);
+            ProfilerRecorder recBatches = default(ProfilerRecorder);
+            ProfilerRecorder recSrpBatches = default(ProfilerRecorder);
+            ProfilerRecorder recSetPass = default(ProfilerRecorder);
+            ProfilerRecorder recTris = default(ProfilerRecorder);
+            ProfilerRecorder recVerts = default(ProfilerRecorder);
+            ProfilerRecorder recTexMem = default(ProfilerRecorder);
+
+            try
+            {
+                if (_perfWidth > 0 && _perfHeight > 0 && (_perfWidth != oldW || _perfHeight != oldH))
+                {
+                    UnityEngine.Screen.SetResolution(_perfWidth, _perfHeight, oldMode);
+                    changedRes = true;
+                    for (int f = 0; f < PerfResSettleFrames; f++)
+                        yield return null;
+                }
+
+                Application.targetFrameRate = -1;
+                QualitySettings.vSyncCount = 0;
+
+                recCpuMain = StartFirstValidRecorder("CPU Main Thread Frame Time", ProfilerCategory.Internal, ProfilerCategory.Scripts);
+                recCpuRender = StartFirstValidRecorder("CPU Render Thread Frame Time", ProfilerCategory.Internal, ProfilerCategory.Render);
+                recGpu = StartFirstValidRecorder("GPU Frame Time", ProfilerCategory.Internal, ProfilerCategory.Render);
+
+                recDrawCalls = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Draw Calls Count");
+                recTotalDraws = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Total Draw Calls Count");
+                recBatches = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Batches Count");
+                recSrpBatches = StartFirstValidRecorder(ProfilerCategory.Render, "SRP Batches Count", "SRP Batcher Batches Count", "SRP Batch");
+                recSetPass = ProfilerRecorder.StartNew(ProfilerCategory.Render, "SetPass Calls Count");
+                recTris = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Triangles Count");
+                recVerts = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Vertices Count");
+                recTexMem = StartFirstValidRecorder("Texture Memory", ProfilerCategory.Memory, ProfilerCategory.Render);
+
+                var ftBuf = new FrameTiming[1];
+                ulong lastFtComplete = 0ul;
+
+                // Warm up two frames after lifting caps and prime FrameTimingManager.
+                FrameTimingManager.CaptureFrameTimings();
+                yield return null;
+                FrameTimingManager.CaptureFrameTimings();
+                yield return null;
+
+                var frameMs = new List<float>(600);
+                var ftCpuMain = new List<float>(600);
+                var ftCpuRender = new List<float>(600);
+                var ftGpu = new List<float>(600);
+                var prCpuMain = new List<float>(600);
+                var prCpuRender = new List<float>(600);
+                var prGpu = new List<float>(600);
+
+                double drawCallsSum = 0.0; int drawCallsCount = 0;
+                double totalDrawsSum = 0.0; int totalDrawsCount = 0;
+                double batchesSum = 0.0; int batchesCount = 0;
+                double srpBatchesSum = 0.0; int srpBatchesCount = 0;
+                double setPassSum = 0.0; int setPassCount = 0;
+                double trisSum = 0.0; int trisCount = 0;
+                double vertsSum = 0.0; int vertsCount = 0;
+                double texRecSum = 0.0; int texRecCount = 0;
+                double gfxDriverSum = 0.0; int gfxDriverCount = 0;
+                double heapSum = 0.0; int heapCount = 0;
+
+                float startTime = Time.realtimeSinceStartup;
+                float prevTime = startTime;
+                float deadline = startTime + PerfSampleSeconds;
+
+                while (Time.realtimeSinceStartup < deadline)
+                {
+                    yield return null;
+                    float now = Time.realtimeSinceStartup;
+                    float dtMs = (now - prevTime) * 1000f;
+                    prevTime = now;
+                    if (dtMs > 0f) frameMs.Add(dtMs);
+
+                    FrameTimingManager.CaptureFrameTimings();
+                    if (FrameTimingManager.GetLatestTimings(1u, ftBuf) > 0u)
+                    {
+                        FrameTiming ft = ftBuf[0];
+                        if (ft.cpuTimeFrameComplete == 0ul || ft.cpuTimeFrameComplete != lastFtComplete)
+                        {
+                            if (ft.cpuTimeFrameComplete != 0ul) lastFtComplete = ft.cpuTimeFrameComplete;
+                            if (ft.cpuMainThreadFrameTime > 0.0) ftCpuMain.Add((float)ft.cpuMainThreadFrameTime);
+                            if (ft.cpuRenderThreadFrameTime > 0.0) ftCpuRender.Add((float)ft.cpuRenderThreadFrameTime);
+                            if (ft.gpuFrameTime > 0.0) ftGpu.Add((float)ft.gpuFrameTime);
+                        }
+                    }
+
+                    SampleRecorderMs(recCpuMain, prCpuMain);
+                    SampleRecorderMs(recCpuRender, prCpuRender);
+                    SampleRecorderMs(recGpu, prGpu);
+
+                    SampleRecorderLong(recDrawCalls, ref drawCallsSum, ref drawCallsCount);
+                    SampleRecorderLong(recTotalDraws, ref totalDrawsSum, ref totalDrawsCount);
+                    SampleRecorderLong(recBatches, ref batchesSum, ref batchesCount);
+                    SampleRecorderLong(recSrpBatches, ref srpBatchesSum, ref srpBatchesCount);
+                    SampleRecorderLong(recSetPass, ref setPassSum, ref setPassCount);
+                    SampleRecorderLong(recTris, ref trisSum, ref trisCount);
+                    SampleRecorderLong(recVerts, ref vertsSum, ref vertsCount);
+
+                    if (recTexMem.Valid && recTexMem.Count > 0 && recTexMem.LastValue > 0L)
+                    {
+                        texRecSum += recTexMem.LastValue;
+                        texRecCount++;
+                    }
+                    long gfxBytes = Profiler.GetAllocatedMemoryForGraphicsDriver();
+                    if (gfxBytes > 0L) { gfxDriverSum += gfxBytes; gfxDriverCount++; }
+                    long heapBytes = Profiler.GetTotalAllocatedMemoryLong();
+                    if (heapBytes > 0L) { heapSum += heapBytes; heapCount++; }
+                }
+
+                float frameAvg, frameP95;
+                ComputeAvgAndP95(frameMs, out frameAvg, out frameP95);
+
+                float cpuMainAvg, cpuMainP95;
+                ComputeAvgAndP95(ftCpuMain.Count > 0 ? ftCpuMain : prCpuMain, out cpuMainAvg, out cpuMainP95);
+
+                float cpuRenderAvg, cpuRenderP95;
+                ComputeAvgAndP95(ftCpuRender.Count > 0 ? ftCpuRender : prCpuRender, out cpuRenderAvg, out cpuRenderP95);
+
+                float gpuAvg, gpuP95;
+                ComputeAvgAndP95(ftGpu.Count > 0 ? ftGpu : prGpu, out gpuAvg, out gpuP95);
+
+                long drawCallsAvg = drawCallsCount > 0 ? (long)Math.Round(drawCallsSum / drawCallsCount) : -1L;
+                long totalDrawsAvg = totalDrawsCount > 0 ? (long)Math.Round(totalDrawsSum / totalDrawsCount) : -1L;
+                long batchesAvg = batchesCount > 0 ? (long)Math.Round(batchesSum / batchesCount) : -1L;
+                long srpBatchesAvg = srpBatchesCount > 0 ? (long)Math.Round(srpBatchesSum / srpBatchesCount) : -1L;
+                long setPassAvg = setPassCount > 0 ? (long)Math.Round(setPassSum / setPassCount) : -1L;
+                long trisAvg = trisCount > 0 ? (long)Math.Round(trisSum / trisCount) : -1L;
+                long vertsAvg = vertsCount > 0 ? (long)Math.Round(vertsSum / vertsCount) : -1L;
+
+                long drawsAvg = -1L;
+                if (drawCallsAvg > 0L) drawsAvg = drawCallsAvg;
+                else if (totalDrawsAvg > 0L) drawsAvg = totalDrawsAvg;
+                else if (batchesAvg > 0L) drawsAvg = batchesAvg;
+                else if (drawCallsAvg >= 0L) drawsAvg = drawCallsAvg;
+                else if (totalDrawsAvg >= 0L) drawsAvg = totalDrawsAvg;
+                else if (batchesAvg >= 0L) drawsAvg = batchesAvg;
+
+                const double invMb = 1.0 / (1024.0 * 1024.0);
+                double texMb = texRecCount > 0
+                    ? (texRecSum / texRecCount) * invMb
+                    : (gfxDriverCount > 0 ? (gfxDriverSum / gfxDriverCount) * invMb : -1.0);
+                double heapMb = heapCount > 0 ? (heapSum / heapCount) * invMb : -1.0;
+
+                CultureInfo inv = CultureInfo.InvariantCulture;
+                var sb = new StringBuilder(256);
+                sb.Append("[AutoShot] PERF level=").Append(levelName);
+                sb.Append(" tier=").Append(_lookTier);
+                sb.Append(" real=").Append(RealLook.Active);
+                sb.Append(" res=").Append(UnityEngine.Screen.width).Append('x').Append(UnityEngine.Screen.height);
+                sb.Append(" frameMsAvg=").Append(FormatMs(frameAvg, inv));
+                sb.Append(" frameMsP95=").Append(FormatMs(frameP95, inv));
+                sb.Append(" cpuMainAvg=").Append(FormatMs(cpuMainAvg, inv));
+                sb.Append(" cpuMainP95=").Append(FormatMs(cpuMainP95, inv));
+                sb.Append(" cpuRenderAvg=").Append(FormatMs(cpuRenderAvg, inv));
+                sb.Append(" cpuRenderP95=").Append(FormatMs(cpuRenderP95, inv));
+                sb.Append(" gpuAvg=").Append(FormatMs(gpuAvg, inv));
+                sb.Append(" gpuP95=").Append(FormatMs(gpuP95, inv));
+                sb.Append(" draws=").Append(drawsAvg);
+                sb.Append(" setpass=").Append(setPassAvg);
+                sb.Append(" tris=").Append(trisAvg);
+                sb.Append(" verts=").Append(vertsAvg);
+                if (batchesAvg >= 0L) sb.Append(" batches=").Append(batchesAvg);
+                if (srpBatchesAvg >= 0L) sb.Append(" srpBatches=").Append(srpBatchesAvg);
+                sb.Append(" texMB=").Append(texMb >= 0.0 ? texMb.ToString("F1", inv) : "-1");
+                sb.Append(" heapMB=").Append(heapMb >= 0.0 ? heapMb.ToString("F1", inv) : "-1");
+                Debug.Log(sb.ToString());
+            }
+            finally
+            {
+                DisposeRecorder(ref recCpuMain);
+                DisposeRecorder(ref recCpuRender);
+                DisposeRecorder(ref recGpu);
+                DisposeRecorder(ref recDrawCalls);
+                DisposeRecorder(ref recTotalDraws);
+                DisposeRecorder(ref recBatches);
+                DisposeRecorder(ref recSrpBatches);
+                DisposeRecorder(ref recSetPass);
+                DisposeRecorder(ref recTris);
+                DisposeRecorder(ref recVerts);
+                DisposeRecorder(ref recTexMem);
+                Application.targetFrameRate = oldTargetFps;
+                QualitySettings.vSyncCount = oldVSync;
+                if (changedRes)
+                    UnityEngine.Screen.SetResolution(oldW, oldH, oldMode);
+            }
+
+            if (changedRes)
+            {
+                yield return null;
+                yield return null;
+            }
+        }
+
+        static ProfilerRecorder StartFirstValidRecorder(string statName, ProfilerCategory primary, ProfilerCategory secondary)
+        {
+            ProfilerRecorder rec = ProfilerRecorder.StartNew(primary, statName);
+            if (rec.Valid) return rec;
+            rec = ProfilerRecorder.StartNew(secondary, statName);
+            return rec;
+        }
+
+        static ProfilerRecorder StartFirstValidRecorder(ProfilerCategory category, string nameA, string nameB, string nameC)
+        {
+            ProfilerRecorder rec = ProfilerRecorder.StartNew(category, nameA);
+            if (rec.Valid) return rec;
+            rec = ProfilerRecorder.StartNew(category, nameB);
+            if (rec.Valid) return rec;
+            return ProfilerRecorder.StartNew(category, nameC);
+        }
+
+        static void DisposeRecorder(ref ProfilerRecorder rec)
+        {
+            if (rec.Valid) rec.Dispose();
+        }
+
+        static void SampleRecorderMs(ProfilerRecorder rec, List<float> dst)
+        {
+            if (!rec.Valid || rec.Count <= 0) return;
+            long raw = rec.LastValue;
+            if (raw <= 0L) return;
+            float ms = rec.UnitType == ProfilerMarkerDataUnit.TimeNanoseconds
+                ? (float)(raw * 1e-6)
+                : (float)raw;
+            if (ms > 0f) dst.Add(ms);
+        }
+
+        static void SampleRecorderLong(ProfilerRecorder rec, ref double sum, ref int count)
+        {
+            if (!rec.Valid || rec.Count <= 0) return;
+            sum += rec.LastValue;
+            count++;
+        }
+
+        static void ComputeAvgAndP95(List<float> samples, out float avg, out float p95)
+        {
+            if (samples == null || samples.Count == 0)
+            {
+                avg = -1f;
+                p95 = -1f;
+                return;
+            }
+            double sum = 0.0;
+            for (int i = 0; i < samples.Count; i++) sum += samples[i];
+            avg = (float)(sum / samples.Count);
+            samples.Sort();
+            int p95Idx = Mathf.Clamp(Mathf.CeilToInt(samples.Count * 0.95f) - 1, 0, samples.Count - 1);
+            p95 = samples[p95Idx];
+        }
+
+        static string FormatMs(float ms, CultureInfo inv)
+        {
+            return ms >= 0f ? ms.ToString("F2", inv) : "-1";
+        }
+
+        static bool TryParseResolution(string text, out int width, out int height)
+        {
+            width = 0;
+            height = 0;
+            if (string.IsNullOrEmpty(text)) return false;
+            string s = text.Trim();
+            int sep = s.IndexOf('x');
+            if (sep < 0) sep = s.IndexOf('X');
+            if (sep <= 0 || sep >= s.Length - 1) return false;
+
+            int w, h;
+            if (!int.TryParse(s.Substring(0, sep), out w) || !int.TryParse(s.Substring(sep + 1), out h))
+                return false;
+            if (w < 64 || w > 16384 || h < 64 || h > 16384)
+                return false;
+
+            width = w;
+            height = h;
+            return true;
         }
 
         /// <summary>Grants and fires each race power-up on the player car and captures its effect twice.</summary>

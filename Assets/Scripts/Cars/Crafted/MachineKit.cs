@@ -93,7 +93,25 @@ namespace CartoonRacer
             if (string.IsNullOrEmpty(machineName)) return null;
             if (LookSettings.Current == LookTier.Classic) hi = false;
             string prefix = "Machine_" + machineName;
-            CraftedAsset asset = CraftedAsset.Load(prefix + (hi ? "_hi" : "_lo"));
+            string baseName = prefix + (hi ? "_hi" : "_lo");
+            string variant = RealLook.CraftedVariant(baseName);
+            if (!string.Equals(variant, baseName, StringComparison.Ordinal))
+            {
+                CraftedAsset realAsset = CraftedAsset.Load(variant);
+                if (realAsset != null) return realAsset;
+            }
+            if (!hi)
+            {
+                string hiName = prefix + "_hi";
+                string hiVariant = RealLook.CraftedVariant(hiName);
+                if (!string.Equals(hiVariant, hiName, StringComparison.Ordinal))
+                {
+                    CraftedAsset realHi = CraftedAsset.Load(hiVariant);
+                    if (realHi != null) return realHi;
+                }
+            }
+
+            CraftedAsset asset = CraftedAsset.Load(baseName);
             if (asset == null && !hi)
                 asset = CraftedAsset.Load(prefix + "_hi");
             return asset;
@@ -151,7 +169,7 @@ namespace CartoonRacer
             var glassRenderers = new List<MeshRenderer>(2);
             var bySection = new Dictionary<string, MeshRenderer>(sectionCount, StringComparer.OrdinalIgnoreCase);
 
-            Material opaqueMat = MatFactory.Crafted(paint);
+            Material opaqueMat = MatFactory.Crafted(paint, asset);
             Material glassMat = null;
 
             for (int s = 0; s < sectionCount; s++)

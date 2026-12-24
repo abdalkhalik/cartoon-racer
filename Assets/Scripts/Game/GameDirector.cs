@@ -146,6 +146,7 @@ namespace CartoonRacer
             Weather.End();
             if (Instance == this)
             {
+                RealLook.Begin(null);
                 WorldLook.Cleanup();
                 Instance = null;
             }
@@ -263,6 +264,7 @@ namespace CartoonRacer
 
             var level = Levels.All[CurrentLevel];
             var def = level.MakeDef();
+            RealLook.Begin(def);
 
             var cam = Camera.main;
             if (cam != null) cam.backgroundColor = def.Sky;
@@ -329,6 +331,7 @@ namespace CartoonRacer
         {
             CancelPresentation();
             Weather.End();
+            RealLook.Begin(null);
             if (_race != null) _race.Cancel();
             if (_battle != null) _battle.StopAllCoroutines();
 
@@ -347,6 +350,7 @@ namespace CartoonRacer
         {
             CancelPresentation();
             Weather.End();
+            RealLook.Begin(null);
             if (_race != null) _race.Cancel();
             if (_battle != null) _battle.StopAllCoroutines();
 
@@ -463,6 +467,7 @@ namespace CartoonRacer
         void StartRaceInternal()
         {
             if (Track == null) RebuildTrack();
+            RealLook.Begin(_currentDef);
 
             ClearCars();
             _powerUps.BuildFor(Track);
@@ -665,6 +670,7 @@ namespace CartoonRacer
         void StartBattle()
         {
             if (Arena == null) RebuildTrack();
+            RealLook.Begin(_currentDef);
 
             ClearCars();
             _powerUps.Clear();
@@ -1309,6 +1315,9 @@ namespace CartoonRacer
                 float battleProgress = Mathf.Clamp01(1f - _battle.TimeLeft / 150f);
                 Weather.Tick(battleProgress, Time.deltaTime);
             }
+
+            if (Screen == GameScreen.Racing && RealLook.Active && _camera != null)
+                RealLook.UpdatePuddles(_camera.transform.position);
 
             if (_ghost != null && _ghost.IsActive)
                 _ghost.Tick(Time.deltaTime);

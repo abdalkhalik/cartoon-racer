@@ -43,6 +43,7 @@ namespace CartoonRacerEditor
             var ssaoRenderer = EnsureMobileSsaoRenderer();
             ConfigureMobilePipelineAsset(ssaoRenderer);
             ConfigureMobileQualitySettings();
+            RealLookSetup.Ensure();
 
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();

@@ -67,6 +67,9 @@ namespace CartoonRacer
         static readonly Vector3 DefaultKneeRightDir = new Vector3(0.28f, 0.10f, 1.00f).normalized;
         static readonly Vector3 DefaultElbowLeftDir = new Vector3(-0.78f, -0.58f, -0.24f).normalized;
         static readonly Vector3 DefaultElbowRightDir = new Vector3(0.78f, -0.58f, -0.24f).normalized;
+        static readonly Vector3 RealGearLeverLocal = new Vector3(0.24f, 0.72f, -0.05f);
+        static readonly int PropBlink = Shader.PropertyToID("_Blink");
+        static MaterialPropertyBlock _blinkMpb;
 
         static int _nextInstanceSeed;
 
@@ -74,6 +77,36 @@ namespace CartoonRacer
         static void ResetStatics()
         {
             _nextInstanceSeed = 0;
+            _blinkMpb = null;
+        }
+
+        struct DampedSpringFloat
+        {
+            public float Value;
+            public float Velocity;
+
+            public float Step(float target, float freqHz, float dampingRatio, float dt)
+            {
+                if (dt <= 0f) return Value;
+                float omega = 6.2831853f * freqHz;
+                float k = omega * omega;
+                float c = 2f * dampingRatio * omega;
+                int steps = dt > 0.0084f ? Mathf.Min(6, Mathf.CeilToInt(dt * 120f)) : 1;
+                float h = dt / steps;
+                for (int i = 0; i < steps; i++)
+                {
+                    float acc = k * (target - Value) - c * Velocity;
+                    Velocity += acc * h;
+                    Value += Velocity * h;
+                }
+                return Value;
+            }
+
+            public void Reset(float value)
+            {
+                Value = value;
+                Velocity = 0f;
+            }
         }
 
         struct SpringFloat
@@ -188,6 +221,35 @@ namespace CartoonRacer
 
         float _idleTime;
         float _wavePhase;
+
+        // Real-look car driver state (active only when RealLook.Active on cars; zero per-frame allocs).
+        CarController _controller;
+        bool _controllerChecked;
+        bool _hasBlinkProp;
+        DampedSpringFloat _realChestPitch;
+        DampedSpringFloat _realChestRoll;
+        DampedSpringFloat _realHeadPitch;
+        DampedSpringFloat _realHeadRoll;
+        DampedSpringFloat _realLandGive;
+        bool _realSpringsInit;
+        float _prevRealLandImpact;
+        bool _wasAirborneReal;
+        Transform _realSteerWheel;
+        Quaternion _realSteerWheelRestRot = Quaternion.identity;
+        Vector3 _realWheelRight = Vector3.right;
+        Vector3 _realWheelUp = Vector3.up;
+        Vector3 _realSteerAxis = Vector3.forward;
+        float _realRimRadius = 0.185f;
+        bool _hasRealWheel;
+        bool _realWheelCached;
+        float _rivalGlanceTimer;
+        float _rivalGlanceCooldown;
+        float _rivalGlanceYaw;
+        float _blinkCooldown = 2.6f;
+        float _blinkTimer;
+        int _realGear;
+        float _shiftTimer;
+        int _shiftGearDir = 1;
 
         // Non-Rigidbody visual tumble state
         bool _tumbleActive;
@@ -320,6 +382,14 @@ namespace CartoonRacer
 
             _hipsPitchSpring.Reset(seat.HipsPitchDeg);
             _spinePitchSpring.Reset(seat.ChestPitchDeg);
+            _realChestPitch.Reset(seat.ChestPitchDeg);
+            _realChestRoll.Reset(0f);
+            _realHeadPitch.Reset(0f);
+            _realHeadRoll.Reset(0f);
+            _realLandGive.Reset(0f);
+            _realSpringsInit = true;
+            _realWheelCached = false;
+            CacheRealSteeringWheel();
 
             if (_initialized)
                 EvaluatePose(0f);
@@ -343,6 +413,8 @@ namespace CartoonRacer
             _seat.HandRightPos = new Vector3(rimRadius * sin60, rimRadius * cos60, 0f);
             _seat.HandRightRot = Quaternion.Euler(0f, 0f, -60f);
             _wheelBound = true;
+            _realWheelCached = false;
+            CacheRealSteeringWheel();
 
             if (_initialized)
                 EvaluatePose(0f);
@@ -390,11 +462,75 @@ namespace CartoonRacer
 
         void ApplyMaterials(bool hasGlass)
         {
-            Material opaqueMat = MatFactory.Crafted(_paintColor);
+            Material opaqueMat = MatFactory.Crafted(_paintColor, _asset);
+            _hasBlinkProp = opaqueMat != null && opaqueMat.HasProperty(PropBlink);
             if (hasGlass)
                 _smr.sharedMaterials = new[] { opaqueMat, MatFactory.CraftedGlass() };
             else
                 _smr.sharedMaterials = new[] { opaqueMat };
+        }
+
+        void EnsureController(bool allowLockNull)
+        {
+            if (_controller != null) return;
+            if (_controllerChecked) return;
+            _controller = GetComponentInParent<CarController>();
+            if (_controller != null || allowLockNull)
+                _controllerChecked = true;
+        }
+
+        void CacheRealSteeringWheel()
+        {
+            _realWheelCached = true;
+            _hasRealWheel = false;
+            _realSteerWheel = null;
+            if (!_hasSeat || _seat.HandLeftTarget == null || _seat.HandRightTarget == null) return;
+
+            if (_seat.HandLeftTarget != _seat.HandRightTarget &&
+                _seat.HandLeftTarget.parent != null &&
+                _seat.HandLeftTarget.parent == _seat.HandRightTarget.parent)
+            {
+                _realSteerWheel = _seat.HandLeftTarget.parent;
+                _realSteerWheelRestRot = _realSteerWheel.localRotation;
+                Vector3 pL = _seat.HandLeftTarget.localPosition;
+                Vector3 pR = _seat.HandRightTarget.localPosition;
+                Vector3 diff = pR - pL;
+                Vector3 sum = pR + pL;
+                if (diff.sqrMagnitude > 1e-5f && sum.sqrMagnitude > 1e-5f)
+                {
+                    _realRimRadius = Mathf.Max(0.05f, 0.5f * (pL.magnitude + pR.magnitude));
+                    _realWheelRight = diff.normalized;
+                    _realWheelUp = sum.normalized;
+                    _realSteerAxis = Vector3.Cross(_realWheelRight, _realWheelUp);
+                    if (_realSteerAxis.sqrMagnitude > 1e-5f)
+                    {
+                        _realSteerAxis.Normalize();
+                        _hasRealWheel = true;
+                    }
+                }
+            }
+            else if (_seat.HandLeftTarget == _seat.HandRightTarget)
+            {
+                _realSteerWheel = _seat.HandLeftTarget;
+                _realSteerWheelRestRot = _realSteerWheel.localRotation;
+                _realRimRadius = Mathf.Max(0.05f, _seat.HandRightPos.magnitude);
+                _realWheelRight = Vector3.right;
+                _realWheelUp = Vector3.up;
+                _realSteerAxis = Vector3.forward;
+                _hasRealWheel = true;
+            }
+        }
+
+        float MeasureRealSteeringWheelDeg(float fallbackSteer)
+        {
+            if (!_realWheelCached) CacheRealSteeringWheel();
+            if (_hasRealWheel && _realSteerWheel != null)
+            {
+                Quaternion dq = Quaternion.Inverse(_realSteerWheelRestRot) * _realSteerWheel.localRotation;
+                float sinHalf = dq.x * _realSteerAxis.x + dq.y * _realSteerAxis.y + dq.z * _realSteerAxis.z;
+                return Mathf.Clamp(-2f * Mathf.Atan2(sinHalf, dq.w) * Mathf.Rad2Deg, -135f, 135f);
+            }
+            return Mathf.Clamp(fallbackSteer * 110f, -110f, 110f);
         }
 
         void CacheBoneIndices(CraftedAsset asset)
@@ -574,6 +710,13 @@ namespace CartoonRacer
             bool isCar = vehicle == VehicleType.Car;
             bool isBoat = vehicle == VehicleType.Boat || vehicle == VehicleType.Speedboat;
             bool isPlane = vehicle == VehicleType.Plane;
+
+            if (RealLook.Active && isCar && _hasSeat)
+            {
+                EvaluateRealCarPose(space, rigScale, stepDt);
+                UpdateScarf(space, rigScale, stepDt);
+                return;
+            }
 
             float speed = Mathf.Clamp01(_state.SpeedFactor);
             float steer = Mathf.Clamp(_state.Steer, -1f, 1f);
@@ -920,6 +1063,467 @@ namespace CartoonRacer
 
             // 6. SCARF VERLET CHAIN ----------------------------------------------------------
             UpdateScarf(space, rigScale, stepDt);
+        }
+
+        void EvaluateRealCarPose(Transform space, float rigScale, float stepDt)
+        {
+            EnsureController(stepDt > 0f);
+            if (!_realWheelCached) CacheRealSteeringWheel();
+            if (!_realSpringsInit)
+            {
+                _realChestPitch.Reset(_seat.ChestPitchDeg);
+                _realChestRoll.Reset(0f);
+                _realHeadPitch.Reset(0f);
+                _realHeadRoll.Reset(0f);
+                _realLandGive.Reset(0f);
+                _realSpringsInit = true;
+            }
+
+            float speed = Mathf.Clamp01(_state.SpeedFactor);
+            float steer = Mathf.Clamp(_state.Steer, -1f, 1f);
+            float throttle = Mathf.Clamp(_state.Throttle, -1f, 1f);
+            float landImpact = Mathf.Clamp01(_state.LandImpact);
+            float bump = Mathf.Clamp01(_state.Bump);
+            float ax = Mathf.Clamp(_state.AccelLocal.x, -14f, 14f);
+            float az = Mathf.Clamp(_state.AccelLocal.z, -14f, 14f);
+
+            float celebrateBlend = _celebrateSpring.Step(_state.Celebrate ? 1f : 0f, 8f, stepDt);
+            float dejectedBlend = _dejectedSpring.Step(_state.Dejected ? 1f : 0f, 6f, stepDt);
+            Vector3 hitSmooth = _hitSpring.Step(_state.HitLocal, 16f, stepDt);
+            Vector3 clampedHit = hitSmooth.sqrMagnitude > 1e-5f ? Vector3.ClampMagnitude(hitSmooth, 1.5f) : Vector3.zero;
+
+            // Breathing stays alive at every speed.
+            float restWeight = Mathf.Clamp01(1f - speed * 5f) * (1f - celebrateBlend) * (1f - dejectedBlend);
+            float breathRate = 2.0f + speed * 2.2f + (_state.Boosting ? 1.5f : 0f);
+            float breath = Mathf.Sin(_idleTime * breathRate);
+
+            // Landing impulse: arms and knees give, head nods once.
+            bool freshLanding = (landImpact > _prevRealLandImpact + 0.05f)
+                             || (_wasAirborneReal && !_state.Airborne && landImpact > 0.04f);
+            if (freshLanding)
+            {
+                _realLandGive.Velocity += landImpact * 9.5f;
+                _realHeadPitch.Velocity += landImpact * 110f;
+            }
+            _prevRealLandImpact = landImpact;
+            _wasAirborneReal = _state.Airborne;
+
+            float landGive = Mathf.Clamp(_realLandGive.Step(0f, 2.6f, 0.55f, stepDt), -0.15f, 1.0f);
+            float posLandGive = Mathf.Max(0f, landGive);
+
+            // Blinking rhythm (3.0..5.2 s deterministic interval, 0.14 s blink pulse).
+            float blinkPulse = 0f;
+            if (stepDt > 0f)
+            {
+                if (_blinkTimer > 0f)
+                {
+                    _blinkTimer = Mathf.Max(0f, _blinkTimer - stepDt);
+                    float bu = 1f - (_blinkTimer / 0.14f);
+                    blinkPulse = Mathf.Sin(bu * Mathf.PI);
+                }
+                else
+                {
+                    _blinkCooldown -= stepDt;
+                    if (_blinkCooldown <= 0f)
+                    {
+                        _blinkTimer = 0.14f;
+                        _blinkCooldown = 3.2f + Mathf.Repeat(_idleTime * 1.37f + 0.41f, 2.1f);
+                    }
+                }
+            }
+            if (_hasBlinkProp && _smr != null)
+            {
+                if (_blinkMpb == null) _blinkMpb = new MaterialPropertyBlock();
+                _smr.GetPropertyBlock(_blinkMpb);
+                _blinkMpb.SetFloat(PropBlink, blinkPulse);
+                _smr.SetPropertyBlock(_blinkMpb);
+            }
+
+            // 1. Hips held solidly by the seat (tiny vertical give on bumps/landings only).
+            Vector3 targetHipsOffset = new Vector3(0f, -posLandGive * 0.045f - bump * 0.012f, 0f);
+            if (celebrateBlend > 0.001f)
+                targetHipsOffset.y = Mathf.Lerp(targetHipsOffset.y, targetHipsOffset.y + 0.045f, celebrateBlend);
+            if (dejectedBlend > 0.001f)
+                targetHipsOffset.y = Mathf.Lerp(targetHipsOffset.y, targetHipsOffset.y - 0.030f, dejectedBlend);
+
+            Vector3 hipsOffset = _hipsOffsetSpring.Step(targetHipsOffset, 14f, stepDt);
+            float hipsPitch = _hipsPitchSpring.Step(_seat.HipsPitchDeg, 12f, stepDt);
+
+            // 2. Chest mass on spring (2.4 Hz, damping 0.5): leans outward <= 7 deg, forward <= 9 deg
+            //    under braking, back <= 5 deg under power.
+            float chestRollG = Mathf.Clamp((ax / 10f) * 7f, -7f, 7f);
+            float chestPitchG = az < 0f
+                ? Mathf.Clamp((-az / 10f) * 9f, 0f, 9f)
+                : -Mathf.Clamp((az / 10f) * 5f, 0f, 5f);
+
+            float hitChestRoll = clampedHit.x * 7f;
+            float hitChestPitch = clampedHit.z * 6f;
+
+            float chestRollTarget = Mathf.Clamp(chestRollG + hitChestRoll, -9.5f, 9.5f);
+            float chestPitchTarget = _seat.ChestPitchDeg + chestPitchG + breath * 1.4f
+                                   + posLandGive * 5f + bump * 2.5f + hitChestPitch;
+            float chestYawTarget = steer * 3.5f;
+
+            if (celebrateBlend > 0.001f)
+            {
+                float pump = Mathf.Sin(_idleTime * 8.5f);
+                chestPitchTarget = Mathf.Lerp(chestPitchTarget, -6f + pump * 3f, celebrateBlend);
+                chestRollTarget = Mathf.Lerp(chestRollTarget, -5f, celebrateBlend);
+                chestYawTarget = Mathf.Lerp(chestYawTarget, Mathf.Sin(_idleTime * 2.4f) * 12f, celebrateBlend);
+            }
+            if (dejectedBlend > 0.001f)
+            {
+                chestPitchTarget = Mathf.Lerp(chestPitchTarget, _seat.ChestPitchDeg + 16f, dejectedBlend);
+            }
+
+            float chestPitch = _realChestPitch.Step(chestPitchTarget, 2.4f, 0.5f, stepDt);
+            float chestRoll = _realChestRoll.Step(chestRollTarget, 2.4f, 0.5f, stepDt);
+            chestRoll = Mathf.Clamp(chestRoll, -10f, 10f);
+            float spineYaw = _spineYawSpring.Step(chestYawTarget, 10f, stepDt);
+
+            // 3. Head mass in series behind chest (2.4 Hz, damping 0.5).
+            float chestPitchDelta = chestPitch - _seat.ChestPitchDeg;
+            float headPitchTarget = chestPitchDelta * 0.45f + chestPitchG * 0.25f
+                                  + clampedHit.z * 5f + blinkPulse * 0.6f
+                                  + restWeight * Mathf.Sin(_idleTime * 0.45f) * 2.2f;
+            if (celebrateBlend > 0.001f)
+                headPitchTarget = Mathf.Lerp(headPitchTarget, -8f + Mathf.Sin(_idleTime * 4.8f) * 4f, celebrateBlend);
+            if (dejectedBlend > 0.001f)
+                headPitchTarget = Mathf.Lerp(headPitchTarget, 14f, dejectedBlend);
+
+            float headPitch = Mathf.Clamp(_realHeadPitch.Step(headPitchTarget, 2.4f, 0.5f, stepDt), -14f, 14f);
+
+            float headRollDrive = chestRoll * 0.45f;
+            float headRollSeries = _realHeadRoll.Step(headRollDrive, 2.4f, 0.5f, stepDt);
+            // Dynamic roll lag from series spring; decays to 0 in steady corners so steady leveling = exact 55%.
+            float headRollLag = Mathf.Clamp((headRollSeries - headRollDrive) * 0.75f, -6f, 6f);
+
+            // 4. Look into the bend BEFORE turning in (up to 32 deg), plus 0.6 s rival glance <= once/6 s.
+            float bendLookYaw = (_controller != null && _controller.HasBendAhead)
+                ? Mathf.Clamp(_controller.BendAheadDeg, -32f, 32f)
+                : Mathf.Clamp(steer * 32f, -32f, 32f);
+            float targetHeadYaw = bendLookYaw + restWeight * Mathf.Sin(_idleTime * 0.72f) * 7f - clampedHit.x * 8f;
+
+            UpdateRealRivalGlance(space, speed, celebrateBlend, dejectedBlend, stepDt, ref targetHeadYaw);
+
+            if (celebrateBlend > 0.001f)
+                targetHeadYaw = Mathf.Lerp(targetHeadYaw, Mathf.Sin(_idleTime * 2.4f) * 26f, celebrateBlend);
+            if (dejectedBlend > 0.001f)
+                targetHeadYaw = Mathf.Lerp(targetHeadYaw, Mathf.Sin(_idleTime * 1.4f) * 8f, dejectedBlend);
+
+            float headYaw = _headYawSpring.Step(targetHeadYaw, 11f, stepDt);
+
+            // 5. Apply hips, spine, chest, clavicles (breathing + 3 deg wheel follow) and look.
+            if (_hips >= 0)
+            {
+                Vector3 seatWorld = space.TransformPoint(_seat.HipsPos + hipsOffset);
+                _bones[_hips].position = seatWorld;
+                _bones[_hips].rotation = space.rotation * Quaternion.Euler(hipsPitch, 0f, 0f);
+                _lastSeatWorldPos = seatWorld;
+                _hasLastSeatPos = true;
+            }
+
+            if (_spine >= 0)
+                _bones[_spine].localRotation = Quaternion.Euler(chestPitch * 0.45f, spineYaw * 0.40f, chestRoll * 0.45f);
+            if (_chest >= 0)
+                _bones[_chest].localRotation = Quaternion.Euler(chestPitch * 0.55f, spineYaw * 0.60f, chestRoll * 0.55f);
+
+            float wheelAngleDeg = MeasureRealSteeringWheelDeg(steer);
+            float wheelNorm = Mathf.Clamp(wheelAngleDeg / 110f, -1f, 1f);
+            float clavBreath = breath * 1.5f;
+            float clavSlump = dejectedBlend * 10f;
+            float shoulderYaw = wheelNorm * 3.0f;
+            float shoulderRoll = -wheelNorm * 3.0f;
+            if (_clavL >= 0)
+                _bones[_clavL].localRotation = Quaternion.Euler(
+                    clavSlump - wheelNorm * 1.0f, shoulderYaw, clavBreath - clavSlump * 0.6f + shoulderRoll);
+            if (_clavR >= 0)
+                _bones[_clavR].localRotation = Quaternion.Euler(
+                    clavSlump - celebrateBlend * 10f + wheelNorm * 1.0f, shoulderYaw,
+                    -clavBreath + clavSlump * 0.6f + celebrateBlend * 22f + shoulderRoll);
+
+            // Eyes lift to keep level (55% roll correction); neck tilt strictly <= 14 deg from chest.
+            ApplyLookReal(space, headYaw, headPitch, headRollLag, 0.55f, 14f);
+
+            // 6. Legs IK (knees give on landing while feet stay on pedals).
+            if (_seat.UseLegIK)
+            {
+                Vector3 footLPos, footRPos;
+                Quaternion footLRot, footRRot;
+                ResolveTarget(_seat.FootLeftTarget, _seat.FootLeftPos, _seat.FootLeftRot, space, out footLPos, out footLRot);
+                ResolveTarget(_seat.FootRightTarget, _seat.FootRightPos, _seat.FootRightRot, space, out footRPos, out footRRot);
+
+                Vector3 kneeLDir = _seat.KneeLeftDir;
+                Vector3 kneeRDir = _seat.KneeRightDir;
+                if (posLandGive > 0.001f)
+                {
+                    kneeLDir = (kneeLDir + new Vector3(-0.12f, 0.28f, 0f) * posLandGive).normalized;
+                    kneeRDir = (kneeRDir + new Vector3( 0.12f, 0.28f, 0f) * posLandGive).normalized;
+                }
+
+                SolveTwoBoneIK(_thighL, _shinL, _footL, in _legBindL, footLPos, space.TransformDirection(kneeLDir), rigScale, true, footLRot);
+                SolveTwoBoneIK(_thighR, _shinR, _footR, in _legBindR, footRPos, space.TransformDirection(kneeRDir), rigScale, true, footRRot);
+            }
+
+            // 7. Arms IK: real 9-and-3 wheel grip (outer hand slides > 100 deg) + 0.45 s gear shifts.
+            if (_seat.UseArmIK)
+            {
+                Vector3 handLPos, handRPos;
+                Quaternion handLRot, handRRot;
+                ResolveRealSteeringHands(space, wheelAngleDeg, out handLPos, out handLRot, out handRPos, out handRRot);
+
+                Vector3 elbowLDir = (_seat.ElbowLeftDir + new Vector3(-0.10f, -0.14f, -0.08f)).normalized;
+                Vector3 elbowRDir = (_seat.ElbowRightDir + new Vector3( 0.10f, -0.14f, -0.08f)).normalized;
+                if (posLandGive > 0.001f)
+                {
+                    elbowLDir = (elbowLDir + new Vector3(-0.24f, -0.22f, 0f) * posLandGive).normalized;
+                    elbowRDir = (elbowRDir + new Vector3( 0.24f, -0.22f, 0f) * posLandGive).normalized;
+                }
+
+                // Gear changes at 30%, 55%, 78% of top speed while accelerating and |steer| < 0.35.
+                UpdateRealGearShift(speed, throttle, steer, celebrateBlend, dejectedBlend, stepDt);
+
+                Vector3 elbowLWorld = space.TransformDirection(elbowLDir);
+                Vector3 elbowRWorld = space.TransformDirection(elbowRDir);
+
+                SolveTwoBoneIK(_upArmL, _foreArmL, _handL, in _armBindL, handLPos, elbowLWorld, rigScale, true, handLRot);
+
+                if (celebrateBlend > 0.01f)
+                {
+                    Transform anchorT = _chest >= 0 ? _bones[_chest] : (_hips >= 0 ? _bones[_hips] : transform);
+                    float pumpWave = Mathf.Sin(_idleTime * 8.5f);
+                    Vector3 fistPos = anchorT.position
+                        + space.right * (0.30f * rigScale)
+                        + space.up * ((0.54f + 0.14f * pumpWave) * rigScale)
+                        + space.forward * (0.10f * rigScale);
+                    Vector3 targetR = Vector3.Lerp(handRPos, fistPos, celebrateBlend);
+                    Vector3 celebElbow = space.TransformDirection(new Vector3(0.85f, -0.35f, 0.25f).normalized);
+                    Vector3 poleR = Vector3.Slerp(elbowRWorld, celebElbow, celebrateBlend);
+                    Quaternion fistRot = space.rotation * Quaternion.Euler(-75f, 0f, -15f);
+                    Quaternion rotR = Quaternion.Slerp(handRRot, fistRot, celebrateBlend);
+                    SolveTwoBoneIK(_upArmR, _foreArmR, _handR, in _armBindR, targetR, poleR, rigScale, true, rotR);
+                }
+                else if (_shiftTimer > 0f)
+                {
+                    Vector3 shiftPos;
+                    Quaternion shiftRot;
+                    float shiftWeight;
+                    EvaluateGearShiftHand(space, handRPos, handRRot, out shiftPos, out shiftRot, out shiftWeight);
+                    Vector3 shiftElbow = space.TransformDirection(new Vector3(0.84f, -0.44f, -0.42f).normalized);
+                    Vector3 poleR = Vector3.Slerp(elbowRWorld, shiftElbow, shiftWeight);
+                    SolveTwoBoneIK(_upArmR, _foreArmR, _handR, in _armBindR, shiftPos, poleR, rigScale, true, shiftRot);
+                }
+                else
+                {
+                    SolveTwoBoneIK(_upArmR, _foreArmR, _handR, in _armBindR, handRPos, elbowRWorld, rigScale, true, handRRot);
+                }
+            }
+        }
+
+        void UpdateRealRivalGlance(Transform space, float speed, float celebrateBlend, float dejectedBlend,
+                                   float stepDt, ref float targetHeadYaw)
+        {
+            if (_rivalGlanceCooldown > 0f)
+                _rivalGlanceCooldown = Mathf.Max(0f, _rivalGlanceCooldown - stepDt);
+
+            if (_rivalGlanceTimer > 0f)
+            {
+                _rivalGlanceTimer = Mathf.Max(0f, _rivalGlanceTimer - stepDt);
+                float elapsed = 0.6f - _rivalGlanceTimer;
+                float w;
+                if (elapsed < 0.12f)
+                    w = Mathf.SmoothStep(0f, 1f, elapsed / 0.12f);
+                else if (elapsed < 0.44f)
+                    w = 1f;
+                else
+                    w = Mathf.SmoothStep(1f, 0f, (elapsed - 0.44f) / 0.16f);
+                targetHeadYaw = Mathf.Lerp(targetHeadYaw, _rivalGlanceYaw, w);
+                return;
+            }
+
+            if (_rivalGlanceCooldown > 0f || _controller == null || speed < 0.15f
+                || celebrateBlend > 0.05f || dejectedBlend > 0.05f)
+                return;
+
+            var racers = PowerUpUser.ActiveRacers();
+            if (racers == null || racers.Count <= 1) return;
+
+            float bestDistSq = 25f; // within 5 m
+            bool found = false;
+            float bestYaw = 0f;
+
+            for (int i = 0; i < racers.Count; i++)
+            {
+                var r = racers[i];
+                if (r == null || r.Car == null || r.Car == _controller) continue;
+                Vector3 local = space.InverseTransformPoint(r.Car.transform.position);
+                float dSq = local.sqrMagnitude;
+                if (dSq > bestDistSq) continue;
+                if (Mathf.Abs(local.z) > 3.5f || Mathf.Abs(local.x) < 1.2f) continue;
+
+                bestDistSq = dSq;
+                bestYaw = Mathf.Clamp(Mathf.Atan2(local.x, Mathf.Max(0.8f, local.z + 1.5f)) * Mathf.Rad2Deg, -45f, 45f);
+                found = true;
+            }
+
+            if (found)
+            {
+                _rivalGlanceYaw = bestYaw;
+                _rivalGlanceTimer = 0.6f;
+                _rivalGlanceCooldown = 6.0f;
+            }
+        }
+
+        void ResolveRealSteeringHands(Transform space, float wheelAngleDeg,
+                                      out Vector3 handLPos, out Quaternion handLRot,
+                                      out Vector3 handRPos, out Quaternion handRRot)
+        {
+            if (_hasRealWheel && _realSteerWheel != null)
+            {
+                // Both hands grip 9 and 3 o'clock and travel with the wheel; above 100 deg the outer hand slides.
+                float slideDeg = 0f;
+                if (wheelAngleDeg > 100f)
+                    slideDeg = (wheelAngleDeg - 100f) * 1.2f;
+                else if (wheelAngleDeg < -100f)
+                    slideDeg = (wheelAngleDeg + 100f) * 1.2f;
+
+                float alphaL = (180f + (slideDeg > 0f ? slideDeg : 0f)) * Mathf.Deg2Rad;
+                float alphaR = (0f + (slideDeg < 0f ? slideDeg : 0f)) * Mathf.Deg2Rad;
+
+                Vector3 radL = _realWheelRight * Mathf.Cos(alphaL) + _realWheelUp * Mathf.Sin(alphaL);
+                Vector3 radR = _realWheelRight * Mathf.Cos(alphaR) + _realWheelUp * Mathf.Sin(alphaR);
+
+                handLPos = _realSteerWheel.TransformPoint(radL * _realRimRadius);
+                handLRot = _realSteerWheel.rotation * Quaternion.LookRotation(_realSteerAxis, radL);
+
+                handRPos = _realSteerWheel.TransformPoint(radR * _realRimRadius);
+                handRRot = _realSteerWheel.rotation * Quaternion.LookRotation(_realSteerAxis, radR);
+                return;
+            }
+
+            ResolveTarget(_seat.HandLeftTarget, _seat.HandLeftPos, _seat.HandLeftRot, space, out handLPos, out handLRot);
+            ResolveTarget(_seat.HandRightTarget, _seat.HandRightPos, _seat.HandRightRot, space, out handRPos, out handRRot);
+        }
+
+        void UpdateRealGearShift(float speed, float throttle, float steer,
+                                 float celebrateBlend, float dejectedBlend, float stepDt)
+        {
+            if (_shiftTimer > 0f)
+            {
+                _shiftTimer = Mathf.Max(0f, _shiftTimer - stepDt);
+                // If steering spikes hard while reaching out, turn smoothly back to the wheel.
+                if (Mathf.Abs(steer) > 0.60f && _shiftTimer > 0.225f)
+                    _shiftTimer = 0.45f - _shiftTimer;
+            }
+
+            // Downshift tracker with hysteresis so bumpy speed never chatters gears.
+            if (_realGear >= 3 && speed < 0.70f) _realGear = 2;
+            if (_realGear >= 2 && speed < 0.48f) _realGear = 1;
+            if (_realGear >= 1 && speed < 0.24f) _realGear = 0;
+
+            int nextGear = _realGear;
+            if (_realGear == 0 && speed >= 0.30f) nextGear = 1;
+            else if (_realGear == 1 && speed >= 0.55f) nextGear = 2;
+            else if (_realGear == 2 && speed >= 0.78f) nextGear = 3;
+
+            if (nextGear > _realGear)
+            {
+                _realGear = nextGear;
+                bool canShift = throttle > 0.15f
+                             && Mathf.Abs(steer) < 0.35f
+                             && !_state.Airborne
+                             && _shiftTimer <= 0f
+                             && celebrateBlend < 0.05f
+                             && dejectedBlend < 0.05f;
+                if (canShift)
+                {
+                    _shiftTimer = 0.45f;
+                    _shiftGearDir = (_realGear & 1) == 1 ? -1 : 1;
+                }
+            }
+        }
+
+        void EvaluateGearShiftHand(Transform space, Vector3 wheelHandPos, Quaternion wheelHandRot,
+                                   out Vector3 outPos, out Quaternion outRot, out float shiftWeight)
+        {
+            float u = Mathf.Clamp01(1f - (_shiftTimer / 0.45f));
+            Vector3 leverLocal = RealGearLeverLocal;
+            float arcLift = 0f;
+
+            if (u < 0.36f)
+            {
+                float t = u / 0.36f;
+                shiftWeight = t * t * (3f - 2f * t);
+                arcLift = Mathf.Sin(t * Mathf.PI);
+            }
+            else if (u < 0.64f)
+            {
+                float t = (u - 0.36f) / 0.28f;
+                shiftWeight = 1f;
+                leverLocal.z += Mathf.Sin(t * Mathf.PI) * 0.035f * _shiftGearDir;
+            }
+            else
+            {
+                float t = (u - 0.64f) / 0.36f;
+                float ease = t * t * (3f - 2f * t);
+                shiftWeight = 1f - ease;
+                arcLift = Mathf.Sin(t * Mathf.PI);
+            }
+
+            Vector3 leverWorld = space.TransformPoint(leverLocal);
+            Vector3 arcWorld = space.TransformDirection(new Vector3(0.04f, 0.035f, 0f)) * arcLift;
+            outPos = Vector3.Lerp(wheelHandPos, leverWorld, shiftWeight) + arcWorld;
+
+            Quaternion knobRot = space.rotation * Quaternion.Euler(24f, 12f, -72f);
+            outRot = Quaternion.Slerp(wheelHandRot, knobRot, shiftWeight);
+        }
+
+        void ApplyLookReal(Transform space, float yawDeg, float pitchDeg, float rollLagDeg,
+                           float horizonLevelWeight, float maxNeckTiltDeg)
+        {
+            if (_head < 0) return;
+
+            Transform chestT = _chest >= 0 ? _bones[_chest] : (_spine >= 0 ? _bones[_spine] : (_hips >= 0 ? _bones[_hips] : transform));
+            Quaternion chestRot = chestT.rotation;
+
+            yawDeg = Mathf.Clamp(yawDeg, -45f, 45f);
+            pitchDeg = Mathf.Clamp(pitchDeg, -14f, 14f);
+
+            Vector3 lookFwd = space.TransformDirection(Quaternion.Euler(pitchDeg, yawDeg, 0f) * Vector3.forward);
+            Vector3 chestUp = chestRot * Vector3.up;
+            Vector3 targetUp = Vector3.Slerp(chestUp, Vector3.up, Mathf.Clamp01(horizonLevelWeight));
+            if (Mathf.Abs(rollLagDeg) > 0.01f)
+                targetUp = Quaternion.AngleAxis(-rollLagDeg, lookFwd) * targetUp;
+
+            if (Mathf.Abs(Vector3.Dot(lookFwd, targetUp)) > 0.96f)
+                targetUp = chestUp;
+
+            Quaternion desiredHead = Quaternion.LookRotation(lookFwd, targetUp);
+
+            // Swing-twist clamp around chest up: keep neck pitch/roll tilt strictly <= maxNeckTiltDeg (14 deg)
+            // while allowing natural axial yaw to look 32 deg into bends and glance at rivals.
+            Quaternion rel = Quaternion.Inverse(chestRot) * desiredHead;
+            Quaternion twist = new Quaternion(0f, rel.y, 0f, rel.w);
+            float twistMag = Mathf.Sqrt(twist.y * twist.y + twist.w * twist.w);
+            if (twistMag > 1e-5f)
+            {
+                twist.y /= twistMag;
+                twist.w /= twistMag;
+            }
+            else
+            {
+                twist = Quaternion.identity;
+            }
+            Quaternion swing = rel * Quaternion.Inverse(twist);
+            float swingAngle = Quaternion.Angle(Quaternion.identity, swing);
+            if (swingAngle > maxNeckTiltDeg)
+                swing = Quaternion.Slerp(Quaternion.identity, swing, maxNeckTiltDeg / swingAngle);
+
+            desiredHead = chestRot * (swing * twist);
+
+            if (_neck >= 0)
+                _bones[_neck].rotation = Quaternion.Slerp(chestRot, desiredHead, 0.45f);
+            _bones[_head].rotation = desiredHead;
         }
 
         void ResetBonesToBind()

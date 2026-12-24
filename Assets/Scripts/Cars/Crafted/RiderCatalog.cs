@@ -180,7 +180,25 @@ namespace CartoonRacer
         public static CraftedAsset LoadAsset(string id, bool hi)
         {
             if (LookSettings.Current == LookTier.Classic) hi = false;
-            CraftedAsset asset = CraftedAsset.Load(AssetName(id, hi));
+            string baseName = AssetName(id, hi);
+            string variant = RealLook.CraftedVariant(baseName);
+            if (!string.Equals(variant, baseName, StringComparison.Ordinal))
+            {
+                CraftedAsset realAsset = CraftedAsset.Load(variant);
+                if (realAsset != null) return realAsset;
+            }
+            if (!hi)
+            {
+                string hiName = AssetName(id, true);
+                string hiVariant = RealLook.CraftedVariant(hiName);
+                if (!string.Equals(hiVariant, hiName, StringComparison.Ordinal))
+                {
+                    CraftedAsset realHi = CraftedAsset.Load(hiVariant);
+                    if (realHi != null) return realHi;
+                }
+            }
+
+            CraftedAsset asset = CraftedAsset.Load(baseName);
             if (asset == null && !hi)
                 asset = CraftedAsset.Load(AssetName(id, true));
             return asset;

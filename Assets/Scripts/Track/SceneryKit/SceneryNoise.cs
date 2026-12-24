@@ -180,27 +180,117 @@ namespace CartoonRacer
     /// </summary>
     public sealed class SceneryMeshBuilder
     {
+        public static bool BakeSurfaces;     // off by default. Off = output is byte for byte what it is today, no UV0 at all
+        public int Surface;                  // RealLook layer used by the following Add calls; 0 = none
+        public float SurfaceTint = 0.55f;    // 0 = keep the vertex colour, 1 = take the photo's own average colour (brightness of the vertex colour is kept)
+        public bool SurfaceTurn;             // turns the photo a quarter turn (vertical boards)
+        public float SurfaceShade;           // added to w
+
         readonly List<Vector3> _verts = new List<Vector3>(256);
         readonly List<Vector3> _norms = new List<Vector3>(256);
         readonly List<Color32> _colors = new List<Color32>(256);
+        readonly List<Vector4> _uvs = BakeSurfaces ? new List<Vector4>(256) : null;
         readonly List<int> _tris = new List<int>(512);
 
         public int VertexCount => _verts.Count;
         public int TriangleCount => _tris.Count / 3;
 
+        Color BakeColor(Color c)
+        {
+            if (_uvs == null || Surface <= 0 || SurfaceTint <= 0f)
+                return c;
+            Color mean = RealLook.PhotoMean(Surface);
+            float lC = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+            float lM = Mathf.Max(0.001f, 0.2126f * mean.r + 0.7152f * mean.g + 0.0722f * mean.b);
+            float ratio = Mathf.Clamp(lC / lM, 0.65f, 1.5f);
+            float t = Mathf.Clamp01(SurfaceTint);
+            return new Color(
+                Mathf.Clamp01(Mathf.Lerp(c.r, mean.r * ratio, t)),
+                Mathf.Clamp01(Mathf.Lerp(c.g, mean.g * ratio, t)),
+                Mathf.Clamp01(Mathf.Lerp(c.b, mean.b * ratio, t)),
+                c.a);
+        }
+
+        Vector4 MakePlanarUV(float u, float v, float invTile, float layer, float shade)
+        {
+            if (SurfaceTurn)
+                return new Vector4(v * invTile, -u * invTile, layer, shade);
+            return new Vector4(u * invTile, v * invTile, layer, shade);
+        }
+
+        Vector4 MakeCustomUV(Vector2 uvMetres)
+        {
+            float w = Mathf.Clamp01(SurfaceShade);
+            if (Surface <= 0)
+                return new Vector4(0f, 0f, 0f, w);
+            float invTile = 1f / Mathf.Max(0.01f, RealLook.TileMetres(Surface));
+            return MakePlanarUV(uvMetres.x, uvMetres.y, invTile, Surface, w);
+        }
+
+        void AppendProjectedUVs(Vector3 a, Vector3 b, Vector3 c, Vector3 geomNormal)
+        {
+            float w = Mathf.Clamp01(SurfaceShade);
+            if (Surface <= 0)
+            {
+                Vector4 zero = new Vector4(0f, 0f, 0f, w);
+                _uvs.Add(zero); _uvs.Add(zero); _uvs.Add(zero);
+                return;
+            }
+
+            float invTile = 1f / Mathf.Max(0.01f, RealLook.TileMetres(Surface));
+            float z = Surface;
+            if (Mathf.Abs(geomNormal.y) > 0.75f)
+            {
+                _uvs.Add(MakePlanarUV(a.x, a.z, invTile, z, w));
+                _uvs.Add(MakePlanarUV(b.x, b.z, invTile, z, w));
+                _uvs.Add(MakePlanarUV(c.x, c.z, invTile, z, w));
+            }
+            else
+            {
+                Vector3 t = Vector3.Cross(Vector3.up, geomNormal);
+                t = t.sqrMagnitude > 1e-10f ? t.normalized : Vector3.right;
+                _uvs.Add(MakePlanarUV(Vector3.Dot(a, t), a.y, invTile, z, w));
+                _uvs.Add(MakePlanarUV(Vector3.Dot(b, t), b.y, invTile, z, w));
+                _uvs.Add(MakePlanarUV(Vector3.Dot(c, t), c.y, invTile, z, w));
+            }
+        }
+
+        void AddSmoothTriangleProjected(Vector3 a, Vector3 b, Vector3 c,
+                                        Vector3 na, Vector3 nb, Vector3 nc,
+                                        Color ca, Color cb, Color cc)
+        {
+            Vector3 gn = Vector3.Cross(b - a, c - a);
+            float mag = gn.magnitude;
+            gn = mag > 1e-7f ? gn / mag : Vector3.up;
+
+            int idx = _verts.Count;
+            _verts.Add(a); _verts.Add(b); _verts.Add(c);
+            _norms.Add(na); _norms.Add(nb); _norms.Add(nc);
+            _colors.Add(BakeColor(ca)); _colors.Add(BakeColor(cb)); _colors.Add(BakeColor(cc));
+            AppendProjectedUVs(a, b, c, gn);
+            _tris.Add(idx); _tris.Add(idx + 1); _tris.Add(idx + 2);
+        }
+
         public void AddFlatTriangle(Vector3 a, Vector3 b, Vector3 c, Color ca, Color cb, Color cc,
                                     float normalUpBias = 0f)
         {
-            Vector3 n = Vector3.Cross(b - a, c - a);
-            float mag = n.magnitude;
-            n = mag > 1e-7f ? n / mag : Vector3.up;
-            if (normalUpBias > 0f)
-                n = Vector3.Lerp(n, Vector3.up, normalUpBias).normalized;
+            Vector3 gn = Vector3.Cross(b - a, c - a);
+            float mag = gn.magnitude;
+            gn = mag > 1e-7f ? gn / mag : Vector3.up;
+            Vector3 n = normalUpBias > 0f ? Vector3.Lerp(gn, Vector3.up, normalUpBias).normalized : gn;
 
             int idx = _verts.Count;
             _verts.Add(a); _verts.Add(b); _verts.Add(c);
             _norms.Add(n); _norms.Add(n); _norms.Add(n);
-            _colors.Add(ca); _colors.Add(cb); _colors.Add(cc);
+            if (_uvs != null)
+            {
+                _colors.Add(BakeColor(ca)); _colors.Add(BakeColor(cb)); _colors.Add(BakeColor(cc));
+                AppendProjectedUVs(a, b, c, gn);
+            }
+            else
+            {
+                _colors.Add(ca); _colors.Add(cb); _colors.Add(cc);
+            }
             _tris.Add(idx); _tris.Add(idx + 1); _tris.Add(idx + 2);
         }
 
@@ -210,6 +300,84 @@ namespace CartoonRacer
         {
             AddFlatTriangle(a, b, c, ca, cb, cc, normalUpBias);
             AddFlatTriangle(a, c, d, ca, cc, cd, normalUpBias);
+        }
+
+        /// <summary>
+        /// Appends a flat-shaded quad using caller-supplied photo coordinates in metres
+        /// (e.g. wrap-around cylinder UV0) when <see cref="BakeSurfaces"/> is on.
+        /// </summary>
+        public void AddQuadWithUV(Vector3 a, Vector3 b, Vector3 c, Vector3 d,
+                                  Color ca, Color cb, Color cc, Color cd,
+                                  Vector2 uva, Vector2 uvb, Vector2 uvc, Vector2 uvd)
+        {
+            if (_uvs == null)
+            {
+                AddFlatQuad(a, b, c, d, ca, cb, cc, cd);
+                return;
+            }
+
+            Vector3 n0 = Vector3.Cross(b - a, c - a);
+            float m0 = n0.magnitude;
+            n0 = m0 > 1e-7f ? n0 / m0 : Vector3.up;
+
+            Vector3 n1 = Vector3.Cross(c - a, d - a);
+            float m1 = n1.magnitude;
+            n1 = m1 > 1e-7f ? n1 / m1 : Vector3.up;
+
+            Color bca = BakeColor(ca);
+            Color bcb = BakeColor(cb);
+            Color bcc = BakeColor(cc);
+            Color bcd = BakeColor(cd);
+            Vector4 ua = MakeCustomUV(uva);
+            Vector4 ub = MakeCustomUV(uvb);
+            Vector4 uc = MakeCustomUV(uvc);
+            Vector4 ud = MakeCustomUV(uvd);
+
+            int idx = _verts.Count;
+            _verts.Add(a); _verts.Add(b); _verts.Add(c);
+            _norms.Add(n0); _norms.Add(n0); _norms.Add(n0);
+            _colors.Add(bca); _colors.Add(bcb); _colors.Add(bcc);
+            _uvs.Add(ua); _uvs.Add(ub); _uvs.Add(uc);
+            _tris.Add(idx); _tris.Add(idx + 1); _tris.Add(idx + 2);
+
+            idx = _verts.Count;
+            _verts.Add(a); _verts.Add(c); _verts.Add(d);
+            _norms.Add(n1); _norms.Add(n1); _norms.Add(n1);
+            _colors.Add(bca); _colors.Add(bcc); _colors.Add(bcd);
+            _uvs.Add(ua); _uvs.Add(uc); _uvs.Add(ud);
+            _tris.Add(idx); _tris.Add(idx + 1); _tris.Add(idx + 2);
+        }
+
+        /// <summary>
+        /// Appends a smooth-shaded quad with explicit per-vertex normals and photo coordinates in metres
+        /// (used for wrap-around palm trunks and smooth pots when <see cref="BakeSurfaces"/> is on).
+        /// </summary>
+        public void AddSmoothQuadWithUV(Vector3 a, Vector3 b, Vector3 c, Vector3 d,
+                                        Vector3 na, Vector3 nb, Vector3 nc, Vector3 nd,
+                                        Color ca, Color cb, Color cc, Color cd,
+                                        Vector2 uva, Vector2 uvb, Vector2 uvc, Vector2 uvd)
+        {
+            Vector3 n0 = na.sqrMagnitude > 1e-10f ? na.normalized : Vector3.up;
+            Vector3 n1 = nb.sqrMagnitude > 1e-10f ? nb.normalized : Vector3.up;
+            Vector3 n2 = nc.sqrMagnitude > 1e-10f ? nc.normalized : Vector3.up;
+            Vector3 n3 = nd.sqrMagnitude > 1e-10f ? nd.normalized : Vector3.up;
+
+            int idx = _verts.Count;
+            _verts.Add(a); _verts.Add(b); _verts.Add(c); _verts.Add(d);
+            _norms.Add(n0); _norms.Add(n1); _norms.Add(n2); _norms.Add(n3);
+            if (_uvs != null)
+            {
+                _colors.Add(BakeColor(ca)); _colors.Add(BakeColor(cb));
+                _colors.Add(BakeColor(cc)); _colors.Add(BakeColor(cd));
+                _uvs.Add(MakeCustomUV(uva)); _uvs.Add(MakeCustomUV(uvb));
+                _uvs.Add(MakeCustomUV(uvc)); _uvs.Add(MakeCustomUV(uvd));
+            }
+            else
+            {
+                _colors.Add(ca); _colors.Add(cb); _colors.Add(cc); _colors.Add(cd);
+            }
+            _tris.Add(idx); _tris.Add(idx + 1); _tris.Add(idx + 2);
+            _tris.Add(idx); _tris.Add(idx + 2); _tris.Add(idx + 3);
         }
 
         /// <summary>
@@ -231,15 +399,37 @@ namespace CartoonRacer
                 norms[i2] += cross;
             }
 
-            int baseIdx = _verts.Count;
             for (int i = 0; i < count; i++)
             {
                 Vector3 n = norms[i].sqrMagnitude > 1e-10f ? norms[i].normalized : Vector3.up;
                 if (normalUpBias > 0f)
                     n = Vector3.Lerp(n, Vector3.up, normalUpBias).normalized;
+                norms[i] = n;
+            }
+
+            if (_uvs != null && Surface > 0)
+            {
+                for (int i = 0; i < tris.Length; i += 3)
+                {
+                    int i0 = tris[i];
+                    int i1 = tris[i + 1];
+                    int i2 = tris[i + 2];
+                    AddSmoothTriangleProjected(
+                        verts[i0], verts[i1], verts[i2],
+                        norms[i0], norms[i1], norms[i2],
+                        colors[i0], colors[i1], colors[i2]);
+                }
+                return;
+            }
+
+            int baseIdx = _verts.Count;
+            Vector4 zeroUv = new Vector4(0f, 0f, 0f, Mathf.Clamp01(SurfaceShade));
+            for (int i = 0; i < count; i++)
+            {
                 _verts.Add(verts[i]);
-                _norms.Add(n);
+                _norms.Add(norms[i]);
                 _colors.Add(colors[i]);
+                if (_uvs != null) _uvs.Add(zeroUv);
             }
 
             for (int i = 0; i < tris.Length; i++)
@@ -253,13 +443,33 @@ namespace CartoonRacer
         public void AddSmoothWithNormals(Vector3[] verts, Vector3[] norms, Color[] colors, int[] tris)
         {
             int count = verts.Length;
+            if (_uvs != null && Surface > 0)
+            {
+                for (int i = 0; i < tris.Length; i += 3)
+                {
+                    int i0 = tris[i];
+                    int i1 = tris[i + 1];
+                    int i2 = tris[i + 2];
+                    Vector3 n0 = norms[i0].sqrMagnitude > 1e-10f ? norms[i0].normalized : Vector3.up;
+                    Vector3 n1 = norms[i1].sqrMagnitude > 1e-10f ? norms[i1].normalized : Vector3.up;
+                    Vector3 n2 = norms[i2].sqrMagnitude > 1e-10f ? norms[i2].normalized : Vector3.up;
+                    AddSmoothTriangleProjected(
+                        verts[i0], verts[i1], verts[i2],
+                        n0, n1, n2,
+                        colors[i0], colors[i1], colors[i2]);
+                }
+                return;
+            }
+
             int baseIdx = _verts.Count;
+            Vector4 zeroUv = new Vector4(0f, 0f, 0f, Mathf.Clamp01(SurfaceShade));
             for (int i = 0; i < count; i++)
             {
                 Vector3 n = norms[i].sqrMagnitude > 1e-10f ? norms[i].normalized : Vector3.up;
                 _verts.Add(verts[i]);
                 _norms.Add(n);
                 _colors.Add(colors[i]);
+                if (_uvs != null) _uvs.Add(zeroUv);
             }
 
             for (int i = 0; i < tris.Length; i++)
@@ -272,13 +482,15 @@ namespace CartoonRacer
         /// Falls back to flat triangles only when source normals are absent.
         /// </summary>
         public void AddTransformedMesh(Vector3[] srcVerts, Vector3[] srcNorms, Color32[] srcColors, int[] srcTris,
-                                       Vector3 pos, Quaternion rot, Vector3 scale, float fallbackUpBias = 0f)
+                                       Vector3 pos, Quaternion rot, Vector3 scale, float fallbackUpBias = 0f,
+                                       Vector4[] srcUvs = null)
         {
             if (srcVerts == null || srcTris == null || srcTris.Length == 0) return;
 
             int vCount = srcVerts.Length;
             bool hasCols = srcColors != null && srcColors.Length == vCount;
             bool hasNorms = srcNorms != null && srcNorms.Length == vCount;
+            bool hasSrcUvs = _uvs != null && srcUvs != null && srcUvs.Length == vCount;
 
             if (!hasNorms)
             {
@@ -293,7 +505,33 @@ namespace CartoonRacer
                     Color c0 = hasCols ? (Color)srcColors[i0] : Color.white;
                     Color c1 = hasCols ? (Color)srcColors[i1] : Color.white;
                     Color c2 = hasCols ? (Color)srcColors[i2] : Color.white;
-                    AddFlatTriangle(v0, v1, v2, c0, c1, c2, fallbackUpBias);
+                    if (hasSrcUvs)
+                    {
+                        Vector3 n = Vector3.Cross(v1 - v0, v2 - v0);
+                        float mag = n.magnitude;
+                        n = mag > 1e-7f ? n / mag : Vector3.up;
+                        if (fallbackUpBias > 0f)
+                            n = Vector3.Lerp(n, Vector3.up, fallbackUpBias).normalized;
+                        int idx = _verts.Count;
+                        _verts.Add(v0); _verts.Add(v1); _verts.Add(v2);
+                        _norms.Add(n); _norms.Add(n); _norms.Add(n);
+                        _colors.Add(c0); _colors.Add(c1); _colors.Add(c2);
+                        Vector4 u0 = srcUvs[i0];
+                        Vector4 u1 = srcUvs[i1];
+                        Vector4 u2 = srcUvs[i2];
+                        if (SurfaceShade > 0f)
+                        {
+                            u0.w = Mathf.Clamp01(u0.w + SurfaceShade);
+                            u1.w = Mathf.Clamp01(u1.w + SurfaceShade);
+                            u2.w = Mathf.Clamp01(u2.w + SurfaceShade);
+                        }
+                        _uvs.Add(u0); _uvs.Add(u1); _uvs.Add(u2);
+                        _tris.Add(idx); _tris.Add(idx + 1); _tris.Add(idx + 2);
+                    }
+                    else
+                    {
+                        AddFlatTriangle(v0, v1, v2, c0, c1, c2, fallbackUpBias);
+                    }
                 }
                 return;
             }
@@ -302,18 +540,58 @@ namespace CartoonRacer
             float invSy = Mathf.Abs(scale.y) > 1e-5f ? (1f / scale.y) : 1f;
             float invSz = Mathf.Abs(scale.z) > 1e-5f ? (1f / scale.z) : 1f;
             Vector3 invScale = new Vector3(invSx, invSy, invSz);
+            bool flipWinding = (scale.x * scale.y * scale.z) < 0f;
+
+            if (_uvs != null && !hasSrcUvs && Surface > 0)
+            {
+                var xVerts = new Vector3[vCount];
+                var xNorms = new Vector3[vCount];
+                for (int i = 0; i < vCount; i++)
+                {
+                    xVerts[i] = pos + rot * Vector3.Scale(srcVerts[i], scale);
+                    Vector3 n = rot * Vector3.Scale(srcNorms[i], invScale);
+                    xNorms[i] = n.sqrMagnitude > 1e-10f ? n.normalized : Vector3.up;
+                }
+                for (int t = 0; t < srcTris.Length; t += 3)
+                {
+                    int i0 = srcTris[t];
+                    int i1 = flipWinding ? srcTris[t + 2] : srcTris[t + 1];
+                    int i2 = flipWinding ? srcTris[t + 1] : srcTris[t + 2];
+                    Color c0 = hasCols ? (Color)srcColors[i0] : Color.white;
+                    Color c1 = hasCols ? (Color)srcColors[i1] : Color.white;
+                    Color c2 = hasCols ? (Color)srcColors[i2] : Color.white;
+                    AddSmoothTriangleProjected(
+                        xVerts[i0], xVerts[i1], xVerts[i2],
+                        xNorms[i0], xNorms[i1], xNorms[i2],
+                        c0, c1, c2);
+                }
+                return;
+            }
 
             int baseIdx = _verts.Count;
             Color32 white32 = new Color32(255, 255, 255, 255);
+            Vector4 zeroUv = new Vector4(0f, 0f, 0f, Mathf.Clamp01(SurfaceShade));
             for (int i = 0; i < vCount; i++)
             {
                 _verts.Add(pos + rot * Vector3.Scale(srcVerts[i], scale));
                 Vector3 n = rot * Vector3.Scale(srcNorms[i], invScale);
                 _norms.Add(n.sqrMagnitude > 1e-10f ? n.normalized : Vector3.up);
                 _colors.Add(hasCols ? srcColors[i] : white32);
+                if (_uvs != null)
+                {
+                    if (hasSrcUvs)
+                    {
+                        Vector4 u = srcUvs[i];
+                        if (SurfaceShade > 0f) u.w = Mathf.Clamp01(u.w + SurfaceShade);
+                        _uvs.Add(u);
+                    }
+                    else
+                    {
+                        _uvs.Add(zeroUv);
+                    }
+                }
             }
 
-            bool flipWinding = (scale.x * scale.y * scale.z) < 0f;
             if (!flipWinding)
             {
                 for (int i = 0; i < srcTris.Length; i++)
@@ -348,17 +626,16 @@ namespace CartoonRacer
                 Vector3 b = verts[i1];
                 Vector3 c = verts[i2];
 
-                Vector3 n = Vector3.Cross(b - a, c - a);
-                float mag = n.magnitude;
-                n = mag > 1e-7f ? n / mag : Vector3.up;
+                Vector3 gn = Vector3.Cross(b - a, c - a);
+                float mag = gn.magnitude;
+                gn = mag > 1e-7f ? gn / mag : Vector3.up;
 
-                float topBoost = Mathf.Max(0f, n.y) * topHighlight;
-                float underDark = Mathf.Min(0f, n.y) * 0.22f;
+                float topBoost = Mathf.Max(0f, gn.y) * topHighlight;
+                float underDark = Mathf.Min(0f, gn.y) * 0.22f;
                 float jitter = (SceneryNoise.Hash(i, i0 + i1 * 7, seed) * 2f - 1f) * facetJitter;
                 float mul = Mathf.Clamp(1f + topBoost + underDark + jitter, 0.55f, 1.30f);
 
-                if (normalUpBias > 0f)
-                    n = Vector3.Lerp(n, Vector3.up, normalUpBias).normalized;
+                Vector3 n = normalUpBias > 0f ? Vector3.Lerp(gn, Vector3.up, normalUpBias).normalized : gn;
 
                 Color ca = ScaleRgb(colors[i0], mul);
                 Color cb = ScaleRgb(colors[i1], mul);
@@ -367,7 +644,15 @@ namespace CartoonRacer
                 int idx = _verts.Count;
                 _verts.Add(a); _verts.Add(b); _verts.Add(c);
                 _norms.Add(n); _norms.Add(n); _norms.Add(n);
-                _colors.Add(ca); _colors.Add(cb); _colors.Add(cc);
+                if (_uvs != null)
+                {
+                    _colors.Add(BakeColor(ca)); _colors.Add(BakeColor(cb)); _colors.Add(BakeColor(cc));
+                    AppendProjectedUVs(a, b, c, gn);
+                }
+                else
+                {
+                    _colors.Add(ca); _colors.Add(cb); _colors.Add(cc);
+                }
                 _tris.Add(idx); _tris.Add(idx + 1); _tris.Add(idx + 2);
             }
         }
@@ -420,6 +705,80 @@ namespace CartoonRacer
                 }
             }
 
+            if (_uvs != null && Surface > 0)
+            {
+                var nBots = new Vector3[segs];
+                var nTops = new Vector3[segs];
+                for (int s = 0; s < strips; s++)
+                {
+                    int r0 = s * segs;
+                    int r1 = (s + 1) * segs;
+                    for (int j = 0; j < segs; j++)
+                    {
+                        Vector3 nCur = stripNorms[s * segs + j];
+                        Vector3 nBot = nCur;
+                        if (s > 0)
+                        {
+                            Vector3 nPrev = stripNorms[(s - 1) * segs + j];
+                            if (Vector3.Dot(nPrev, nCur) > creaseCos)
+                                nBot = (nPrev + nCur).normalized;
+                        }
+                        Vector3 nTop = nCur;
+                        if (s < strips - 1)
+                        {
+                            Vector3 nNext = stripNorms[(s + 1) * segs + j];
+                            if (Vector3.Dot(nCur, nNext) > creaseCos)
+                                nTop = (nCur + nNext).normalized;
+                        }
+                        nBots[j] = nBot;
+                        nTops[j] = nTop;
+                    }
+
+                    for (int j = 0; j < segs; j++)
+                    {
+                        int jNext = (j + 1) % segs;
+                        Vector3 v00 = ringVerts[r0 + j];
+                        Vector3 v01 = ringVerts[r0 + jNext];
+                        Vector3 v10 = ringVerts[r1 + j];
+                        Vector3 v11 = ringVerts[r1 + jNext];
+                        Color c00 = stripBotCols[s * segs + j];
+                        Color c01 = stripBotCols[s * segs + jNext];
+                        Color c10 = stripTopCols[s * segs + j];
+                        Color c11 = stripTopCols[s * segs + jNext];
+
+                        AddSmoothTriangleProjected(v00, v10, v11, nBots[j], nTops[j], nTops[jNext], c00, c10, c11);
+                        AddSmoothTriangleProjected(v00, v11, v01, nBots[j], nTops[jNext], nBots[jNext], c00, c11, c01);
+                    }
+                }
+
+                if (capTop)
+                {
+                    int topRow = (rings - 1) * segs;
+                    var edgeNorms = new Vector3[segs];
+                    for (int j = 0; j < segs; j++)
+                    {
+                        int jPrev = (j + segs - 1) % segs;
+                        int jNext = (j + 1) % segs;
+                        Vector3 p = ringVerts[topRow + j];
+                        Vector3 eA = ringVerts[topRow + jNext] - capCenter;
+                        Vector3 eB = p - capCenter;
+                        Vector3 eC = ringVerts[topRow + jPrev] - capCenter;
+                        Vector3 n = Vector3.Cross(eA, eB) + Vector3.Cross(eB, eC);
+                        edgeNorms[j] = n.sqrMagnitude > 1e-8f ? n.normalized : Vector3.up;
+                    }
+                    for (int j = 0; j < segs; j++)
+                    {
+                        int jNext = (j + 1) % segs;
+                        AddSmoothTriangleProjected(
+                            capCenter, ringVerts[topRow + jNext], ringVerts[topRow + j],
+                            Vector3.up, edgeNorms[jNext], edgeNorms[j],
+                            capCenterCol, capEdgeCol, capEdgeCol);
+                    }
+                }
+                return;
+            }
+
+            Vector4 zeroUv = new Vector4(0f, 0f, 0f, Mathf.Clamp01(SurfaceShade));
             for (int s = 0; s < strips; s++)
             {
                 int r0 = s * segs;
@@ -440,6 +799,7 @@ namespace CartoonRacer
                     _verts.Add(ringVerts[r0 + j]);
                     _norms.Add(nBot);
                     _colors.Add(stripBotCols[s * segs + j]);
+                    if (_uvs != null) _uvs.Add(zeroUv);
                 }
 
                 for (int j = 0; j < segs; j++)
@@ -455,6 +815,7 @@ namespace CartoonRacer
                     _verts.Add(ringVerts[r1 + j]);
                     _norms.Add(nTop);
                     _colors.Add(stripTopCols[s * segs + j]);
+                    if (_uvs != null) _uvs.Add(zeroUv);
                 }
 
                 for (int j = 0; j < segs; j++)
@@ -477,6 +838,7 @@ namespace CartoonRacer
                 _verts.Add(capCenter);
                 _norms.Add(Vector3.up);
                 _colors.Add(capCenterCol);
+                if (_uvs != null) _uvs.Add(zeroUv);
 
                 int edgeBase = _verts.Count;
                 for (int j = 0; j < segs; j++)
@@ -493,6 +855,7 @@ namespace CartoonRacer
                     _verts.Add(p);
                     _norms.Add(n);
                     _colors.Add(capEdgeCol);
+                    if (_uvs != null) _uvs.Add(zeroUv);
                 }
 
                 for (int j = 0; j < segs; j++)
@@ -584,13 +947,108 @@ namespace CartoonRacer
             }
         }
 
+        readonly struct WeldKey : System.IEquatable<WeldKey>
+        {
+            readonly int _px, _py, _pz;
+            readonly int _nx, _ny, _nz;
+            readonly uint _col;
+            readonly int _ux, _uy, _uz, _uw;
+            readonly int _hash;
+
+            public WeldKey(Vector3 p, Vector3 n, Color32 c, Vector4 uv)
+            {
+                _px = Mathf.RoundToInt(p.x * 2000f);
+                _py = Mathf.RoundToInt(p.y * 2000f);
+                _pz = Mathf.RoundToInt(p.z * 2000f);
+                _nx = Mathf.RoundToInt(n.x * 512f);
+                _ny = Mathf.RoundToInt(n.y * 512f);
+                _nz = Mathf.RoundToInt(n.z * 512f);
+                _col = (uint)c.r | ((uint)c.g << 8) | ((uint)c.b << 16) | ((uint)c.a << 24);
+                _ux = Mathf.RoundToInt(uv.x * 1024f);
+                _uy = Mathf.RoundToInt(uv.y * 1024f);
+                _uz = Mathf.RoundToInt(uv.z);
+                _uw = Mathf.RoundToInt(uv.w * 255f);
+
+                unchecked
+                {
+                    int h = _px * 73856093 ^ _py * 19349663 ^ _pz * 83492791;
+                    h = (h * 397) ^ (_nx * 265443576 ^ _ny * 224682251 ^ _nz * 326648991);
+                    h = (h * 397) ^ (int)_col;
+                    h = (h * 397) ^ (_ux * 668265263 ^ _uy * 374761393 ^ (_uz << 16) ^ _uw);
+                    _hash = h;
+                }
+            }
+
+            public bool Equals(WeldKey other)
+            {
+                return _px == other._px && _py == other._py && _pz == other._pz
+                    && _nx == other._nx && _ny == other._ny && _nz == other._nz
+                    && _col == other._col
+                    && _ux == other._ux && _uy == other._uy && _uz == other._uz && _uw == other._uw;
+            }
+
+            public override bool Equals(object obj) => obj is WeldKey other && Equals(other);
+            public override int GetHashCode() => _hash;
+        }
+
         public Mesh ToMesh(string name)
         {
             var mesh = new Mesh { name = name };
+            if (_uvs != null && _verts.Count > 3 && _tris.Count >= 3)
+            {
+                int srcCount = _verts.Count;
+                var map = new Dictionary<WeldKey, int>(srcCount);
+                var remap = new int[srcCount];
+                var wVerts = new List<Vector3>(srcCount);
+                var wNorms = new List<Vector3>(srcCount);
+                var wCols = new List<Color32>(srcCount);
+                var wUvs = new List<Vector4>(srcCount);
+
+                for (int i = 0; i < srcCount; i++)
+                {
+                    var key = new WeldKey(_verts[i], _norms[i], _colors[i], _uvs[i]);
+                    int newIdx;
+                    if (!map.TryGetValue(key, out newIdx))
+                    {
+                        newIdx = wVerts.Count;
+                        map[key] = newIdx;
+                        wVerts.Add(_verts[i]);
+                        wNorms.Add(_norms[i]);
+                        wCols.Add(_colors[i]);
+                        wUvs.Add(_uvs[i]);
+                    }
+                    remap[i] = newIdx;
+                }
+
+                int tCount = _tris.Count;
+                var wTris = new List<int>(tCount);
+                for (int t = 0; t < tCount; t += 3)
+                {
+                    int i0 = remap[_tris[t]];
+                    int i1 = remap[_tris[t + 1]];
+                    int i2 = remap[_tris[t + 2]];
+                    if (i0 == i1 || i1 == i2 || i2 == i0) continue;
+                    wTris.Add(i0);
+                    wTris.Add(i1);
+                    wTris.Add(i2);
+                }
+
+                mesh.indexFormat = wVerts.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+                mesh.SetVertices(wVerts);
+                mesh.SetNormals(wNorms);
+                mesh.SetColors(wCols);
+                mesh.SetUVs(0, wUvs);
+                mesh.SetTriangles(wTris, 0);
+                mesh.RecalculateBounds();
+                return mesh;
+            }
+
             mesh.indexFormat = _verts.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
             mesh.SetVertices(_verts);
             mesh.SetNormals(_norms);
             mesh.SetColors(_colors);
+            if (_uvs != null)
+                mesh.SetUVs(0, _uvs);
             mesh.SetTriangles(_tris, 0);
             mesh.RecalculateBounds();
             return mesh;

@@ -1453,62 +1453,250 @@ namespace CartoonRacer
             public Vector3 Along;
         }
 
+        struct RealHouseAnchor
+        {
+            public Vector3 Pos;
+            public Vector3 Fwd;
+            public Vector3 Right;
+            public float Width;
+            public float Depth;
+            public float FrontH;
+            public float ParapetH;
+            public int ParapetStyle;
+            public int Storeys;
+            public int Variant;
+            public int Waypoint;
+        }
+
+        static readonly List<RealHouseAnchor> _realHouseAnchors = new List<RealHouseAnchor>(128);
+        static TrackDefinition _activeRiversideDef;
+
+        static float ScreenHeightForDistance(float worldSize, float targetDistMetres)
+        {
+            Camera cam = Camera.main;
+            float fovDeg = (cam != null && cam.fieldOfView > 10f && cam.fieldOfView < 140f) ? cam.fieldOfView : 62f;
+            float lodBias = Mathf.Max(0.25f, QualitySettings.lodBias);
+            float denom = 2f * Mathf.Max(1f, targetDistMetres) * Mathf.Tan(fovDeg * 0.5f * Mathf.Deg2Rad);
+            return Mathf.Clamp((Mathf.Max(0.5f, worldSize) * lodBias) / denom, 0.01f, 0.96f);
+        }
+
+        /// <summary>
+        /// Splits real-look non-shadow details (RealTownExtraLife, stall goods, house details) into ~40 m
+        /// road chunks, each with a single-level LODGroup that culls beyond ~110 m (Best) or ~70 m (Balanced).
+        /// Kept outside detailRoot so StaticBatchingUtility never collapses chunks together.
+        /// </summary>
+        sealed class RealDetailChunks
+        {
+            readonly Transform _root;
+            readonly int _chunkCount;
+            readonly int _wpCount;
+            readonly List<Vector3> _centers;
+            readonly GameObject[] _chunkGos;
+            readonly SceneryMeshBuilder[] _builders;
+            readonly List<Renderer>[] _renderers;
+            readonly float _cullDist;
+
+            public RealDetailChunks(Transform sceneryRoot, List<Vector3> centers)
+            {
+                _root = Build.Empty("RealDetailChunks", sceneryRoot).transform;
+                _centers = centers;
+                _wpCount = centers.Count;
+
+                float totalLen = 0f;
+                for (int i = 0; i < _wpCount; i++)
+                    totalLen += Vector3.Distance(centers[i], centers[(i + 1) % _wpCount]);
+
+                _chunkCount = Mathf.Clamp(Mathf.RoundToInt(totalLen / 40f), 12, 48);
+                _chunkGos = new GameObject[_chunkCount];
+                _builders = new SceneryMeshBuilder[_chunkCount];
+                _renderers = new List<Renderer>[_chunkCount];
+                _cullDist = (LookSettings.Current == LookTier.Best) ? 110f : 70f;
+            }
+
+            public int ChunkForWaypoint(int wp)
+            {
+                int w = ((wp % _wpCount) + _wpCount) % _wpCount;
+                return Mathf.Clamp((w * _chunkCount) / _wpCount, 0, _chunkCount - 1);
+            }
+
+            public int ChunkForPosition(Vector3 pos, out float sqrDistToRoad)
+            {
+                int bestWp = 0;
+                float bestSqr = float.MaxValue;
+                for (int i = 0; i < _wpCount; i += 2)
+                {
+                    float dx = pos.x - _centers[i].x;
+                    float dz = pos.z - _centers[i].z;
+                    float s = dx * dx + dz * dz;
+                    if (s < bestSqr)
+                    {
+                        bestSqr = s;
+                        bestWp = i;
+                    }
+                }
+                sqrDistToRoad = bestSqr;
+                return ChunkForWaypoint(bestWp);
+            }
+
+            GameObject EnsureChunk(int chunkIdx)
+            {
+                GameObject go = _chunkGos[chunkIdx];
+                if (go == null)
+                {
+                    go = new GameObject("RealDetailChunk_" + chunkIdx);
+                    go.transform.SetParent(_root, false);
+                    go.isStatic = false;
+                    _chunkGos[chunkIdx] = go;
+                    _renderers[chunkIdx] = new List<Renderer>(16);
+                }
+                return go;
+            }
+
+            public SceneryMeshBuilder BuilderFor(int chunkIdx)
+            {
+                SceneryMeshBuilder b = _builders[chunkIdx];
+                if (b == null)
+                {
+                    b = new SceneryMeshBuilder();
+                    _builders[chunkIdx] = b;
+                }
+                return b;
+            }
+
+            public void AddDetailMesh(string name, int chunkIdx, Mesh mesh, Material mat,
+                                      Vector3 pos, Quaternion rot, Vector3 scale)
+            {
+                if (mesh == null) return;
+                GameObject chunkGo = EnsureChunk(chunkIdx);
+                var go = PlaceSceneryMesh(name, chunkGo.transform, mesh, mat, pos, rot, scale, castShadows: false);
+                go.isStatic = false;
+                var mr = go.GetComponent<Renderer>();
+                if (mr != null) _renderers[chunkIdx].Add(mr);
+            }
+
+            public void FinalizeChunks(Material mat)
+            {
+                for (int c = 0; c < _chunkCount; c++)
+                {
+                    if (_builders[c] != null && _builders[c].TriangleCount > 0)
+                    {
+                        GameObject chunkGo = EnsureChunk(c);
+                        Mesh m = _builders[c].ToMesh("RealTownExtra_" + c);
+                        var go = PlaceSceneryMesh("RealExtraGeo", chunkGo.transform, m, mat,
+                            Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
+                        go.isStatic = false;
+                        var mr = go.GetComponent<Renderer>();
+                        if (mr != null) _renderers[c].Add(mr);
+                    }
+
+                    if (_chunkGos[c] == null || _renderers[c] == null || _renderers[c].Count == 0)
+                        continue;
+
+                    Renderer[] rends = _renderers[c].ToArray();
+                    var lodGroup = _chunkGos[c].AddComponent<LODGroup>();
+                    lodGroup.SetLODs(new[] { new LOD(0.10f, rends) });
+                    lodGroup.RecalculateBounds();
+                    float worldSize = Mathf.Max(4f, lodGroup.size);
+                    float cullH = ScreenHeightForDistance(worldSize, _cullDist);
+                    lodGroup.SetLODs(new[] { new LOD(cullH, rends) });
+                }
+            }
+        }
+
         static void RiversideStylized(Transform root, TrackDefinition def, List<Vector3> centers, List<Vector3> rights)
         {
             int n = centers.Count;
             if (n < 8) return;
 
-            float half = def.Width * 0.5f;
-            TrackField field = GetOrBuildField(def, centers);
-            Material mat = MatFactory.Scenery(Color.white, 0f);
+            bool real = RealLook.ActiveFor(def);
+            bool prevBake = SceneryMeshBuilder.BakeSurfaces;
+            SceneryMeshBuilder.BakeSurfaces = real;
+            _activeRiversideDef = def;
+            _realHouseAnchors.Clear();
+            try
+            {
+                float half = def.Width * 0.5f;
+                TrackField field = GetOrBuildField(def, centers);
+                Material mat = real ? RealLook.Surface() : MatFactory.Scenery(Color.white, 0f);
 
-            var shadowRoot = Build.Empty("RiversideProps_Shadow", root);
-            var detailRoot = Build.Empty("RiversideProps_Detail", root);
-            Transform shadowTr = shadowRoot.transform;
-            Transform detailTr = detailRoot.transform;
+                var shadowRoot = Build.Empty("RiversideProps_Shadow", root);
+                var detailRoot = Build.Empty("RiversideProps_Detail", root);
+                Transform shadowTr = shadowRoot.transform;
+                Transform detailTr = detailRoot.transform;
+                // Keep real-mode palms out of StaticBatchingUtility so the 4 near + 4 far meshes GPU-instance & LOD cleanly.
+                GameObject palmRootGo = real ? Build.Empty("RiversidePalms", root) : null;
+                Transform palmTr = real ? palmRootGo.transform : shadowTr;
+                RiversidePalmLodController palmLod = real ? palmRootGo.AddComponent<RiversidePalmLodController>() : null;
+                RealDetailChunks detailChunks = real ? new RealDetailChunks(root, centers) : null;
 
-            var placedBig = new List<PlacedFootprint>(520);
-            int worldSeed = (def.Name != null ? def.Name.GetHashCode() : 77) ^ 0x7165;
+                var placedBig = new List<PlacedFootprint>(520);
+                int worldSeed = (def.Name != null ? def.Name.GetHashCode() : 77) ^ 0x7165;
 
-            // ---- 1. WARM STONE-PAVED ROAD WITH DARKER JOINTS & BRICK KERBS (physics & Road collider intact) ----
-            BuildRiversideStoneRoadAndKerbs(root, detailTr, mat, centers, worldSeed);
+                // ---- 1. WARM STONE-PAVED ROAD WITH DARKER JOINTS & BRICK KERBS (physics & Road collider intact) ----
+                BuildRiversideStoneRoadAndKerbs(root, detailTr, mat, centers, worldSeed);
+                if (real)
+                    PlaceRiversidePuddles(root, centers, half, worldSeed);
 
-            // ---- 2. COURSED BRICK LANE WALLS WITH PILLARS & STONE CAPS + EMBANKMENT IRON RAILING & STEPS ----
-            float[] stepTargetXs;
-            BuildRiversideWallsAndEmbankment(root, shadowTr, mat, half, centers, rights, field, worldSeed, out stepTargetXs);
+                // ---- 2. COURSED BRICK LANE WALLS WITH PILLARS & STONE CAPS + EMBANKMENT IRON RAILING & STEPS ----
+                float[] stepTargetXs;
+                BuildRiversideWallsAndEmbankment(root, shadowTr, mat, half, centers, rights, field, worldSeed, out stepTargetXs);
 
-            // ---- 3. WIDE TEAL-BLUE TIGRIS RIVER SURFACE (MatFactory.Solid, high smoothness) ----
-            BuildTigrisRiverSurface(root, field);
+                // ---- 3. WIDE TEAL-BLUE TIGRIS RIVER SURFACE (MatFactory.Solid, high smoothness) ----
+                BuildTigrisRiverSurface(root, field);
 
-            // ---- 4. HERO LANDMARK: 6-ARCH YELLOW-BRICK BRIDGE SPANNING THE TIGRIS ----
-            Vector3[] pierWorldPositions;
-            Vector3 bridgeFlowDir;
-            PlaceArchedBridgeLandmark(shadowTr, mat, placedBig, out pierWorldPositions, out bridgeFlowDir);
+                // ---- 4. HERO LANDMARK: 6-ARCH YELLOW-BRICK BRIDGE SPANNING THE TIGRIS ----
+                Vector3[] pierWorldPositions;
+                Vector3 bridgeFlowDir;
+                PlaceArchedBridgeLandmark(shadowTr, mat, placedBig, out pierWorldPositions, out bridgeFlowDir);
 
-            // ---- 5. DENSE BAGHDADI TERRACES, COURTYARD WALL GAPS, OPEN SQUARES, COURTYARD BLOCKS & FAR BANK ----
-            var courtyardPalmSpots = new List<Vector3>(120);
-            var openSquares = new List<OpenSquareSpot>(8);
-            PlaceBaghdadiTown(shadowTr, mat, half, centers, rights, field, placedBig, courtyardPalmSpots, openSquares, worldSeed);
+                // ---- 5. DENSE BAGHDADI TERRACES, COURTYARD WALL GAPS, OPEN SQUARES, COURTYARD BLOCKS & FAR BANK ----
+                var courtyardPalmSpots = new List<Vector3>(120);
+                var openSquares = new List<OpenSquareSpot>(8);
+                PlaceBaghdadiTown(shadowTr, detailChunks, mat, half, centers, rights, field, placedBig, courtyardPalmSpots, openSquares, worldSeed);
 
-            // ---- 6. TIGRIS BOATS (GUFAS & BALAMS) + WATER EDGE SHALLOWS & PIER/BOAT RIPPLE PATCHES ----
-            Vector4[] gufaPosRadius;
-            Vector4[] balamPosYaw;
-            PlaceRiverBoats(shadowTr, mat, out gufaPosRadius, out balamPosYaw);
-            BuildRiversideWaterDetails(detailTr, mat, field, stepTargetXs, pierWorldPositions, bridgeFlowDir, gufaPosRadius, balamPosYaw);
+                // ---- 6. TIGRIS BOATS (GUFAS & BALAMS) + WATER EDGE SHALLOWS & PIER/BOAT RIPPLE PATCHES ----
+                Vector4[] gufaPosRadius;
+                Vector4[] balamPosYaw;
+                PlaceRiverBoats(shadowTr, mat, out gufaPosRadius, out balamPosYaw);
+                BuildRiversideWaterDetails(detailTr, mat, field, stepTargetXs, pierWorldPositions, bridgeFlowDir, gufaPosRadius, balamPosYaw);
 
-            // ---- 7. MARKET & STREET LIFE CLUSTERS RIGHT BEHIND LANE WALLS (stalls, tea, carts, crates, plants, lamps) ----
-            // Placed before courtyard palm filler so prime bazaar clusters are never blocked by stray props.
-            PlaceMarketAndStreetLife(shadowTr, detailTr, mat, half, centers, rights, field, placedBig, openSquares, worldSeed);
+                // ---- 7. MARKET & STREET LIFE CLUSTERS RIGHT BEHIND LANE WALLS (stalls, tea, carts, crates, plants, lamps) ----
+                // Placed before courtyard palm filler so prime bazaar clusters are never blocked by stray props.
+                PlaceMarketAndStreetLife(shadowTr, detailTr, detailChunks, mat, half, centers, rights, field, placedBig, openSquares, worldSeed);
 
-            // ---- 8. DATE PALM GROVES (embankment, behind courtyard walls, inside courtyards, squares & far bank) ----
-            PlaceDatePalmGroves(shadowTr, mat, half, field, placedBig, courtyardPalmSpots, openSquares, worldSeed);
+                // ---- 8. DATE PALM GROVES (embankment, behind courtyard walls, inside courtyards, squares & far bank) ----
+                PlaceDatePalmGroves(palmTr, palmLod, mat, half, field, placedBig, courtyardPalmSpots, openSquares, worldSeed);
+                if (palmLod != null)
+                    palmLod.FinalizeEntries();
 
-            // ---- 9. HAZY FAR SKYLINE (flat-roofed houses & palm silhouettes, no domes/minarets) ----
-            SceneryHorizon.Build(root, def, field, mat);
+                // ---- 8B. EXTRA REAL-TOWN LIFE (overhead cloths/cables, parapet laundry/rugs, wall-foot clutter, dust drifts) ----
+                if (real)
+                {
+                    PlaceRealTownExtraLife(root, detailChunks, mat, half, centers, rights, field, placedBig, worldSeed);
+                    detailChunks.FinalizeChunks(mat);
+                }
 
-            // ---- 10. STATIC BATCHING: collapse all shared SceneryLit props into minimal draw calls ----
-            if (shadowTr.childCount > 0) StaticBatchingUtility.Combine(shadowRoot);
-            if (detailTr.childCount > 0) StaticBatchingUtility.Combine(detailRoot);
+                // ---- 9. HAZY FAR SKYLINE (flat-roofed houses & palm silhouettes, no domes/minarets) ----
+                SceneryHorizon.Build(root, def, field, mat);
+
+                // ---- 10. STATIC BATCHING: collapse all shared SceneryLit props into minimal draw calls ----
+                if (shadowTr.childCount > 0) StaticBatchingUtility.Combine(shadowRoot);
+                if (detailTr.childCount > 0) StaticBatchingUtility.Combine(detailRoot);
+
+                // ---- 11. DYNAMIC STREET LIFE (loose market items & pigeon flocks, never static-batched) ----
+                if (real)
+                {
+                    Vector3[] streetRoadLeft, streetRoadRight;
+                    if (TryExtractRoadEdges(root, n, out streetRoadLeft, out streetRoadRight))
+                        RealStreet.Build(root, streetRoadLeft, streetRoadRight, worldSeed);
+                }
+            }
+            finally
+            {
+                _activeRiversideDef = null;
+                _realHouseAnchors.Clear();
+                SceneryMeshBuilder.BakeSurfaces = prevBake;
+            }
         }
 
         // -----------------------------------------------------------------------------
@@ -1557,6 +1745,41 @@ namespace CartoonRacer
                 if (mr != null) mr.enabled = false;
             }
 
+            bool real = SceneryMeshBuilder.BakeSurfaces;
+            if (real)
+            {
+                // In the real town hide painted edge & centre line renderers under "Surfaces" (keep colliders).
+                string[] paintedNames = { "EdgeLine_L", "EdgeLine_R", "CentreDashes", "LaneDash_L", "LaneDash_R" };
+                for (int k = 0; k < paintedNames.Length; k++)
+                {
+                    Transform lineTr = surfacesTr.Find(paintedNames[k]);
+                    if (lineTr != null)
+                    {
+                        var lmr = lineTr.GetComponent<MeshRenderer>();
+                        if (lmr != null) lmr.enabled = false;
+                    }
+                }
+
+                Mesh realRoadMesh = RiversideMeshes.BuildRealStoneRoadMesh(roadLeft, roadRight, worldSeed);
+                var realRoadGo = PlaceSceneryMesh("RiversideStoneRoad", detailTr, realRoadMesh, RealLook.Road(),
+                    Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
+                var realRoadMr = realRoadGo.GetComponent<MeshRenderer>();
+                if (realRoadMr != null) realRoadMr.receiveShadows = true;
+
+                // Split real kerb stones into 8 frustum-cullable chunks so off-camera kerbs never burn vertices.
+                const int kerbChunks = 8;
+                for (int kc = 0; kc < kerbChunks; kc++)
+                {
+                    int wp0 = (kc * n) / kerbChunks;
+                    int wp1 = ((kc + 1) * n) / kerbChunks;
+                    if (wp1 <= wp0) continue;
+                    Mesh chunkMesh = RiversideMeshes.BuildRealKerbsChunk(roadLeft, roadRight, wp0, wp1, worldSeed + 131);
+                    PlaceSceneryMesh("RiversideBrickKerbs_" + kc, detailTr, chunkMesh, mat,
+                        Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
+                }
+                return;
+            }
+
             Mesh stoneRoadMesh = RiversideMeshes.BuildStoneRoadMesh(roadLeft, roadRight, worldSeed);
             PlaceSceneryMesh("RiversideStoneRoad", detailTr, stoneRoadMesh, mat,
                 Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
@@ -1564,6 +1787,169 @@ namespace CartoonRacer
             Mesh brickKerbMesh = RiversideMeshes.BuildBrickKerbsMesh(roadLeft, roadRight, worldSeed + 131);
             PlaceSceneryMesh("RiversideBrickKerbs", detailTr, brickKerbMesh, mat,
                 Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
+        }
+
+        static bool TryExtractRoadEdges(Transform sceneryRoot, int n, out Vector3[] roadLeft, out Vector3[] roadRight)
+        {
+            roadLeft = null;
+            roadRight = null;
+            if (sceneryRoot == null || sceneryRoot.parent == null) return false;
+            Transform surfacesTr = sceneryRoot.parent.Find("Surfaces");
+            if (surfacesTr == null) return false;
+            Transform roadTr = surfacesTr.Find("Road");
+            if (roadTr == null) return false;
+            var roadMf = roadTr.GetComponent<MeshFilter>();
+            if (roadMf == null || roadMf.sharedMesh == null) return false;
+            Vector3[] verts = roadMf.sharedMesh.vertices;
+            if (verts == null || verts.Length != n * 2) return false;
+
+            roadLeft = new Vector3[n];
+            roadRight = new Vector3[n];
+            for (int i = 0; i < n; i++)
+            {
+                roadLeft[i] = verts[i * 2];
+                roadRight[i] = verts[i * 2 + 1];
+            }
+            return true;
+        }
+
+        static void PlaceRiversidePuddles(Transform sceneryRoot, List<Vector3> centers, float half, int worldSeed)
+        {
+            int n = centers.Count;
+            Vector3[] roadLeft, roadRight;
+            bool hasEdges = TryExtractRoadEdges(sceneryRoot, n, out roadLeft, out roadRight);
+
+            var cumDist = new float[n + 1];
+            cumDist[0] = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 c0 = hasEdges ? (roadLeft[i] + roadRight[i]) * 0.5f : centers[i];
+                int iNext = (i + 1) % n;
+                Vector3 c1 = hasEdges ? (roadLeft[iNext] + roadRight[iNext]) * 0.5f : centers[iNext];
+                cumDist[i + 1] = cumDist[i] + Vector3.Distance(c0, c1);
+            }
+
+            float totalLen = cumDist[n];
+            if (totalLen < 200f) return;
+
+            var rng = new System.Random(worldSeed ^ 0x50DD1E);
+            const int targetCount = 14;
+            const float minSpacing = 45f;
+            const float minStartDist = 60f;
+            float maxLapDist = totalLen - 60f;
+            if (maxLapDist <= minStartDist + 100f) maxLapDist = totalLen - 20f;
+
+            // 8 of 14 (~57%, nearest integer to 60%) sit 1.2..2.2 m from a kerb; the rest anywhere on the road.
+            bool[] nearSidePlan =
+            {
+                true, false, true, true, false, true, false,
+                true, true, false, true, false, true, false
+            };
+
+            var puddles = new List<Vector4>(targetCount);
+            var puddleDists = new List<float>(targetCount);
+
+            for (int slot = 0; slot < targetCount; slot++)
+            {
+                bool nearSide = nearSidePlan[slot];
+                float binMin, binMax;
+                if (slot == 0)
+                {
+                    // Guaranteed early first-straight puddle visible to the chase camera right after 70 m.
+                    binMin = 74f;
+                    binMax = 88f;
+                }
+                else if (slot == 1)
+                {
+                    // Second early first-straight puddle at least 45 m past the first.
+                    binMin = 130f;
+                    binMax = 146f;
+                }
+                else
+                {
+                    float remainStart = 188f;
+                    float remainSpan = Mathf.Max(60f, maxLapDist - remainStart);
+                    float binW = remainSpan / (targetCount - 2);
+                    binMin = remainStart + (slot - 2) * binW + 4f;
+                    binMax = remainStart + (slot - 1) * binW - 4f;
+                    if (binMax <= binMin) binMax = binMin + 1f;
+                }
+
+                bool placed = false;
+                for (int attempt = 0; attempt < 28 && !placed; attempt++)
+                {
+                    float d = (attempt < 14)
+                        ? SceneryNoise.Range(rng, binMin, binMax)
+                        : SceneryNoise.Range(rng, slot < 2 ? binMin : 165f, slot < 2 ? binMax : maxLapDist);
+
+                    if (d < minStartDist || d > maxLapDist) continue;
+
+                    // Locate waypoint segment for arc distance d.
+                    int seg = 0;
+                    while (seg < n - 1 && cumDist[seg + 1] < d) seg++;
+                    int segNext = (seg + 1) % n;
+                    float segLen = Mathf.Max(0.001f, cumDist[seg + 1] - cumDist[seg]);
+                    float frac = Mathf.Clamp01((d - cumDist[seg]) / segLen);
+
+                    Vector3 l, r;
+                    if (hasEdges)
+                    {
+                        l = Vector3.Lerp(roadLeft[seg], roadLeft[segNext], frac);
+                        r = Vector3.Lerp(roadRight[seg], roadRight[segNext], frac);
+                    }
+                    else
+                    {
+                        Vector3 c = Vector3.Lerp(centers[seg], centers[segNext], frac);
+                        Vector3 fwd = centers[segNext] - centers[seg];
+                        fwd.y = 0f;
+                        fwd = fwd.sqrMagnitude > 1e-6f ? fwd.normalized : Vector3.forward;
+                        Vector3 rt = Vector3.Cross(Vector3.up, fwd).normalized;
+                        l = c - rt * half + Vector3.up * 0.02f;
+                        r = c + rt * half + Vector3.up * 0.02f;
+                    }
+
+                    float roadW = Mathf.Max(4f, Vector3.Distance(l, r));
+                    float latFrac;
+                    if (nearSide)
+                    {
+                        float fromKerb = SceneryNoise.Range(rng, 1.2f, 2.2f);
+                        bool leftSide = (slot == 0) ? true : ((slot + rng.Next(2)) % 2 == 0);
+                        float edgeFrac = Mathf.Clamp(fromKerb / roadW, 0.08f, 0.35f);
+                        latFrac = leftSide ? edgeFrac : (1f - edgeFrac);
+                    }
+                    else
+                    {
+                        float pad = Mathf.Clamp(2.2f / roadW, 0.14f, 0.32f);
+                        latFrac = SceneryNoise.Range(rng, pad, 1f - pad);
+                    }
+
+                    Vector3 pos = Vector3.Lerp(l, r, latFrac);
+                    pos.y += 0.002f;
+
+                    // Enforce >= 45 m separation (both along the lap and in world XZ).
+                    bool tooClose = false;
+                    for (int k = 0; k < puddles.Count; k++)
+                    {
+                        float ad = Mathf.Abs(d - puddleDists[k]);
+                        ad = Mathf.Min(ad, totalLen - ad);
+                        if (ad < minSpacing) { tooClose = true; break; }
+
+                        float dx = pos.x - puddles[k].x;
+                        float dz = pos.z - puddles[k].z;
+                        if (dx * dx + dz * dz < minSpacing * minSpacing) { tooClose = true; break; }
+                    }
+                    if (tooClose) continue;
+
+                    float radius = (slot < 2)
+                        ? SceneryNoise.Range(rng, 1.35f, 1.95f)
+                        : SceneryNoise.Range(rng, 0.9f, 2.1f);
+                    puddles.Add(new Vector4(pos.x, pos.y, pos.z, radius));
+                    puddleDists.Add(d);
+                    placed = true;
+                }
+            }
+
+            RealLook.SetPuddles(puddles);
         }
 
         // -----------------------------------------------------------------------------
@@ -1578,7 +1964,15 @@ namespace CartoonRacer
             Vector3[] leftLine = ExtractWallPolyline(sceneryRoot, "Wall_L", centers, rights, -(half + 2.0f));
             Vector3[] rightLine = ExtractWallPolyline(sceneryRoot, "Wall_R", centers, rights, half + 2.0f);
 
-            var wallBuilder = new SceneryMeshBuilder();
+            bool real = SceneryMeshBuilder.BakeSurfaces;
+            const int wallChunkCount = 8;
+            SceneryMeshBuilder[] wallChunks = real ? new SceneryMeshBuilder[wallChunkCount] : null;
+            if (real)
+            {
+                for (int c = 0; c < wallChunkCount; c++)
+                    wallChunks[c] = new SceneryMeshBuilder();
+            }
+            var singleWallBuilder = real ? null : new SceneryMeshBuilder();
 
             Color[] brickTints =
             {
@@ -1610,6 +2004,9 @@ namespace CartoonRacer
                 const int wallStep = 2;
                 for (int i = 0; i < n; i += wallStep)
                 {
+                    SceneryMeshBuilder wallBuilder = real
+                        ? wallChunks[Mathf.Clamp((i * wallChunkCount) / n, 0, wallChunkCount - 1)]
+                        : singleWallBuilder;
                     int iNext = (i + wallStep < n) ? (i + wallStep) : 0;
                     Vector3 p0 = line[i];
                     Vector3 p1 = line[iNext];
@@ -1639,14 +2036,24 @@ namespace CartoonRacer
                         Vector3 wallPos = mid + outDir * 0.36f;
                         float baseY = mid.y - 0.35f;
                         float capBotY = mid.y + 0.62f;
+                        wallBuilder.Surface = RealLook.PaleBrick;
+                        wallBuilder.SurfaceTint = 0.55f;
+                        wallBuilder.SurfaceTurn = false;
+                        wallBuilder.SurfaceShade = 0f;
                         AddCoursedWallRun(wallBuilder, wallPos, fwd, outDir, 0.34f, baseY, capBotY, segLen * 0.51f,
                             brickA, brickB, mortarTint, dampWall, courses: 2);
                         // Overhanging pale sandstone capstone (2 stone slabs across the 6 m bay).
+                        wallBuilder.Surface = RealLook.StoneBlock;
+                        wallBuilder.SurfaceTint = 0.55f;
+                        wallBuilder.SurfaceShade = 0f;
                         AddCapstonePair(wallBuilder, wallPos, fwd, 0.41f, capBotY - 0.01f, capBotY + 0.17f,
                             segLen * 0.515f, capSide, capSun, capAlt);
 
                         // B. Deep vertical brick quay wall dropping into the Tigris with wet waterline band.
                         Vector3 quayPos = mid + outDir * 1.48f;
+                        wallBuilder.Surface = RealLook.StoneBlock;
+                        wallBuilder.SurfaceTint = 0.55f;
+                        wallBuilder.SurfaceShade = 0f;
                         wallBuilder.AddStoneBlock(
                             new Vector3(quayPos.x, -2.65f, quayPos.z), fwd,
                             halfWidth: 0.88f, height: 2.59f, halfLength: segLen * 0.52f, topTaper: 0.99f,
@@ -1658,10 +2065,14 @@ namespace CartoonRacer
                         if (hasMasonryPier)
                         {
                             Vector3 pierPos = p0 + outDir * 0.38f;
+                            wallBuilder.Surface = RealLook.PaleBrick;
+                            wallBuilder.SurfaceTint = 0.55f;
+                            wallBuilder.SurfaceShade = 0f;
                             wallBuilder.AddStoneBlock(
                                 new Vector3(pierPos.x, mid.y - 0.28f, pierPos.z), fwd,
                                 halfWidth: 0.42f, height: 1.76f, halfLength: 0.42f, topTaper: 0.96f,
                                 sideCol: brickA, topCol: capSun, baseAOCol: brickAO);
+                            wallBuilder.Surface = RealLook.StoneBlock;
                             wallBuilder.AddStoneBlock(
                                 new Vector3(pierPos.x, mid.y + 1.47f, pierPos.z), fwd,
                                 halfWidth: 0.49f, height: 0.15f, halfLength: 0.49f, topTaper: 0.88f,
@@ -1670,11 +2081,17 @@ namespace CartoonRacer
                         else
                         {
                             // Sturdy iron main post at the bay boundary between masonry piers (6 m spacing).
+                            wallBuilder.Surface = RealLook.RustMetal;
+                            wallBuilder.SurfaceTint = 0.1f;
+                            wallBuilder.SurfaceShade = 0f;
                             AddIronRailingPost(wallBuilder, p0 + outDir * 0.36f, fwd, mid.y + 0.78f, mid.y + 1.50f,
                                 ironPost, ironMid, ironTop);
                         }
 
                         // Mid-bay iron post (so iron posts stand every 3 m along the entire riverfront!).
+                        wallBuilder.Surface = RealLook.RustMetal;
+                        wallBuilder.SurfaceTint = 0.1f;
+                        wallBuilder.SurfaceShade = 0f;
                         AddIronRailingPost(wallBuilder, wallPos, fwd, mid.y + 0.78f, mid.y + 1.48f,
                             ironPost, ironMid, ironTop);
 
@@ -1722,21 +2139,34 @@ namespace CartoonRacer
                         float groundY = Mathf.Min(mid.y, field.SampleVisualY(wallPos.x, wallPos.z)) - 0.25f;
                         float wallTopY = mid.y + 0.72f + hVar;
 
+                        int wallSurf = (ModHash(bSeed, 3) == 0) ? RealLook.PaleBrick : RealLook.YellowBrick;
+                        wallBuilder.Surface = wallSurf;
+                        wallBuilder.SurfaceTint = 0.55f;
+                        wallBuilder.SurfaceTurn = false;
+                        wallBuilder.SurfaceShade = 0f;
                         AddCoursedWallRun(wallBuilder, wallPos, fwd, outDir, 0.34f, groundY, wallTopY, segLen * 0.51f,
                             brickA, brickB, mortarTint, dampWall, courses: 3);
 
                         // Individual pale sandstone capstone slabs with overhanging shadow lip.
+                        wallBuilder.Surface = RealLook.StoneBlock;
+                        wallBuilder.SurfaceTint = 0.55f;
+                        wallBuilder.SurfaceShade = 0f;
                         AddCapstonePair(wallBuilder, wallPos, fwd, 0.42f, wallTopY - 0.01f, wallTopY + 0.17f,
                             segLen * 0.515f, capSide, capSun, capAlt);
 
                         // Small brick pillar with stone cap EVERY 6 m breaking up the low wall rhythm!
                         Vector3 pilPos = p0 + outDir * 0.39f;
                         float pilTopY = mid.y + 1.04f + ((i / wallStep) % 2 == 0 ? 0.06f : 0f);
+                        wallBuilder.Surface = wallSurf;
+                        wallBuilder.SurfaceTint = 0.55f;
+                        wallBuilder.SurfaceShade = 0.20f;
                         wallBuilder.AddStoneBlock(
                             new Vector3(pilPos.x, groundY, pilPos.z), fwd,
                             halfWidth: 0.36f, height: Mathf.Max(0.6f, pilTopY - groundY),
                             halfLength: 0.36f, topTaper: 0.96f,
                             sideCol: brickA, topCol: capSide, baseAOCol: brickAO);
+                        wallBuilder.Surface = RealLook.StoneBlock;
+                        wallBuilder.SurfaceShade = 0f;
                         wallBuilder.AddStoneBlock(
                             new Vector3(pilPos.x, pilTopY - 0.01f, pilPos.z), fwd,
                             halfWidth: 0.44f, height: 0.14f,
@@ -1746,9 +2176,20 @@ namespace CartoonRacer
                 }
             }
 
-            if (wallBuilder.TriangleCount > 0)
+            if (real)
             {
-                PlaceSceneryMesh("RiversideWalls", shadowTr, wallBuilder.ToMesh("RiversideWalls"), mat,
+                for (int c = 0; c < wallChunkCount; c++)
+                {
+                    if (wallChunks[c].TriangleCount > 0)
+                    {
+                        PlaceSceneryMesh("RiversideWalls_" + c, shadowTr, wallChunks[c].ToMesh("RiversideWalls_" + c), mat,
+                            Vector3.zero, Quaternion.identity, Vector3.one, castShadows: true);
+                    }
+                }
+            }
+            else if (singleWallBuilder.TriangleCount > 0)
+            {
+                PlaceSceneryMesh("RiversideWalls", shadowTr, singleWallBuilder.ToMesh("RiversideWalls"), mat,
                     Vector3.zero, Quaternion.identity, Vector3.one, castShadows: true);
             }
         }
@@ -1767,7 +2208,11 @@ namespace CartoonRacer
             bool plusRFacesRoad = Vector3.Dot(outDir, r) < 0f;
 
             float h = Mathf.Max(0.35f, topY - botY);
-            float cH = h / courses;
+            bool bake = SceneryMeshBuilder.BakeSurfaces;
+            int effCourses = bake ? Mathf.Min(courses, 2) : courses;
+            float cH = h / effCourses;
+            float bandScale = bake ? 0.25f : 1f;
+            float prevShade = b.SurfaceShade;
 
             // Split longitudinally into 2 hand-laid brick sections (rear half & front half) for masonry variety.
             for (int halfIdx = 0; halfIdx < 2; halfIdx++)
@@ -1777,16 +2222,17 @@ namespace CartoonRacer
                 Color baseCol = halfIdx == 0 ? brickA : brickB;
 
                 // Road-facing side gets full horizontal brick-coursing strips with mortar darkening & damp base.
-                for (int c = 0; c < courses; c++)
+                for (int c = 0; c < effCourses; c++)
                 {
                     float y0 = botY + c * cH;
                     float y1 = botY + (c + 1) * cH;
 
                     Color courseCol = (c == 0)
                         ? Color.Lerp(baseCol, dampCol, 0.52f)
-                        : ((c % 2 == 1) ? Color.Lerp(baseCol, mortarCol, 0.22f) : baseCol);
-                    Color colBot = (c == 0) ? dampCol : Color.Lerp(courseCol, mortarCol, 0.34f);
+                        : ((c % 2 == 1) ? Color.Lerp(baseCol, mortarCol, 0.22f * bandScale) : baseCol);
+                    Color colBot = (c == 0) ? dampCol : Color.Lerp(courseCol, mortarCol, 0.34f * bandScale);
                     Color colTop = courseCol;
+                    b.SurfaceShade = (bake && c == 0) ? 0.35f : prevShade;
 
                     if (plusRFacesRoad)
                     {
@@ -1806,24 +2252,50 @@ namespace CartoonRacer
                     }
                 }
 
-                // Away-from-road side gets a single lean damp-to-brick quad per half.
+                // Away-from-road side: unbaked emits 1 quad per half; real mode emits 1 single full-bay quad after the loop.
+                if (!bake)
+                {
+                    b.SurfaceShade = prevShade;
+                    if (plusRFacesRoad)
+                    {
+                        Vector3 pL10 = center - r * halfW + f * z1 + Vector3.up * botY;
+                        Vector3 pL11 = center - r * halfW + f * z1 + Vector3.up * topY;
+                        Vector3 pL01 = center - r * halfW + f * z0 + Vector3.up * topY;
+                        Vector3 pL00 = center - r * halfW + f * z0 + Vector3.up * botY;
+                        b.AddFlatQuad(pL10, pL11, pL01, pL00, dampCol, baseCol, baseCol, dampCol);
+                    }
+                    else
+                    {
+                        Vector3 pR00 = center + r * halfW + f * z0 + Vector3.up * botY;
+                        Vector3 pR01 = center + r * halfW + f * z0 + Vector3.up * topY;
+                        Vector3 pR11 = center + r * halfW + f * z1 + Vector3.up * topY;
+                        Vector3 pR10 = center + r * halfW + f * z1 + Vector3.up * botY;
+                        b.AddFlatQuad(pR00, pR01, pR11, pR10, dampCol, baseCol, baseCol, dampCol);
+                    }
+                }
+            }
+            if (bake)
+            {
+                // Single 2-tri shadow-silhouette quad for the away-from-road back face of the 6 m bay.
+                b.SurfaceShade = 0.20f;
                 if (plusRFacesRoad)
                 {
-                    Vector3 pL10 = center - r * halfW + f * z1 + Vector3.up * botY;
-                    Vector3 pL11 = center - r * halfW + f * z1 + Vector3.up * topY;
-                    Vector3 pL01 = center - r * halfW + f * z0 + Vector3.up * topY;
-                    Vector3 pL00 = center - r * halfW + f * z0 + Vector3.up * botY;
-                    b.AddFlatQuad(pL10, pL11, pL01, pL00, dampCol, baseCol, baseCol, dampCol);
+                    Vector3 pL10 = center - r * halfW + f * halfLen + Vector3.up * botY;
+                    Vector3 pL11 = center - r * halfW + f * halfLen + Vector3.up * topY;
+                    Vector3 pL01 = center - r * halfW - f * halfLen + Vector3.up * topY;
+                    Vector3 pL00 = center - r * halfW - f * halfLen + Vector3.up * botY;
+                    b.AddFlatQuad(pL10, pL11, pL01, pL00, dampCol, brickA, brickA, dampCol);
                 }
                 else
                 {
-                    Vector3 pR00 = center + r * halfW + f * z0 + Vector3.up * botY;
-                    Vector3 pR01 = center + r * halfW + f * z0 + Vector3.up * topY;
-                    Vector3 pR11 = center + r * halfW + f * z1 + Vector3.up * topY;
-                    Vector3 pR10 = center + r * halfW + f * z1 + Vector3.up * botY;
-                    b.AddFlatQuad(pR00, pR01, pR11, pR10, dampCol, baseCol, baseCol, dampCol);
+                    Vector3 pR00 = center + r * halfW - f * halfLen + Vector3.up * botY;
+                    Vector3 pR01 = center + r * halfW - f * halfLen + Vector3.up * topY;
+                    Vector3 pR11 = center + r * halfW + f * halfLen + Vector3.up * topY;
+                    Vector3 pR10 = center + r * halfW + f * halfLen + Vector3.up * botY;
+                    b.AddFlatQuad(pR00, pR01, pR11, pR10, dampCol, brickA, brickA, dampCol);
                 }
             }
+            b.SurfaceShade = prevShade;
         }
 
         /// <summary>Emits 2 overhanging pale sandstone capstone slabs along a 6 m wall bay (open-ended lean trim).</summary>
@@ -1881,6 +2353,11 @@ namespace CartoonRacer
             const float halfLen = 2.85f;
             const float stepDepth = 0.62f;
 
+            b.Surface = RealLook.StoneBlock;
+            b.SurfaceTint = 0.55f;
+            b.SurfaceTurn = false;
+            b.SurfaceShade = 0f;
+
             for (int side = -1; side <= 1; side += 2)
             {
                 Vector3 cheekBase = quayEdge + fwd * (side * (halfLen + 0.34f)) + outDir * (steps * stepDepth * 0.46f);
@@ -1905,6 +2382,9 @@ namespace CartoonRacer
 
             Color postWood = new Color(0.34f, 0.22f, 0.13f);
             Color postDark = new Color(0.20f, 0.13f, 0.08f);
+            b.Surface = RealLook.Planks;
+            b.SurfaceTint = 0.25f;
+            b.SurfaceTurn = true;
             for (int side = -1; side <= 1; side += 2)
             {
                 Vector3 mp = quayEdge + fwd * (side * (halfLen + 1.05f)) + outDir * 0.45f;
@@ -1912,6 +2392,7 @@ namespace CartoonRacer
                     halfWidth: 0.16f, height: 1.05f, halfLength: 0.16f, topTaper: 0.92f,
                     sideCol: postWood, topCol: capCol, baseAOCol: postDark);
             }
+            b.SurfaceTurn = false;
         }
 
         // -----------------------------------------------------------------------------
@@ -1924,12 +2405,21 @@ namespace CartoonRacer
             float xMax = field.TrackMax.x + 360f;
             Mesh waterMesh = RiversideMeshes.BuildRiverSurfaceMesh(xMin, xMax);
 
-            Material waterMat = MatFactory.Solid(new Color(0.155f, 0.435f, 0.485f), smoothness: 0.88f, metallic: 0.12f);
+            bool real = SceneryMeshBuilder.BakeSurfaces;
+            if (real)
+                Shader.SetGlobalVector("_CRWave0", Vector4.zero);
+
+            Material waterMat = real
+                ? WaterSkyDecorator.GetWaterMaterial(_activeRiversideDef)
+                : MatFactory.Solid(new Color(0.155f, 0.435f, 0.485f), smoothness: 0.88f, metallic: 0.12f);
             var riverGo = Build.MeshObject("TigrisRiver", sceneryRoot, waterMesh, waterMat, addCollider: false);
             riverGo.isStatic = true;
             var mr = riverGo.GetComponent<MeshRenderer>();
             if (mr != null)
+            {
                 mr.shadowCastingMode = ShadowCastingMode.Off;
+                if (real) mr.receiveShadows = true;
+            }
         }
 
         static void BuildRiversideWaterDetails(Transform detailTr, Material mat, TrackField field,
@@ -2013,7 +2503,7 @@ namespace CartoonRacer
             return false;
         }
 
-        static void PlaceBaghdadiTown(Transform shadowTr, Material mat, float half,
+        static void PlaceBaghdadiTown(Transform shadowTr, RealDetailChunks detailChunks, Material mat, float half,
                                       List<Vector3> centers, List<Vector3> rights,
                                       TrackField field, List<PlacedFootprint> placedBig,
                                       List<Vector3> courtyardPalmSpots, List<OpenSquareSpot> openSquares,
@@ -2156,10 +2646,35 @@ namespace CartoonRacer
                         AddSimpleBoxCollider(houseGo, new Vector3(0f, spec.Height * 0.5f, 0f),
                             new Vector3(spec.Width, spec.Height, spec.Depth));
 
+                        if (detailChunks != null)
+                        {
+                            detailChunks.AddDetailMesh("BaghdadiHouseDetail", detailChunks.ChunkForWaypoint(i0),
+                                RiversideMeshes.BaghdadiHouseDetail(variant), mat, pos, rot, Vector3.one);
+                        }
+
                         houseFootprints.Add(new PlacedFootprint(cL.x, cL.z, lobeR));
                         houseFootprints.Add(new PlacedFootprint(cR.x, cR.z, lobeR));
                         placedBig.Add(new PlacedFootprint(cL.x, cL.z, spec.Depth * 0.40f));
                         placedBig.Add(new PlacedFootprint(cR.x, cR.z, spec.Depth * 0.40f));
+
+                        if (SceneryMeshBuilder.BakeSurfaces)
+                        {
+                            float frontH = (variant == 2) ? 7.6f : (variant == 7 ? 7.7f : spec.Height);
+                            _realHouseAnchors.Add(new RealHouseAnchor
+                            {
+                                Pos = pos,
+                                Fwd = houseFwd,
+                                Right = houseRight,
+                                Width = spec.Width,
+                                Depth = spec.Depth,
+                                FrontH = frontH,
+                                ParapetH = 0.78f + (variant % 3) * 0.09f,
+                                ParapetStyle = spec.ParapetStyle,
+                                Storeys = spec.Storeys,
+                                Variant = variant,
+                                Waypoint = i0
+                            });
+                        }
 
                         prevVariant = variant;
                         prevStoreys = spec.Storeys;
@@ -2224,6 +2739,15 @@ namespace CartoonRacer
                         AddSimpleBoxCollider(go, new Vector3(0f, bSpec.MaxHeight * 0.45f, 0f),
                             new Vector3(bSpec.Width, bSpec.MaxHeight * 0.9f, bSpec.Depth));
 
+                        if (detailChunks != null)
+                        {
+                            float sqrDist;
+                            int ci = detailChunks.ChunkForPosition(p, out sqrDist);
+                            if (sqrDist < 95f * 95f)
+                                detailChunks.AddDetailMesh("CourtyardBlockDetail", ci, RiversideMeshes.CourtyardBlockDetail(bv),
+                                    mat, p, rot, Vector3.one);
+                        }
+
                         blockFootprints.Add(new PlacedFootprint(p.x, p.z, blockRadius));
                         placedBig.Add(new PlacedFootprint(p.x, p.z, blockRadius));
 
@@ -2240,6 +2764,14 @@ namespace CartoonRacer
                         var go = PlaceSceneryMesh("BaghdadiHouse", shadowTr, RiversideMeshes.SimpleTownHouse(sv),
                             mat, p, rot, Vector3.one, castShadows: true);
                         AddSimpleBoxCollider(go, new Vector3(0f, 4.5f, 0f), new Vector3(11.5f, 9.0f, 9.0f));
+                        if (detailChunks != null)
+                        {
+                            float sqrDist;
+                            int ci = detailChunks.ChunkForPosition(p, out sqrDist);
+                            if (sqrDist < 95f * 95f)
+                                detailChunks.AddDetailMesh("SimpleTownHouseDetail", ci, RiversideMeshes.SimpleTownHouseDetail(sv),
+                                    mat, p, rot, Vector3.one);
+                        }
                         blockFootprints.Add(new PlacedFootprint(p.x, p.z, 6.2f));
                         placedBig.Add(new PlacedFootprint(p.x, p.z, 6.2f));
                     }
@@ -2283,6 +2815,11 @@ namespace CartoonRacer
                                 mat, p, rot, Vector3.one, castShadows: true);
                             AddSimpleBoxCollider(go, new Vector3(0f, bSpec.MaxHeight * 0.45f, 0f),
                                 new Vector3(bSpec.Width, bSpec.MaxHeight * 0.9f, bSpec.Depth));
+                            if (detailChunks != null)
+                            {
+                                detailChunks.AddDetailMesh("CourtyardBlockDetail", detailChunks.ChunkForWaypoint(i),
+                                    RiversideMeshes.CourtyardBlockDetail(bv), mat, p, rot, Vector3.one);
+                            }
                             blockFootprints.Add(new PlacedFootprint(p.x, p.z, blockRadius));
                             placedBig.Add(new PlacedFootprint(p.x, p.z, blockRadius));
                             courtyardPalmSpots.Add(p + rot * new Vector3(bSpec.InnerOffsetX, 0f, bSpec.InnerOffsetZ));
@@ -2431,7 +2968,7 @@ namespace CartoonRacer
         //  7. MARKET & STREET LIFE CLUSTERS RIGHT BEHIND LANE WALLS (clearly visible!)
         // -----------------------------------------------------------------------------
 
-        static void PlaceMarketAndStreetLife(Transform shadowTr, Transform detailTr, Material mat,
+        static void PlaceMarketAndStreetLife(Transform shadowTr, Transform detailTr, RealDetailChunks detailChunks, Material mat,
                                              float half, List<Vector3> centers, List<Vector3> rights,
                                              TrackField field, List<PlacedFootprint> placedBig,
                                              List<OpenSquareSpot> openSquares, int worldSeed)
@@ -2445,7 +2982,7 @@ namespace CartoonRacer
             for (int e = 0; e < embankmentClusterWps.Length; e++)
             {
                 int wp = embankmentClusterWps[e] % n;
-                if (TryPlaceMarketClusterAtWaypoint(shadowTr, detailTr, mat, half, clearMargin,
+                if (TryPlaceMarketClusterAtWaypoint(shadowTr, detailTr, detailChunks, mat, half, clearMargin,
                     centers, rights, field, placedBig, wp, sideSign: -1, clusterCounter))
                 {
                     clusterCounter++;
@@ -2467,7 +3004,7 @@ namespace CartoonRacer
                 for (int o = 0; o < offsets.Length && !placed; o++)
                 {
                     int wp = (i + offsets[o] + n) % n;
-                    placed = TryPlaceMarketClusterAtWaypoint(shadowTr, detailTr, mat, half, clearMargin,
+                    placed = TryPlaceMarketClusterAtWaypoint(shadowTr, detailTr, detailChunks, mat, half, clearMargin,
                         centers, rights, field, placedBig, wp, primarySide, clusterCounter);
                 }
 
@@ -2476,7 +3013,7 @@ namespace CartoonRacer
                 int oppWp = (i + 7) % n;
                 if (!RiversideLayout.IsEmbankmentZone(centers[oppWp].x, centers[oppWp].z))
                 {
-                    TryPlaceSecondaryRoadsideVignette(shadowTr, detailTr, mat, half, clearMargin,
+                    TryPlaceSecondaryRoadsideVignette(shadowTr, detailTr, detailChunks, mat, half, clearMargin,
                         centers, rights, field, placedBig, oppWp, -primarySide, clusterCounter);
                 }
 
@@ -2492,12 +3029,18 @@ namespace CartoonRacer
                 Quaternion rot = Quaternion.LookRotation(spot.FaceRoad, Vector3.up);
                 if (!field.IsClearOfRoad(p, clearMargin + 1.5f)) continue;
 
+                float sqDist;
+                int sqChunk = detailChunks != null ? detailChunks.ChunkForPosition(p, out sqDist) : 0;
+
                 p.y = field.SampleVisualY(p.x, p.z);
                 if (HasSpace(placedBig, p.x, p.z, 1.8f))
                 {
                     var teaGo = PlaceSceneryMesh("MarketStall", shadowTr, RiversideMeshes.TeaStall(sq & 1),
                         mat, p, rot, Vector3.one, castShadows: true);
                     AddSimpleBoxCollider(teaGo, new Vector3(0f, 1.50f, -0.30f), new Vector3(4.3f, 3.0f, 2.5f));
+                    if (detailChunks != null)
+                        detailChunks.AddDetailMesh("TeaStallDetail", sqChunk, RiversideMeshes.TeaStallDetail(sq & 1),
+                            mat, p, rot, Vector3.one);
                     placedBig.Add(new PlacedFootprint(p.x, p.z, 2.4f));
                 }
 
@@ -2505,9 +3048,13 @@ namespace CartoonRacer
                 if (field.IsClearOfRoad(stallPos, clearMargin + 1.2f) && HasSpace(placedBig, stallPos.x, stallPos.z, 1.8f))
                 {
                     stallPos.y = field.SampleVisualY(stallPos.x, stallPos.z);
+                    Quaternion stRot = rot * Quaternion.Euler(0f, -14f, 0f);
                     var stGo = PlaceSceneryMesh("MarketStall", shadowTr, RiversideMeshes.MarketStall((sq + 1) % 3),
-                        mat, stallPos, rot * Quaternion.Euler(0f, -14f, 0f), Vector3.one, castShadows: true);
+                        mat, stallPos, stRot, Vector3.one, castShadows: true);
                     AddSimpleBoxCollider(stGo, new Vector3(0f, 1.55f, 0f), new Vector3(4.0f, 3.1f, 2.1f));
+                    if (detailChunks != null)
+                        detailChunks.AddDetailMesh("MarketStallDetail", sqChunk, RiversideMeshes.MarketStallDetail((sq + 1) % 3),
+                            mat, stallPos, stRot, Vector3.one);
                     placedBig.Add(new PlacedFootprint(stallPos.x, stallPos.z, 2.2f));
                 }
 
@@ -2515,9 +3062,13 @@ namespace CartoonRacer
                 if (field.IsClearOfRoad(cartPos, clearMargin + 1.0f) && HasSpace(placedBig, cartPos.x, cartPos.z, 1.5f))
                 {
                     cartPos.y = field.SampleVisualY(cartPos.x, cartPos.z);
+                    Quaternion cartRot = rot * Quaternion.Euler(0f, 65f, 0f);
                     var cartGo = PlaceSceneryMesh("Cart", shadowTr, RiversideMeshes.WoodenCart(sq & 1),
-                        mat, cartPos, rot * Quaternion.Euler(0f, 65f, 0f), Vector3.one, castShadows: true);
+                        mat, cartPos, cartRot, Vector3.one, castShadows: true);
                     AddSimpleBoxCollider(cartGo, new Vector3(0f, 0.78f, 0f), new Vector3(1.8f, 1.56f, 2.4f));
+                    if (detailChunks != null)
+                        detailChunks.AddDetailMesh("WoodenCartDetail", sqChunk, RiversideMeshes.WoodenCartDetail(sq & 1),
+                            mat, cartPos, cartRot, Vector3.one);
                     placedBig.Add(new PlacedFootprint(cartPos.x, cartPos.z, 1.7f));
                 }
 
@@ -2525,13 +3076,19 @@ namespace CartoonRacer
                 if (field.IsClearOfRoad(potPos, clearMargin + 0.6f))
                 {
                     potPos.y = field.SampleVisualY(potPos.x, potPos.z);
-                    PlaceSceneryMesh("PottedPlants", detailTr, RiversideMeshes.PottedPlantCluster(sq & 1),
-                        mat, potPos, rot, Vector3.one, castShadows: false);
+                    if (detailChunks != null)
+                        detailChunks.AddDetailMesh("PottedPlants", sqChunk, RiversideMeshes.PottedPlantCluster(sq & 1),
+                            mat, potPos, rot, Vector3.one);
+                    else
+                        PlaceSceneryMesh("PottedPlants", detailTr, RiversideMeshes.PottedPlantCluster(sq & 1),
+                            mat, potPos, rot, Vector3.one, castShadows: false);
                 }
             }
 
             // ---- D. Old wrought-iron street lamps along the embankment & inland lanes ----
             // Placed after market clusters so lamps tuck gracefully between bazaar vignettes without blocking them.
+            // In real mode street lamps cast no shadows (thin lamp posts are small non-shadow fixtures).
+            bool real = SceneryMeshBuilder.BakeSurfaces;
             for (int i = 6; i < n; i += 14)
             {
                 for (int side = -1; side <= 1; side += 2)
@@ -2547,28 +3104,32 @@ namespace CartoonRacer
                     p.y = embRight ? -0.06f : field.SampleVisualY(p.x, p.z);
                     Quaternion rot = Quaternion.LookRotation(-outDir, Vector3.up);
                     int lampVar = (i / 14) & 1;
-                    var lampGo = PlaceSceneryMesh("Bollard", shadowTr, RiversideMeshes.StreetLamp(lampVar),
-                        mat, p, rot, Vector3.one, castShadows: true);
+                    var lampGo = PlaceSceneryMesh("Bollard", real ? detailTr : shadowTr, RiversideMeshes.StreetLamp(lampVar),
+                        mat, p, rot, Vector3.one, castShadows: !real);
                     AddSimpleBoxCollider(lampGo, new Vector3(0f, 2.2f, 0f), new Vector3(0.32f, 4.4f, 0.32f));
                     placedBig.Add(new PlacedFootprint(p.x, p.z, 0.9f));
                 }
             }
 
             // ---- E. High overhead hanging lantern garlands spanning the inland old-town lanes ----
-            for (int i = 96; i < n - 24; i += 32)
+            // In real mode, PlaceRealTownExtraLife builds all overhead crossings (strictly <= 6 on the whole lap).
+            if (!SceneryMeshBuilder.BakeSurfaces)
             {
-                Vector3 c = centers[i];
-                if (RiversideLayout.IsEmbankmentZone(c.x, c.z)) continue;
-                Vector3 fwd = centers[(i + 1) % n] - c;
-                fwd.y = 0f;
-                if (fwd.sqrMagnitude < 0.001f) continue;
-                Quaternion rot = Quaternion.LookRotation(fwd.normalized, Vector3.up);
-                PlaceSceneryMesh("LanternGarland", detailTr, RiversideMeshes.HangingLanterns(1),
-                    mat, c, rot, Vector3.one, castShadows: false);
+                for (int i = 96; i < n - 24; i += 32)
+                {
+                    Vector3 c = centers[i];
+                    if (RiversideLayout.IsEmbankmentZone(c.x, c.z)) continue;
+                    Vector3 fwd = centers[(i + 1) % n] - c;
+                    fwd.y = 0f;
+                    if (fwd.sqrMagnitude < 0.001f) continue;
+                    Quaternion rot = Quaternion.LookRotation(fwd.normalized, Vector3.up);
+                    PlaceSceneryMesh("LanternGarland", detailTr, RiversideMeshes.HangingLanterns(1),
+                        mat, c, rot, Vector3.one, castShadows: false);
+                }
             }
         }
 
-        static bool TryPlaceMarketClusterAtWaypoint(Transform shadowTr, Transform detailTr, Material mat,
+        static bool TryPlaceMarketClusterAtWaypoint(Transform shadowTr, Transform detailTr, RealDetailChunks detailChunks, Material mat,
                                                     float half, float clearMargin,
                                                     List<Vector3> centers, List<Vector3> rights,
                                                     TrackField field, List<PlacedFootprint> placedBig,
@@ -2593,6 +3154,7 @@ namespace CartoonRacer
             if (pMain.z < RiversideLayout.NearBankZ(pMain.x) + 2.6f) return false;
             if (!HasSpace(placedBig, pMain.x, pMain.z, 1.55f)) return false;
 
+            int ci = detailChunks != null ? detailChunks.ChunkForWaypoint(wp) : 0;
             pMain.y = field.SampleVisualY(pMain.x, pMain.z);
 
             // 1. Primary stall (striped fruit market stall OR tea stall with brass samovar & low stools).
@@ -2601,6 +3163,9 @@ namespace CartoonRacer
                 var teaGo = PlaceSceneryMesh("MarketStall", shadowTr, RiversideMeshes.TeaStall(clusterIdx & 1),
                     mat, pMain, rot, Vector3.one, castShadows: true);
                 AddSimpleBoxCollider(teaGo, new Vector3(0f, 1.50f, -0.30f), new Vector3(4.3f, 3.0f, 2.5f));
+                if (detailChunks != null)
+                    detailChunks.AddDetailMesh("TeaStallDetail", ci, RiversideMeshes.TeaStallDetail(clusterIdx & 1),
+                        mat, pMain, rot, Vector3.one);
                 placedBig.Add(new PlacedFootprint(pMain.x, pMain.z, 2.25f));
             }
             else
@@ -2608,6 +3173,9 @@ namespace CartoonRacer
                 var stallGo = PlaceSceneryMesh("MarketStall", shadowTr, RiversideMeshes.MarketStall(clusterIdx % 3),
                     mat, pMain, rot, Vector3.one, castShadows: true);
                 AddSimpleBoxCollider(stallGo, new Vector3(0f, 1.55f, 0f), new Vector3(4.0f, 3.1f, 2.1f));
+                if (detailChunks != null)
+                    detailChunks.AddDetailMesh("MarketStallDetail", ci, RiversideMeshes.MarketStallDetail(clusterIdx % 3),
+                        mat, pMain, rot, Vector3.one);
                 placedBig.Add(new PlacedFootprint(pMain.x, pMain.z, 2.10f));
             }
 
@@ -2627,6 +3195,9 @@ namespace CartoonRacer
                         var st2 = PlaceSceneryMesh("MarketStall", shadowTr, RiversideMeshes.MarketStall((clusterIdx + 1) % 3),
                             mat, pComp, rot, Vector3.one, castShadows: true);
                         AddSimpleBoxCollider(st2, new Vector3(0f, 1.55f, 0f), new Vector3(4.0f, 3.1f, 2.1f));
+                        if (detailChunks != null)
+                            detailChunks.AddDetailMesh("MarketStallDetail", ci, RiversideMeshes.MarketStallDetail((clusterIdx + 1) % 3),
+                                mat, pComp, rot, Vector3.one);
                         placedBig.Add(new PlacedFootprint(pComp.x, pComp.z, 2.05f));
                     }
                     else
@@ -2635,23 +3206,34 @@ namespace CartoonRacer
                         var cartGo = PlaceSceneryMesh("Cart", shadowTr, RiversideMeshes.WoodenCart(clusterIdx & 1),
                             mat, pComp, cartRot, Vector3.one, castShadows: true);
                         AddSimpleBoxCollider(cartGo, new Vector3(0f, 0.78f, 0f), new Vector3(1.8f, 1.56f, 2.4f));
+                        if (detailChunks != null)
+                            detailChunks.AddDetailMesh("WoodenCartDetail", ci, RiversideMeshes.WoodenCartDetail(clusterIdx & 1),
+                                mat, pComp, cartRot, Vector3.one);
                         placedBig.Add(new PlacedFootprint(pComp.x, pComp.z, 1.75f));
                     }
                 }
                 else if (compKind == 1)
                 {
                     // Tea stall with samovar paired right beside fruit stall!
+                    Vector3 teaPos = pComp + outDir * 0.15f;
                     var tea2 = PlaceSceneryMesh("MarketStall", shadowTr, RiversideMeshes.TeaStall(clusterIdx & 1),
-                        mat, pComp + outDir * 0.15f, rot, Vector3.one, castShadows: true);
+                        mat, teaPos, rot, Vector3.one, castShadows: true);
                     AddSimpleBoxCollider(tea2, new Vector3(0f, 1.50f, -0.30f), new Vector3(4.3f, 3.0f, 2.5f));
+                    if (detailChunks != null)
+                        detailChunks.AddDetailMesh("TeaStallDetail", ci, RiversideMeshes.TeaStallDetail(clusterIdx & 1),
+                            mat, teaPos, rot, Vector3.one);
                     placedBig.Add(new PlacedFootprint(pComp.x, pComp.z, 2.20f));
                 }
                 else
                 {
                     // Low draped bazaar carpet bench (carpets draped down with fringe + rolled rugs).
+                    Quaternion rugRot = rot * Quaternion.Euler(0f, Random.Range(-8f, 8f), 0f);
                     var rugGo = PlaceSceneryMesh("MarketStall", shadowTr, RiversideMeshes.CarpetRack(clusterIdx & 1),
-                        mat, pComp, rot * Quaternion.Euler(0f, Random.Range(-8f, 8f), 0f), Vector3.one, castShadows: true);
+                        mat, pComp, rugRot, Vector3.one, castShadows: true);
                     AddSimpleBoxCollider(rugGo, new Vector3(0f, 0.75f, 0f), new Vector3(3.2f, 1.5f, 1.3f));
+                    if (detailChunks != null)
+                        detailChunks.AddDetailMesh("CarpetRackDetail", ci, RiversideMeshes.CarpetRackDetail(clusterIdx & 1),
+                            mat, pComp, rugRot, Vector3.one);
                     placedBig.Add(new PlacedFootprint(pComp.x, pComp.z, 1.85f));
                 }
             }
@@ -2661,8 +3243,13 @@ namespace CartoonRacer
             if (field.IsClearOfRoad(pCrate, clearMargin + 0.65f) && pCrate.z > RiversideLayout.NearBankZ(pCrate.x) + 2.2f)
             {
                 pCrate.y = field.SampleVisualY(pCrate.x, pCrate.z);
-                PlaceSceneryMesh("FruitCrates", detailTr, RiversideMeshes.FruitCrateCluster(clusterIdx % 3),
-                    mat, pCrate, rot * Quaternion.Euler(0f, Random.Range(-10f, 10f), 0f), Vector3.one, castShadows: false);
+                Quaternion crateRot = rot * Quaternion.Euler(0f, Random.Range(-10f, 10f), 0f);
+                if (detailChunks != null)
+                    detailChunks.AddDetailMesh("FruitCrates", ci, RiversideMeshes.FruitCrateCluster(clusterIdx % 3),
+                        mat, pCrate, crateRot, Vector3.one);
+                else
+                    PlaceSceneryMesh("FruitCrates", detailTr, RiversideMeshes.FruitCrateCluster(clusterIdx % 3),
+                        mat, pCrate, crateRot, Vector3.one, castShadows: false);
             }
 
             // 4. Hanging brass lantern post & potted plants accenting the cluster!
@@ -2670,14 +3257,18 @@ namespace CartoonRacer
             if (field.IsClearOfRoad(pLantern, clearMargin + 0.55f) && pLantern.z > RiversideLayout.NearBankZ(pLantern.x) + 2.2f)
             {
                 pLantern.y = field.SampleVisualY(pLantern.x, pLantern.z);
-                PlaceSceneryMesh("HangingLantern", detailTr, RiversideMeshes.HangingLanterns(0),
-                    mat, pLantern, rot, Vector3.one, castShadows: false);
+                if (detailChunks != null)
+                    detailChunks.AddDetailMesh("HangingLantern", ci, RiversideMeshes.HangingLanterns(0),
+                        mat, pLantern, rot, Vector3.one);
+                else
+                    PlaceSceneryMesh("HangingLantern", detailTr, RiversideMeshes.HangingLanterns(0),
+                        mat, pLantern, rot, Vector3.one, castShadows: false);
             }
 
             return true;
         }
 
-        static void TryPlaceSecondaryRoadsideVignette(Transform shadowTr, Transform detailTr, Material mat,
+        static void TryPlaceSecondaryRoadsideVignette(Transform shadowTr, Transform detailTr, RealDetailChunks detailChunks, Material mat,
                                                       float half, float clearMargin,
                                                       List<Vector3> centers, List<Vector3> rights,
                                                       TrackField field, List<PlacedFootprint> placedBig,
@@ -2696,6 +3287,7 @@ namespace CartoonRacer
             if (p.z < RiversideLayout.NearBankZ(p.x) + 2.6f) return;
             if (!HasSpace(placedBig, p.x, p.z, 1.45f)) return;
 
+            int ci = detailChunks != null ? detailChunks.ChunkForWaypoint(wp) : 0;
             p.y = field.SampleVisualY(p.x, p.z);
             if ((idx & 1) == 0)
             {
@@ -2703,6 +3295,9 @@ namespace CartoonRacer
                 var cartGo = PlaceSceneryMesh("Cart", shadowTr, RiversideMeshes.WoodenCart(idx & 1),
                     mat, p, cartRot, Vector3.one, castShadows: true);
                 AddSimpleBoxCollider(cartGo, new Vector3(0f, 0.78f, 0f), new Vector3(1.8f, 1.56f, 2.4f));
+                if (detailChunks != null)
+                    detailChunks.AddDetailMesh("WoodenCartDetail", ci, RiversideMeshes.WoodenCartDetail(idx & 1),
+                        mat, p, cartRot, Vector3.one);
                 placedBig.Add(new PlacedFootprint(p.x, p.z, 1.75f));
             }
             else
@@ -2710,6 +3305,9 @@ namespace CartoonRacer
                 var stGo = PlaceSceneryMesh("MarketStall", shadowTr, RiversideMeshes.MarketStall(idx % 3),
                     mat, p, rot, Vector3.one, castShadows: true);
                 AddSimpleBoxCollider(stGo, new Vector3(0f, 1.55f, 0f), new Vector3(4.0f, 3.1f, 2.1f));
+                if (detailChunks != null)
+                    detailChunks.AddDetailMesh("MarketStallDetail", ci, RiversideMeshes.MarketStallDetail(idx % 3),
+                        mat, p, rot, Vector3.one);
                 placedBig.Add(new PlacedFootprint(p.x, p.z, 2.05f));
             }
 
@@ -2717,8 +3315,12 @@ namespace CartoonRacer
             if (field.IsClearOfRoad(pp, clearMargin + 0.6f) && pp.z > RiversideLayout.NearBankZ(pp.x) + 2.2f)
             {
                 pp.y = field.SampleVisualY(pp.x, pp.z);
-                PlaceSceneryMesh("PottedPlants", detailTr, RiversideMeshes.PottedPlantCluster(idx & 1),
-                    mat, pp, rot, Vector3.one, castShadows: false);
+                if (detailChunks != null)
+                    detailChunks.AddDetailMesh("PottedPlants", ci, RiversideMeshes.PottedPlantCluster(idx & 1),
+                        mat, pp, rot, Vector3.one);
+                else
+                    PlaceSceneryMesh("PottedPlants", detailTr, RiversideMeshes.PottedPlantCluster(idx & 1),
+                        mat, pp, rot, Vector3.one, castShadows: false);
             }
         }
 
@@ -2726,7 +3328,69 @@ namespace CartoonRacer
         //  8. DATE PALM GROVES (embankment, courtyard walls, inner courtyards, oasis & far bank)
         // -----------------------------------------------------------------------------
 
-        static void PlaceDatePalmGroves(Transform shadowTr, Material mat, float half,
+        static void PlaceRiversidePalm(Transform parentTr, RiversidePalmLodController palmLod, Material mat,
+                                       Vector3 pos, float yawDeg, float scale,
+                                       int variant, bool nearLod, bool castShadows)
+        {
+            bool real = SceneryMeshBuilder.BakeSurfaces;
+            if (!real)
+            {
+                var palmGo = PlaceSceneryMesh("Trunk", parentTr, RiversideMeshes.DatePalm(variant), mat, pos,
+                    Quaternion.Euler(0f, yawDeg, 0f), Vector3.one * scale, castShadows);
+                AddSimpleCapsuleCollider(palmGo, new Vector3(0f, 3.2f, 0f), 0.34f, 6.4f);
+                return;
+            }
+
+            if (!nearLod || palmLod == null)
+            {
+                // Distant / background palm: always far mesh (<= 700 tris) for both visual and shadow.
+                var farGo = PlaceSceneryMesh("Trunk", parentTr, RiversideMeshes.DatePalmFar(variant), mat, pos,
+                    Quaternion.Euler(0f, yawDeg, 0f), Vector3.one * scale, castShadows);
+                farGo.isStatic = false;
+                AddSimpleCapsuleCollider(farGo, new Vector3(0f, 3.2f, 0f), 0.34f, 6.4f);
+                return;
+            }
+
+            // Real near palm: distance-checked switch at exact 55 m (immune to QualitySettings.lodBias / FOV)
+            // between detailed near mesh and finer far mesh (both castShadows: false), plus a dedicated
+            // ShadowsOnly far-mesh child so ALL palm shadows come strictly from the far mesh.
+            var rootGo = new GameObject("Trunk");
+            rootGo.transform.SetParent(parentTr, false);
+            rootGo.transform.localPosition = pos;
+            rootGo.transform.localRotation = Quaternion.Euler(0f, yawDeg, 0f);
+            rootGo.transform.localScale = Vector3.one * scale;
+            rootGo.isStatic = false;
+            AddSimpleCapsuleCollider(rootGo, new Vector3(0f, 3.2f, 0f), 0.34f, 6.4f);
+
+            Mesh nearMesh = RiversideMeshes.DatePalm(variant);
+            Mesh farMesh = RiversideMeshes.DatePalmFar(variant);
+
+            var nearGo = PlaceSceneryMesh("PalmNear", rootGo.transform, nearMesh, mat,
+                Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
+            nearGo.isStatic = false;
+            var farLodGo = PlaceSceneryMesh("PalmFar", rootGo.transform, farMesh, mat,
+                Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
+            farLodGo.isStatic = false;
+
+            var nearMr = nearGo.GetComponent<MeshRenderer>();
+            var farMr = farLodGo.GetComponent<MeshRenderer>();
+            palmLod.Register(rootGo.transform.position + Vector3.up * 4.5f, nearMr, farMr);
+
+            if (castShadows && !LightWorldHelper.IsLight)
+            {
+                var shdGo = PlaceSceneryMesh("PalmShadow", rootGo.transform, farMesh, mat,
+                    Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
+                shdGo.isStatic = false;
+                var shdMr = shdGo.GetComponent<MeshRenderer>();
+                if (shdMr != null)
+                {
+                    shdMr.shadowCastingMode = ShadowCastingMode.ShadowsOnly;
+                    shdMr.receiveShadows = false;
+                }
+            }
+        }
+
+        static void PlaceDatePalmGroves(Transform shadowTr, RiversidePalmLodController palmLod, Material mat, float half,
                                         TrackField field, List<PlacedFootprint> placedBig,
                                         List<Vector3> courtyardPalmSpots, List<OpenSquareSpot> openSquares,
                                         int worldSeed)
@@ -2751,9 +3415,8 @@ namespace CartoonRacer
 
                     int variant = (g + k) & 3;
                     float sc = 0.88f + Random.Range(0f, 0.24f);
-                    var palmGo = PlaceSceneryMesh("Trunk", shadowTr, RiversideMeshes.DatePalm(variant),
-                        mat, p, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f), Vector3.one * sc, castShadows: true);
-                    AddSimpleCapsuleCollider(palmGo, new Vector3(0f, 3.2f, 0f), 0.34f, 6.4f);
+                    float yaw = Random.Range(0f, 360f);
+                    PlaceRiversidePalm(shadowTr, palmLod, mat, p, yaw, sc, variant, nearLod: true, castShadows: true);
                     placedBig.Add(new PlacedFootprint(p.x, p.z, 1.4f));
                 }
             }
@@ -2780,9 +3443,10 @@ namespace CartoonRacer
 
                     p.y = field.SampleVisualY(p.x, p.z);
                     float sc = Random.Range(0.88f, 1.22f);
-                    var palmGo = PlaceSceneryMesh("Trunk", shadowTr, RiversideMeshes.DatePalm((s + k) & 3),
-                        mat, p, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f), Vector3.one * sc, castShadows: true);
-                    AddSimpleCapsuleCollider(palmGo, new Vector3(0f, 3.2f, 0f), 0.34f, 6.4f);
+                    float yaw = Random.Range(0f, 360f);
+                    // Every roadside courtyard & inner-courtyard palm within 32 m of the road gets the 55 m near/far LOD!
+                    bool nearRoad = !field.IsClearOfRoad(p, half + 32f);
+                    PlaceRiversidePalm(shadowTr, palmLod, mat, p, yaw, sc, (s + k) & 3, nearLod: nearRoad, castShadows: true);
                     palmSpotsUsed.Add(new PlacedFootprint(p.x, p.z, 2.1f));
                     courtPlaced++;
                 }
@@ -2807,9 +3471,8 @@ namespace CartoonRacer
 
                     p.y = field.SampleVisualY(p.x, p.z);
                     float sc = Random.Range(0.95f, 1.26f);
-                    var palmGo = PlaceSceneryMesh("Trunk", shadowTr, RiversideMeshes.DatePalm((cIdx + k) & 3),
-                        mat, p, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f), Vector3.one * sc, castShadows: true);
-                    AddSimpleCapsuleCollider(palmGo, new Vector3(0f, 3.2f, 0f), 0.34f, 6.4f);
+                    float yaw = Random.Range(0f, 360f);
+                    PlaceRiversidePalm(shadowTr, palmLod, mat, p, yaw, sc, (cIdx + k) & 3, nearLod: false, castShadows: true);
                     palmSpotsUsed.Add(new PlacedFootprint(p.x, p.z, 2.2f));
                 }
             }
@@ -2822,9 +3485,8 @@ namespace CartoonRacer
                     Vector3 p = spot.Center + spot.Along * (k * 6.8f) - spot.FaceRoad * 4.2f;
                     if (!field.IsClearOfRoad(p, half + 5.5f) || !HasSpace(placedBig, p.x, p.z, 2.0f)) continue;
                     p.y = field.SampleVisualY(p.x, p.z);
-                    var palmGo = PlaceSceneryMesh("Trunk", shadowTr, RiversideMeshes.DatePalm((sq + k + 4) & 3),
-                        mat, p, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f), Vector3.one * 1.08f, castShadows: true);
-                    AddSimpleCapsuleCollider(palmGo, new Vector3(0f, 3.2f, 0f), 0.34f, 6.4f);
+                    float yaw = Random.Range(0f, 360f);
+                    PlaceRiversidePalm(shadowTr, palmLod, mat, p, yaw, 1.08f, (sq + k + 4) & 3, nearLod: true, castShadows: true);
                     placedBig.Add(new PlacedFootprint(p.x, p.z, 1.8f));
                 }
             }
@@ -2843,11 +3505,826 @@ namespace CartoonRacer
 
                     p.y = field.SampleVisualY(p.x, p.z);
                     float sc = Random.Range(0.92f, 1.24f);
-                    var palmGo = PlaceSceneryMesh("Trunk", shadowTr, RiversideMeshes.DatePalm((k + Mathf.Abs(Mathf.RoundToInt(fx))) & 3),
-                        mat, p, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f), Vector3.one * sc, castShadows: false);
-                    AddSimpleCapsuleCollider(palmGo, new Vector3(0f, 3.2f, 0f), 0.34f, 6.4f);
+                    float yaw = Random.Range(0f, 360f);
+                    PlaceRiversidePalm(shadowTr, palmLod, mat, p, yaw, sc, (k + Mathf.Abs(Mathf.RoundToInt(fx))) & 3, nearLod: false, castShadows: false);
                     placedBig.Add(new PlacedFootprint(p.x, p.z, 1.8f));
                 }
+            }
+        }
+
+        // -----------------------------------------------------------------------------
+        //  8B. REAL-TOWN EXTRA LIFE (<= 6 thick sagging overhead cables with cloths/lamps,
+        //      woven parapet rugs & faded laundry, wall-foot clutter, organic dust heaps,
+        //      scattered stones & dry weeds at kerb/wall joins — static, no colliders)
+        // -----------------------------------------------------------------------------
+
+        static void PlaceRealTownExtraLife(Transform sceneryRoot, RealDetailChunks detailChunks, Material mat,
+                                           float half, List<Vector3> centers, List<Vector3> rights,
+                                           TrackField field, List<PlacedFootprint> placedBig, int worldSeed)
+        {
+            int n = centers.Count;
+            var rng = new System.Random(worldSeed ^ 0x4E1A7);
+            int groundSeed = TrackTerrain.CurrentRiversideSeed;
+            Vector3[] roadLeft, roadRight;
+            bool hasEdges = TryExtractRoadEdges(sceneryRoot, n, out roadLeft, out roadRight);
+
+            // ---- A. At most 6 sturdy 3 cm sagging overhead cables on the whole lap, each with 3..6 cloths or lamps ----
+            Color cableCol = new Color(0.20f, 0.18f, 0.16f);
+            Color[] clothPalette =
+            {
+                new Color(0.72f, 0.67f, 0.57f), // sun-bleached dusty cream linen
+                new Color(0.64f, 0.51f, 0.35f), // faded ochre sacking
+                new Color(0.54f, 0.31f, 0.25f), // dusty madder-terracotta cloth
+                new Color(0.32f, 0.40f, 0.42f)  // sun-washed indigo-slate linen
+            };
+
+            float spanHalf = half + 7.4f;
+            var validCableWps = new List<int>(64);
+            for (int i = 36; i < n - 36; i += 6)
+            {
+                Vector3 c = centers[i];
+                if (RiversideLayout.IsEmbankmentZone(c.x, c.z)) continue;
+                Vector3 r = rights[i];
+                Vector3 leftWall = c - r * spanHalf;
+                Vector3 rightWall = c + r * spanHalf;
+                if (leftWall.z < RiversideLayout.NearBankZ(leftWall.x) + 3.5f
+                    || rightWall.z < RiversideLayout.NearBankZ(rightWall.x) + 3.5f)
+                    continue;
+                validCableWps.Add(i);
+            }
+
+            const int maxOverheadCables = 6;
+            int cableCount = Mathf.Min(maxOverheadCables, validCableWps.Count);
+            for (int cb = 0; cb < cableCount; cb++)
+            {
+                int pickIdx = cableCount > 1
+                    ? Mathf.RoundToInt((cb + 0.5f) * validCableWps.Count / (float)cableCount)
+                    : 0;
+                pickIdx = Mathf.Clamp(pickIdx, 0, validCableWps.Count - 1);
+                int wp = validCableWps[pickIdx];
+
+                Vector3 c = centers[wp];
+                Vector3 r = rights[wp];
+                Vector3 fwd = centers[(wp + 1) % n] - c;
+                fwd.y = 0f;
+                if (fwd.sqrMagnitude < 1e-5f) continue;
+                fwd.Normalize();
+
+                SceneryMeshBuilder eb = detailChunks.BuilderFor(detailChunks.ChunkForWaypoint(wp));
+
+                float hL = SceneryNoise.Range(rng, 6.45f, 7.15f);
+                float hR = SceneryNoise.Range(rng, 6.45f, 7.15f);
+                float sag = SceneryNoise.Range(rng, 0.85f, 1.18f);
+                Vector3 pA = c - r * spanHalf + Vector3.up * hL;
+                Vector3 pB = c + r * spanHalf + fwd * SceneryNoise.Range(rng, -0.7f, 0.7f) + Vector3.up * hR;
+
+                // 3 cm thick 3D prism cable (never aliases into dashed lines) with clear catenary sag.
+                eb.Surface = RealLook.RustMetal;
+                eb.SurfaceTint = 0.12f;
+                eb.SurfaceTurn = false;
+                eb.SurfaceShade = 0f;
+                AddRealOverheadCable(eb, pA, pB, sag, cableCol);
+
+                // Every cable carries 3..6 hanging cloths or brass lamps so it has a real visual purpose.
+                bool useLamps = (cb & 1) == 1;
+                if (useLamps)
+                {
+                    int lampCount = 4 + (cb % 2); // 4..5 hanging brass street lanterns
+                    AddOverheadCableLamps(eb, pA, pB, sag, lampCount);
+                }
+                else
+                {
+                    int clothCount = 4 + (cb % 3); // 4..6 hanging dusty woven cloths
+                    AddOverheadCableCloths(eb, pA, pB, sag, fwd, clothCount, clothPalette, worldSeed + cb * 37);
+                }
+            }
+
+            // ---- B. Extra woven parapet rugs (no flag stripes!) & muted hanging laundry lines on street-facing houses ----
+            Color[] laundryPalette =
+            {
+                new Color(0.74f, 0.70f, 0.61f), // sun-bleached cream linen
+                new Color(0.64f, 0.52f, 0.37f), // faded ochre cloth
+                new Color(0.54f, 0.32f, 0.27f), // dusty madder garment
+                new Color(0.36f, 0.43f, 0.48f), // washed indigo-grey tunic
+                new Color(0.66f, 0.59f, 0.47f)  // warm sand linen
+            };
+
+            int wallFootPropsPlaced = 0;
+            const int maxWallFootPropInstances = 56;
+            for (int hIdx = 0; hIdx < _realHouseAnchors.Count; hIdx++)
+            {
+                RealHouseAnchor h = _realHouseAnchors[hIdx];
+                int hChunk = detailChunks.ChunkForWaypoint(h.Waypoint);
+                SceneryMeshBuilder eb = detailChunks.BuilderFor(hChunk);
+
+                float hw = h.Width * 0.5f;
+                float hd = h.Depth * 0.5f;
+
+                // 1. Extra dusty woven parapet rug offset to a free flank on ~50% of houses (border + diamonds).
+                if (SceneryNoise.Hash(worldSeed + hIdx, 3, 19) < 0.50f)
+                {
+                    float sideSign = (hIdx % 2 == 0) ? -1f : 1f;
+                    float xOff = (h.ParapetStyle == 1) ? (sideSign * hw * 0.64f) : (sideSign * hw * 0.48f);
+                    float capY = h.Pos.y + h.FrontH + h.ParapetH + 0.11f;
+                    float rugW = Mathf.Min(1.55f, h.Width * 0.22f);
+                    float dropH = SceneryNoise.Range(rng, 1.25f, 1.75f);
+                    AddWorldParapetRug(eb, h.Pos, h.Right, h.Fwd, xOff, capY, hd, rugW, dropH, hIdx % 3);
+                }
+
+                // 2. Short laundry line with downward-hanging faded cloths on ~40% of 2-3 storey houses.
+                if (h.Storeys >= 2 && SceneryNoise.Hash(worldSeed + hIdx, 7, 31) < 0.40f)
+                {
+                    float lineY = h.Pos.y + h.FrontH + h.ParapetH + 0.22f;
+                    float sideSign = (hIdx % 2 == 0) ? 1f : -1f;
+                    float xA = sideSign * hw * 0.15f;
+                    float xB = sideSign * hw * 0.82f;
+                    Vector3 pA = h.Pos + h.Right * xA + h.Fwd * (hd + 0.16f);
+                    Vector3 pB = h.Pos + h.Right * xB + h.Fwd * (hd + 0.16f);
+                    pA.y = lineY;
+                    pB.y = lineY;
+                    AddWorldLaundryLine(eb, pA, pB, h.Fwd, laundryPalette, worldSeed + hIdx * 43);
+                }
+
+                // 3. Wall-foot small pots, crates & sacks right against house fronts (static, no colliders).
+                if (SceneryNoise.Hash(worldSeed + hIdx, 11, 53) < 0.62f)
+                {
+                    float xFlank = ((hIdx & 1) == 0 ? -1f : 1f) * (hw * 0.62f);
+                    Vector3 footPos = h.Pos + h.Right * xFlank + h.Fwd * (hd + 0.58f);
+                    if (field.IsClearOfRoad(footPos, half + 2.65f)
+                        && footPos.z > RiversideLayout.NearBankZ(footPos.x) + 2.5f)
+                    {
+                        footPos.y = field.SampleVisualY(footPos.x, footPos.z);
+                        if (wallFootPropsPlaced < maxWallFootPropInstances && (hIdx % 3) != 0)
+                        {
+                            Quaternion rot = Quaternion.LookRotation(h.Fwd, Vector3.up)
+                                           * Quaternion.Euler(0f, SceneryNoise.Range(rng, -18f, 18f), 0f);
+                            Mesh propMesh = (hIdx % 2 == 0)
+                                ? RiversideMeshes.PottedPlantCluster(hIdx & 1)
+                                : RiversideMeshes.FruitCrateCluster(hIdx % 3);
+                            float sc = SceneryNoise.Range(rng, 0.72f, 0.90f);
+                            detailChunks.AddDetailMesh("RealWallFootProp", hChunk, propMesh, mat,
+                                footPos, rot, Vector3.one * sc);
+                            wallFootPropsPlaced++;
+                        }
+                        else
+                        {
+                            AddSmallWallFootCluster(eb, footPos, h.Right, h.Fwd, worldSeed + hIdx * 29);
+                        }
+                    }
+                }
+
+                // 4. Feathered pale dusty-tan drifts tucked flush into house front wall-ground joins + stones/weeds.
+                if (SceneryNoise.Hash(worldSeed + hIdx, 13, 67) < 0.92f)
+                {
+                    for (int dk = 0; dk < 2; dk++)
+                    {
+                        float xOff = (dk == 0 ? -hw * 0.42f : hw * 0.40f) + SceneryNoise.Range(rng, -0.55f, 0.55f);
+                        // Tuck 4 cm inside the house front wall (hd - 0.04f) so no clean base seam remains.
+                        Vector3 driftPos = h.Pos + h.Right * xOff + h.Fwd * (hd - 0.04f);
+                        Vector3 toePos = driftPos + h.Fwd * 0.45f;
+                        if (!field.IsClearOfRoad(toePos, half + 2.35f) || toePos.z < RiversideLayout.NearBankZ(toePos.x) + 2.2f)
+                            continue;
+
+                        driftPos.y = field.SampleVisualY(toePos.x, toePos.z);
+                        AddDustDriftMound(eb, field, groundSeed, driftPos, h.Right, h.Fwd,
+                            halfLen: SceneryNoise.Range(rng, 1.75f, Mathf.Min(3.25f, hw * 0.65f)),
+                            width: SceneryNoise.Range(rng, 0.75f, 1.35f),
+                            height: SceneryNoise.Range(rng, 0.042f, 0.095f));
+                        if (dk == 0 && SceneryNoise.Hash(worldSeed + hIdx, 17, 79) < 0.55f)
+                            AddJoinStones(eb, driftPos + h.Fwd * 0.24f, h.Right, h.Fwd, worldSeed + hIdx * 59);
+                        if (dk == 1 && SceneryNoise.Hash(worldSeed + hIdx, 19, 89) < 0.52f)
+                            AddDryWeedTuft(eb, driftPos + h.Right * SceneryNoise.Range(rng, -0.6f, 0.6f) + h.Fwd * 0.16f,
+                                SceneryNoise.Range(rng, 0.85f, 1.20f), worldSeed + hIdx * 67);
+                    }
+                }
+            }
+
+            // ---- C. Verge & roadside wall joins: feathered dusty-tan heaps seated on TrackTerrain + stones & dry weeds ----
+            // Road surface itself carries ZERO mesh heaps (kerb sand is rendered smoothly via road uv.w).
+            for (int i = 2; i < n; i += 2)
+            {
+                int iNext = (i + 1) % n;
+                Vector3 c = centers[i];
+                Vector3 r = rights[i];
+                Vector3 fwd = centers[iNext] - c;
+                fwd.y = 0f;
+                if (fwd.sqrMagnitude < 1e-5f) continue;
+                fwd.Normalize();
+
+                SceneryMeshBuilder eb = detailChunks.BuilderFor(detailChunks.ChunkForWaypoint(i));
+
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    bool embRight = (side > 0) && RiversideLayout.IsEmbankmentZone(c.x, c.z);
+                    Vector3 outDir = r * side;
+
+                    Vector3 kerbEdge = hasEdges
+                        ? (side < 0 ? roadLeft[i] : roadRight[i])
+                        : (c + outDir * half);
+
+                    // 1. Small stones & dry weed tufts grounded cleanly on the verge outside the kerb (never on road).
+                    if ((i % 6 == 0) && SceneryNoise.Hash(worldSeed + i * 29, side + 3, 101) < 0.60f)
+                    {
+                        Vector3 kerbBack = kerbEdge + outDir * SceneryNoise.Range(rng, 0.56f, 0.90f);
+                        kerbBack.y = field.SampleVisualY(kerbBack.x, kerbBack.z);
+                        AddJoinStones(eb, kerbBack, fwd, outDir, worldSeed + i * 41 + side * 7);
+                    }
+                    if ((i % 6 == 4) && SceneryNoise.Hash(worldSeed + i * 37, side + 4, 109) < 0.56f)
+                    {
+                        Vector3 weedPos = kerbEdge + outDir * SceneryNoise.Range(rng, 0.56f, 0.98f);
+                        weedPos.y = field.SampleVisualY(weedPos.x, weedPos.z);
+                        AddDryWeedTuft(eb, weedPos, SceneryNoise.Range(rng, 0.75f, 1.15f), worldSeed + i * 53 + side * 11);
+                    }
+
+                    // 2. Feathered dusty-tan heaps tucked flush into the road-facing wall foot, grounded on TrackTerrain.
+                    float wallFaceOff = embRight ? (half + 2.06f) : (half + 2.08f);
+                    Vector3 wallFoot = c + outDir * wallFaceOff;
+                    Vector3 footSample = c + outDir * (half + 1.55f);
+                    wallFoot.y = field.SampleVisualY(footSample.x, footSample.z);
+
+                    float wallDustChance = embRight ? 0.82f : 0.92f;
+                    if (SceneryNoise.Hash(worldSeed + i * 23, side + 5, 83) < wallDustChance)
+                    {
+                        AddDustDriftMound(eb, field, groundSeed, wallFoot, fwd, -outDir,
+                            halfLen: SceneryNoise.Range(rng, 2.15f, 3.75f),
+                            width: SceneryNoise.Range(rng, embRight ? 0.55f : 0.70f, embRight ? 1.10f : 1.38f),
+                            height: SceneryNoise.Range(rng, embRight ? 0.028f : 0.036f, embRight ? 0.062f : 0.088f));
+                    }
+
+                    if (!embRight)
+                    {
+                        if ((i % 6 == 0) && SceneryNoise.Hash(worldSeed + i * 43, side + 7, 127) < 0.58f)
+                            AddJoinStones(eb, wallFoot - outDir * 0.22f, fwd, -outDir, worldSeed + i * 61 + side);
+                        if ((i % 6 == 2) && SceneryNoise.Hash(worldSeed + i * 47, side + 8, 139) < 0.54f)
+                            AddDryWeedTuft(eb, wallFoot - outDir * 0.16f + fwd * SceneryNoise.Range(rng, -0.7f, 0.7f),
+                                SceneryNoise.Range(rng, 0.80f, 1.25f), worldSeed + i * 71 + side);
+                    }
+
+                    // 3. Small terracotta pots, burlap sacks & wooden crates tucked right behind lane walls.
+                    if (!embRight && (i % 12 == 0) && SceneryNoise.Hash(worldSeed + i * 31, side + 9, 97) < 0.45f)
+                    {
+                        Vector3 p = c + outDir * (half + 2.88f);
+                        if (field.IsClearOfRoad(p, half + 2.60f)
+                            && p.z > RiversideLayout.NearBankZ(p.x) + 2.5f
+                            && HasSpace(placedBig, p.x, p.z, 1.25f))
+                        {
+                            p.y = field.SampleVisualY(p.x, p.z);
+                            AddSmallWallFootCluster(eb, p, fwd, -outDir, worldSeed + i * 13 + side);
+                        }
+                    }
+                }
+            }
+        }
+
+        /// <summary>Sturdy 3 cm thick (r = 0.015 m) 3D triangular-prism sagging cable (48 tris; never aliases into dashes).</summary>
+        static void AddRealOverheadCable(SceneryMeshBuilder b, Vector3 pA, Vector3 pB, float sag, Color col)
+        {
+            const int segs = 8;
+            const float radius = 0.015f; // 3.0 cm diameter
+            Vector3 span = pB - pA;
+            Vector3 horiz = new Vector3(span.x, 0f, span.z);
+            Vector3 side = horiz.sqrMagnitude > 1e-6f
+                ? Vector3.Cross(Vector3.up, horiz.normalized).normalized
+                : Vector3.forward;
+
+            // 3 radial offsets around cable cross-section (120 deg apart) for solid 3 cm tube from all angles.
+            Vector3[] offs =
+            {
+                Vector3.up * radius,
+                (-Vector3.up * 0.5f + side * 0.866f) * radius,
+                (-Vector3.up * 0.5f - side * 0.866f) * radius
+            };
+            Color colDark = Palette.Darker(col, 0.25f);
+
+            for (int s = 0; s < segs; s++)
+            {
+                float u0 = s / (float)segs;
+                float u1 = (s + 1) / (float)segs;
+                Vector3 a = Vector3.Lerp(pA, pB, u0) - Vector3.up * (Mathf.Sin(u0 * Mathf.PI) * sag);
+                Vector3 c = Vector3.Lerp(pA, pB, u1) - Vector3.up * (Mathf.Sin(u1 * Mathf.PI) * sag);
+
+                for (int k = 0; k < 3; k++)
+                {
+                    int kNext = (k + 1) % 3;
+                    Color ck = (k == 0) ? col : colDark;
+                    b.AddFlatQuad(a + offs[k], c + offs[k], c + offs[kNext], a + offs[kNext], ck, ck, ck, ck);
+                }
+            }
+        }
+
+        /// <summary>Hangs 4..6 sun-faded dusty market cloths downward along a sagging overhead cable.</summary>
+        static void AddOverheadCableCloths(SceneryMeshBuilder b, Vector3 pA, Vector3 pB, float sag,
+                                           Vector3 roadFwd, int count, Color[] palette, int seed)
+        {
+            Vector3 dir = pB - pA;
+            dir.y = 0f;
+            float len = dir.magnitude;
+            if (len < 2f) return;
+            Vector3 along = dir / len;
+            // Ensure Cross(up, -along) points roughly toward +roadFwd.
+            if (Vector3.Dot(Vector3.Cross(Vector3.up, along), roadFwd) > 0f)
+            {
+                Vector3 tmp = pA; pA = pB; pB = tmp;
+                along = -along;
+            }
+
+            b.Surface = RealLook.Linen;
+            b.SurfaceTint = 0.0f;
+            b.SurfaceTurn = false;
+
+            for (int k = 0; k < count; k++)
+            {
+                float u = Mathf.Lerp(0.18f, 0.82f, count > 1 ? k / (float)(count - 1) : 0.5f);
+                Vector3 topMid = Vector3.Lerp(pA, pB, u) - Vector3.up * (Mathf.Sin(u * Mathf.PI) * sag);
+                float halfW = 0.34f + 0.18f * SceneryNoise.Hash(seed, k, 11);
+                float dropH = 0.62f + 0.34f * SceneryNoise.Hash(seed, k, 23);
+                float sway = (SceneryNoise.Hash(seed, k, 37) - 0.5f) * 0.14f;
+
+                Color col = palette[ModHash(seed + k * 7, palette.Length)];
+                Color colBot = Palette.Darker(col, 0.20f);
+
+                Vector3 tL = topMid - along * halfW;
+                Vector3 tR = topMid + along * halfW;
+                Vector3 bL = tL - Vector3.up * dropH + roadFwd * sway;
+                Vector3 bR = tR - Vector3.up * (dropH * (0.90f + 0.18f * SceneryNoise.Hash(seed, k, 41))) + roadFwd * sway;
+
+                b.SurfaceShade = 0f;
+                b.AddFlatQuad(bR, tR, tL, bL, colBot, col, col, colBot);
+                b.SurfaceShade = 0.28f;
+                b.AddFlatQuad(bL, tL, tR, bR, colBot, col, col, colBot);
+            }
+            b.SurfaceShade = 0f;
+        }
+
+        /// <summary>Suspends 3..6 muted brass &amp; warm-glass street lanterns on short cords along a sagging cable.</summary>
+        static void AddOverheadCableLamps(SceneryMeshBuilder b, Vector3 pA, Vector3 pB, float sag, int count)
+        {
+            Color brassDk = new Color(0.42f, 0.31f, 0.14f);
+            Color glassWarm = new Color(0.88f, 0.78f, 0.50f);
+            Color cordCol = new Color(0.20f, 0.18f, 0.16f);
+
+            for (int k = 0; k < count; k++)
+            {
+                float u = Mathf.Lerp(0.18f, 0.82f, count > 1 ? k / (float)(count - 1) : 0.5f);
+                Vector3 top = Vector3.Lerp(pA, pB, u) - Vector3.up * (Mathf.Sin(u * Mathf.PI) * sag);
+                float cordLen = 0.32f;
+                Vector3 lampTop = top - Vector3.up * cordLen;
+
+                // Short vertical hanger stem (RustMetal).
+                b.Surface = RealLook.RustMetal;
+                b.SurfaceTint = 0.15f;
+                b.SurfaceTurn = false;
+                b.SurfaceShade = 0f;
+                b.AddStoneBlock(lampTop, Vector3.forward, halfWidth: 0.014f, height: cordLen, halfLength: 0.014f,
+                    topTaper: 1f, sideCol: cordCol, topCol: cordCol, baseAOCol: cordCol);
+
+                // Compact brass cap + warm lantern glass body (no photo on glass/brass).
+                b.Surface = 0;
+                b.AddStoneBlock(lampTop - Vector3.up * 0.34f, Vector3.forward, halfWidth: 0.13f, height: 0.30f, halfLength: 0.13f,
+                    topTaper: 1.25f, sideCol: glassWarm, topCol: glassWarm, baseAOCol: Palette.Darker(glassWarm, 0.18f));
+                b.AddStoneBlock(lampTop - Vector3.up * 0.05f, Vector3.forward, halfWidth: 0.21f, height: 0.12f, halfLength: 0.21f,
+                    topTaper: 0.25f, sideCol: brassDk, topCol: brassDk, baseAOCol: Palette.Darker(brassDk, 0.20f));
+            }
+        }
+
+        static void AddWorldParapetRug(SceneryMeshBuilder b, Vector3 housePos, Vector3 hRight, Vector3 hFwd,
+                                       float xOff, float capTopY, float hd, float width, float dropH, int style)
+        {
+            b.Surface = RealLook.Linen;
+            b.SurfaceTint = 0.0f;
+            b.SurfaceTurn = false;
+            b.SurfaceShade = 0f;
+
+            // Dusty natural-dye Baghdadi rug palettes (deep madder, indigo, cream, walnut brown — ZERO flag stripes!).
+            int s = ModHash(style, 3);
+            Color outerBorder = s == 0 ? new Color(0.28f, 0.20f, 0.15f) : (s == 1 ? new Color(0.18f, 0.23f, 0.30f) : new Color(0.42f, 0.19f, 0.16f));
+            Color innerGuard  = s == 0 ? new Color(0.67f, 0.60f, 0.48f) : (s == 1 ? new Color(0.55f, 0.44f, 0.31f) : new Color(0.68f, 0.62f, 0.50f));
+            Color fieldCol    = s == 0 ? new Color(0.45f, 0.20f, 0.17f) : (s == 1 ? new Color(0.46f, 0.22f, 0.18f) : new Color(0.36f, 0.27f, 0.19f));
+            Color diamondOut  = s == 0 ? new Color(0.18f, 0.23f, 0.31f) : (s == 1 ? new Color(0.69f, 0.62f, 0.50f) : new Color(0.19f, 0.24f, 0.31f));
+            Color diamondIn   = s == 0 ? new Color(0.70f, 0.63f, 0.50f) : (s == 1 ? new Color(0.21f, 0.25f, 0.32f) : new Color(0.69f, 0.62f, 0.50f));
+            Color fringe      = new Color(0.67f, 0.61f, 0.49f);
+
+            float hw = width * 0.5f;
+            Vector3 c = housePos + hRight * xOff;
+            Vector3 zIn = hFwd * (hd - 0.30f);
+            Vector3 zEdge = hFwd * (hd + 0.08f);
+            Vector3 zDrape = hFwd * (hd + 0.21f);
+            Vector3 rL = -hRight * hw;
+            Vector3 rR =  hRight * hw;
+
+            // 1. Flat top fold resting on parapet coping.
+            b.AddFlatQuad(
+                new Vector3(c.x + rL.x + zIn.x, capTopY + 0.02f, c.z + rL.z + zIn.z),
+                new Vector3(c.x + rL.x + zEdge.x, capTopY + 0.02f, c.z + rL.z + zEdge.z),
+                new Vector3(c.x + rR.x + zEdge.x, capTopY + 0.02f, c.z + rR.z + zEdge.z),
+                new Vector3(c.x + rR.x + zIn.x, capTopY + 0.02f, c.z + rR.z + zIn.z),
+                Palette.Darker(outerBorder, 0.14f), outerBorder, outerBorder, Palette.Darker(outerBorder, 0.14f));
+
+            // 2. Curved top shoulder stepping over coping lip to zDrape.
+            float yCurve = capTopY - Mathf.Min(0.24f, dropH * 0.18f);
+            float yBot = capTopY - dropH;
+            b.AddFlatQuad(
+                new Vector3(c.x + rR.x + zDrape.x, yCurve, c.z + rR.z + zDrape.z),
+                new Vector3(c.x + rR.x + zEdge.x, capTopY + 0.02f, c.z + rR.z + zEdge.z),
+                new Vector3(c.x + rL.x + zEdge.x, capTopY + 0.02f, c.z + rL.z + zEdge.z),
+                new Vector3(c.x + rL.x + zDrape.x, yCurve, c.z + rL.z + zDrape.z),
+                Palette.Darker(outerBorder, 0.15f), outerBorder, outerBorder, Palette.Darker(outerBorder, 0.15f));
+
+            // 3. Full woven backing rectangle (outer 4-sided border).
+            AddWorldFaceRect(b, c + zDrape, hRight, -hw, hw, yBot, yCurve, Palette.Darker(outerBorder, 0.18f), outerBorder);
+
+            // 4. Inset 4-sided inner guard frame & central field.
+            float bwX = width * 0.14f;
+            float bwY = (yCurve - yBot) * 0.11f;
+            AddWorldFaceRect(b, c + zDrape + hFwd * 0.008f, hRight, -hw + bwX, hw - bwX, yBot + bwY, yCurve - bwY,
+                Palette.Darker(innerGuard, 0.12f), innerGuard);
+
+            float gwX = width * 0.21f;
+            float gwY = (yCurve - yBot) * 0.17f;
+            float fY0 = yBot + gwY;
+            float fY1 = yCurve - gwY;
+            AddWorldFaceRect(b, c + zDrape + hFwd * 0.014f, hRight, -hw + gwX, hw - gwX, fY0, fY1,
+                Palette.Darker(fieldCol, 0.14f), fieldCol);
+
+            // 5. 3 stacked geometric woven diamonds down the rug center.
+            float fieldH = Mathf.Max(0.15f, fY1 - fY0);
+            float fieldW = Mathf.Max(0.15f, width - 2f * gwX);
+            const int diamonds = 3;
+            float dRX = fieldW * 0.34f;
+            float dRY = fieldH / (diamonds * 2.25f);
+            Vector3 dPlane = c + zDrape + hFwd * 0.020f;
+            Vector3 dCorePlane = c + zDrape + hFwd * 0.025f;
+            for (int d = 0; d < diamonds; d++)
+            {
+                float dy = Mathf.Lerp(fY0 + dRY * 1.15f, fY1 - dRY * 1.15f, d / (float)(diamonds - 1));
+                AddWorldFaceDiamond(b, dPlane, hRight, dy, dRX, dRY, diamondOut);
+                AddWorldFaceDiamond(b, dCorePlane, hRight, dy, dRX * 0.46f, dRY * 0.46f, diamondIn);
+            }
+
+            // 6. Dusty woven fringe tassels along bottom hem.
+            const int tassels = 6;
+            float tw = width / tassels;
+            for (int t = 0; t < tassels; t++)
+            {
+                float x0 = -hw + t * tw + tw * 0.20f;
+                float x1 = x0 + tw * 0.58f;
+                AddWorldFaceRect(b, c + zDrape, hRight, x0, x1, yBot - 0.13f, yBot, Palette.Darker(fringe, 0.16f), fringe);
+            }
+        }
+
+        static void AddWorldFaceRect(SceneryMeshBuilder b, Vector3 planeCenter, Vector3 hRight,
+                                     float x0, float x1, float y0, float y1, Color colBot, Color colTop)
+        {
+            Vector3 r0 = hRight * x0;
+            Vector3 r1 = hRight * x1;
+            // Winding facing +hFwd (Cross(+up, -hRight) = +hFwd).
+            b.AddFlatQuad(
+                new Vector3(planeCenter.x + r1.x, y0, planeCenter.z + r1.z),
+                new Vector3(planeCenter.x + r1.x, y1, planeCenter.z + r1.z),
+                new Vector3(planeCenter.x + r0.x, y1, planeCenter.z + r0.z),
+                new Vector3(planeCenter.x + r0.x, y0, planeCenter.z + r0.z),
+                colBot, colTop, colTop, colBot);
+        }
+
+        static void AddWorldFaceDiamond(SceneryMeshBuilder b, Vector3 planeCenter, Vector3 hRight,
+                                        float cy, float rx, float ry, Color col)
+        {
+            Color colBot = Palette.Darker(col, 0.14f);
+            Vector3 top = new Vector3(planeCenter.x, cy + ry, planeCenter.z);
+            Vector3 bot = new Vector3(planeCenter.x, cy - ry, planeCenter.z);
+            Vector3 left = new Vector3(planeCenter.x - hRight.x * rx, cy, planeCenter.z - hRight.z * rx);
+            Vector3 right = new Vector3(planeCenter.x + hRight.x * rx, cy, planeCenter.z + hRight.z * rx);
+            b.AddFlatTriangle(right, top, left, col, col, col);
+            b.AddFlatTriangle(left, bot, right, col, colBot, col);
+        }
+
+        static void AddWorldLaundryLine(SceneryMeshBuilder b, Vector3 pA, Vector3 pB, Vector3 faceFwd,
+                                        Color[] palette, int seed)
+        {
+            Vector3 dir = pB - pA;
+            float len = dir.magnitude;
+            if (len < 1.2f) return;
+            Vector3 along = dir / len;
+            // Ensure Cross(up, -along) aligns with +faceFwd so the street-facing side always gets shade 0.
+            if (Vector3.Dot(Vector3.Cross(Vector3.up, along), faceFwd) > 0f)
+            {
+                Vector3 tmp = pA; pA = pB; pB = tmp;
+                along = -along;
+            }
+
+            b.Surface = RealLook.Linen;
+            b.SurfaceTint = 0.0f;
+            b.SurfaceTurn = false;
+            b.SurfaceShade = 0f;
+
+            // Thin double-sided rope along parapet edge.
+            Vector3 ropeUp = Vector3.up * 0.018f;
+            Color ropeCol = new Color(0.42f, 0.35f, 0.25f);
+            b.AddFlatQuad(pB - ropeUp, pB + ropeUp, pA + ropeUp, pA - ropeUp, ropeCol, ropeCol, ropeCol, ropeCol);
+            b.AddFlatQuad(pA - ropeUp, pA + ropeUp, pB + ropeUp, pB - ropeUp, ropeCol, ropeCol, ropeCol, ropeCol);
+
+            // 3-4 cloths hanging downward from the line (never upright!).
+            int pieces = 3 + (ModHash(seed, 2));
+            for (int k = 0; k < pieces; k++)
+            {
+                float u = (k + 0.5f) / pieces;
+                Vector3 topMid = Vector3.Lerp(pA, pB, u) - Vector3.up * (Mathf.Sin(u * Mathf.PI) * 0.14f);
+                float halfW = 0.20f + 0.14f * SceneryNoise.Hash(seed, k, 13);
+                float dropH = 0.55f + 0.38f * SceneryNoise.Hash(seed, k, 29);
+                Color col = palette[ModHash(seed + k * 7, palette.Length)];
+                Color colBot = Palette.Darker(col, 0.18f);
+
+                Vector3 tL = topMid - along * halfW;
+                Vector3 tR = topMid + along * halfW;
+                Vector3 bL = tL - Vector3.up * dropH + faceFwd * 0.04f;
+                Vector3 bR = tR - Vector3.up * dropH + faceFwd * 0.04f;
+
+                // Double-sided hanging cloth sheet.
+                b.SurfaceShade = 0f;
+                b.AddFlatQuad(bR, tR, tL, bL, colBot, col, col, colBot);
+                b.SurfaceShade = 0.25f;
+                b.AddFlatQuad(bL, tL, tR, bR, colBot, col, col, colBot);
+            }
+            b.SurfaceShade = 0f;
+        }
+
+        static void AddSmallWallFootCluster(SceneryMeshBuilder b, Vector3 pos, Vector3 along, Vector3 outFwd, int seed)
+        {
+            // Lean ~30-tri mix of dusty weathered wooden crate, muted terracotta clay pot & burlap sack.
+            Color crateCol = new Color(0.50f, 0.39f, 0.26f);
+            Color crateDark = Palette.Darker(crateCol, 0.32f);
+            Color clayCol = new Color(0.58f, 0.42f, 0.30f);
+            Color clayDark = Palette.Darker(clayCol, 0.32f);
+            Color sackCol = new Color(0.64f, 0.57f, 0.43f);
+            Color sackDark = Palette.Darker(sackCol, 0.32f);
+
+            int kind = ModHash(seed, 3);
+            if (kind == 0 || kind == 2)
+            {
+                // Small wooden storage crate (10 tris).
+                b.Surface = RealLook.Planks;
+                b.SurfaceTint = 0.35f;
+                b.SurfaceTurn = false;
+                b.SurfaceShade = 0.35f;
+                Vector3 cp = pos - along * 0.38f;
+                b.AddStoneBlock(cp, outFwd, halfWidth: 0.36f, height: 0.44f, halfLength: 0.28f, topTaper: 0.98f,
+                    sideCol: crateCol, topCol: Palette.Lighter(crateCol, 0.08f), baseAOCol: crateDark);
+            }
+
+            // Clay water/storage pot (10 tris, Plaster with terracotta tint 0.1).
+            b.Surface = RealLook.Plaster;
+            b.SurfaceTint = 0.1f;
+            b.SurfaceTurn = false;
+            b.SurfaceShade = 0.35f;
+            Vector3 pp = pos + along * 0.28f;
+            b.AddStoneBlock(pp, outFwd, halfWidth: 0.22f, height: 0.50f, halfLength: 0.22f, topTaper: 0.72f,
+                sideCol: clayCol, topCol: Palette.Lighter(clayCol, 0.10f), baseAOCol: clayDark);
+
+            if (kind == 1 || kind == 2)
+            {
+                // Slumped burlap grain sack (10 tris, Linen tint 0.0).
+                b.Surface = RealLook.Linen;
+                b.SurfaceTint = 0.0f;
+                b.SurfaceTurn = false;
+                b.SurfaceShade = 0.35f;
+                Vector3 sp = pos + along * (kind == 1 ? -0.32f : 0.76f) + outFwd * 0.12f;
+                b.AddStoneBlock(sp, outFwd, halfWidth: 0.28f, height: 0.56f, halfLength: 0.24f, topTaper: 0.62f,
+                    sideCol: sackCol, topCol: Palette.Lighter(sackCol, 0.08f), baseAOCol: sackDark);
+            }
+            b.SurfaceShade = 0f;
+        }
+
+        /// <summary>Scattered cluster of 2..3 small dusty limestone/sandstone pebbles &amp; rubble chunks at a kerb or wall foot.</summary>
+        static void AddJoinStones(SceneryMeshBuilder b, Vector3 center, Vector3 along, Vector3 outward, int seed)
+        {
+            b.Surface = RealLook.StoneBlock;
+            b.SurfaceTint = 0.55f;
+            b.SurfaceTurn = false;
+            b.SurfaceShade = 0.22f;
+
+            int count = 2 + ModHash(seed, 2); // 2..3 small stones = 20..30 tris
+            for (int k = 0; k < count; k++)
+            {
+                float aOff = (SceneryNoise.Hash(seed, k, 13) - 0.5f) * 0.75f;
+                float oOff = SceneryNoise.Hash(seed, k, 29) * 0.28f;
+                Vector3 p = center + along * aOff + outward * oOff - Vector3.up * 0.015f;
+                float hw = 0.065f + 0.055f * SceneryNoise.Hash(seed, k, 41);
+                float hl = 0.055f + 0.050f * SceneryNoise.Hash(seed, k, 53);
+                float h  = 0.050f + 0.045f * SceneryNoise.Hash(seed, k, 67);
+                float yaw = SceneryNoise.Hash(seed, k, 79) * Mathf.PI;
+                Vector3 sFwd = along * Mathf.Cos(yaw) + outward * Mathf.Sin(yaw);
+
+                float shade = 0.85f + 0.22f * SceneryNoise.Hash(seed, k, 97);
+                Color stoneC = new Color(0.62f * shade, 0.58f * shade, 0.51f * shade, 1f);
+                b.AddStoneBlock(p, sFwd, halfWidth: hw, height: h, halfLength: hl, topTaper: 0.68f,
+                    sideCol: stoneC, topCol: Palette.Lighter(stoneC, 0.08f), baseAOCol: Palette.Darker(stoneC, 0.28f));
+            }
+            b.SurfaceShade = 0f;
+        }
+
+        /// <summary>Small tuft of 6 dry dusty Baghdad roadside weeds/grass blades poking from a wall or kerb crack (12 tris).</summary>
+        static void AddDryWeedTuft(SceneryMeshBuilder b, Vector3 rootPos, float scale, int seed)
+        {
+            b.Surface = 0;
+            b.SurfaceTint = 0f;
+            b.SurfaceTurn = false;
+            b.SurfaceShade = 0.12f;
+
+            Color dryRoot = new Color(0.42f, 0.39f, 0.25f, 0.86f); // dusty olive-straw base (wind alpha < 0.95)
+            Color dryTip  = new Color(0.62f, 0.55f, 0.36f, 0.42f); // sun-bleached dry weed tip
+            Color dryBack = new Color(0.35f, 0.32f, 0.20f, 0.80f);
+
+            const int blades = 6;
+            for (int k = 0; k < blades; k++)
+            {
+                float az = (k / (float)blades) * (Mathf.PI * 2f) + SceneryNoise.Hash(seed, k, 17) * 0.75f;
+                Vector3 radial = new Vector3(Mathf.Cos(az), 0f, Mathf.Sin(az));
+                Vector3 side = new Vector3(-radial.z, 0f, radial.x);
+
+                float h = (0.15f + 0.14f * SceneryNoise.Hash(seed, k, 31)) * scale;
+                float lean = (0.07f + 0.11f * SceneryNoise.Hash(seed, k, 47)) * scale;
+                float bw = (0.022f + 0.012f * SceneryNoise.Hash(seed, k, 61)) * scale;
+
+                Vector3 baseC = rootPos + radial * (0.03f * scale) - Vector3.up * 0.01f;
+                Vector3 pL = baseC - side * bw;
+                Vector3 pR = baseC + side * bw;
+                Vector3 pTip = baseC + Vector3.up * h + radial * lean;
+
+                // Two-sided dry weed blade (2 tris per blade = 12 tris per tuft).
+                b.AddFlatTriangle(pL, pR, pTip, dryRoot, dryRoot, dryTip, normalUpBias: 0.35f);
+                b.AddFlatTriangle(pR, pL, pTip, dryBack, dryBack, dryTip, normalUpBias: 0.35f);
+            }
+            b.SurfaceShade = 0f;
+        }
+
+        static void AddDustDriftMound(SceneryMeshBuilder b, TrackField field, int groundSeed,
+                                      Vector3 baseCenter, Vector3 along, Vector3 outward,
+                                      float halfLen, float width, float height)
+        {
+            // Smooth feathered pale dusty-tan wind-blown drift against a wall (12 tris, SandyGround, SurfaceTint 0).
+            // Every outer rim & tip vertex sits flush on TrackTerrain with exact ground colour, Vector3.up normal,
+            // SandyGround surface id and matching world-XZ UVs so the heap outline dissolves cleanly into the verge.
+            Vector3 f = new Vector3(along.x, 0f, along.z);
+            if (f.sqrMagnitude < 1e-6f) f = Vector3.forward;
+            f.Normalize();
+            Vector3 o = new Vector3(outward.x, 0f, outward.z);
+            if (o.sqrMagnitude < 1e-6f) o = Vector3.right;
+            o.Normalize();
+            // Ensure Cross(f, o).y > 0 for consistent upward (+Y) front-face winding.
+            if (Vector3.Cross(f, o).y < 0f) f = -f;
+
+            // 3 rows outward (0 = wall bank, 1 = soft belly, 2 = feathered ground rim) x 4 lengthwise stations.
+            float[] sFracs = { -1.0f, -0.44f, 0.44f, 1.0f };
+            float[] rOut   = { 0.0f, width * 0.48f, width };
+            float[,] hScale =
+            {
+                { 0.0f, 1.00f, 0.92f, 0.0f },
+                { 0.0f, 0.48f, 0.44f, 0.0f },
+                { 0.0f, 0.00f, 0.00f, 0.0f }
+            };
+
+            var pts  = new Vector3[3, 4];
+            var nrms = new Vector3[3, 4];
+            var cols = new Color[3, 4];
+            var uvs  = new Vector2[3, 4];
+
+            Color paleDust = new Color(0.775f, 0.728f, 0.642f); // pale neutral dusty tan (never orange)
+            Vector3 slopeN = Vector3.Lerp(Vector3.up, o, 0.22f).normalized;
+            Vector3 wallN  = Vector3.Lerp(Vector3.up, o, 0.28f).normalized;
+
+            for (int r = 0; r < 3; r++)
+            {
+                for (int s = 0; s < 4; s++)
+                {
+                    float sScale = (r == 1 && (s == 0 || s == 3)) ? 0.92f : (r == 2 && (s == 0 || s == 3) ? 0.78f : 1.0f);
+                    float alongOff = sFracs[s] * halfLen * sScale;
+                    float outOff = rOut[r];
+                    Vector3 xz = baseCenter + f * alongOff + o * outOff;
+                    float gY = field.SampleVisualY(xz.x, xz.z);
+                    float hs = hScale[r, s];
+                    float y = gY + 0.004f + height * hs;
+
+                    pts[r, s] = new Vector3(xz.x, y, xz.z);
+                    uvs[r, s] = new Vector2(xz.x, xz.z);
+
+                    Color gCol = TrackTerrain.SampleRealRiversideGroundColor(xz.x, xz.z, groundSeed);
+                    if (hs <= 0.001f)
+                    {
+                        // Outer feathered rim & tips: exact ground colour and flat upward normal.
+                        cols[r, s] = gCol;
+                        nrms[r, s] = Vector3.up;
+                    }
+                    else if (r == 0)
+                    {
+                        // Inner crest banked into the brick wall: pale dusty tan slightly shaded by the wall.
+                        Color crest = Color.Lerp(gCol, paleDust, 0.25f);
+                        cols[r, s] = new Color(crest.r * 0.92f, crest.g * 0.92f, crest.b * 0.92f, 1f);
+                        nrms[r, s] = wallN;
+                    }
+                    else
+                    {
+                        // Sunlit heap belly: pale dusty tan matching the dry ground tone.
+                        cols[r, s] = Color.Lerp(gCol, paleDust, 0.30f);
+                        nrms[r, s] = slopeN;
+                    }
+                }
+            }
+
+            b.Surface = RealLook.SandyGround;
+            b.SurfaceTint = 0.0f; // keep neutral pale dusty tan (never pull toward orange SandyGround photo mean)
+            b.SurfaceTurn = false;
+            b.SurfaceShade = 0.0f;
+
+            for (int r = 0; r < 2; r++)
+            {
+                for (int s = 0; s < 3; s++)
+                {
+                    b.AddSmoothQuadWithUV(
+                        pts[r, s], pts[r, s + 1], pts[r + 1, s + 1], pts[r + 1, s],
+                        nrms[r, s], nrms[r, s + 1], nrms[r + 1, s + 1], nrms[r + 1, s],
+                        cols[r, s], cols[r, s + 1], cols[r + 1, s + 1], cols[r + 1, s],
+                        uvs[r, s], uvs[r, s + 1], uvs[r + 1, s + 1], uvs[r + 1, s]);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Zero-allocation exact-distance LOD switcher for real-look Baghdad date palms.
+    /// Switches between detailed near crowns and finer far crowns at exactly 55 m from the active
+    /// rendering camera via <see cref="RenderPipelineManager.beginCameraRendering"/>, independent of
+    /// <see cref="QualitySettings.lodBias"/> or camera FOV. Shadows always stay on the far mesh.
+    /// </summary>
+    internal sealed class RiversidePalmLodController : MonoBehaviour
+    {
+        const float SwitchDistSq = 55f * 55f;
+
+        struct Entry
+        {
+            public Vector3 Pos;
+            public MeshRenderer NearMr;
+            public MeshRenderer FarMr;
+        }
+
+        readonly List<Entry> _pending = new List<Entry>(64);
+        Entry[] _entries;
+
+        public void Register(Vector3 crownCenter, MeshRenderer nearMr, MeshRenderer farMr)
+        {
+            if (nearMr == null || farMr == null) return;
+            _pending.Add(new Entry { Pos = crownCenter, NearMr = nearMr, FarMr = farMr });
+        }
+
+        public void FinalizeEntries()
+        {
+            _entries = _pending.ToArray();
+            _pending.Clear();
+            Camera cam = Camera.main;
+            if (cam != null)
+                ApplyForPosition(cam.transform.position);
+            else
+                ApplyInitial();
+        }
+
+        void OnEnable()
+        {
+            RenderPipelineManager.beginCameraRendering += OnBeginCameraRendering;
+        }
+
+        void OnDisable()
+        {
+            RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
+        }
+
+        void OnBeginCameraRendering(ScriptableRenderContext ctx, Camera cam)
+        {
+            if (_entries == null || cam == null) return;
+            if (cam.cameraType != CameraType.Game && cam.cameraType != CameraType.SceneView) return;
+            ApplyForPosition(cam.transform.position);
+        }
+
+        void ApplyInitial()
+        {
+            if (_entries == null) return;
+            for (int i = 0; i < _entries.Length; i++)
+            {
+                if (_entries[i].NearMr != null) _entries[i].NearMr.enabled = false;
+                if (_entries[i].FarMr != null) _entries[i].FarMr.enabled = true;
+            }
+        }
+
+        void ApplyForPosition(Vector3 camPos)
+        {
+            for (int i = 0; i < _entries.Length; i++)
+            {
+                Entry e = _entries[i];
+                if (e.NearMr == null || e.FarMr == null) continue;
+                float dx = e.Pos.x - camPos.x;
+                float dy = e.Pos.y - camPos.y;
+                float dz = e.Pos.z - camPos.z;
+                bool useNear = (dx * dx + dy * dy + dz * dz) <= SwitchDistSq;
+                if (e.NearMr.enabled != useNear) e.NearMr.enabled = useNear;
+                if (e.FarMr.enabled == useNear) e.FarMr.enabled = !useNear;
             }
         }
     }

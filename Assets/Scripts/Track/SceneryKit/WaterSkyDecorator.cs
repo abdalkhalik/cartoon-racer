@@ -36,7 +36,8 @@ namespace CartoonRacer
 
         internal static Material GetWaterMaterial(TrackDefinition def)
         {
-            string key = def != null ? def.Name : "WaterDefault";
+            bool isRealTigris = RealLook.ActiveFor(def);
+            string key = (def != null ? def.Name : "WaterDefault") + (isRealTigris ? "_RealTigris" : string.Empty);
             Material existing;
             if (WaterMaterials.TryGetValue(key, out existing) && existing != null)
                 return existing;
@@ -58,6 +59,36 @@ namespace CartoonRacer
             mat.enableInstancing = true;
             if (mat.HasProperty("_RippleNormalMap"))
                 mat.SetTexture("_RippleNormalMap", FXTextures.WaterRippleNormal);
+
+            if (isRealTigris)
+            {
+                // Afternoon Tigris river: earthy green-brown (#5b6046 deep via _AccentColor + #7c7a58 shallow,
+                // darkened slightly for afternoon sun/exposure), visible long thin ripples, restrained Fresnel
+                // (power 4, strength 0.62) with muted blue-grey sky tint so mid-river reads ~55% water / ~45% mirror.
+                mat.SetColor("_ShallowColor", new Color(0.390f, 0.390f, 0.260f));
+                mat.SetColor("_DeepColor", new Color(0.360f, 0.240f, 0.010f));
+                mat.SetColor("_AccentColor", new Color(0.220f, 0.250f, 0.140f));
+                mat.SetColor("_SkyTintColor", new Color(0.600f, 0.660f, 0.680f));
+                mat.SetColor("_FoamColor", new Color(0.700f, 0.680f, 0.580f));
+                mat.SetColor("_SunGlintColor", new Color(1.000f, 0.860f, 0.580f));
+                mat.SetFloat("_WaveAmp", 0.0f);
+                mat.SetFloat("_WaveFreq", 0.10f);
+                mat.SetFloat("_WaveSpeed", 0.45f);
+                mat.SetFloat("_RippleScale", 0.044f);
+                mat.SetFloat("_RippleStrength", 0.48f);
+                mat.SetVector("_RippleSpeedA", new Vector4(0.022f, 0.004f, 0f, 0f));
+                mat.SetVector("_RippleSpeedB", new Vector4(0.014f, -0.005f, 0f, 0f));
+                mat.SetFloat("_FresnelPower", 4.0f);
+                mat.SetFloat("_FresnelStrength", 0.62f);
+                mat.SetFloat("_GlintPower", 54f);
+                mat.SetFloat("_GlintIntensity", 0.78f);
+                mat.SetFloat("_FoamScale", 0.14f);
+                mat.SetFloat("_FoamSpeed", 0.16f);
+                mat.SetFloat("_FoamStrength", 0.08f);
+
+                WaterMaterials[key] = mat;
+                return mat;
+            }
 
             bool isThunderBay = def != null && (def.Name == "Thunder Bay" || def.Theme == TrackTheme.SunnyMeadow);
             bool isChocoRapids = def != null && def.Name == "Choco Rapids";

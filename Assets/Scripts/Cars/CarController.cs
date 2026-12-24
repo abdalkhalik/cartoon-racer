@@ -153,6 +153,13 @@ namespace CartoonRacer
         public bool[] WheelOffRoad { get { return _wheelOffRoad; } }
         public float[] WheelCompression { get { return _wheelCompression01; } }
         public Vector3 GroundNormal { get { return _groundNormal; } }
+        public Vector3 AccelLocal { get { return _accelLocal; } }
+        public float Bump { get { return _bump; } }
+        public float YawRate { get { return _yawRate; } }
+        public float LandImpact { get { return _landImpact; } }
+        public Vector3 HitLocal { get { return _hitLocal; } }
+        public float BendAheadDeg { get { return _bendAheadDeg; } }
+        public bool HasBendAhead { get { return _hasBendAhead; } }
         public float AssistStrength { get { return IsPlayer ? PhysicsSettings.PlayerAssist : 1f; } }
         bool UseTyreModel { get { return Vehicle == VehicleType.Car && PhysicsSettings.UseTyreModel; } }
         public bool OwnsDynamics
@@ -243,6 +250,20 @@ namespace CartoonRacer
         Vector3 _hitLocal;
         bool _celebrate;
         bool _dejected;
+
+        // Visual-only real-look telemetry (active only when RealLook.Active; never affects physics).
+        Vector3 _accelLocal;
+        Vector3 _rawAccelLocal;
+        Vector3 _accelPrevVel;
+        Vector3 _visualPrevPos;
+        float _accelPrevFixedTime;
+        bool _accelInit;
+        float _prevAvgComp;
+        float _bump;
+        float _yawRate;
+        float _bendAheadDeg;
+        bool _hasBendAhead;
+        int _bendWpHint = -1;
 
         // Preallocated per-wheel contact buffers for the tyre model (0,1 = front, 2,3 = rear).
         readonly bool[] _wheelGrounded = new bool[4];
@@ -551,6 +572,11 @@ namespace CartoonRacer
                 if (_hitLocal.sqrMagnitude < 1e-6f) _hitLocal = Vector3.zero;
             }
 
+            if (RealLook.Active)
+                UpdateRealTelemetry(dt);
+            else if (_accelInit)
+                ClearRealTelemetry();
+
             _riderState.Vehicle = Vehicle;
             _riderState.Steer = _riderSteer;
             _riderState.Throttle = rawThrottle;
@@ -567,6 +593,9 @@ namespace CartoonRacer
             _riderState.TumbleTime = TumbleTime;
             _riderState.Celebrate = _celebrate;
             _riderState.Dejected = _dejected;
+            _riderState.AccelLocal = _accelLocal;
+            _riderState.Bump = _bump;
+            _riderState.YawRate = _yawRate;
 
             if (Visual != null)
             {
@@ -585,6 +614,150 @@ namespace CartoonRacer
                 Visual.ApplyBank(bankSteer, bankVertVel, bankRollDeg, dt);
                 Visual.UpdateDriver(in _riderState, dt);
             }
+        }
+
+        void ClearRealTelemetry()
+        {
+            _accelInit = false;
+            _accelLocal = Vector3.zero;
+            _rawAccelLocal = Vector3.zero;
+            _prevAvgComp = 0f;
+            _bump = 0f;
+            _yawRate = 0f;
+            _bendAheadDeg = 0f;
+            _hasBendAhead = false;
+            _bendWpHint = -1;
+        }
+
+        void UpdateRealTelemetry(float dt)
+        {
+            float safeDt = dt > 0f ? Mathf.Min(dt, 0.05f) : 0f;
+            Vector3 pos = transform.position;
+
+            if (_accelInit && (pos - _visualPrevPos).sqrMagnitude > 25f)
+            {
+                ClearRealTelemetry();
+                if (Visual != null) Visual.ResetBodyMotion();
+            }
+            _visualPrevPos = pos;
+
+            if (Body != null)
+            {
+                float fixedNow = Time.fixedTime;
+                Vector3 velNow = Body.linearVelocity;
+                if (!_accelInit)
+                {
+                    _accelInit = true;
+                    _accelPrevVel = velNow;
+                    _accelPrevFixedTime = fixedNow;
+                    _rawAccelLocal = Vector3.zero;
+                    _accelLocal = Vector3.zero;
+                }
+                else
+                {
+                    float fixedDt = fixedNow - _accelPrevFixedTime;
+                    if (fixedDt > 0.0001f)
+                    {
+                        if (fixedDt < 0.25f)
+                        {
+                            Vector3 worldAccel = (velNow - _accelPrevVel) / fixedDt;
+                            Vector3 localA = transform.InverseTransformDirection(worldAccel);
+                            localA.x = Mathf.Clamp(localA.x, -14f, 14f);
+                            localA.y = Mathf.Clamp(localA.y, -14f, 14f);
+                            localA.z = Mathf.Clamp(localA.z, -14f, 14f);
+                            _rawAccelLocal = localA;
+                        }
+                        else
+                        {
+                            _rawAccelLocal = Vector3.zero;
+                        }
+                        _accelPrevVel = velNow;
+                        _accelPrevFixedTime = fixedNow;
+                    }
+                }
+
+                if (safeDt > 0f)
+                {
+                    // 12 Hz first-order low-pass filter (2 * pi * 12 = 75.39822 rad/s)
+                    float lpAlpha = 1f - Mathf.Exp(-75.39822f * safeDt);
+                    _accelLocal = Vector3.Lerp(_accelLocal, _rawAccelLocal, lpAlpha);
+                }
+                _accelLocal.x = Mathf.Clamp(_accelLocal.x, -14f, 14f);
+                _accelLocal.y = Mathf.Clamp(_accelLocal.y, -14f, 14f);
+                _accelLocal.z = Mathf.Clamp(_accelLocal.z, -14f, 14f);
+
+                _yawRate = Vector3.Dot(Body.angularVelocity, transform.up);
+            }
+            else
+            {
+                _accelLocal = Vector3.zero;
+                _rawAccelLocal = Vector3.zero;
+                _yawRate = 0f;
+            }
+
+            // Vertical shock (0..1) from suspension jump, vertical acceleration and landings
+            float avgComp = 0.25f * (_wheelCompression01[0] + _wheelCompression01[1]
+                                   + _wheelCompression01[2] + _wheelCompression01[3]);
+            float compJump = safeDt > 0.0001f ? Mathf.Max(0f, (avgComp - _prevAvgComp) / safeDt) * 0.22f : 0f;
+            _prevAvgComp = avgComp;
+            float vertShock = Mathf.Clamp01(Mathf.Abs(_rawAccelLocal.y) / 14f);
+            float bumpTarget = Mathf.Clamp01(Mathf.Max(Mathf.Max(vertShock, compJump), _landImpact));
+            if (bumpTarget > _bump)
+                _bump = bumpTarget;
+            else if (safeDt > 0f)
+                _bump = Mathf.Lerp(_bump, 0f, 1f - Mathf.Exp(-10f * safeDt));
+            if (_bump < 0.001f) _bump = 0f;
+
+            // Smoothed upcoming track bend so the driver looks into corners before turning in
+            WaypointTrack wp = TrackRef;
+            if (wp == null && RaceManager.Instance != null && RaceManager.Instance.Track != null)
+                wp = RaceManager.Instance.Track.Waypoints;
+
+            if (wp != null && wp.Count >= 12)
+            {
+                int idx = wp.NearestIndex(pos, _bendWpHint, 24);
+                if (_bendWpHint >= 0 && (wp.Point(idx) - pos).sqrMagnitude > 900f)
+                    idx = wp.NearestIndex(pos, -1, 0);
+                _bendWpHint = idx;
+
+                Vector3 carFwd = transform.forward;
+                carFwd.y = 0f;
+                Vector3 wpFwdNow = wp.Forward(idx);
+                wpFwdNow.y = 0f;
+
+                if (carFwd.sqrMagnitude > 0.001f && wpFwdNow.sqrMagnitude > 0.001f)
+                {
+                    carFwd.Normalize();
+                    wpFwdNow.Normalize();
+                    if (Vector3.Dot(carFwd, wpFwdNow) > 0.35f)
+                    {
+                        int lookSteps = Mathf.RoundToInt(Mathf.Lerp(4f, 11f, SpeedFactor));
+                        int midSteps = Mathf.Max(2, lookSteps / 2);
+                        Vector3 fwdMid = wp.Forward(idx + midSteps);
+                        Vector3 fwdFar = wp.Forward(idx + lookSteps);
+                        fwdMid.y = 0f;
+                        fwdFar.y = 0f;
+
+                        Vector3 blendAhead = fwdMid * 0.45f + fwdFar * 0.55f;
+                        float targetBend = 0f;
+                        if (blendAhead.sqrMagnitude > 0.001f)
+                        {
+                            float signedDeg = Vector3.SignedAngle(carFwd, blendAhead.normalized, Vector3.up);
+                            float moveGate = Mathf.Clamp01(Mathf.Abs(ForwardSpeed) / 4f);
+                            targetBend = Mathf.Clamp(signedDeg * 0.85f * moveGate, -32f, 32f);
+                        }
+                        _bendAheadDeg = safeDt > 0f
+                            ? Mathf.Lerp(_bendAheadDeg, targetBend, 1f - Mathf.Exp(-6f * safeDt))
+                            : targetBend;
+                        _hasBendAhead = true;
+                        return;
+                    }
+                }
+            }
+
+            _hasBendAhead = false;
+            if (safeDt > 0f)
+                _bendAheadDeg = Mathf.Lerp(_bendAheadDeg, 0f, 1f - Mathf.Exp(-6f * safeDt));
         }
 
         void TickTimers(float dt)

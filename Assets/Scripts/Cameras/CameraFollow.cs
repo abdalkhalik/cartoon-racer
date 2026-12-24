@@ -89,8 +89,87 @@ namespace CartoonRacer
         const float BoostOutRate = 2.4f;              // 1/s: slow lingering boost fade-out (~0.95 s)
 
         const float MaxLandingDip = 0.25f;            // m: max short vertical dip on hard landing
+        const float RealMaxLandingDip = 0.18f;        // m: damped vertical dip for real-look ground vehicles
         const float LandingDipPeakTime = 0.085f;      // s: time to peak downward dip (impulse response)
         const float LandingDipMaxDuration = 0.65f;    // s: cutoff where residual dip snaps cleanly to 0
+
+        // Real-look heavy boom camera constants (active only when RealLook.Active on ground vehicles)
+        const float RealBoomFreqHz = 2.2f;            // Hz: heavy boom spring natural frequency
+        const float RealBoomDamping = 0.75f;          // ratio: weighty boom damping
+        const float RealBrakeForwardM = 0.35f;        // m: camera swings closer under braking
+        const float RealBrakeDipDeg = 0.8f;           // deg: subtle downward pitch dip under braking
+        const float RealPowerBackM = 0.45f;           // m: camera falls back under power
+        const float RealLatLagMaxM = 0.30f;           // m: lateral lag to outside of bend
+        const float RealCarRollMaxDeg = 1.6f;         // deg: camera roll into the bend for cars
+        const float RealTopHeightCutFrac = 0.12f;     // fraction: 12% lower at top speed
+        const float RealTopLookLowerM = 0.45f;        // m: slightly lower look point so road rushes by
+        const float RealTopFovAddDeg = 4.0f;          // deg: wider FOV at top speed
+        const float RealNoiseStandDeg = 0.05f;        // deg: hand-held noise floor at standstill
+        const float RealNoiseTopDeg = 0.18f;          // deg: hand-held noise ceiling at top speed
+        const float RealRumbleStartSpeed = 0.70f;     // fraction: speed threshold for stone-paving rumble
+        const float RealRumbleMaxDeg = 0.10f;         // deg: peak 9..14 Hz stone-paving rumble
+        const float RealHitKickFreqHz = 5.5f;         // Hz: directional hit-kick spring frequency
+        const float RealHitKickDamping = 0.45f;       // ratio: directional hit-kick spring damping
+        const float RealHitKickVelFactor = 60.28f;    // 1/s: unit impulse velocity yielding exact peak 1.0
+        const float RealTwoPi = 6.2831853f;
+
+        struct BoomSpringFloat
+        {
+            public float Value;
+            public float Velocity;
+
+            public float Step(float target, float freqHz, float dampingRatio, float dt)
+            {
+                if (dt <= 0f) return Value;
+                float omega = RealTwoPi * freqHz;
+                float k = omega * omega;
+                float c = 2f * dampingRatio * omega;
+                int steps = dt > 0.0084f ? Mathf.Min(6, Mathf.CeilToInt(dt * 120f)) : 1;
+                float h = dt / steps;
+                for (int i = 0; i < steps; i++)
+                {
+                    float acc = k * (target - Value) - c * Velocity;
+                    Velocity += acc * h;
+                    Value += Velocity * h;
+                }
+                return Value;
+            }
+
+            public void Reset(float v = 0f)
+            {
+                Value = v;
+                Velocity = 0f;
+            }
+        }
+
+        struct BoomSpringVec3
+        {
+            public Vector3 Value;
+            public Vector3 Velocity;
+
+            public Vector3 Step(Vector3 target, float freqHz, float dampingRatio, float dt)
+            {
+                if (dt <= 0f) return Value;
+                float omega = RealTwoPi * freqHz;
+                float k = omega * omega;
+                float c = 2f * dampingRatio * omega;
+                int steps = dt > 0.0084f ? Mathf.Min(6, Mathf.CeilToInt(dt * 120f)) : 1;
+                float h = dt / steps;
+                for (int i = 0; i < steps; i++)
+                {
+                    Vector3 acc = k * (target - Value) - c * Velocity;
+                    Velocity += acc * h;
+                    Value += Velocity * h;
+                }
+                return Value;
+            }
+
+            public void Reset()
+            {
+                Value = Vector3.zero;
+                Velocity = Vector3.zero;
+            }
+        }
 
         const float BikeRollFraction = 0.18f;         // unitless: bike camera roll share of LeanDeg
         const float BikeMaxRollDeg = 5.0f;            // deg: bike camera roll cap
@@ -155,6 +234,32 @@ namespace CartoonRacer
         float _shake;
         float _shakeDecay = 2.4f;
 
+        // Real-look boom, hand-held noise, stone-paving rumble & directional hit-kick state
+        BoomSpringFloat _boomLonSpring;
+        BoomSpringFloat _boomLatSpring;
+        BoomSpringVec3 _hitKickPosSpring;
+        BoomSpringVec3 _hitKickRotSpring;
+        float _pendingKickAmount;
+        float _pavingSmooth;
+        Quaternion _baseRot = Quaternion.identity;
+        bool _hasBaseRot;
+        readonly float[] _handheldPhase = new float[9];
+        readonly float[] _rumblePhase = new float[6];
+
+        static readonly float[] HandheldFreqs =
+        {
+            0.73f, 1.31f, 2.17f, // pitch X (0.7..2.3 Hz)
+            0.89f, 1.57f, 2.29f, // yaw   Y (0.7..2.3 Hz)
+            0.79f, 1.43f, 1.97f  // roll  Z (0.7..2.3 Hz)
+        };
+
+        static readonly float[] RumbleFreqs =
+        {
+            9.4f, 13.7f,  // pitch X (9..14 Hz)
+            10.3f, 12.9f, // yaw   Y (9..14 Hz)
+            11.1f, 13.3f  // roll  Z (9..14 Hz)
+        };
+
         Vector3 _headingFwd = Vector3.forward;
         Vector3 _lastTargetPos;
         float _smoothY;
@@ -212,6 +317,7 @@ namespace CartoonRacer
             _camRollDeg = 0f;
             _landDipPeak = 0f;
             _landDipTimer = -1f;
+            ResetRealCameraState();
             _orbitCenter = center;
             _orbitRadius = radius;
             _orbitHeight = height;
@@ -261,14 +367,19 @@ namespace CartoonRacer
             _aspectInitialized = true;
             _wpHint = -1;
             _followInitialized = true;
+            ResetRealCameraState();
+
+            bool useRealGround = RealLook.Active && !isPlane && !isWater;
 
             float baseFov = Mathf.Lerp(profile.FovStand, profile.FovTop, _speedT) + _boostT * BoostFovAdd;
+            if (useRealGround) baseFov += RealTopFovAddDeg * _speedT;
             float effectiveFov, distScale, heightScale;
             ComputeNarrowScreenAdaptation(baseFov, out effectiveFov, out distScale, out heightScale);
             if (_cam != null) _cam.fieldOfView = effectiveFov;
 
             float dist = (Mathf.Lerp(profile.DistStand, profile.DistTop, _speedT) + _boostT * BoostDistAdd) * distScale;
             float camHeight = profile.CenterY + (profile.Height - profile.CenterY) * heightScale;
+            if (useRealGround) camHeight *= (1f - RealTopHeightCutFrac * _speedT);
             float nominalDy = Mathf.Max(0.1f, camHeight - profile.CenterY);
             float back = Mathf.Sqrt(Mathf.Max(0.25f, dist * dist - nominalDy * nominalDy));
 
@@ -290,14 +401,34 @@ namespace CartoonRacer
             transform.position = placedPos;
 
             Vector3 lookPoint = ComputeLookPoint(targetPos, desiredCamPos.y, camHeight, _headingFwd, profile, back, effectiveFov, 0f, 0f);
+            if (useRealGround) lookPoint.y -= RealTopLookLowerM * _speedT;
             Vector3 lookDir = lookPoint - transform.position;
             if (lookDir.sqrMagnitude < 0.0001f) lookDir = _headingFwd;
             transform.rotation = Quaternion.LookRotation(lookDir, Vector3.up);
+            _baseRot = transform.rotation;
+            _hasBaseRot = true;
+        }
+
+        void ResetRealCameraState()
+        {
+            _boomLonSpring.Reset(0f);
+            _boomLatSpring.Reset(0f);
+            _hitKickPosSpring.Reset();
+            _hitKickRotSpring.Reset();
+            _pendingKickAmount = 0f;
+            _pavingSmooth = 0f;
+            _hasBaseRot = false;
         }
 
         public void Shake(float amount)
         {
-            _shake = Mathf.Clamp01(Mathf.Max(_shake, amount));
+            float clamped = Mathf.Clamp01(amount);
+            if (RealLook.Active)
+            {
+                _pendingKickAmount = Mathf.Max(_pendingKickAmount, clamped);
+                return;
+            }
+            _shake = Mathf.Clamp01(Mathf.Max(_shake, clamped));
         }
 
         void SyncCarHook()
@@ -327,7 +458,10 @@ namespace CartoonRacer
             if (impact <= 0.01f) return;
 
             float currentDip = EvaluateLandingDip();
-            float newPeak = impact * MaxLandingDip;
+            float maxDip = (RealLook.Active && _car.Vehicle != VehicleType.Plane && !_car.Vehicle.IsWater())
+                ? RealMaxLandingDip
+                : MaxLandingDip;
+            float newPeak = impact * maxDip;
             _landDipPeak = Mathf.Max(currentDip, newPeak);
             _landDipTimer = 0f;
         }
@@ -371,7 +505,9 @@ namespace CartoonRacer
             bool isPlane = vehicle == VehicleType.Plane;
             bool isWater = vehicle.IsWater();
             bool isBike = vehicle == VehicleType.Bike;
+            bool isCar = vehicle == VehicleType.Car;
             bool reduced = FinishReplay.ReducedEffects;
+            bool useRealGround = RealLook.Active && !isPlane && !isWater;
 
             // 1. Smooth horizontal chase heading (turns feel soft while radius stays exact).
             UpdateHeadingForward(dt, false, isPlane);
@@ -386,7 +522,7 @@ namespace CartoonRacer
             _boostT = Mathf.Lerp(_boostT, boostTarget, ExpBlend(boostRate, dt));
             if (_boostT < 0.0005f && boostTarget == 0f) _boostT = 0f;
 
-            // 3. Landing dip impulse (up to 0.25 m from LandImpact; disabled under ReducedEffects).
+            // 3. Landing dip impulse (0.18 m real look / 0.25 m classic; disabled under ReducedEffects).
             float landDip = 0f;
             if (reduced)
             {
@@ -422,23 +558,50 @@ namespace CartoonRacer
             // 5b. Smooth viewport aspect tracking (handles device rotation and split-screen smoothly).
             UpdateSmoothAspect(dt);
 
+            // 5c. Real-look heavy boom springs (longitudinal & lateral lag, halved under ReducedEffects).
+            float boomLonOffset = 0f;
+            float boomLatOffset = 0f;
+            float brakeDipDeg = 0f;
+            Vector3 carAccelLocal = (useRealGround && _car != null) ? _car.AccelLocal : Vector3.zero;
+            if (useRealGround)
+            {
+                float lagScale = reduced ? 0.5f : 1f;
+                float lonTarget = carAccelLocal.z < 0f
+                    ? -Mathf.Clamp((-carAccelLocal.z / 10f) * RealBrakeForwardM, 0f, RealBrakeForwardM)
+                    :  Mathf.Clamp(( carAccelLocal.z / 10f) * RealPowerBackM,    0f, RealPowerBackM);
+                lonTarget *= lagScale;
+
+                float latTarget = Mathf.Clamp((-carAccelLocal.x / 10f) * RealLatLagMaxM, -RealLatLagMaxM, RealLatLagMaxM) * lagScale;
+
+                boomLonOffset = _boomLonSpring.Step(lonTarget, RealBoomFreqHz, RealBoomDamping, dt);
+                boomLatOffset = _boomLatSpring.Step(latTarget, RealBoomFreqHz, RealBoomDamping, dt);
+
+                if (boomLonOffset < 0f)
+                    brakeDipDeg = Mathf.Clamp01(-boomLonOffset / RealBrakeForwardM) * RealBrakeDipDeg;
+            }
+
             // 6. Exact camera position from the per-vehicle table (zero longitudinal speed-lag),
             //    with narrow-screen FOV widening (<= +9 deg) & distance pull-back below aspect 1.9.
             float baseFov = Mathf.Lerp(profile.FovStand, profile.FovTop, _speedT) + _boostT * BoostFovAdd;
+            if (useRealGround) baseFov += RealTopFovAddDeg * _speedT;
             float effectiveFov, distScale, heightScale;
             ComputeNarrowScreenAdaptation(baseFov, out effectiveFov, out distScale, out heightScale);
 
             float dist = (Mathf.Lerp(profile.DistStand, profile.DistTop, _speedT) + _boostT * BoostDistAdd) * distScale;
             float camHeight = profile.CenterY + (profile.Height - profile.CenterY) * heightScale;
+            if (useRealGround) camHeight *= (1f - RealTopHeightCutFrac * _speedT);
             float nominalDy = Mathf.Max(0.1f, camHeight - profile.CenterY);
             float horizDistSq = Mathf.Max(0.25f, dist * dist - nominalDy * nominalDy);
             float clampedLat = Mathf.Clamp(_driftLateral, -Mathf.Sqrt(horizDistSq) * 0.4f, Mathf.Sqrt(horizDistSq) * 0.4f);
             float back = Mathf.Sqrt(Mathf.Max(0.25f, horizDistSq - clampedLat * clampedLat));
 
+            float placedBack = Mathf.Max(1.0f, back + boomLonOffset);
+            float placedLat = clampedLat + boomLatOffset;
+
             Vector3 desiredCamPos = new Vector3(
-                targetPos.x - _headingFwd.x * back + headingRight.x * clampedLat,
+                targetPos.x - _headingFwd.x * placedBack + headingRight.x * placedLat,
                 _smoothY + camHeight - landDip,
-                targetPos.z - _headingFwd.z * back + headingRight.z * clampedLat);
+                targetPos.z - _headingFwd.z * placedBack + headingRight.z * placedLat);
             desiredCamPos.y = ApplyMinGroundHeight(desiredCamPos, targetPos.y, isPlane, isWater);
 
             // 7. Scenery occlusion from vehicle upper half (0.15 s delay, 70% floor unless inside geometry, <=0.5 s ease-out).
@@ -469,18 +632,22 @@ namespace CartoonRacer
             }
             _slopeRad = Mathf.Lerp(_slopeRad, targetSlopeRad, ExpBlend(SlopeSmoothRate, dt));
 
-            // 10. Framing gaze (per-vehicle roof/centre reference + horizon bounds) + bike/plane camera roll.
+            // 10. Framing gaze (per-vehicle roof/centre reference + horizon bounds) + camera roll.
             Vector3 lookPoint = ComputeLookPoint(
                 targetPos, desiredCamPos.y, camHeight, _headingFwd, profile, back, effectiveFov, _lookSide, _slopeRad);
+            if (useRealGround) lookPoint.y -= RealTopLookLowerM * _speedT;
             Vector3 lookDir = lookPoint - transform.position;
             if (lookDir.sqrMagnitude > 0.0001f)
             {
                 Quaternion desiredRot = Quaternion.LookRotation(lookDir, Vector3.up);
+                if (brakeDipDeg > 0.001f)
+                    desiredRot = desiredRot * Quaternion.Euler(brakeDipDeg, 0f, 0f);
+
                 float targetRoll = 0f;
                 float rollRate = BikeRollRate;
                 if (isBike && _car != null)
                 {
-                    targetRoll = _car.IsTumbling
+                    targetRoll = (useRealGround && reduced) || _car.IsTumbling
                         ? 0f
                         : Mathf.Clamp(_car.LeanDeg * BikeRollFraction, -BikeMaxRollDeg, BikeMaxRollDeg);
                     rollRate = BikeRollRate;
@@ -492,20 +659,150 @@ namespace CartoonRacer
                         : Mathf.Clamp(_car.LeanDeg * PlaneRollScale, -PlaneMaxRollDeg, PlaneMaxRollDeg);
                     rollRate = PlaneRollRate;
                 }
+                else if (useRealGround && isCar && !reduced)
+                {
+                    // Cars roll up to 1.6 deg into the bend under real look.
+                    targetRoll = Mathf.Clamp((carAccelLocal.x / 10f) * RealCarRollMaxDeg, -RealCarRollMaxDeg, RealCarRollMaxDeg);
+                    rollRate = 6.5f;
+                }
 
-                _camRollDeg = Mathf.Lerp(_camRollDeg, targetRoll, ExpBlend(rollRate, dt));
+                if (useRealGround && reduced)
+                    _camRollDeg = 0f;
+                else
+                    _camRollDeg = Mathf.Lerp(_camRollDeg, targetRoll, ExpBlend(rollRate, dt));
                 if (Mathf.Abs(_camRollDeg) > 0.001f)
                     desiredRot = desiredRot * Quaternion.Euler(0f, 0f, -_camRollDeg);
 
-                transform.rotation = Quaternion.Slerp(transform.rotation, desiredRot, ExpBlend(RotPolishRate, dt));
+                if (RealLook.Active)
+                {
+                    if (!_hasBaseRot)
+                    {
+                        _baseRot = transform.rotation;
+                        _hasBaseRot = true;
+                    }
+                    _baseRot = Quaternion.Slerp(_baseRot, desiredRot, ExpBlend(RotPolishRate, dt));
+                    transform.rotation = _baseRot;
+                }
+                else
+                {
+                    _hasBaseRot = false;
+                    transform.rotation = Quaternion.Slerp(transform.rotation, desiredRot, ExpBlend(RotPolishRate, dt));
+                }
             }
 
-            // 11. Impact camera shake.
-            if (_shake > 0.001f)
+            // 11. Hand-held noise, stone-paving rumble & directional spring hit kick (RealLook) or classic shake.
+            if (RealLook.Active)
+            {
+                Vector3 extraEuler = Vector3.zero;
+
+                if (useRealGround && !reduced)
+                    extraEuler += EvaluateRealLifeEuler(dt);
+                else if (useRealGround)
+                    _pavingSmooth = 0f;
+
+                Vector3 kickPos, kickEuler;
+                StepRealHitKick(dt, out kickPos, out kickEuler);
+                if (kickPos.sqrMagnitude > 1e-8f)
+                {
+                    Vector3 kicked = transform.position + kickPos;
+                    kicked.y = ApplyMinGroundHeight(kicked, targetPos.y, isPlane, isWater);
+                    transform.position = kicked;
+                }
+                extraEuler += kickEuler;
+
+                if (extraEuler.sqrMagnitude > 1e-8f)
+                    transform.rotation = transform.rotation * Quaternion.Euler(extraEuler);
+            }
+            else if (_shake > 0.001f)
             {
                 transform.position += UnityEngine.Random.insideUnitSphere * (_shake * 0.35f);
                 transform.rotation = transform.rotation * Quaternion.Euler(UnityEngine.Random.insideUnitSphere * (_shake * 2.2f));
                 _shake = Mathf.MoveTowards(_shake, 0f, _shakeDecay * dt);
+            }
+        }
+
+        Vector3 EvaluateRealLifeEuler(float dt)
+        {
+            for (int i = 0; i < 9; i++)
+            {
+                float p = _handheldPhase[i] + RealTwoPi * HandheldFreqs[i] * dt;
+                if (p >= RealTwoPi) p -= RealTwoPi;
+                _handheldPhase[i] = p;
+            }
+            for (int i = 0; i < 6; i++)
+            {
+                float p = _rumblePhase[i] + RealTwoPi * RumbleFreqs[i] * dt;
+                if (p >= RealTwoPi) p -= RealTwoPi;
+                _rumblePhase[i] = p;
+            }
+
+            float handheldAmp = Mathf.Lerp(RealNoiseStandDeg, RealNoiseTopDeg, _speedT);
+            float nx = (0.50f * Mathf.Sin(_handheldPhase[0]) + 0.30f * Mathf.Sin(_handheldPhase[1]) + 0.20f * Mathf.Sin(_handheldPhase[2])) * handheldAmp;
+            float ny = (0.50f * Mathf.Sin(_handheldPhase[3]) + 0.30f * Mathf.Sin(_handheldPhase[4]) + 0.20f * Mathf.Sin(_handheldPhase[5])) * handheldAmp;
+            float nz = (0.50f * Mathf.Sin(_handheldPhase[6]) + 0.30f * Mathf.Sin(_handheldPhase[7]) + 0.20f * Mathf.Sin(_handheldPhase[8])) * handheldAmp;
+
+            bool onPaving = _car != null && _car.IsGrounded && !_car.IsOffRoad;
+            _pavingSmooth = Mathf.Lerp(_pavingSmooth, onPaving ? 1f : 0f, ExpBlend(12f, dt));
+            float rumbleT = Mathf.InverseLerp(RealRumbleStartSpeed, 1.0f, _speedT);
+            float rumbleAmp = RealRumbleMaxDeg * rumbleT * _pavingSmooth;
+
+            if (rumbleAmp > 0.0001f)
+            {
+                nx += (0.60f * Mathf.Sin(_rumblePhase[0]) + 0.40f * Mathf.Sin(_rumblePhase[1])) * rumbleAmp;
+                ny += (0.60f * Mathf.Sin(_rumblePhase[2]) + 0.40f * Mathf.Sin(_rumblePhase[3])) * rumbleAmp;
+                nz += (0.60f * Mathf.Sin(_rumblePhase[4]) + 0.40f * Mathf.Sin(_rumblePhase[5])) * rumbleAmp;
+            }
+
+            return new Vector3(nx, ny, nz);
+        }
+
+        void StepRealHitKick(float dt, out Vector3 posOffset, out Vector3 eulerOffset)
+        {
+            if (_pendingKickAmount > 0.001f)
+            {
+                float amt = _pendingKickAmount;
+                _pendingKickAmount = 0f;
+
+                Vector3 hitLocal = _car != null ? _car.HitLocal : Vector3.zero;
+                Vector3 kickWorldDir;
+                Vector3 rotDir;
+
+                if (hitLocal.sqrMagnitude > 0.0025f)
+                {
+                    Vector3 dirLocal = hitLocal.normalized;
+                    kickWorldDir = Target != null ? Target.TransformDirection(dirLocal) : dirLocal;
+                    // Directional rotation kick matching the hit push (pitch, yaw, roll).
+                    rotDir = new Vector3(
+                        dirLocal.z * 0.70f - dirLocal.y * 0.55f,
+                        dirLocal.x * 0.45f,
+                        -dirLocal.x * 0.85f);
+                    if (rotDir.sqrMagnitude > 1e-4f) rotDir.Normalize();
+                    else rotDir = Vector3.right;
+                }
+                else
+                {
+                    // Vertical impact (landing or giant stomp).
+                    kickWorldDir = Vector3.down;
+                    rotDir = Vector3.right; // slight downward pitch nod
+                }
+
+                // Calibrated to match today's 0.35 m position and 2.2 deg rotation peak amplitudes.
+                _hitKickPosSpring.Velocity += kickWorldDir * (amt * 0.35f * RealHitKickVelFactor);
+                _hitKickRotSpring.Velocity += rotDir * (amt * 2.2f * RealHitKickVelFactor);
+            }
+
+            posOffset = _hitKickPosSpring.Step(Vector3.zero, RealHitKickFreqHz, RealHitKickDamping, dt);
+            eulerOffset = _hitKickRotSpring.Step(Vector3.zero, RealHitKickFreqHz, RealHitKickDamping, dt);
+
+            if (posOffset.sqrMagnitude > 0.16f) // clamp <= 0.40 m
+            {
+                posOffset = posOffset.normalized * 0.40f;
+                _hitKickPosSpring.Value = posOffset;
+            }
+            if (eulerOffset.sqrMagnitude > 9.0f) // clamp <= 3.0 deg
+            {
+                eulerOffset = eulerOffset.normalized * 3.0f;
+                _hitKickRotSpring.Value = eulerOffset;
             }
         }
 

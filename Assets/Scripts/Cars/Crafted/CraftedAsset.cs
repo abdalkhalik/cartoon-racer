@@ -23,6 +23,8 @@ namespace CartoonRacer
         public Vector3[] Normals;
         public Color32[] Colors;        // rgb = sRGB albedo, a = smoothness
         public Vector4[] Extra;         // x = metallic, y = paint mask, z = AO, w = glow (0..1)
+        public Vector2[] Uv;            // null for version 1
+        public byte[] Surf;             // vertexCount * 2 bytes (photoId, strength 0..255); null for version 1
         public bool Skinned;
         public BoneWeight[] BoneWeights;
         public int NodeIndex;           // valid when !Skinned (-1 if root/none)
@@ -32,13 +34,14 @@ namespace CartoonRacer
 
     /// <summary>
     /// Binary loader and mesh builder for crafted assets stored under
-    /// <c>Assets/Resources/Crafted/*.bytes</c> (CRFT v1 format). Caches parsed assets and built
+    /// <c>Assets/Resources/Crafted/*.bytes</c> (CRFT v1/v2 format). Caches parsed assets and built
     /// Unity meshes across spawns; returns null until the corresponding .bytes asset exists.
     /// </summary>
     public sealed class CraftedAsset
     {
         const int Magic = 0x54465243; // 'CRFT' little-endian
-        const int SupportedVersion = 1;
+        const int MinVersion = 1;
+        const int MaxVersion = 2;
         const float Inv255 = 1f / 255f;
 
         static readonly Dictionary<string, CraftedAsset> AssetCache = new Dictionary<string, CraftedAsset>();
@@ -54,6 +57,7 @@ namespace CartoonRacer
         public const bool RigidVerticesInModelSpace = true;
 
         public string Name { get; private set; }
+        public int Version { get; private set; }
         public CraftedNode[] Nodes { get; private set; }
         public CraftedSection[] Sections { get; private set; }
         public Matrix4x4[] BindPoses { get; private set; }
@@ -65,9 +69,10 @@ namespace CartoonRacer
         readonly Dictionary<CraftedSection, Mesh> _staticCache = new Dictionary<CraftedSection, Mesh>();
         readonly Dictionary<CraftedSection, Mesh> _staticOpaqueGlassCache = new Dictionary<CraftedSection, Mesh>();
 
-        CraftedAsset(string name, CraftedNode[] nodes, CraftedSection[] sections)
+        CraftedAsset(string name, int version, CraftedNode[] nodes, CraftedSection[] sections)
         {
             Name = name;
+            Version = version;
             Nodes = nodes;
             Sections = sections;
 
@@ -120,7 +125,7 @@ namespace CartoonRacer
             return parsed;
         }
 
-        /// <summary>Parses a raw CRFT v1 byte buffer into a <see cref="CraftedAsset"/>.</summary>
+        /// <summary>Parses a raw CRFT v1/v2 byte buffer into a <see cref="CraftedAsset"/>.</summary>
         public static CraftedAsset Parse(byte[] bytes, string name = "")
         {
             if (bytes == null || bytes.Length < 16)
@@ -137,7 +142,7 @@ namespace CartoonRacer
                 Debug.LogWarning("[CraftedAsset] Bad CRFT magic in " + name);
                 return null;
             }
-            if (!cursor.ReadInt32(out version) || version != SupportedVersion)
+            if (!cursor.ReadInt32(out version) || version < MinVersion || version > MaxVersion)
             {
                 Debug.LogWarning("[CraftedAsset] Unsupported CRFT version " + version + " in " + name);
                 return null;
@@ -219,6 +224,32 @@ namespace CartoonRacer
                 }
                 for (int i = 0; i < vCount; i++)
                     extra[i] = cursor.ReadByte4NormalizedUnchecked();
+
+                Vector2[] uvs = null;
+                byte[] surf = null;
+                if (version >= 2)
+                {
+                    if (!cursor.HasBytes(vCount * 8))
+                    {
+                        Debug.LogWarning("[CraftedAsset] Truncated uv in " + name + "/" + secName);
+                        return null;
+                    }
+                    uvs = new Vector2[vCount];
+                    for (int i = 0; i < vCount; i++)
+                        uvs[i] = cursor.ReadVector2Unchecked();
+
+                    if (!cursor.HasBytes(vCount * 2))
+                    {
+                        Debug.LogWarning("[CraftedAsset] Truncated surf in " + name + "/" + secName);
+                        return null;
+                    }
+                    surf = new byte[vCount * 2];
+                    if (vCount > 0)
+                    {
+                        Buffer.BlockCopy(bytes, cursor.Offset, surf, 0, vCount * 2);
+                        cursor.Skip(vCount * 2);
+                    }
+                }
 
                 byte skinnedByte;
                 if (!cursor.ReadByte(out skinnedByte))
@@ -333,6 +364,8 @@ namespace CartoonRacer
                     Normals = normals,
                     Colors = colors,
                     Extra = extra,
+                    Uv = uvs,
+                    Surf = surf,
                     Skinned = skinned,
                     BoneWeights = weights,
                     NodeIndex = nodeIndex,
@@ -341,7 +374,7 @@ namespace CartoonRacer
                 };
             }
 
-            return new CraftedAsset(name, nodes, sections);
+            return new CraftedAsset(name, version, nodes, sections);
         }
 
         /// <summary>Clears all cached parsed assets and built meshes.</summary>
@@ -432,6 +465,7 @@ namespace CartoonRacer
             int totalVerts = 0;
             int opaqueIdxCount = 0;
             int glassIdxCount = 0;
+            bool hasSurfaceData = false;
 
             for (int i = 0; i < sectionNames.Length; i++)
             {
@@ -440,6 +474,7 @@ namespace CartoonRacer
                     continue;
                 chosen.Add(sec);
                 totalVerts += sec.VertexCount;
+                if (SectionHasSurfaceData(sec)) hasSurfaceData = true;
                 if (sec.Glass && !mergeGlassOpaque) glassIdxCount += sec.Indices.Length;
                 else opaqueIdxCount += sec.Indices.Length;
             }
@@ -451,6 +486,7 @@ namespace CartoonRacer
             var normals = new Vector3[totalVerts];
             var colors = new Color32[totalVerts];
             var extras = new Vector4[totalVerts];
+            Vector4[] uv1 = hasSurfaceData ? new Vector4[totalVerts] : null;
             var weights = new BoneWeight[totalVerts];
             var opaqueTris = new int[opaqueIdxCount];
             var glassTris = glassIdxCount > 0 ? new int[glassIdxCount] : null;
@@ -477,6 +513,9 @@ namespace CartoonRacer
                     Array.Copy(sec.Colors, 0, colors, vOffset, vc);
                     Array.Copy(sec.Extra, 0, extras, vOffset, vc);
                 }
+
+                if (uv1 != null)
+                    WriteSectionSurfaceUV(sec, uv1, vOffset);
 
                 if (sec.Skinned && sec.BoneWeights != null && sec.BoneWeights.Length == vc)
                 {
@@ -512,6 +551,8 @@ namespace CartoonRacer
             mesh.normals = normals;
             mesh.colors32 = colors;
             mesh.SetUVs(0, extras);
+            if (uv1 != null)
+                mesh.SetUVs(1, uv1);
             mesh.boneWeights = weights;
             mesh.bindposes = BindPoses;
 
@@ -566,6 +607,12 @@ namespace CartoonRacer
             mesh.normals = section.Normals;
             mesh.colors32 = colors;
             mesh.SetUVs(0, extras);
+            if (SectionHasSurfaceData(section))
+            {
+                var uv1 = new Vector4[section.VertexCount];
+                WriteSectionSurfaceUV(section, uv1, 0);
+                mesh.SetUVs(1, uv1);
+            }
             mesh.subMeshCount = 1;
             mesh.SetTriangles(section.Indices, 0, false);
             mesh.RecalculateBounds();
@@ -630,6 +677,12 @@ namespace CartoonRacer
             mesh.normals = section.Normals;
             mesh.colors32 = section.Colors;
             mesh.SetUVs(0, section.Extra);
+            if (SectionHasSurfaceData(section))
+            {
+                var uv1 = new Vector4[section.VertexCount];
+                WriteSectionSurfaceUV(section, uv1, 0);
+                mesh.SetUVs(1, uv1);
+            }
             mesh.subMeshCount = 1;
             mesh.SetTriangles(section.Indices, 0, false);
             mesh.RecalculateBounds();
@@ -637,6 +690,30 @@ namespace CartoonRacer
 
             _staticCache[section] = mesh;
             return mesh;
+        }
+
+        static bool SectionHasSurfaceData(CraftedSection sec)
+        {
+            if (sec == null || sec.VertexCount <= 0) return false;
+            return (sec.Uv != null && sec.Uv.Length >= sec.VertexCount)
+                || (sec.Surf != null && sec.Surf.Length >= sec.VertexCount * 2);
+        }
+
+        static void WriteSectionSurfaceUV(CraftedSection sec, Vector4[] dst, int dstOffset)
+        {
+            int vc = sec.VertexCount;
+            Vector2[] uv = sec.Uv != null && sec.Uv.Length >= vc ? sec.Uv : null;
+            byte[] surf = sec.Surf != null && sec.Surf.Length >= vc * 2 ? sec.Surf : null;
+            if (uv == null && surf == null) return;
+
+            for (int i = 0; i < vc; i++)
+            {
+                float u = uv != null ? uv[i].x : 0f;
+                float v = uv != null ? uv[i].y : 0f;
+                float id = surf != null ? surf[i * 2] : 0f;
+                float str = surf != null ? surf[i * 2 + 1] * Inv255 : 0f;
+                dst[dstOffset + i] = new Vector4(u, v, id, str);
+            }
         }
 
         static string BuildCacheKey(string[] sectionNames)
@@ -723,6 +800,14 @@ namespace CartoonRacer
                 float w = _data[Offset + 3] * Inv255;
                 Offset += 4;
                 return new Vector4(x, y, z, w);
+            }
+
+            public Vector2 ReadVector2Unchecked()
+            {
+                float x = BitConverter.ToSingle(_data, Offset);
+                float y = BitConverter.ToSingle(_data, Offset + 4);
+                Offset += 8;
+                return new Vector2(x, y);
             }
 
             public ushort ReadUInt16Unchecked()

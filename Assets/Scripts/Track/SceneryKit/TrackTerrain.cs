@@ -20,6 +20,9 @@ namespace CartoonRacer
         /// <summary>Most recently generated track field so EnvironmentDecorator can ground props cleanly.</summary>
         public static TrackField CurrentField { get; private set; }
 
+        /// <summary>Noise seed used by the most recent Riverside terrain build (shared with feathered dust rims).</summary>
+        internal static int CurrentRiversideSeed { get; private set; }
+
         /// <summary>Shared pond sites carved into the current terrain (SunnyMeadow / Swamp).</summary>
         public static List<GreenWorldLayout.PondSite> CurrentPonds { get; private set; }
 
@@ -95,6 +98,8 @@ namespace CartoonRacer
             }
 
             int seed = GreenWorldLayout.LayoutSeed(def);
+            if (def.Theme == TrackTheme.Riverside)
+                CurrentRiversideSeed = seed;
             int biomeSeed = BiomeWorldLayout.LayoutSeed(def);
             int fantasySeed = FantasyWorldLayout.LayoutSeed(def);
 
@@ -561,7 +566,9 @@ namespace CartoonRacer
 
             // 4. Split into <= 65k-vert chunks sharing one procedural TrackSurface terrain material.
             var terrainRoot = CartoonRacer.Build.Empty("VisualTerrain", surfacesRoot).transform;
-            Material mat = MatFactory.TrackTerrainSurface(def);
+            Material mat = RealLook.ActiveFor(def)
+                ? RealLook.Surface(RealLook.SandyGround)
+                : MatFactory.TrackTerrainSurface(def);
 
             int chunksPerAxis = isLight ? 2 : ChunksPerAxis;
             int quadsX = nx - 1;
@@ -684,6 +691,26 @@ namespace CartoonRacer
             return mesh;
         }
 
+        /// <summary>
+        /// Neutral dusty-tan ground palette for real-look old Baghdad (verge, sidewalks, courtyards),
+        /// with slightly darker neutral damp patches and zero green-yellow or orange cast.
+        /// Shared by TrackTerrain and dust-heap feathered rims so heap outlines dissolve into the ground.
+        /// </summary>
+        internal static Color SampleRealRiversideGroundColor(float x, float z, int seed)
+        {
+            Color tanPale  = new Color(0.755f, 0.706f, 0.618f);
+            Color tanMid   = new Color(0.688f, 0.640f, 0.556f);
+            Color dampSoil = new Color(0.548f, 0.506f, 0.438f);
+
+            float patch = SceneryNoise.Fbm2D(x * 0.018f, z * 0.018f, 2, seed + 503);
+            float fine  = SceneryNoise.Value2D(x * 0.048f + 7.1f, z * 0.048f - 13.4f, seed + 613);
+            Color col = Color.Lerp(tanMid, tanPale, Mathf.Clamp01(patch * 0.70f + fine * 0.30f));
+
+            float dampNoise = SceneryNoise.Fbm2D(x * 0.026f + 23.1f, z * 0.026f - 9.4f, 2, seed + 827);
+            float dampMask = SceneryNoise.SmoothStep(0.56f, 0.80f, dampNoise);
+            return Color.Lerp(col, dampSoil, dampMask * 0.44f);
+        }
+
         static void BuildVertexColors(TrackDefinition def, float[] xs, float[] zs, float[] dists,
                                       float[] hills, Vector3[] normals, float halfWidth, float hillAmp,
                                       int seed, Color32[] outColors)
@@ -783,6 +810,40 @@ namespace CartoonRacer
 
             if (def.Theme == TrackTheme.Riverside)
             {
+                if (RealLook.ActiveFor(def))
+                {
+                    // Real-look Baghdad ground & verge: neutral dusty tan only with slightly darker
+                    // neutral damp patches (zero green-yellow stains anywhere on the verge or town).
+                    Color realBankSilt = new Color(0.475f, 0.435f, 0.368f);
+                    Color realRiverBed = new Color(0.240f, 0.250f, 0.185f);
+
+                    for (int iz = 0; iz < nz; iz++)
+                    {
+                        float z = zs[iz];
+                        int row = iz * nx;
+                        for (int ix = 0; ix < nx; ix++)
+                        {
+                            float x = xs[ix];
+                            int idx = row + ix;
+                            float farZ = RiversideLayout.FarBankZ(x);
+
+                            Color col = SampleRealRiversideGroundColor(x, z, seed);
+                            if (z < farZ + 4f)
+                            {
+                                float siltEdge = 1f - SceneryNoise.SmoothStep(-3f, 8f, farZ - z);
+                                col = Color.Lerp(col, realBankSilt, siltEdge * 0.52f);
+                            }
+                            if (hills[idx] < -1.1f)
+                            {
+                                float sub = 1f - SceneryNoise.SmoothStep(-2.8f, -1.1f, hills[idx]);
+                                col = Color.Lerp(col, realRiverBed, sub * 0.90f);
+                            }
+                            outColors[idx] = col;
+                        }
+                    }
+                    return;
+                }
+
                 // Paved warm brick/sandstone near houses & lanes, dusty earth across open flats,
                 // palm-shaded olive-earth patches along banks/courtyards, and dark silt riverbed.
                 Color pavedSun   = new Color(0.878f, 0.788f, 0.608f);

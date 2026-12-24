@@ -193,6 +193,7 @@ namespace CartoonRacer
             _boulderVisualsApplied = true;
 
             if (LookSettings.Current == LookTier.Classic) return;
+            if (RealLook.Active) return;
             if (gameObject.name != "RollingBoulder") return;
 
             Transform rockTr = transform.Find("Rock");

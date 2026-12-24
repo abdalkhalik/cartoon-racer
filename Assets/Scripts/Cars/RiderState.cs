@@ -24,5 +24,8 @@ namespace CartoonRacer
         public float TumbleTime;   // seconds since the throw
         public bool Celebrate;     // race finished on the podium
         public bool Dejected;      // race finished 4th or 5th
+        public Vector3 AccelLocal; // m/s^2 in vehicle space, low-passed at 12 Hz
+        public float Bump;         // 0..1 vertical shock from suspension/bumps
+        public float YawRate;      // rad/s around vehicle up, right positive
     }
 }

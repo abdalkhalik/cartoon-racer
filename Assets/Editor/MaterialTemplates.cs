@@ -126,6 +126,8 @@ namespace CartoonRacerEditor
                 m.EnableKeyword("_CR_RICH");
             });
 
+            RealLookSetup.Ensure();
+
             AssetDatabase.SaveAssets();
             Debug.Log("[MaterialTemplates] Templates ready in " + Dir);
         }

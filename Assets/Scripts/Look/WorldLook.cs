@@ -32,6 +32,8 @@ namespace CartoonRacer
         static readonly int PropLightningFlash = Shader.PropertyToID("_LightningFlash");
         static readonly int PropBelowDetail = Shader.PropertyToID("_BelowDetail");
         static readonly int PropBelowAccentColor = Shader.PropertyToID("_BelowAccentColor");
+        static readonly int PropPhotoSky = Shader.PropertyToID("_PhotoSky");
+        static readonly int PropRealSkyYaw = Shader.PropertyToID("_CRRealSkyYaw");
         static readonly int PropGlobalSkyTop = Shader.PropertyToID("_CRSkyTopColor");
         static readonly int PropGlobalSkyHorizon = Shader.PropertyToID("_CRSkyHorizonColor");
 
@@ -62,6 +64,8 @@ namespace CartoonRacer
 
             public Color AmbientSky;
             public Color AmbientEquator;
+            public bool HasAmbientGround;
+            public Color AmbientGround;
             public float AmbientScale;
             public float FogStart;
             public float FogEnd;
@@ -95,6 +99,8 @@ namespace CartoonRacer
         static Camera _lastCam;
         static Light _lastSun;
         static LookTier _lastTier = LookTier.Classic;
+        static bool _realActive;
+        static WaypointTrack _lastWaypoints;
 
         static WeatherKind _appliedWeatherKind;
         static float _appliedWeatherIntensity = -1f;
@@ -127,6 +133,8 @@ namespace CartoonRacer
             _lastCam = null;
             _lastSun = null;
             _lastTier = LookTier.Classic;
+            _realActive = false;
+            _lastWaypoints = null;
             _appliedWeatherKind = WeatherKind.Clear;
             _appliedWeatherIntensity = -1f;
             _appliedWeatherWetness = -1f;
@@ -150,6 +158,7 @@ namespace CartoonRacer
         /// </summary>
         public static Bounds ComputeWorldBounds(Transform root, WaypointTrack waypoints = null)
         {
+            _lastWaypoints = waypoints;
             bool hasBounds = false;
             Bounds bounds = default(Bounds);
 
@@ -226,7 +235,10 @@ namespace CartoonRacer
                 Shader.DisableKeyword("_CR_RICH");
             }
 
-            WorldMood mood = MoodFor(def);
+            bool realActive = RealLook.ActiveFor(def);
+            _realActive = realActive;
+
+            WorldMood mood = realActive ? RealRiversideMood() : MoodFor(def);
             _baseMood = mood;
             _baseTopColor = Color.Lerp(def.Sky, mood.SkyTop, mood.SkyTopBlend);
             _baseHorizonColor = Color.Lerp(Palette.Lighter(def.Sky, 0.25f), mood.SkyHorizon, mood.SkyHorizonBlend);
@@ -278,6 +290,8 @@ namespace CartoonRacer
             // ---- Reflection Probe ----------------------------------------------------------
             // Rendered once after sky, sun and fog are in place so glossy car paint and glass
             // reflect the world's sky gradient at negligible runtime cost.
+            if (realActive && cam != null)
+                RealLook.UpdatePuddles(cam.transform.position);
             ApplyReflectionProbe(worldBounds);
 
             // ---- Ambient & Weather Particles -----------------------------------------------
@@ -525,7 +539,15 @@ namespace CartoonRacer
                 _skyMat.SetFloat(PropLightningFlash, wFlash * 0.65f);
                 _skyMat.SetFloat(PropBelowDetail, mood.BelowDetail);
                 _skyMat.SetColor(PropBelowAccentColor, mood.BelowAccentColor);
+                _skyMat.SetFloat(PropPhotoSky, _realActive ? 1f : 0f);
                 RenderSettings.skybox = _skyMat;
+            }
+
+            if (_realActive)
+            {
+                // Align the photo sky's sun (at U = 0.595) with the directional light's compass direction.
+                float sunAzimuthU = Mathf.Atan2(toSun.x, toSun.z) / (2f * Mathf.PI);
+                Shader.SetGlobalFloat(PropRealSkyYaw, Mathf.Repeat(0.595f - sunAzimuthU, 1f));
             }
 
             // Share live sky gradient with TrackSurface puddles & SceneryLit wet sheen.
@@ -536,12 +558,19 @@ namespace CartoonRacer
             RenderSettings.ambientMode = AmbientMode.Trilight;
             RenderSettings.ambientSkyColor = ambSky * ambScale;
             RenderSettings.ambientEquatorColor = ambEq * ambScale;
-            bool isGreenWorld = def.Theme == TrackTheme.SunnyMeadow || def.Theme == TrackTheme.Forest
-                             || def.Theme == TrackTheme.Farm || def.Theme == TrackTheme.Swamp;
-            bool useBottomBounce = isGreenWorld || def.Vehicle.IsWater() || def.Vehicle == VehicleType.Plane;
-            RenderSettings.ambientGroundColor = (useBottomBounce
-                ? Palette.Darker(bottomColor, 0.30f)
-                : Palette.Darker(def.Ground, 0.45f)) * ambScale;
+            if (mood.HasAmbientGround)
+            {
+                RenderSettings.ambientGroundColor = mood.AmbientGround * ambScale;
+            }
+            else
+            {
+                bool isGreenWorld = def.Theme == TrackTheme.SunnyMeadow || def.Theme == TrackTheme.Forest
+                                 || def.Theme == TrackTheme.Farm || def.Theme == TrackTheme.Swamp;
+                bool useBottomBounce = isGreenWorld || def.Vehicle.IsWater() || def.Vehicle == VehicleType.Plane;
+                RenderSettings.ambientGroundColor = (useBottomBounce
+                    ? Palette.Darker(bottomColor, 0.30f)
+                    : Palette.Darker(def.Ground, 0.45f)) * ambScale;
+            }
 
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
@@ -581,6 +610,8 @@ namespace CartoonRacer
             _lastDef = null;
             _lastCam = null;
             _lastSun = null;
+            _realActive = false;
+            _lastWaypoints = null;
             _hasBaseMood = false;
             _appliedWeatherIntensity = -1f;
         }
@@ -710,10 +741,12 @@ namespace CartoonRacer
                 _probe = _probeGo.AddComponent<ReflectionProbe>();
             }
 
-            Vector3 probePos = new Vector3(
-                worldBounds.center.x,
-                Mathf.Max(worldBounds.center.y, 8f),
-                worldBounds.center.z);
+            Vector3 probePos = _realActive
+                ? FindRealProbePos(_lastDef, worldBounds)
+                : new Vector3(
+                    worldBounds.center.x,
+                    Mathf.Max(worldBounds.center.y, 8f),
+                    worldBounds.center.z);
             _probeGo.transform.position = probePos;
 
             Vector3 size = worldBounds.size;
@@ -724,7 +757,7 @@ namespace CartoonRacer
             _probe.mode = ReflectionProbeMode.Realtime;
             _probe.refreshMode = ReflectionProbeRefreshMode.ViaScripting;
             _probe.timeSlicingMode = ReflectionProbeTimeSlicingMode.AllFacesAtOnce;
-            _probe.resolution = 128;
+            _probe.resolution = _realActive ? 256 : 128;
             _probe.clearFlags = ReflectionProbeClearFlags.Skybox;
             _probe.cullingMask = ~0;
             _probe.boxProjection = false;
@@ -736,6 +769,90 @@ namespace CartoonRacer
             _probe.intensity = 1f;
 
             _probe.RenderProbe();
+        }
+
+        static Vector3 FindRealProbePos(TrackDefinition def, Bounds worldBounds)
+        {
+            Vector3 center = worldBounds.center;
+            Vector3 best = new Vector3(center.x, 0f, center.z);
+            float bestDistSq = float.MaxValue;
+
+            WaypointTrack wp = _lastWaypoints;
+            if (wp == null && GameDirector.Instance != null && GameDirector.Instance.Track != null)
+                wp = GameDirector.Instance.Track.Waypoints;
+
+            if (wp != null && wp.Count > 0)
+            {
+                for (int i = 0; i < wp.Count; i++)
+                {
+                    Vector3 p = wp.Point(i);
+                    float dx = p.x - center.x;
+                    float dz = p.z - center.z;
+                    float d2 = dx * dx + dz * dz;
+                    if (d2 < bestDistSq)
+                    {
+                        bestDistSq = d2;
+                        best = p;
+                    }
+                }
+                return new Vector3(best.x, best.y + 3f, best.z);
+            }
+
+            if (def != null && def.ControlPoints != null && def.ControlPoints.Length > 0)
+            {
+                Vector3[] pts = def.ControlPoints;
+                int n = pts.Length;
+                for (int i = 0; i < n; i++)
+                {
+                    Vector3 a = pts[i];
+                    Vector3 b = pts[(i + 1) % n];
+                    float abX = b.x - a.x;
+                    float abZ = b.z - a.z;
+                    float lenSq = abX * abX + abZ * abZ;
+                    float t = lenSq > 1e-4f
+                        ? Mathf.Clamp01(((center.x - a.x) * abX + (center.z - a.z) * abZ) / lenSq)
+                        : 0f;
+                    Vector3 p = Vector3.Lerp(a, b, t);
+                    float dx = p.x - center.x;
+                    float dz = p.z - center.z;
+                    float d2 = dx * dx + dz * dz;
+                    if (d2 < bestDistSq)
+                    {
+                        bestDistSq = d2;
+                        best = p;
+                    }
+                }
+                return new Vector3(best.x, best.y + 3f, best.z);
+            }
+
+            return new Vector3(center.x, 3f, center.z);
+        }
+
+        static WorldMood RealRiversideMood()
+        {
+            return new WorldMood
+            {
+                SkyTop = new Color(0.32f, 0.54f, 0.78f), SkyTopBlend = 1.0f,
+                SkyHorizon = new Color(0.87f, 0.83f, 0.74f), SkyHorizonBlend = 1.0f,
+                SkyBottom = new Color(0.64f, 0.58f, 0.48f), SkyBottomBlend = 0.80f,
+                HorizonSharpness = 4.2f,
+                SunPitch = 38f, SunYaw = -32f,
+                SunColor = new Color(1.00f, 0.90f, 0.74f),
+                SkySunColor = new Color(1.00f, 0.92f, 0.76f),
+                SunIntensity = 2.35f, SunSize = 0.054f, ShadowStrength = 0.94f,
+                CloudColor = new Color(0.98f, 0.96f, 0.92f), CloudCover = 0.22f, CloudScale = 2.6f, CloudSpeed = 0.016f,
+                AmbientSky = new Color(0.52f, 0.61f, 0.76f),
+                AmbientEquator = new Color(0.68f, 0.61f, 0.52f),
+                HasAmbientGround = true,
+                AmbientGround = new Color(0.50f, 0.40f, 0.28f),
+                AmbientScale = 0.86f,
+                FogStart = 60f, FogEnd = 480f,
+                Tonemapping = TonemappingMode.ACES,
+                BloomThreshold = 1.15f, BloomIntensity = 0.22f, BloomScatter = 0.62f, BloomTint = Color.white,
+                PostExposure = 0.35f, Contrast = 6f, Saturation = -6f, ColorFilter = Color.white,
+                Temperature = 4f, Tint = 0f,
+                VignetteIntensity = 0.16f, VignetteSmoothness = 0.50f, VignetteColor = new Color(0.10f, 0.09f, 0.07f)
+            };
         }
 
         static VolumeProfile CloneProfileDeep(VolumeProfile template)

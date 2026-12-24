@@ -34,6 +34,7 @@ namespace CartoonRacer
                 Build.SafeDestroy(_whiteTex);
                 _whiteTex = null;
             }
+            RealHazardMeshes.ClearCache();
         }
 
         /// <summary>Tiny cached 4x4 opaque white texture for vertex-alpha feathered meshes (puddle rim, foam).</summary>
