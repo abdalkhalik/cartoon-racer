@@ -34,8 +34,10 @@ namespace CartoonRacer
         static readonly int PropBelowAccentColor = Shader.PropertyToID("_BelowAccentColor");
         static readonly int PropPhotoSky = Shader.PropertyToID("_PhotoSky");
         static readonly int PropRealSkyYaw = Shader.PropertyToID("_CRRealSkyYaw");
+        static readonly int PropRealSkyGrade = Shader.PropertyToID("_CRSkyGrade");
         static readonly int PropGlobalSkyTop = Shader.PropertyToID("_CRSkyTopColor");
         static readonly int PropGlobalSkyHorizon = Shader.PropertyToID("_CRSkyHorizonColor");
+        static readonly int PropGlobalGroundColor = Shader.PropertyToID("_CRGroundColor");
 
         struct WorldMood
         {
@@ -88,6 +90,10 @@ namespace CartoonRacer
             public float VignetteIntensity;
             public float VignetteSmoothness;
             public Color VignetteColor;
+
+            public bool UsePhotoSky;
+            public float SkySunU;
+            public Vector3 SkyGrade;
         }
 
         static TrackDefinition _lastDef;
@@ -101,6 +107,10 @@ namespace CartoonRacer
         static LookTier _lastTier = LookTier.Classic;
         static bool _realActive;
         static WaypointTrack _lastWaypoints;
+
+        static bool _moodSetParsed;
+        static bool _moodSetLogged;
+        static string _moodSetSpec;
 
         static WeatherKind _appliedWeatherKind;
         static float _appliedWeatherIntensity = -1f;
@@ -135,6 +145,9 @@ namespace CartoonRacer
             _lastTier = LookTier.Classic;
             _realActive = false;
             _lastWaypoints = null;
+            _moodSetParsed = false;
+            _moodSetLogged = false;
+            _moodSetSpec = null;
             _appliedWeatherKind = WeatherKind.Clear;
             _appliedWeatherIntensity = -1f;
             _appliedWeatherWetness = -1f;
@@ -237,8 +250,12 @@ namespace CartoonRacer
 
             bool realActive = RealLook.ActiveFor(def);
             _realActive = realActive;
+            if (realActive)
+                RealLook.EnsureSkyFor(def);
 
-            WorldMood mood = realActive ? RealRiversideMood() : MoodFor(def);
+            WorldMood mood = realActive ? RealMood(def) : MoodFor(def);
+            if (realActive)
+                ApplyMoodSetOverrides(ref mood);
             _baseMood = mood;
             _baseTopColor = Color.Lerp(def.Sky, mood.SkyTop, mood.SkyTopBlend);
             _baseHorizonColor = Color.Lerp(Palette.Lighter(def.Sky, 0.25f), mood.SkyHorizon, mood.SkyHorizonBlend);
@@ -251,6 +268,7 @@ namespace CartoonRacer
                 // full-screen post-processing, zero reflection probe, zero ambient particles,
                 // zero skid marks, and blob vehicle shadows instead of a full shadow map pass.
                 DestroyRuntimeObjects();
+                HeadLights.DisableAndClear();
                 SkidMarks.Clear();
                 WaterWakeMarks.Clear();
 
@@ -292,6 +310,7 @@ namespace CartoonRacer
             // reflect the world's sky gradient at negligible runtime cost.
             if (realActive && cam != null)
                 RealLook.UpdatePuddles(cam.transform.position);
+            HeadLights.Sync(def, realActive, tier);
             ApplyReflectionProbe(worldBounds);
 
             // ---- Ambient & Weather Particles -----------------------------------------------
@@ -359,19 +378,28 @@ namespace CartoonRacer
             float saturation = mood.Saturation;
             float temperature = mood.Temperature;
 
-            bool isNightOrCave = def.Theme == TrackTheme.NeonCity || def.Theme == TrackTheme.Mine;
+            bool isNightOrCave = def.Theme == TrackTheme.NeonCity
+                              || def.Theme == TrackTheme.Mine
+                              || (_realActive && def.Name == "Neon Moto GP");
 
             if (wInt > 0.001f)
             {
                 switch (wKind)
                 {
                     case WeatherKind.Rain:
-                        Color rainTop = isNightOrCave ? new Color(0.03f, 0.05f, 0.13f) : new Color(0.24f, 0.34f, 0.47f);
-                        Color rainHor = isNightOrCave ? new Color(0.10f, 0.14f, 0.26f) : new Color(0.52f, 0.60f, 0.69f);
-                        Color rainCloud = isNightOrCave ? new Color(0.15f, 0.19f, 0.33f) : new Color(0.64f, 0.70f, 0.78f);
+                        bool realNightCityRain = _realActive && isNightOrCave;
+                        Color rainTop = realNightCityRain
+                            ? new Color(0.05f, 0.06f, 0.14f)
+                            : (isNightOrCave ? new Color(0.03f, 0.05f, 0.13f) : new Color(0.24f, 0.34f, 0.47f));
+                        Color rainHor = realNightCityRain
+                            ? new Color(0.14f, 0.14f, 0.25f)
+                            : (isNightOrCave ? new Color(0.10f, 0.14f, 0.26f) : new Color(0.52f, 0.60f, 0.69f));
+                        Color rainCloud = realNightCityRain
+                            ? new Color(0.16f, 0.16f, 0.28f)
+                            : (isNightOrCave ? new Color(0.15f, 0.19f, 0.33f) : new Color(0.64f, 0.70f, 0.78f));
 
-                        topColor = Color.Lerp(topColor, rainTop, wInt * 0.78f);
-                        horizonColor = Color.Lerp(horizonColor, rainHor, wInt * 0.74f);
+                        topColor = Color.Lerp(topColor, rainTop, wInt * (realNightCityRain ? 0.40f : 0.78f));
+                        horizonColor = Color.Lerp(horizonColor, rainHor, wInt * (realNightCityRain ? 0.35f : 0.74f));
                         bottomColor = Color.Lerp(bottomColor, Palette.Darker(rainHor, 0.45f), wInt * 0.45f);
                         cloudColor = Color.Lerp(cloudColor, rainCloud, wInt * 0.80f);
                         cloudCover = Mathf.Lerp(cloudCover, Mathf.Max(cloudCover, 0.78f), wInt);
@@ -379,17 +407,24 @@ namespace CartoonRacer
                         overcast = wInt * 0.70f;
 
                         sunColor = Color.Lerp(sunColor, new Color(0.84f, 0.90f, 0.99f), wInt * 0.65f);
-                        skySunColor = Color.Lerp(skySunColor, new Color(0.76f, 0.84f, 0.95f), wInt * 0.65f);
+                        if (!(_realActive && isNightOrCave))
+                            skySunColor = Color.Lerp(skySunColor, new Color(0.76f, 0.84f, 0.95f), wInt * 0.65f);
                         sunIntensity *= Mathf.Lerp(1f, isNightOrCave ? 0.84f : 0.66f, wInt);
                         shadowStrength *= Mathf.Lerp(1f, 0.60f, wInt);
 
-                        ambSky = Color.Lerp(ambSky, isNightOrCave ? new Color(0.22f, 0.29f, 0.50f) : new Color(0.42f, 0.52f, 0.68f), wInt * 0.65f);
-                        ambEq = Color.Lerp(ambEq, isNightOrCave ? new Color(0.18f, 0.22f, 0.36f) : new Color(0.52f, 0.58f, 0.66f), wInt * 0.65f);
-                        ambScale *= Mathf.Lerp(1f, 0.94f, wInt);
+                        ambSky = Color.Lerp(ambSky, realNightCityRain
+                            ? new Color(0.32f, 0.36f, 0.60f)
+                            : (isNightOrCave ? new Color(0.22f, 0.29f, 0.50f) : new Color(0.42f, 0.52f, 0.68f)),
+                            wInt * (realNightCityRain ? 0.30f : 0.65f));
+                        ambEq = Color.Lerp(ambEq, realNightCityRain
+                            ? new Color(0.28f, 0.25f, 0.42f)
+                            : (isNightOrCave ? new Color(0.18f, 0.22f, 0.36f) : new Color(0.52f, 0.58f, 0.66f)),
+                            wInt * (realNightCityRain ? 0.30f : 0.65f));
+                        ambScale *= Mathf.Lerp(1f, realNightCityRain ? 0.98f : 0.94f, wInt);
 
-                        fogStart *= Mathf.Lerp(1f, 0.46f, wInt);
-                        fogEnd *= Mathf.Lerp(1f, 0.50f, wInt);
-                        postExposure -= wInt * (isNightOrCave ? 0.03f : 0.06f);
+                        fogStart *= Mathf.Lerp(1f, realNightCityRain ? 0.86f : 0.46f, wInt);
+                        fogEnd *= Mathf.Lerp(1f, realNightCityRain ? 0.88f : 0.50f, wInt);
+                        postExposure -= wInt * (realNightCityRain ? 0.01f : (isNightOrCave ? 0.03f : 0.06f));
                         saturation -= wInt * 4f;
                         temperature -= wInt * 5f;
                         break;
@@ -408,7 +443,8 @@ namespace CartoonRacer
                         overcast = wInt * 0.92f;
 
                         sunColor = Color.Lerp(sunColor, new Color(0.76f, 0.84f, 0.96f), wInt * 0.78f);
-                        skySunColor = Color.Lerp(skySunColor, new Color(0.66f, 0.74f, 0.88f), wInt * 0.80f);
+                        if (!(_realActive && isNightOrCave))
+                            skySunColor = Color.Lerp(skySunColor, new Color(0.66f, 0.74f, 0.88f), wInt * 0.80f);
                         sunIntensity = Mathf.Max(sunIntensity * Mathf.Lerp(1f, isNightOrCave ? 0.76f : 0.48f, wInt), isNightOrCave ? 0.58f : 0.72f);
                         shadowStrength *= Mathf.Lerp(1f, 0.46f, wInt);
 
@@ -539,20 +575,30 @@ namespace CartoonRacer
                 _skyMat.SetFloat(PropLightningFlash, wFlash * 0.65f);
                 _skyMat.SetFloat(PropBelowDetail, mood.BelowDetail);
                 _skyMat.SetColor(PropBelowAccentColor, mood.BelowAccentColor);
-                _skyMat.SetFloat(PropPhotoSky, _realActive ? 1f : 0f);
+                _skyMat.SetFloat(PropPhotoSky, (_realActive && mood.UsePhotoSky) ? 1f : 0f);
                 RenderSettings.skybox = _skyMat;
             }
 
             if (_realActive)
             {
-                // Align the photo sky's sun (at U = 0.595) with the directional light's compass direction.
+                // Align the photo sky's sun U with the directional light's compass direction.
+                float photoSunU = mood.SkySunU > 0.001f ? mood.SkySunU : 0.595f;
                 float sunAzimuthU = Mathf.Atan2(toSun.x, toSun.z) / (2f * Mathf.PI);
-                Shader.SetGlobalFloat(PropRealSkyYaw, Mathf.Repeat(0.595f - sunAzimuthU, 1f));
+                Shader.SetGlobalFloat(PropRealSkyYaw, Mathf.Repeat(photoSunU - sunAzimuthU, 1f));
+                Shader.SetGlobalVector(PropRealSkyGrade, new Vector4(mood.SkyGrade.x, mood.SkyGrade.y, mood.SkyGrade.z, 0f));
+            }
+            else
+            {
+                Shader.SetGlobalVector(PropRealSkyGrade, Vector4.zero);
             }
 
-            // Share live sky gradient with TrackSurface puddles & SceneryLit wet sheen.
+            // Share live sky gradient and world ground bounce colour with water, puddles & Crafted reflector fill.
             Shader.SetGlobalColor(PropGlobalSkyTop, new Color(topColor.r, topColor.g, topColor.b, 1f));
             Shader.SetGlobalColor(PropGlobalSkyHorizon, new Color(horizonColor.r, horizonColor.g, horizonColor.b, 1f));
+            Color groundBounceCol = mood.HasAmbientGround
+                ? Color.Lerp(def.Ground, mood.AmbientGround, 0.45f)
+                : def.Ground;
+            Shader.SetGlobalColor(PropGlobalGroundColor, new Color(groundBounceCol.r, groundBounceCol.g, groundBounceCol.b, 1f));
 
             // ---- Ambient & Fog -------------------------------------------------------------
             RenderSettings.ambientMode = AmbientMode.Trilight;
@@ -599,6 +645,7 @@ namespace CartoonRacer
         public static void Cleanup()
         {
             DestroyRuntimeObjects();
+            HeadLights.Cleanup();
             WeatherFX.Cleanup();
             SkidMarks.Clear();
             WaterWakeMarks.Clear();
@@ -606,6 +653,8 @@ namespace CartoonRacer
             Shader.DisableKeyword("_CR_RICH");
             Shader.SetGlobalColor(PropGlobalSkyTop, Color.clear);
             Shader.SetGlobalColor(PropGlobalSkyHorizon, Color.clear);
+            Shader.SetGlobalColor(PropGlobalGroundColor, Color.clear);
+            Shader.SetGlobalVector(PropRealSkyGrade, Vector4.zero);
             RenderSettings.skybox = null;
             _lastDef = null;
             _lastCam = null;
@@ -828,6 +877,727 @@ namespace CartoonRacer
             return new Vector3(center.x, 3f, center.z);
         }
 
+        // =====================================================================================
+        //  REAL-LOOK PER-WORLD & LEVEL-KIND MOOD TABLE (REAL.md sections 13 & 14)
+        // =====================================================================================
+        static WorldMood RealMood(TrackDefinition def)
+        {
+            if (def == null) return RealRiversideMood();
+            if (def.Theme == TrackTheme.Riverside) return RealRiversideMood();
+
+            // Neon Moto GP runs on RobotFactory geometry under the night city sky.
+            if (def.Name == "Neon Moto GP")
+                return RealNightCityMood();
+
+            if (def.Vehicle.IsWater())
+            {
+                if (def.Name == "Thunder Bay" || def.Theme == TrackTheme.SunnyMeadow)
+                {
+                    // Stormy northern bay: lighter cold silver-blue sky band and +0.6 exposure (RealSky_Storm).
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.28f, 0.35f, 0.44f), SkyTopBlend = 1.0f,
+                        SkyHorizon = new Color(0.62f, 0.70f, 0.78f), SkyHorizonBlend = 1.0f,
+                        SkyBottom = new Color(0.11f, 0.19f, 0.27f), SkyBottomBlend = 0.92f,
+                        HorizonSharpness = 2.6f,
+                        SunPitch = 34.7f, SunYaw = 42f,
+                        SunColor = new Color(0.92f, 0.95f, 1.00f),
+                        SkySunColor = new Color(0.94f, 0.97f, 1.02f),
+                        SunIntensity = 1.58f, SunSize = 0.060f, ShadowStrength = 0.64f,
+                        CloudColor = new Color(0.72f, 0.78f, 0.85f), CloudCover = 0.72f, CloudScale = 2.4f, CloudSpeed = 0.032f,
+                        AmbientSky = new Color(0.48f, 0.56f, 0.66f),
+                        AmbientEquator = new Color(0.56f, 0.63f, 0.70f),
+                        HasAmbientGround = true,
+                        AmbientGround = new Color(0.24f, 0.30f, 0.38f),
+                        AmbientScale = 0.88f,
+                        FogStart = 55f, FogEnd = 440f,
+                        Tonemapping = TonemappingMode.ACES,
+                        BloomThreshold = 1.15f, BloomIntensity = 0.22f, BloomScatter = 0.60f, BloomTint = Color.white,
+                        PostExposure = 0.80f, Contrast = 6f, Saturation = -4f, ColorFilter = Color.white,
+                        Temperature = -5f, Tint = 0f,
+                        VignetteIntensity = 0.13f, VignetteSmoothness = 0.48f, VignetteColor = new Color(0.04f, 0.07f, 0.12f),
+                        UsePhotoSky = true, SkySunU = 0.469f, SkyGrade = new Vector3(0.14f, 0.92f, 22f / 90f)
+                    };
+                }
+
+                if (def.Name == "Candy Bay")
+                {
+                    // Bright coastal confectionery bay: clearer brighter sky (+10-15%) & +0.12 exposure (RealSky_Clear).
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.28f, 0.64f, 0.96f), SkyTopBlend = 1.0f,
+                        SkyHorizon = new Color(0.84f, 0.90f, 0.96f), SkyHorizonBlend = 1.0f,
+                        SkyBottom = new Color(0.16f, 0.48f, 0.68f), SkyBottomBlend = 0.88f,
+                        HorizonSharpness = 3.6f,
+                        SunPitch = 43.0f, SunYaw = 36f,
+                        SunColor = new Color(1.00f, 0.95f, 0.86f),
+                        SkySunColor = new Color(1.14f, 1.10f, 1.00f),
+                        SunIntensity = 2.20f, SunSize = 0.050f, ShadowStrength = 0.84f,
+                        CloudColor = new Color(1.00f, 0.99f, 0.99f), CloudCover = 0.26f, CloudScale = 2.5f, CloudSpeed = 0.020f,
+                        AmbientSky = new Color(0.54f, 0.70f, 0.90f),
+                        AmbientEquator = new Color(0.76f, 0.78f, 0.82f),
+                        HasAmbientGround = true,
+                        AmbientGround = new Color(0.38f, 0.52f, 0.60f),
+                        AmbientScale = 0.84f,
+                        FogStart = 90f, FogEnd = 650f,
+                        Tonemapping = TonemappingMode.ACES,
+                        BloomThreshold = 1.25f, BloomIntensity = 0.18f, BloomScatter = 0.56f, BloomTint = Color.white,
+                        PostExposure = 0.36f, Contrast = 2f, Saturation = 2f, ColorFilter = Color.white,
+                        Temperature = 2f, Tint = 0f,
+                        VignetteIntensity = 0.09f, VignetteSmoothness = 0.50f, VignetteColor = new Color(0.08f, 0.12f, 0.16f),
+                        UsePhotoSky = true, SkySunU = 0.600f, SkyGrade = new Vector3(0.02f, 0.48f, 11f / 90f)
+                    };
+                }
+
+                // Choco Rapids & Sugar Sprint: warm afternoon water, brighter sky & +0.12 exposure (RealSky_Afternoon).
+                return new WorldMood
+                {
+                    SkyTop = new Color(0.32f, 0.64f, 0.94f), SkyTopBlend = 1.0f,
+                    SkyHorizon = new Color(0.97f, 0.93f, 0.86f), SkyHorizonBlend = 1.0f,
+                    SkyBottom = new Color(0.24f, 0.44f, 0.60f), SkyBottomBlend = 0.88f,
+                    HorizonSharpness = 3.8f,
+                    SunPitch = 48.0f, SunYaw = 36f,
+                    SunColor = new Color(1.00f, 0.93f, 0.80f),
+                    SkySunColor = new Color(1.14f, 1.08f, 0.95f),
+                    SunIntensity = 2.22f, SunSize = 0.052f, ShadowStrength = 0.84f,
+                    CloudColor = new Color(1.00f, 0.98f, 0.96f), CloudCover = 0.24f, CloudScale = 2.5f, CloudSpeed = 0.020f,
+                    AmbientSky = new Color(0.56f, 0.69f, 0.86f),
+                    AmbientEquator = new Color(0.78f, 0.72f, 0.66f),
+                    HasAmbientGround = true,
+                    AmbientGround = new Color(0.42f, 0.48f, 0.54f),
+                    AmbientScale = 0.84f,
+                    FogStart = 90f, FogEnd = 650f,
+                    Tonemapping = TonemappingMode.ACES,
+                    BloomThreshold = 1.22f, BloomIntensity = 0.18f, BloomScatter = 0.58f, BloomTint = Color.white,
+                    PostExposure = 0.34f, Contrast = 2f, Saturation = 2f, ColorFilter = Color.white,
+                    Temperature = 3f, Tint = 0f,
+                    VignetteIntensity = 0.10f, VignetteSmoothness = 0.50f, VignetteColor = new Color(0.10f, 0.10f, 0.12f),
+                    UsePhotoSky = true, SkySunU = 0.595f, SkyGrade = new Vector3(0.06f, 0.65f, 13f / 90f)
+                };
+            }
+
+            if (def.Vehicle == VehicleType.Plane)
+            {
+                if (def.Name == "Sky Factory" || def.Theme == TrackTheme.RobotFactory)
+                {
+                    // Sunset skyway above industrial haze: +0.2 exposure (RealSky_Sunset).
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.24f, 0.34f, 0.54f), SkyTopBlend = 1.0f,
+                        SkyHorizon = new Color(0.760f, 0.583f, 0.453f), SkyHorizonBlend = 1.0f,
+                        SkyBottom = new Color(0.28f, 0.30f, 0.30f), SkyBottomBlend = 0.92f,
+                        HorizonSharpness = 3.2f,
+                        SunPitch = 2.4f, SunYaw = -42f,
+                        SunColor = new Color(1.00f, 0.68f, 0.40f),
+                        SkySunColor = new Color(1.06f, 0.78f, 0.48f),
+                        SunIntensity = 2.30f, SunSize = 0.058f, ShadowStrength = 0.84f,
+                        CloudColor = new Color(0.96f, 0.84f, 0.74f), CloudCover = 0.38f, CloudScale = 2.6f, CloudSpeed = 0.020f,
+                        BelowDetail = 0.72f, BelowAccentColor = new Color(0.20f, 0.34f, 0.46f),
+                        AmbientSky = new Color(0.46f, 0.52f, 0.72f),
+                        AmbientEquator = new Color(0.76f, 0.56f, 0.42f),
+                        HasAmbientGround = true,
+                        AmbientGround = new Color(0.32f, 0.28f, 0.26f),
+                        AmbientScale = 0.90f,
+                        FogStart = 110f, FogEnd = 760f,
+                        Tonemapping = TonemappingMode.ACES,
+                        BloomThreshold = 1.05f, BloomIntensity = 0.32f, BloomScatter = 0.66f, BloomTint = new Color(1.00f, 0.92f, 0.84f),
+                        PostExposure = 0.54f, Contrast = 8f, Saturation = -2f, ColorFilter = Color.white,
+                        Temperature = 6f, Tint = 0f,
+                        VignetteIntensity = 0.13f, VignetteSmoothness = 0.48f, VignetteColor = new Color(0.10f, 0.06f, 0.06f),
+                        UsePhotoSky = true, SkySunU = 0.605f, SkyGrade = new Vector3(0.10f, 0.70f, 15f / 90f)
+                    };
+                }
+
+                // Sky Meadow: clearer brighter sky (+10-15%) and +0.14 exposure (RealSky_Clear).
+                return new WorldMood
+                {
+                    SkyTop = new Color(0.26f, 0.62f, 0.96f), SkyTopBlend = 1.0f,
+                    SkyHorizon = new Color(0.84f, 0.90f, 0.96f), SkyHorizonBlend = 1.0f,
+                    SkyBottom = new Color(0.30f, 0.48f, 0.32f), SkyBottomBlend = 0.92f,
+                    HorizonSharpness = 3.4f,
+                    SunPitch = 43.0f, SunYaw = 42f,
+                    SunColor = new Color(1.00f, 0.95f, 0.86f),
+                    SkySunColor = new Color(1.14f, 1.10f, 1.00f),
+                    SunIntensity = 2.30f, SunSize = 0.048f, ShadowStrength = 0.86f,
+                    CloudColor = new Color(1.00f, 1.00f, 1.00f), CloudCover = 0.34f, CloudScale = 2.5f, CloudSpeed = 0.020f,
+                    BelowDetail = 0.85f, BelowAccentColor = new Color(0.18f, 0.52f, 0.74f),
+                    AmbientSky = new Color(0.52f, 0.70f, 0.94f),
+                    AmbientEquator = new Color(0.72f, 0.80f, 0.88f),
+                    HasAmbientGround = true,
+                    AmbientGround = new Color(0.36f, 0.46f, 0.30f),
+                    AmbientScale = 0.84f,
+                    FogStart = 110f, FogEnd = 760f,
+                    Tonemapping = TonemappingMode.ACES,
+                    BloomThreshold = 1.25f, BloomIntensity = 0.16f, BloomScatter = 0.56f, BloomTint = Color.white,
+                    PostExposure = 0.38f, Contrast = 5f, Saturation = -1f, ColorFilter = Color.white,
+                    Temperature = 1f, Tint = 0f,
+                    VignetteIntensity = 0.09f, VignetteSmoothness = 0.50f, VignetteColor = new Color(0.06f, 0.10f, 0.14f),
+                    UsePhotoSky = true, SkySunU = 0.600f, SkyGrade = new Vector3(0.02f, 0.52f, 12f / 90f)
+                };
+            }
+
+            switch (def.Theme)
+            {
+                case TrackTheme.SunnyMeadow:
+                    // Sunny Meadow, Dirt Rally, Iron Valley: brighter clearer sky (+10-15%) & +0.14 exposure (RealSky_Clear).
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.28f, 0.62f, 0.95f), SkyTopBlend = 1.0f,
+                        SkyHorizon = new Color(0.84f, 0.90f, 0.96f), SkyHorizonBlend = 1.0f,
+                        SkyBottom = new Color(0.28f, 0.38f, 0.22f), SkyBottomBlend = 0.85f,
+                        HorizonSharpness = 3.6f,
+                        SunPitch = 43.0f, SunYaw = 38f,
+                        SunColor = new Color(1.00f, 0.95f, 0.84f),
+                        SkySunColor = new Color(1.14f, 1.10f, 0.98f),
+                        SunIntensity = 2.35f, SunSize = 0.048f, ShadowStrength = 0.88f,
+                        CloudColor = new Color(1.00f, 1.00f, 1.00f), CloudCover = 0.28f, CloudScale = 2.6f, CloudSpeed = 0.020f,
+                        AmbientSky = new Color(0.52f, 0.69f, 0.92f),
+                        AmbientEquator = new Color(0.68f, 0.73f, 0.69f),
+                        HasAmbientGround = true,
+                        AmbientGround = new Color(0.34f, 0.40f, 0.24f),
+                        AmbientScale = 0.84f,
+                        FogStart = 90f, FogEnd = 650f,
+                        Tonemapping = TonemappingMode.ACES,
+                        BloomThreshold = 1.22f, BloomIntensity = 0.18f, BloomScatter = 0.56f, BloomTint = Color.white,
+                        PostExposure = 0.42f, Contrast = 6f, Saturation = -1f, ColorFilter = Color.white,
+                        Temperature = 2f, Tint = 0f,
+                        VignetteIntensity = 0.10f, VignetteSmoothness = 0.50f, VignetteColor = new Color(0.06f, 0.09f, 0.10f),
+                        UsePhotoSky = true, SkySunU = 0.600f, SkyGrade = new Vector3(0.02f, 0.52f, 11f / 90f)
+                    };
+
+                case TrackTheme.Farm:
+                    // Harvest Fields: golden grain & warm luminous sky (RealSky_Afternoon).
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.34f, 0.62f, 0.90f), SkyTopBlend = 1.0f,
+                        SkyHorizon = new Color(0.96f, 0.92f, 0.84f), SkyHorizonBlend = 1.0f,
+                        SkyBottom = new Color(0.46f, 0.40f, 0.26f), SkyBottomBlend = 0.85f,
+                        HorizonSharpness = 3.8f,
+                        SunPitch = 48.0f, SunYaw = 54f,
+                        SunColor = new Color(1.00f, 0.91f, 0.74f),
+                        SkySunColor = new Color(1.12f, 1.04f, 0.88f),
+                        SunIntensity = 2.36f, SunSize = 0.052f, ShadowStrength = 0.88f,
+                        CloudColor = new Color(1.00f, 0.98f, 0.94f), CloudCover = 0.24f, CloudScale = 2.5f, CloudSpeed = 0.018f,
+                        AmbientSky = new Color(0.54f, 0.66f, 0.84f),
+                        AmbientEquator = new Color(0.72f, 0.67f, 0.56f),
+                        HasAmbientGround = true,
+                        AmbientGround = new Color(0.45f, 0.39f, 0.24f),
+                        AmbientScale = 0.84f,
+                        FogStart = 85f, FogEnd = 600f,
+                        Tonemapping = TonemappingMode.ACES,
+                        BloomThreshold = 1.18f, BloomIntensity = 0.20f, BloomScatter = 0.60f, BloomTint = new Color(1.00f, 0.97f, 0.90f),
+                        PostExposure = 0.38f, Contrast = 6f, Saturation = -2f, ColorFilter = Color.white,
+                        Temperature = 5f, Tint = 0f,
+                        VignetteIntensity = 0.11f, VignetteSmoothness = 0.50f, VignetteColor = new Color(0.10f, 0.08f, 0.05f),
+                        UsePhotoSky = true, SkySunU = 0.595f, SkyGrade = new Vector3(0.10f, 0.78f, 14f / 90f)
+                    };
+
+                case TrackTheme.Forest:
+                    // Pine Hollow: tall dark firs in forest mist, +0.35 exposure and warm sun patches (RealSky_Mist).
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.48f, 0.58f, 0.64f), SkyTopBlend = 1.0f,
+                        SkyHorizon = new Color(0.80f, 0.82f, 0.80f), SkyHorizonBlend = 1.0f,
+                        SkyBottom = new Color(0.22f, 0.28f, 0.20f), SkyBottomBlend = 0.88f,
+                        HorizonSharpness = 2.8f,
+                        SunPitch = 44.1f, SunYaw = 48f,
+                        SunColor = new Color(1.00f, 0.93f, 0.78f),
+                        SkySunColor = new Color(1.04f, 0.99f, 0.88f),
+                        SunIntensity = 2.08f, SunSize = 0.056f, ShadowStrength = 0.80f,
+                        CloudColor = new Color(0.90f, 0.92f, 0.90f), CloudCover = 0.42f, CloudScale = 2.6f, CloudSpeed = 0.016f,
+                        AmbientSky = new Color(0.52f, 0.62f, 0.68f),
+                        AmbientEquator = new Color(0.58f, 0.62f, 0.55f),
+                        HasAmbientGround = true,
+                        AmbientGround = new Color(0.28f, 0.30f, 0.22f),
+                        AmbientScale = 0.85f,
+                        FogStart = 28f, FogEnd = 280f,
+                        Tonemapping = TonemappingMode.ACES,
+                        BloomThreshold = 1.15f, BloomIntensity = 0.20f, BloomScatter = 0.62f, BloomTint = Color.white,
+                        PostExposure = 0.61f, Contrast = 6f, Saturation = -3f, ColorFilter = Color.white,
+                        Temperature = 2f, Tint = 0f,
+                        VignetteIntensity = 0.13f, VignetteSmoothness = 0.48f, VignetteColor = new Color(0.05f, 0.08f, 0.06f),
+                        UsePhotoSky = true, SkySunU = 0.618f, SkyGrade = new Vector3(0.24f, 1.0f, 22f / 90f)
+                    };
+
+                case TrackTheme.Swamp:
+                    // Croc Creek: humid bayou mist, +0.35 exposure and warm sun patches (RealSky_Mist).
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.48f, 0.56f, 0.54f), SkyTopBlend = 1.0f,
+                        SkyHorizon = new Color(0.80f, 0.82f, 0.80f), SkyHorizonBlend = 1.0f,
+                        SkyBottom = new Color(0.20f, 0.24f, 0.18f), SkyBottomBlend = 0.88f,
+                        HorizonSharpness = 2.6f,
+                        SunPitch = 44.1f, SunYaw = -28f,
+                        SunColor = new Color(0.98f, 0.94f, 0.78f),
+                        SkySunColor = new Color(1.00f, 0.97f, 0.86f),
+                        SunIntensity = 1.90f, SunSize = 0.060f, ShadowStrength = 0.76f,
+                        CloudColor = new Color(0.85f, 0.88f, 0.83f), CloudCover = 0.52f, CloudScale = 2.8f, CloudSpeed = 0.014f,
+                        AmbientSky = new Color(0.52f, 0.60f, 0.58f),
+                        AmbientEquator = new Color(0.56f, 0.59f, 0.50f),
+                        HasAmbientGround = true,
+                        AmbientGround = new Color(0.28f, 0.28f, 0.20f),
+                        AmbientScale = 0.85f,
+                        FogStart = 28f, FogEnd = 280f,
+                        Tonemapping = TonemappingMode.ACES,
+                        BloomThreshold = 1.15f, BloomIntensity = 0.20f, BloomScatter = 0.62f, BloomTint = new Color(0.96f, 0.99f, 0.92f),
+                        PostExposure = 0.59f, Contrast = 5f, Saturation = -5f, ColorFilter = Color.white,
+                        Temperature = 3f, Tint = -1f,
+                        VignetteIntensity = 0.14f, VignetteSmoothness = 0.46f, VignetteColor = new Color(0.05f, 0.08f, 0.05f),
+                        UsePhotoSky = true, SkySunU = 0.618f, SkyGrade = new Vector3(0.28f, 1.0f, 25f / 90f)
+                    };
+
+                case TrackTheme.Dunes:
+                    // Sun Dunes: warm sunlit desert haze, slightly clearer brighter sky (RealSky_Afternoon).
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.34f, 0.62f, 0.90f), SkyTopBlend = 1.0f,
+                        SkyHorizon = new Color(0.96f, 0.91f, 0.83f), SkyHorizonBlend = 1.0f,
+                        SkyBottom = new Color(0.70f, 0.58f, 0.38f), SkyBottomBlend = 0.75f,
+                        HorizonSharpness = 4.0f,
+                        SunPitch = 48.0f, SunYaw = 58f,
+                        SunColor = new Color(1.00f, 0.92f, 0.75f),
+                        SkySunColor = new Color(1.12f, 1.04f, 0.86f),
+                        SunIntensity = 2.42f, SunSize = 0.054f, ShadowStrength = 0.90f,
+                        CloudColor = new Color(0.99f, 0.96f, 0.90f), CloudCover = 0.16f, CloudScale = 2.4f, CloudSpeed = 0.016f,
+                        AmbientSky = new Color(0.54f, 0.66f, 0.84f),
+                        AmbientEquator = new Color(0.76f, 0.68f, 0.54f),
+                        HasAmbientGround = true,
+                        AmbientGround = new Color(0.58f, 0.48f, 0.32f),
+                        AmbientScale = 0.86f,
+                        FogStart = 65f, FogEnd = 460f,
+                        Tonemapping = TonemappingMode.ACES,
+                        BloomThreshold = 1.20f, BloomIntensity = 0.20f, BloomScatter = 0.58f, BloomTint = new Color(1.00f, 0.96f, 0.86f),
+                        PostExposure = 0.32f, Contrast = 6f, Saturation = -3f, ColorFilter = Color.white,
+                        Temperature = 5f, Tint = 0f,
+                        VignetteIntensity = 0.11f, VignetteSmoothness = 0.48f, VignetteColor = new Color(0.14f, 0.10f, 0.04f),
+                        UsePhotoSky = true, SkySunU = 0.595f, SkyGrade = new Vector3(0.14f, 0.95f, 16f / 90f)
+                    };
+
+                case TrackTheme.Beach:
+                    // Palm Cove: crisp bright tropical coast, brighter azure sky (+10-15%) & +0.14 exposure (RealSky_Clear).
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.24f, 0.62f, 0.96f), SkyTopBlend = 1.0f,
+                        SkyHorizon = new Color(0.84f, 0.90f, 0.96f), SkyHorizonBlend = 1.0f,
+                        SkyBottom = new Color(0.18f, 0.50f, 0.64f), SkyBottomBlend = 0.75f,
+                        HorizonSharpness = 3.8f,
+                        SunPitch = 43.0f, SunYaw = 34f,
+                        SunColor = new Color(1.00f, 0.96f, 0.88f),
+                        SkySunColor = new Color(1.14f, 1.11f, 1.02f),
+                        SunIntensity = 2.34f, SunSize = 0.046f, ShadowStrength = 0.88f,
+                        CloudColor = new Color(1.00f, 1.00f, 1.00f), CloudCover = 0.24f, CloudScale = 2.4f, CloudSpeed = 0.022f,
+                        AmbientSky = new Color(0.52f, 0.71f, 0.94f),
+                        AmbientEquator = new Color(0.73f, 0.79f, 0.83f),
+                        HasAmbientGround = true,
+                        AmbientGround = new Color(0.52f, 0.48f, 0.36f),
+                        AmbientScale = 0.84f,
+                        FogStart = 90f, FogEnd = 650f,
+                        Tonemapping = TonemappingMode.ACES,
+                        BloomThreshold = 1.26f, BloomIntensity = 0.16f, BloomScatter = 0.54f, BloomTint = Color.white,
+                        PostExposure = 0.36f, Contrast = 5f, Saturation = 1f, ColorFilter = Color.white,
+                        Temperature = 1f, Tint = 0f,
+                        VignetteIntensity = 0.09f, VignetteSmoothness = 0.50f, VignetteColor = new Color(0.05f, 0.10f, 0.14f),
+                        UsePhotoSky = true, SkySunU = 0.600f, SkyGrade = new Vector3(0.02f, 0.46f, 10f / 90f)
+                    };
+
+                case TrackTheme.Mesa:
+                    // Red Mesa: clear arid canyon sun, brighter clearer blue sky (RealSky_Clear).
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.26f, 0.60f, 0.92f), SkyTopBlend = 1.0f,
+                        SkyHorizon = new Color(0.84f, 0.89f, 0.94f), SkyHorizonBlend = 1.0f,
+                        SkyBottom = new Color(0.62f, 0.46f, 0.34f), SkyBottomBlend = 0.75f,
+                        HorizonSharpness = 4.2f,
+                        SunPitch = 43.0f, SunYaw = 64f,
+                        SunColor = new Color(1.00f, 0.92f, 0.78f),
+                        SkySunColor = new Color(1.12f, 1.04f, 0.90f),
+                        SunIntensity = 2.38f, SunSize = 0.052f, ShadowStrength = 0.90f,
+                        CloudColor = new Color(0.99f, 0.97f, 0.94f), CloudCover = 0.20f, CloudScale = 2.5f, CloudSpeed = 0.018f,
+                        AmbientSky = new Color(0.52f, 0.66f, 0.88f),
+                        AmbientEquator = new Color(0.72f, 0.62f, 0.54f),
+                        HasAmbientGround = true,
+                        AmbientGround = new Color(0.52f, 0.36f, 0.26f),
+                        AmbientScale = 0.84f,
+                        FogStart = 90f, FogEnd = 650f,
+                        Tonemapping = TonemappingMode.ACES,
+                        BloomThreshold = 1.22f, BloomIntensity = 0.18f, BloomScatter = 0.56f, BloomTint = Color.white,
+                        PostExposure = 0.36f, Contrast = 7f, Saturation = -1f, ColorFilter = Color.white,
+                        Temperature = 3f, Tint = 0f,
+                        VignetteIntensity = 0.11f, VignetteSmoothness = 0.50f, VignetteColor = new Color(0.10f, 0.08f, 0.08f),
+                        UsePhotoSky = true, SkySunU = 0.600f, SkyGrade = new Vector3(0.06f, 0.62f, 12f / 90f)
+                    };
+
+                case TrackTheme.Volcano:
+                    // Ember Ridge & Ash Battalion: warm sunset light on the ground, orange-lit haze,
+                    // lifted warm-sunset ambient (~3x) with dark red-brown bounce from below (RealSky_Sunset).
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.20f, 0.16f, 0.24f), SkyTopBlend = 1.0f,
+                        SkyHorizon = new Color(0.76f, 0.45f, 0.24f), SkyHorizonBlend = 1.0f,
+                        SkyBottom = new Color(0.20f, 0.10f, 0.07f), SkyBottomBlend = 0.85f,
+                        HorizonSharpness = 3.0f,
+                        SunPitch = 8.5f, SunYaw = 46f,
+                        SunColor = new Color(1.00f, 0.64f, 0.30f),
+                        SkySunColor = new Color(1.00f, 0.68f, 0.34f),
+                        SunIntensity = 2.95f, SunSize = 0.060f, ShadowStrength = 0.84f,
+                        CloudColor = new Color(0.58f, 0.39f, 0.30f), CloudCover = 0.48f, CloudScale = 2.8f, CloudSpeed = 0.026f,
+                        AmbientSky = new Color(0.48f, 0.42f, 0.46f),
+                        AmbientEquator = new Color(0.86f, 0.50f, 0.30f),
+                        HasAmbientGround = true,
+                        AmbientGround = new Color(0.46f, 0.18f, 0.10f),
+                        AmbientScale = 1.05f,
+                        FogStart = 48f, FogEnd = 360f,
+                        Tonemapping = TonemappingMode.ACES,
+                        BloomThreshold = 0.94f, BloomIntensity = 0.50f, BloomScatter = 0.68f, BloomTint = new Color(1.00f, 0.82f, 0.62f),
+                        PostExposure = 1.24f, Contrast = 8f, Saturation = 2f, ColorFilter = Color.white,
+                        Temperature = 6f, Tint = 0f,
+                        VignetteIntensity = 0.14f, VignetteSmoothness = 0.48f, VignetteColor = new Color(0.12f, 0.04f, 0.03f),
+                        UsePhotoSky = true, SkySunU = 0.605f, SkyGrade = new Vector3(0.12f, 0.95f, 22f / 90f)
+                    };
+
+                case TrackTheme.Glacier:
+                    // Frost Peak: bright alpine snow with warmer sun and softer, less saturated blue shadows (RealSky_Snow).
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.24f, 0.50f, 0.84f), SkyTopBlend = 1.0f,
+                        SkyHorizon = new Color(0.789f, 0.815f, 0.833f), SkyHorizonBlend = 1.0f,
+                        SkyBottom = new Color(0.60f, 0.70f, 0.82f), SkyBottomBlend = 0.75f,
+                        HorizonSharpness = 3.8f,
+                        SunPitch = 17.1f, SunYaw = 48f,
+                        SunColor = new Color(1.00f, 0.92f, 0.78f),
+                        SkySunColor = new Color(1.00f, 0.94f, 0.82f),
+                        SunIntensity = 2.35f, SunSize = 0.048f, ShadowStrength = 0.90f,
+                        CloudColor = new Color(0.95f, 0.97f, 1.00f), CloudCover = 0.26f, CloudScale = 2.6f, CloudSpeed = 0.020f,
+                        AmbientSky = new Color(0.56f, 0.67f, 0.84f),
+                        AmbientEquator = new Color(0.68f, 0.74f, 0.82f),
+                        HasAmbientGround = true,
+                        AmbientGround = new Color(0.54f, 0.60f, 0.68f),
+                        AmbientScale = 0.95f,
+                        FogStart = 90f, FogEnd = 650f,
+                        Tonemapping = TonemappingMode.ACES,
+                        BloomThreshold = 1.32f, BloomIntensity = 0.16f, BloomScatter = 0.54f, BloomTint = new Color(0.94f, 0.97f, 1.00f),
+                        PostExposure = 0.18f, Contrast = 6f, Saturation = 0f, ColorFilter = Color.white,
+                        Temperature = 0f, Tint = 0f,
+                        VignetteIntensity = 0.10f, VignetteSmoothness = 0.50f, VignetteColor = new Color(0.06f, 0.12f, 0.20f),
+                        UsePhotoSky = true, SkySunU = 0.619f, SkyGrade = new Vector3(0.08f, 0.55f, 11f / 90f)
+                    };
+
+                case TrackTheme.Mine:
+                    // Deep Delve: subterranean cavern readable on road & vehicle (~4x cool grey-blue ambient, +0.8 exposure).
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.025f, 0.030f, 0.042f), SkyTopBlend = 1.0f,
+                        SkyHorizon = new Color(0.115f, 0.130f, 0.185f), SkyHorizonBlend = 1.0f,
+                        SkyBottom = new Color(0.020f, 0.022f, 0.030f), SkyBottomBlend = 1.0f,
+                        HorizonSharpness = 2.4f,
+                        SunPitch = 52f, SunYaw = 32f,
+                        SunColor = new Color(0.84f, 0.88f, 0.94f),
+                        SkySunColor = new Color(0.20f, 0.22f, 0.28f),
+                        SunIntensity = 0.95f, SunSize = 0.022f, ShadowStrength = 0.66f,
+                        CloudColor = new Color(0.04f, 0.045f, 0.06f), CloudCover = 0.0f, CloudScale = 3.0f, CloudSpeed = 0.0f,
+                        AmbientSky = new Color(0.38f, 0.43f, 0.54f),
+                        AmbientEquator = new Color(0.36f, 0.39f, 0.50f),
+                        HasAmbientGround = true,
+                        AmbientGround = new Color(0.24f, 0.24f, 0.30f),
+                        AmbientScale = 1.05f,
+                        FogStart = 28f, FogEnd = 210f,
+                        Tonemapping = TonemappingMode.ACES,
+                        BloomThreshold = 0.92f, BloomIntensity = 0.62f, BloomScatter = 0.70f, BloomTint = Color.white,
+                        PostExposure = 1.02f, Contrast = 8f, Saturation = 0f, ColorFilter = Color.white,
+                        Temperature = -1f, Tint = 0f,
+                        VignetteIntensity = 0.18f, VignetteSmoothness = 0.46f, VignetteColor = new Color(0.02f, 0.02f, 0.03f),
+                        UsePhotoSky = false, SkySunU = 0.600f, SkyGrade = new Vector3(0.20f, 0.50f, 12f / 90f)
+                    };
+
+                case TrackTheme.RobotFactory:
+                    // Robot Factory & Steel Yard: rainy grey day (not night) — bright overcast horizon patch,
+                    // soft shadows, cool diffused daylight and +0.7 exposure (RealSky_Storm).
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.36f, 0.41f, 0.48f), SkyTopBlend = 1.0f,
+                        SkyHorizon = new Color(0.64f, 0.68f, 0.72f), SkyHorizonBlend = 1.0f,
+                        SkyBottom = new Color(0.24f, 0.26f, 0.29f), SkyBottomBlend = 0.85f,
+                        HorizonSharpness = 2.6f,
+                        SunPitch = 34.7f, SunYaw = -42f,
+                        SunColor = new Color(0.90f, 0.94f, 1.00f),
+                        SkySunColor = new Color(0.94f, 0.96f, 1.00f),
+                        SunIntensity = 1.55f, SunSize = 0.064f, ShadowStrength = 0.46f,
+                        CloudColor = new Color(0.76f, 0.80f, 0.84f), CloudCover = 0.76f, CloudScale = 2.6f, CloudSpeed = 0.024f,
+                        AmbientSky = new Color(0.54f, 0.60f, 0.68f),
+                        AmbientEquator = new Color(0.58f, 0.62f, 0.66f),
+                        HasAmbientGround = true,
+                        AmbientGround = new Color(0.30f, 0.31f, 0.33f),
+                        AmbientScale = 0.92f,
+                        FogStart = 58f, FogEnd = 440f,
+                        Tonemapping = TonemappingMode.ACES,
+                        BloomThreshold = 1.08f, BloomIntensity = 0.28f, BloomScatter = 0.62f, BloomTint = new Color(0.96f, 0.98f, 1.00f),
+                        PostExposure = 0.96f, Contrast = 6f, Saturation = -4f, ColorFilter = Color.white,
+                        Temperature = -4f, Tint = 0f,
+                        VignetteIntensity = 0.12f, VignetteSmoothness = 0.50f, VignetteColor = new Color(0.05f, 0.06f, 0.09f),
+                        UsePhotoSky = true, SkySunU = 0.469f, SkyGrade = new Vector3(0.18f, 0.92f, 20f / 90f)
+                    };
+
+                case TrackTheme.NeonCity:
+                    return RealNightCityMood();
+
+                case TrackTheme.CandyCanyon:
+                    // Food-photographer sunlit afternoon: lower contrast, warmer shadows, brighter sky & +0.14 exposure.
+                    return new WorldMood
+                    {
+                        SkyTop = new Color(0.34f, 0.66f, 0.95f), SkyTopBlend = 1.0f,
+                        SkyHorizon = new Color(0.97f, 0.93f, 0.87f), SkyHorizonBlend = 1.0f,
+                        SkyBottom = new Color(0.82f, 0.70f, 0.62f), SkyBottomBlend = 0.72f,
+                        HorizonSharpness = 3.4f,
+                        SunPitch = 48.0f, SunYaw = 38f,
+                        SunColor = new Color(1.00f, 0.94f, 0.84f),
+                        SkySunColor = new Color(1.14f, 1.09f, 0.98f),
+                        SunIntensity = 2.06f, SunSize = 0.052f, ShadowStrength = 0.76f,
+                        CloudColor = new Color(1.00f, 0.99f, 0.98f), CloudCover = 0.26f, CloudScale = 2.5f, CloudSpeed = 0.018f,
+                        AmbientSky = new Color(0.72f, 0.72f, 0.76f),
+                        AmbientEquator = new Color(0.86f, 0.76f, 0.66f),
+                        HasAmbientGround = true,
+                        AmbientGround = new Color(0.68f, 0.54f, 0.44f),
+                        AmbientScale = 0.88f,
+                        FogStart = 90f, FogEnd = 650f,
+                        Tonemapping = TonemappingMode.ACES,
+                        BloomThreshold = 1.24f, BloomIntensity = 0.18f, BloomScatter = 0.58f, BloomTint = new Color(1.00f, 0.97f, 0.95f),
+                        PostExposure = 0.36f, Contrast = 0f, Saturation = 3f, ColorFilter = Color.white,
+                        Temperature = 4f, Tint = 0f,
+                        VignetteIntensity = 0.08f, VignetteSmoothness = 0.50f, VignetteColor = new Color(0.12f, 0.09f, 0.10f),
+                        UsePhotoSky = true, SkySunU = 0.595f, SkyGrade = new Vector3(0.06f, 0.62f, 13f / 90f)
+                    };
+
+                default:
+                    return RealRiversideMood();
+            }
+        }
+
+        static WorldMood RealNightCityMood()
+        {
+            // Rainy night city: ~3x violet-blue sky light, +0.7 exposure, deep indigo-violet city horizon
+            // & distant fog so far wet asphalt and pavement stay dark rather than washing into flat lilac.
+            return new WorldMood
+            {
+                SkyTop = new Color(0.06f, 0.07f, 0.17f), SkyTopBlend = 1.0f,
+                SkyHorizon = new Color(0.155f, 0.140f, 0.265f), SkyHorizonBlend = 1.0f,
+                SkyBottom = new Color(0.04f, 0.04f, 0.08f), SkyBottomBlend = 0.85f,
+                HorizonSharpness = 3.0f,
+                SunPitch = 38.0f, SunYaw = -45f,
+                SunColor = new Color(0.64f, 0.76f, 1.00f),
+                SkySunColor = Color.black,
+                SunIntensity = 0.90f, SunSize = 0.022f, ShadowStrength = 0.60f,
+                CloudColor = new Color(0.18f, 0.17f, 0.30f), CloudCover = 0.24f, CloudScale = 3.0f, CloudSpeed = 0.018f,
+                AmbientSky = new Color(0.42f, 0.45f, 0.72f),
+                AmbientEquator = new Color(0.44f, 0.37f, 0.60f),
+                HasAmbientGround = true,
+                AmbientGround = new Color(0.24f, 0.20f, 0.32f),
+                AmbientScale = 1.05f,
+                FogStart = 72f, FogEnd = 460f,
+                Tonemapping = TonemappingMode.ACES,
+                BloomThreshold = 0.88f, BloomIntensity = 0.68f, BloomScatter = 0.72f, BloomTint = Color.white,
+                PostExposure = 0.98f, Contrast = 8f, Saturation = 3f, ColorFilter = Color.white,
+                Temperature = -5f, Tint = 0f,
+                VignetteIntensity = 0.15f, VignetteSmoothness = 0.46f, VignetteColor = new Color(0.02f, 0.02f, 0.06f),
+                UsePhotoSky = true, SkySunU = 0.600f, SkyGrade = new Vector3(0.16f, 0.58f, 13f / 90f)
+            };
+        }
+
+        // =====================================================================================
+        //  DEV CLI MOOD TUNING: -moodSet "Field=Value,Field=Value" (only active with -autoshot)
+        // =====================================================================================
+        static void EnsureMoodSetParsed()
+        {
+            if (_moodSetParsed) return;
+            _moodSetParsed = true;
+            _moodSetSpec = null;
+
+            string[] args = System.Environment.GetCommandLineArgs();
+            if (args == null || args.Length == 0) return;
+
+            bool hasAutoshot = false;
+            string spec = null;
+
+            for (int i = 0; i < args.Length; i++)
+            {
+                string a = args[i];
+                if (string.IsNullOrEmpty(a)) continue;
+
+                if (string.Equals(a, "-autoshot", System.StringComparison.OrdinalIgnoreCase)
+                    || a.StartsWith("-autoshot=", System.StringComparison.OrdinalIgnoreCase))
+                {
+                    hasAutoshot = true;
+                }
+                else if (string.Equals(a, "-moodSet", System.StringComparison.OrdinalIgnoreCase))
+                {
+                    if (i + 1 < args.Length)
+                        spec = args[++i];
+                }
+                else if (a.StartsWith("-moodSet=", System.StringComparison.OrdinalIgnoreCase))
+                {
+                    spec = a.Substring("-moodSet=".Length);
+                }
+            }
+
+            if (hasAutoshot && !string.IsNullOrWhiteSpace(spec))
+                _moodSetSpec = spec.Trim().Trim('"');
+        }
+
+        static void ApplyMoodSetOverrides(ref WorldMood mood)
+        {
+            EnsureMoodSetParsed();
+            if (string.IsNullOrEmpty(_moodSetSpec)) return;
+
+            string[] entries = _moodSetSpec.Split(new[] { ',', ';' }, System.StringSplitOptions.RemoveEmptyEntries);
+            System.Text.StringBuilder logSb = !_moodSetLogged ? new System.Text.StringBuilder(128) : null;
+
+            for (int i = 0; i < entries.Length; i++)
+            {
+                string entry = entries[i].Trim();
+                int eq = entry.IndexOf('=');
+                if (eq <= 0 || eq >= entry.Length - 1) continue;
+
+                string key = entry.Substring(0, eq).Trim();
+                string val = entry.Substring(eq + 1).Trim();
+                if (TrySetMoodField(ref mood, key, val))
+                {
+                    if (logSb != null)
+                    {
+                        if (logSb.Length > 0) logSb.Append(", ");
+                        logSb.Append(key).Append('=').Append(val);
+                    }
+                }
+                else if (!_moodSetLogged)
+                {
+                    Debug.LogWarning("[WorldLook] -moodSet ignored unknown or invalid pair: " + entry);
+                }
+            }
+
+            if (!_moodSetLogged)
+            {
+                _moodSetLogged = true;
+                if (logSb != null && logSb.Length > 0)
+                    Debug.Log("[WorldLook] -moodSet applied: " + logSb.ToString());
+            }
+        }
+
+        static bool TryParseInvariantFloat(string s, out float v)
+        {
+            return float.TryParse(s, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out v);
+        }
+
+        static bool TryParseSlashColor(string s, out Color c)
+        {
+            c = Color.white;
+            string[] p = s.Split('/');
+            if (p.Length != 3 && p.Length != 4) return false;
+            float r, g, b, a = 1f;
+            if (!TryParseInvariantFloat(p[0].Trim(), out r)
+                || !TryParseInvariantFloat(p[1].Trim(), out g)
+                || !TryParseInvariantFloat(p[2].Trim(), out b))
+                return false;
+            if (p.Length == 4 && !TryParseInvariantFloat(p[3].Trim(), out a))
+                return false;
+            c = new Color(r, g, b, a);
+            return true;
+        }
+
+        static bool TryParseSlashVector3(string s, out Vector3 v)
+        {
+            v = Vector3.zero;
+            string[] p = s.Split('/');
+            if (p.Length != 3) return false;
+            float x, y, z;
+            if (!TryParseInvariantFloat(p[0].Trim(), out x)
+                || !TryParseInvariantFloat(p[1].Trim(), out y)
+                || !TryParseInvariantFloat(p[2].Trim(), out z))
+                return false;
+            v = new Vector3(x, y, z);
+            return true;
+        }
+
+        static bool TryParseBool(string s, out bool b)
+        {
+            if (string.Equals(s, "1", System.StringComparison.OrdinalIgnoreCase)
+                || string.Equals(s, "true", System.StringComparison.OrdinalIgnoreCase))
+            {
+                b = true;
+                return true;
+            }
+            if (string.Equals(s, "0", System.StringComparison.OrdinalIgnoreCase)
+                || string.Equals(s, "false", System.StringComparison.OrdinalIgnoreCase))
+            {
+                b = false;
+                return true;
+            }
+            b = false;
+            return false;
+        }
+
+        static bool TrySetMoodField(ref WorldMood m, string key, string val)
+        {
+            float f;
+            Color c;
+            Vector3 v3;
+            bool b;
+
+            switch (key.ToLowerInvariant())
+            {
+                case "skytop":            if (TryParseSlashColor(val, out c)) { m.SkyTop = c; return true; } return false;
+                case "skytopblend":       if (TryParseInvariantFloat(val, out f)) { m.SkyTopBlend = f; return true; } return false;
+                case "skyhorizon":        if (TryParseSlashColor(val, out c)) { m.SkyHorizon = c; return true; } return false;
+                case "skyhorizonblend":   if (TryParseInvariantFloat(val, out f)) { m.SkyHorizonBlend = f; return true; } return false;
+                case "skybottom":         if (TryParseSlashColor(val, out c)) { m.SkyBottom = c; return true; } return false;
+                case "skybottomblend":    if (TryParseInvariantFloat(val, out f)) { m.SkyBottomBlend = f; return true; } return false;
+                case "horizonsharpness":  if (TryParseInvariantFloat(val, out f)) { m.HorizonSharpness = f; return true; } return false;
+
+                case "sunpitch":          if (TryParseInvariantFloat(val, out f)) { m.SunPitch = f; return true; } return false;
+                case "sunyaw":            if (TryParseInvariantFloat(val, out f)) { m.SunYaw = f; return true; } return false;
+                case "suncolor":          if (TryParseSlashColor(val, out c)) { m.SunColor = c; return true; } return false;
+                case "skysuncolor":       if (TryParseSlashColor(val, out c)) { m.SkySunColor = c; return true; } return false;
+                case "sunintensity":      if (TryParseInvariantFloat(val, out f)) { m.SunIntensity = f; return true; } return false;
+                case "sunsize":           if (TryParseInvariantFloat(val, out f)) { m.SunSize = f; return true; } return false;
+                case "shadowstrength":    if (TryParseInvariantFloat(val, out f)) { m.ShadowStrength = f; return true; } return false;
+
+                case "cloudcolor":        if (TryParseSlashColor(val, out c)) { m.CloudColor = c; return true; } return false;
+                case "cloudcover":        if (TryParseInvariantFloat(val, out f)) { m.CloudCover = f; return true; } return false;
+                case "cloudscale":        if (TryParseInvariantFloat(val, out f)) { m.CloudScale = f; return true; } return false;
+                case "cloudspeed":        if (TryParseInvariantFloat(val, out f)) { m.CloudSpeed = f; return true; } return false;
+                case "belowdetail":       if (TryParseInvariantFloat(val, out f)) { m.BelowDetail = f; return true; } return false;
+                case "belowaccentcolor":  if (TryParseSlashColor(val, out c)) { m.BelowAccentColor = c; return true; } return false;
+
+                case "ambientsky":        if (TryParseSlashColor(val, out c)) { m.AmbientSky = c; return true; } return false;
+                case "ambientequator":    if (TryParseSlashColor(val, out c)) { m.AmbientEquator = c; return true; } return false;
+                case "hasambientground":  if (TryParseBool(val, out b)) { m.HasAmbientGround = b; return true; } return false;
+                case "ambientground":     if (TryParseSlashColor(val, out c)) { m.AmbientGround = c; m.HasAmbientGround = true; return true; } return false;
+                case "ambientscale":      if (TryParseInvariantFloat(val, out f)) { m.AmbientScale = f; return true; } return false;
+                case "fogstart":          if (TryParseInvariantFloat(val, out f)) { m.FogStart = f; return true; } return false;
+                case "fogend":            if (TryParseInvariantFloat(val, out f)) { m.FogEnd = f; return true; } return false;
+
+                case "bloomthreshold":    if (TryParseInvariantFloat(val, out f)) { m.BloomThreshold = f; return true; } return false;
+                case "bloomintensity":    if (TryParseInvariantFloat(val, out f)) { m.BloomIntensity = f; return true; } return false;
+                case "bloomscatter":      if (TryParseInvariantFloat(val, out f)) { m.BloomScatter = f; return true; } return false;
+                case "bloomtint":         if (TryParseSlashColor(val, out c)) { m.BloomTint = c; return true; } return false;
+
+                case "postexposure":      if (TryParseInvariantFloat(val, out f)) { m.PostExposure = f; return true; } return false;
+                case "contrast":          if (TryParseInvariantFloat(val, out f)) { m.Contrast = f; return true; } return false;
+                case "saturation":        if (TryParseInvariantFloat(val, out f)) { m.Saturation = f; return true; } return false;
+                case "colorfilter":       if (TryParseSlashColor(val, out c)) { m.ColorFilter = c; return true; } return false;
+
+                case "temperature":       if (TryParseInvariantFloat(val, out f)) { m.Temperature = f; return true; } return false;
+                case "tint":              if (TryParseInvariantFloat(val, out f)) { m.Tint = f; return true; } return false;
+
+                case "vignetteintensity":  if (TryParseInvariantFloat(val, out f)) { m.VignetteIntensity = f; return true; } return false;
+                case "vignettesmoothness": if (TryParseInvariantFloat(val, out f)) { m.VignetteSmoothness = f; return true; } return false;
+                case "vignettecolor":      if (TryParseSlashColor(val, out c)) { m.VignetteColor = c; return true; } return false;
+
+                case "usephotosky":       if (TryParseBool(val, out b)) { m.UsePhotoSky = b; return true; } return false;
+                case "skysunu":           if (TryParseInvariantFloat(val, out f)) { m.SkySunU = f; return true; } return false;
+                case "skygrade":          if (TryParseSlashVector3(val, out v3)) { m.SkyGrade = v3; return true; } return false;
+                default:                  return false;
+            }
+        }
+
         static WorldMood RealRiversideMood()
         {
             return new WorldMood
@@ -851,7 +1621,8 @@ namespace CartoonRacer
                 BloomThreshold = 1.15f, BloomIntensity = 0.22f, BloomScatter = 0.62f, BloomTint = Color.white,
                 PostExposure = 0.35f, Contrast = 6f, Saturation = -6f, ColorFilter = Color.white,
                 Temperature = 4f, Tint = 0f,
-                VignetteIntensity = 0.16f, VignetteSmoothness = 0.50f, VignetteColor = new Color(0.10f, 0.09f, 0.07f)
+                VignetteIntensity = 0.16f, VignetteSmoothness = 0.50f, VignetteColor = new Color(0.10f, 0.09f, 0.07f),
+                UsePhotoSky = true, SkySunU = 0.595f, SkyGrade = new Vector3(0.25f, 1.0f, 15f / 90f)
             };
         }
 

@@ -87,9 +87,14 @@ namespace CartoonRacer
 
         static readonly Dictionary<int, PlateSpriteSet> PlateCache = new Dictionary<int, PlateSpriteSet>(16);
         static readonly Dictionary<long, Sprite> ThickOutlineCache = new Dictionary<long, Sprite>(8);
-        static readonly Dictionary<string, Texture> PortraitCache = new Dictionary<string, Texture>(8);
+        static readonly Dictionary<string, Texture> PortraitCache = new Dictionary<string, Texture>(8, StringComparer.Ordinal);
+        static readonly Dictionary<string, Texture> PortraitRealCache = new Dictionary<string, Texture>(8, StringComparer.Ordinal);
         static Texture[] _levelPictures;
         static bool[] _levelPicturesLoaded;
+        static Texture[] _levelPicturesReal;
+        static bool[] _levelPicturesRealLoaded;
+        static TrackDefinition[] _levelDefs;
+        static bool[] _levelDefsLoaded;
         static Texture2D[] _levelPlaceholders;
         static Color[] _levelThemeColors;
         static bool[] _levelThemeLoaded;
@@ -135,8 +140,13 @@ namespace CartoonRacer
             PlateCache.Clear();
             ThickOutlineCache.Clear();
             PortraitCache.Clear();
+            PortraitRealCache.Clear();
             _levelPictures = null;
             _levelPicturesLoaded = null;
+            _levelPicturesReal = null;
+            _levelPicturesRealLoaded = null;
+            _levelDefs = null;
+            _levelDefsLoaded = null;
             _levelPlaceholders = null;
             _levelThemeColors = null;
             _levelThemeLoaded = null;
@@ -604,6 +614,24 @@ namespace CartoonRacer
         {
             if (string.IsNullOrEmpty(riderId)) return null;
             string key = riderId.Trim().ToLowerInvariant();
+            if (key.Length == 0) return null;
+
+            if (RealLook.Enabled && LookSettings.Current != LookTier.Classic)
+            {
+                Texture realCached;
+                if (PortraitRealCache.TryGetValue(key, out realCached)) return realCached;
+
+                Texture realLoaded = Resources.Load<Texture>("UI/Portraits/" + key + "_real");
+                if (realLoaded == null) realLoaded = LoadClassicPortrait(key);
+                PortraitRealCache[key] = realLoaded;
+                return realLoaded;
+            }
+
+            return LoadClassicPortrait(key);
+        }
+
+        static Texture LoadClassicPortrait(string key)
+        {
             Texture cached;
             if (PortraitCache.TryGetValue(key, out cached)) return cached;
 
@@ -617,6 +645,30 @@ namespace CartoonRacer
             int count = Levels.All != null ? Levels.All.Length : 0;
             if (level < 0 || level >= count) return null;
 
+            if (RealLook.Enabled && LookSettings.Current != LookTier.Classic
+                && RealLook.ActiveFor(LevelTrackDef(level, count)))
+            {
+                if (_levelPicturesReal == null || _levelPicturesReal.Length != count)
+                {
+                    _levelPicturesReal = new Texture[count];
+                    _levelPicturesRealLoaded = new bool[count];
+                }
+
+                if (!_levelPicturesRealLoaded[level])
+                {
+                    _levelPicturesRealLoaded[level] = true;
+                    Texture loaded = Resources.Load<Texture>("UI/Levels/l" + LevelSuffix(level) + "_real");
+                    if (loaded == null) loaded = LoadClassicLevelPicture(level, count);
+                    _levelPicturesReal[level] = loaded;
+                }
+                return _levelPicturesReal[level];
+            }
+
+            return LoadClassicLevelPicture(level, count);
+        }
+
+        static Texture LoadClassicLevelPicture(int level, int count)
+        {
             if (_levelPictures == null || _levelPictures.Length != count)
             {
                 _levelPictures = new Texture[count];
@@ -626,12 +678,33 @@ namespace CartoonRacer
             if (!_levelPicturesLoaded[level])
             {
                 _levelPicturesLoaded[level] = true;
-                string suffix = level < 100
-                    ? TwoDigits[level]
-                    : level.ToString("00", CultureInfo.InvariantCulture);
-                _levelPictures[level] = Resources.Load<Texture>("UI/Levels/l" + suffix);
+                _levelPictures[level] = Resources.Load<Texture>("UI/Levels/l" + LevelSuffix(level));
             }
             return _levelPictures[level];
+        }
+
+        static TrackDefinition LevelTrackDef(int level, int count)
+        {
+            if (_levelDefs == null || _levelDefs.Length != count)
+            {
+                _levelDefs = new TrackDefinition[count];
+                _levelDefsLoaded = new bool[count];
+            }
+
+            if (!_levelDefsLoaded[level])
+            {
+                _levelDefsLoaded[level] = true;
+                LevelDef lvl = Levels.All[level];
+                _levelDefs[level] = lvl != null && lvl.MakeDef != null ? lvl.MakeDef() : null;
+            }
+            return _levelDefs[level];
+        }
+
+        static string LevelSuffix(int level)
+        {
+            return level < 100
+                ? TwoDigits[level]
+                : level.ToString("00", CultureInfo.InvariantCulture);
         }
 
         internal static Texture2D LevelPlaceholderTexture(int level)

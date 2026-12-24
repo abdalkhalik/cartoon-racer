@@ -38,28 +38,41 @@ namespace CartoonRacer
 
             BuildSky(track, def);
 
-            if (def.Vehicle == VehicleType.Plane)
+            bool prevBake = SceneryMeshBuilder.BakeSurfaces;
+            bool bakeReal = LookSettings.Current != LookTier.Classic
+                         && RealLook.Active
+                         && RealLook.WorldReady(def);
+            if (bakeReal)
+                SceneryMeshBuilder.BakeSurfaces = true;
+
+            try
             {
-                // Sky races get clouds, not ground scenery — trees under a plane read as a mistake.
-                SkyClouds(root, def, centers, rights);
-            }
-            else if (def.Vehicle.IsWater())
-            {
-                // Boat races get open water: buoys, foam and little islands, not candy land.
-                WaterScatter(root, def, centers, rights);
-            }
-            else
-            {
-                switch (def.Theme)
+                if (def.Vehicle == VehicleType.Plane)
                 {
-                    case TrackTheme.CandyCanyon: CandyCanyon(root, def, centers, rights); break;
-                    case TrackTheme.RobotFactory: RobotFactory(root, def, centers, rights); break;
-                    case TrackTheme.SunnyMeadow: SunnyMeadow(root, def, centers, rights); break;
-                    default: EnvironmentDecorator.Decorate(root, def, centers, rights); break;
+                    // Sky races get clouds, not ground scenery — trees under a plane read as a mistake.
+                    SkyClouds(root, def, centers, rights);
+                }
+                else if (def.Vehicle.IsWater())
+                {
+                    // Boat races get open water: buoys, foam and little islands, not candy land.
+                    WaterScatter(root, def, centers, rights);
+                }
+                else
+                {
+                    switch (def.Theme)
+                    {
+                        case TrackTheme.CandyCanyon: CandyCanyon(root, def, centers, rights); break;
+                        case TrackTheme.RobotFactory: RobotFactory(root, def, centers, rights); break;
+                        case TrackTheme.SunnyMeadow: SunnyMeadow(root, def, centers, rights); break;
+                        default: EnvironmentDecorator.Decorate(root, def, centers, rights); break;
+                    }
                 }
             }
-
-            Random.state = previous;
+            finally
+            {
+                SceneryMeshBuilder.BakeSurfaces = prevBake;
+                Random.state = previous;
+            }
         }
 
         static void BuildSky(BuiltTrack track, TrackDefinition def)

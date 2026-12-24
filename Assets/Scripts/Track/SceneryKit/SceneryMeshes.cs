@@ -20,17 +20,37 @@ namespace CartoonRacer
 
         static Mesh GetOrCreate(string key, Func<Mesh> builder)
         {
+            string cacheKey = SceneryMeshBuilder.BakeSurfaces ? (key + "|R") : key;
             Mesh mesh;
-            if (Cache.TryGetValue(key, out mesh) && mesh != null)
+            if (Cache.TryGetValue(cacheKey, out mesh) && mesh != null)
                 return mesh;
 
             mesh = builder();
             if (mesh != null)
             {
-                mesh.name = "Scenery_" + key;
-                Cache[key] = mesh;
+                mesh.name = "Scenery_" + cacheKey;
+                Cache[cacheKey] = mesh;
             }
             return mesh;
+        }
+
+        static void SetSurf(SceneryMeshBuilder b, int surface, float tint = 0.48f, bool turn = false, float shade = 0f)
+        {
+            b.Surface = surface;
+            b.SurfaceTint = tint;
+            b.SurfaceTurn = turn;
+            b.SurfaceShade = shade;
+        }
+
+        static int PickRockSurface(Color c)
+        {
+            if (c.r > 0.72f && c.g > 0.52f && c.b > 0.34f)
+                return RealLook.Sandstone;
+            if (c.r > c.b * 2.35f && c.r > 0.54f)
+                return RealLook.RedRock;
+            if (c.r > c.b * 1.75f)
+                return RealLook.Cliff;
+            return RealLook.Rock;
         }
 
         // =====================================================================================
@@ -87,36 +107,48 @@ namespace CartoonRacer
         public static Mesh Saguaro(int variant)
         {
             int v = Mod(variant, 4);
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("Saguaro_" + v, () => RealPlants.BuildSaguaro(v));
             return GetOrCreate("Saguaro_" + v, () => BuildSaguaro(v));
         }
 
         public static Mesh BarrelCactus(int variant)
         {
             int v = Mod(variant, 3);
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("BarrelCactus_" + v, () => RealPlants.BuildBarrelCactus(v));
             return GetOrCreate("BarrelCactus_" + v, () => BuildBarrelCactus(v));
         }
 
         public static Mesh PricklyPear(int variant)
         {
             int v = Mod(variant, 3);
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("PricklyPear_" + v, () => RealPlants.BuildPricklyPear(v));
             return GetOrCreate("PricklyPear_" + v, () => BuildPricklyPear(v));
         }
 
         public static Mesh Shrub(int variant)
         {
             int v = Mod(variant, 4);
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("Shrub_" + v, () => RealPlants.BuildDesertShrub(v));
             return GetOrCreate("Shrub_" + v, () => BuildShrub(v));
         }
 
         public static Mesh GrassTuft(int variant)
         {
             int v = Mod(variant, 3);
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("GrassTuft_" + v, () => RealPlants.BuildDryGrassTuft(v));
             return GetOrCreate("GrassTuft_" + v, () => BuildGrassTuft(v));
         }
 
         public static Mesh DeadTree(int variant)
         {
             int v = Mod(variant, 3);
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("DeadTree_" + v, () => RealPlants.BuildDeadTree(v));
             return GetOrCreate("DeadTree_" + v, () => BuildDeadTree(v));
         }
 
@@ -134,6 +166,8 @@ namespace CartoonRacer
         public static Mesh Tumbleweed(int variant)
         {
             int v = Mod(variant, 3);
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("Tumbleweed_" + v, () => RealPlants.BuildTumbleweed(v));
             return GetOrCreate("Tumbleweed_" + v, () => BuildTumbleweed(v));
         }
 
@@ -276,9 +310,29 @@ namespace CartoonRacer
             int[] sphereTris;
             CreateIcosphere(subdiv, out sphereVerts, out sphereTris);
 
+            bool real = SceneryMeshBuilder.BakeSurfaces;
             int n = sphereVerts.Length;
             var verts = new Vector3[n];
             var cols = new Color[n];
+
+            // Precompute 4 natural fracture cleavage planes for broken, angular real boulders (same overall size).
+            Vector3[] cutNorms = null;
+            float[] cutDists = null;
+            if (real)
+            {
+                cutNorms = new Vector3[4];
+                cutDists = new float[4];
+                for (int c = 0; c < 4; c++)
+                {
+                    float az = SceneryNoise.Hash(seed, c * 13 + 3, 17) * (Mathf.PI * 2f);
+                    float el = (c == 0)
+                        ? SceneryNoise.Hash(seed, c * 17 + 7, 29) * 0.45f + 0.55f // angled bedding top cleavage
+                        : (SceneryNoise.Hash(seed, c * 17 + 7, 29) * 0.90f - 0.15f);
+                    float ce = Mathf.Cos(el);
+                    cutNorms[c] = new Vector3(Mathf.Cos(az) * ce, Mathf.Sin(el), Mathf.Sin(az) * ce).normalized;
+                    cutDists[c] = 0.62f + SceneryNoise.Hash(seed, c * 23 + 11, 41) * 0.28f;
+                }
+            }
 
             float minY = float.MaxValue;
             float maxY = float.MinValue;
@@ -292,10 +346,23 @@ namespace CartoonRacer
                 float disp = 0.74f + n1 * 0.42f + (n2 - 0.5f) * 0.16f;
                 Vector3 p = dir * disp;
 
+                if (real)
+                {
+                    // Slice flat fractured cleavage faces + a slight stepped sedimentary bedding notch, preserving size.
+                    for (int c = 0; c < 4; c++)
+                    {
+                        float proj = Vector3.Dot(p, cutNorms[c]);
+                        if (proj > cutDists[c])
+                            p -= cutNorms[c] * ((proj - cutDists[c]) * 0.78f);
+                    }
+                    float ridge = 1f - Mathf.Abs(n2 * 2f - 1f);
+                    p *= 1.04f + (ridge - 0.5f) * 0.14f;
+                }
+
                 if (p.y < -0.25f)
                     p.y = -0.25f + (p.y + 0.25f) * 0.32f;
 
-                float stepWave = Mathf.Sin(p.y * 9.0f + seed * 0.1f) * 0.04f;
+                float stepWave = Mathf.Sin(p.y * 9.0f + seed * 0.1f) * (real ? 0.065f : 0.04f);
                 p.x *= 1f + stepWave;
                 p.z *= 1f + stepWave;
 
@@ -325,7 +392,9 @@ namespace CartoonRacer
                 cols[i] = c;
             }
 
-            b.AddFlatIndexed(verts, cols, sphereTris, topHighlight: 0.14f, facetJitter: 0f, seed: seed);
+            if (real) SetSurf(b, PickRockSurface(baseCol), tint: 0.48f, shade: 0.06f);
+            b.AddFlatIndexed(verts, cols, sphereTris, topHighlight: 0.14f, facetJitter: real ? 0.03f : 0f, seed: seed);
+            if (real) SetSurf(b, 0);
         }
 
         static void CreateIcosphere(int subdivisions, out Vector3[] vertices, out int[] triangles)
@@ -788,6 +857,7 @@ namespace CartoonRacer
                 cornerShade[j] = Mathf.Clamp(turnCross * 0.16f, -0.15f, 0.06f);
             }
 
+            bool real = SceneryMeshBuilder.BakeSurfaces;
             var ringVerts = new Vector3[rings * segs];
             for (int r = 0; r < rings; r++)
             {
@@ -800,9 +870,20 @@ namespace CartoonRacer
 
                 for (int j = 0; j < segs; j++)
                 {
-                    float vx = poly[j].x * radBase + capShift.x * shiftAmt;
-                    float vz = poly[j].y * radBase + capShift.y * shiftAmt;
-                    ringVerts[r * segs + j] = new Vector3(vx, h, vz);
+                    float fracJit = 1f;
+                    float yJit = 0f;
+                    if (real && r > 0)
+                    {
+                        // Natural fractured vertical cliff buttresses & chipped strata ledges (same overall size).
+                        float gully = (SceneryNoise.Hash(j, seed, 31) - 0.5f) * 0.08f;
+                        float stepBreak = (SceneryNoise.Hash(r * 19 + j, seed, 47) - 0.5f) * 0.055f;
+                        fracJit = 1f + gully + stepBreak;
+                        if (r < rings - 1)
+                            yJit = (SceneryNoise.Hash(j, r, seed + 83) - 0.5f) * 0.014f * heightScale;
+                    }
+                    float vx = poly[j].x * radBase * fracJit + capShift.x * shiftAmt;
+                    float vz = poly[j].y * radBase * fracJit + capShift.y * shiftAmt;
+                    ringVerts[r * segs + j] = new Vector3(vx, h + yJit, vz);
                 }
             }
 
@@ -830,9 +911,20 @@ namespace CartoonRacer
             float topRad = strips[stripCount - 1].TopR;
             float topShiftAmt = Mathf.Max(0f, 1.05f - topRad);
             Vector3 capCenterPos = new Vector3(capShift.x * topShiftAmt, (1.0f + domeLift) * heightScale, capShift.y * topShiftAmt);
-            b.AddStratifiedLoft(ringVerts, rings, segs, stripBotCols, stripTopCols,
-                capTop: true, capCenter: capCenterPos,
-                capCenterCol: capCenter, capEdgeCol: capEdge, creaseCos: 0.78f);
+            if (real)
+            {
+                // Split talus apron (Sandstone) and steep fractured red-rock cliffs (RedRock / Cliff) cleanly at ring 3.
+                int cliffLayer = (variant % 2 == 0) ? RealLook.RedRock : RealLook.Cliff;
+                EmitSplitRealLoft(b, ringVerts, rings, segs, stripBotCols, stripTopCols,
+                    splitRing: 3, lowerLayer: RealLook.Sandstone, upperLayer: cliffLayer,
+                    capCenterPos, capCenter, capEdge, creaseCos: 0.78f);
+            }
+            else
+            {
+                b.AddStratifiedLoft(ringVerts, rings, segs, stripBotCols, stripTopCols,
+                    capTop: true, capCenter: capCenterPos,
+                    capCenterCol: capCenter, capEdgeCol: capEdge, creaseCos: 0.78f);
+            }
 
             // Baked scree & talus boulders nestled along the irregular angular talus apron.
             int talusCount = isSmallButte ? 4 : 6;
@@ -906,6 +998,7 @@ namespace CartoonRacer
                 lobe[j] = 1.0f + 0.18f * Mathf.Cos(2f * a + p2) + 0.10f * Mathf.Cos(3f * a + p3);
             }
 
+            bool real = SceneryMeshBuilder.BakeSurfaces;
             var ringVerts = new Vector3[rings * segs];
             for (int r = 0; r < rings; r++)
             {
@@ -915,7 +1008,8 @@ namespace CartoonRacer
                 for (int j = 0; j < segs; j++)
                 {
                     float a = (j / (float)segs) * (Mathf.PI * 2f);
-                    float rad = radBase * lobe[j];
+                    float breakJit = real && r > 0 ? (0.91f + 0.18f * SceneryNoise.Hash(r * 17 + j, seed, 29)) : 1f;
+                    float rad = radBase * lobe[j] * breakJit;
                     ringVerts[r * segs + j] = new Vector3(
                         Mathf.Cos(a) * rad * aspectX + leanX * bend,
                         h,
@@ -938,11 +1032,55 @@ namespace CartoonRacer
             }
 
             Color capEdge = TintVariant(RockCapTop, varShift);
-            b.AddStratifiedLoft(ringVerts, rings, segs, stripBotCols, stripTopCols,
-                capTop: true, capCenter: new Vector3(leanX, 1.04f, leanZ),
-                capCenterCol: ScaleColor(capEdge, 1.06f), capEdgeCol: capEdge, creaseCos: 0.76f);
+            if (real)
+            {
+                int capLayer = (variant % 2 == 0) ? RealLook.RedRock : RealLook.Cliff;
+                EmitSplitRealLoft(b, ringVerts, rings, segs, stripBotCols, stripTopCols,
+                    splitRing: 6, lowerLayer: RealLook.Sandstone, upperLayer: capLayer,
+                    new Vector3(leanX, 1.04f, leanZ), ScaleColor(capEdge, 1.06f), capEdge, creaseCos: 0.76f);
+            }
+            else
+            {
+                b.AddStratifiedLoft(ringVerts, rings, segs, stripBotCols, stripTopCols,
+                    capTop: true, capCenter: new Vector3(leanX, 1.04f, leanZ),
+                    capCenterCol: ScaleColor(capEdge, 1.06f), capEdgeCol: capEdge, creaseCos: 0.76f);
+            }
 
             return b.ToMesh("Hoodoo_" + variant);
+        }
+
+        static void EmitSplitRealLoft(SceneryMeshBuilder b, Vector3[] ringVerts, int rings, int segs,
+                                      Color[] stripBotCols, Color[] stripTopCols, int splitRing,
+                                      int lowerLayer, int upperLayer, Vector3 capCenter,
+                                      Color capCenterCol, Color capEdgeCol, float creaseCos)
+        {
+            int split = Mathf.Clamp(splitRing, 1, rings - 2);
+            int lowRings = split + 1;
+            int lowStrips = split;
+            var lowVerts = new Vector3[lowRings * segs];
+            var lowBot = new Color[lowStrips * segs];
+            var lowTop = new Color[lowStrips * segs];
+            Array.Copy(ringVerts, 0, lowVerts, 0, lowVerts.Length);
+            Array.Copy(stripBotCols, 0, lowBot, 0, lowBot.Length);
+            Array.Copy(stripTopCols, 0, lowTop, 0, lowTop.Length);
+
+            SetSurf(b, lowerLayer, tint: 0.44f, shade: 0.08f);
+            b.AddStratifiedLoft(lowVerts, lowRings, segs, lowBot, lowTop,
+                capTop: false, capCenter: Vector3.zero, capCenterCol: capCenterCol, capEdgeCol: capEdgeCol, creaseCos: creaseCos);
+
+            int hiRings = rings - split;
+            int hiStrips = hiRings - 1;
+            var hiVerts = new Vector3[hiRings * segs];
+            var hiBot = new Color[hiStrips * segs];
+            var hiTop = new Color[hiStrips * segs];
+            Array.Copy(ringVerts, split * segs, hiVerts, 0, hiVerts.Length);
+            Array.Copy(stripBotCols, split * segs, hiBot, 0, hiBot.Length);
+            Array.Copy(stripTopCols, split * segs, hiTop, 0, hiTop.Length);
+
+            SetSurf(b, upperLayer, tint: 0.48f, shade: 0.04f);
+            b.AddStratifiedLoft(hiVerts, hiRings, segs, hiBot, hiTop,
+                capTop: true, capCenter: capCenter, capCenterCol: capCenterCol, capEdgeCol: capEdgeCol, creaseCos: creaseCos);
+            SetSurf(b, 0);
         }
 
         static Mesh BuildRockFin(int variant)
@@ -985,6 +1123,7 @@ namespace CartoonRacer
                 lobe[j] = 1.0f + 0.14f * Mathf.Cos(2f * a + p2) + 0.08f * Mathf.Sin(3f * a);
             }
 
+            bool real = SceneryMeshBuilder.BakeSurfaces;
             var ringVerts = new Vector3[rings * segs];
             for (int r = 0; r < rings; r++)
             {
@@ -998,8 +1137,10 @@ namespace CartoonRacer
                     float a = (j / (float)segs) * (Mathf.PI * 2f);
                     float ca = Mathf.Cos(a);
                     float sa = Mathf.Sin(a);
-                    float rad = radBase * lobe[j];
-                    float yMod = crestMask * (ca * crestTilt + Mathf.Cos(2f * a) * 0.025f);
+                    float breakJit = real && r > 0 ? (0.91f + 0.18f * SceneryNoise.Hash(r * 13 + j, seed, 37)) : 1f;
+                    float rad = radBase * lobe[j] * breakJit;
+                    float yMod = crestMask * (ca * crestTilt + Mathf.Cos(2f * a) * 0.025f
+                        + (real ? (SceneryNoise.Hash(j, seed, 53) - 0.5f) * 0.055f : 0f));
                     ringVerts[r * segs + j] = new Vector3(
                         ca * rad * aspectX,
                         h + yMod,
@@ -1022,9 +1163,19 @@ namespace CartoonRacer
             }
 
             Color capEdge = TintVariant(RockCapTop, varShift);
-            b.AddStratifiedLoft(ringVerts, rings, segs, stripBotCols, stripTopCols,
-                capTop: true, capCenter: new Vector3(0f, 1.05f, 0f),
-                capCenterCol: ScaleColor(capEdge, 1.06f), capEdgeCol: capEdge, creaseCos: 0.78f);
+            if (real)
+            {
+                int finLayer = (variant % 2 == 0) ? RealLook.RedRock : RealLook.Cliff;
+                EmitSplitRealLoft(b, ringVerts, rings, segs, stripBotCols, stripTopCols,
+                    splitRing: 2, lowerLayer: RealLook.Sandstone, upperLayer: finLayer,
+                    new Vector3(0f, 1.05f, 0f), ScaleColor(capEdge, 1.06f), capEdge, creaseCos: 0.78f);
+            }
+            else
+            {
+                b.AddStratifiedLoft(ringVerts, rings, segs, stripBotCols, stripTopCols,
+                    capTop: true, capCenter: new Vector3(0f, 1.05f, 0f),
+                    capCenterCol: ScaleColor(capEdge, 1.06f), capEdgeCol: capEdge, creaseCos: 0.78f);
+            }
 
             return b.ToMesh("RockFin_" + variant);
         }
@@ -1269,46 +1420,109 @@ namespace CartoonRacer
             }
 
             // Emit all clipped band triangles with doubled vertices at band boundaries and smooth normals within each band.
+            bool real = SceneryMeshBuilder.BakeSurfaces;
             int triCount = curTris.Count;
-            var outVerts = new Vector3[triCount * 3];
-            var outNorms = new Vector3[triCount * 3];
-            var outCols = new Color[triCount * 3];
-            var outTris = new int[triCount * 3];
-
-            for (int ti = 0; ti < triCount; ti++)
+            if (real)
             {
-                ArchTri tri = curTris[ti];
-                float midY = (tri.A.Pos.y + tri.B.Pos.y + tri.C.Pos.y) * (1f / 3f);
-                int band = 0;
-                while (band < cutYs.Length && midY > cutYs[band]) band++;
-
-                float ledge = bandLedge[band];
-                Color baseCol = bandCols[band];
-
-                for (int k = 0; k < 3; k++)
+                int[] bandLayers =
                 {
-                    ArchVert v = k == 0 ? tri.A : (k == 1 ? tri.B : tri.C);
-                    int vi = ti * 3 + k;
+                    RealLook.Sandstone,
+                    RealLook.RedRock,
+                    RealLook.Sandstone,
+                    RealLook.RedRock,
+                    RealLook.RedRock,
+                    RealLook.Cliff
+                };
+                for (int targetBand = 0; targetBand < bandCols.Length; targetBand++)
+                {
+                    var bv = new List<Vector3>(triCount);
+                    var bn = new List<Vector3>(triCount);
+                    var bc = new List<Color>(triCount);
+                    var bt = new List<int>(triCount);
 
-                    outVerts[vi] = v.Pos + v.HorizOut * ledge;
-                    outNorms[vi] = v.Norm;
-
-                    Color col = baseCol;
-                    if (band == bandCols.Length - 1 && v.Norm.y > 0.30f)
+                    float ledge = bandLedge[targetBand];
+                    Color baseCol = bandCols[targetBand];
+                    for (int ti = 0; ti < triCount; ti++)
                     {
-                        float topT = SceneryNoise.SmoothStep(0.30f, 0.85f, v.Norm.y);
-                        col = Color.Lerp(col, RockCapTop, topT * 0.80f);
+                        ArchTri tri = curTris[ti];
+                        float midY = (tri.A.Pos.y + tri.B.Pos.y + tri.C.Pos.y) * (1f / 3f);
+                        int band = 0;
+                        while (band < cutYs.Length && midY > cutYs[band]) band++;
+                        if (band != targetBand) continue;
+
+                        for (int k = 0; k < 3; k++)
+                        {
+                            ArchVert v = k == 0 ? tri.A : (k == 1 ? tri.B : tri.C);
+                            float crag = (SceneryNoise.Fbm3D(v.Pos.x * 0.24f, v.Pos.y * 0.30f, v.Pos.z * 0.24f, 2, seed + 71) - 0.5f) * 0.26f;
+                            bv.Add(v.Pos + v.HorizOut * (ledge + crag));
+                            bn.Add(v.Norm);
+
+                            Color col = baseCol;
+                            if (band == bandCols.Length - 1 && v.Norm.y > 0.30f)
+                            {
+                                float topT = SceneryNoise.SmoothStep(0.30f, 0.85f, v.Norm.y);
+                                col = Color.Lerp(col, RockCapTop, topT * 0.80f);
+                            }
+
+                            float underAO = v.Norm.y < 0f ? Mathf.Lerp(1.0f, 0.62f, -v.Norm.y) : 1.0f;
+                            float baseAO = band == 0
+                                ? Mathf.Lerp(0.76f, 1.0f, SceneryNoise.SmoothStep(-1.4f, 2.4f, v.Pos.y))
+                                : 1.0f;
+                            bc.Add(ScaleColor(col, Mathf.Clamp(underAO * baseAO, 0.48f, 1.06f)));
+                            bt.Add(bt.Count);
+                        }
                     }
 
-                    float underAO = v.Norm.y < 0f ? Mathf.Lerp(1.0f, 0.62f, -v.Norm.y) : 1.0f;
-                    float baseAO = band == 0
-                        ? Mathf.Lerp(0.76f, 1.0f, SceneryNoise.SmoothStep(-1.4f, 2.4f, v.Pos.y))
-                        : 1.0f;
-                    outCols[vi] = ScaleColor(col, Mathf.Clamp(underAO * baseAO, 0.48f, 1.06f));
-                    outTris[vi] = vi;
+                    if (bt.Count > 0)
+                    {
+                        SetSurf(b, bandLayers[targetBand], tint: 0.46f, shade: targetBand == 0 ? 0.10f : 0.04f);
+                        b.AddSmoothWithNormals(bv.ToArray(), bn.ToArray(), bc.ToArray(), bt.ToArray());
+                    }
                 }
+                SetSurf(b, RealLook.Cliff, tint: 0.42f, shade: 0.20f);
             }
-            b.AddSmoothWithNormals(outVerts, outNorms, outCols, outTris);
+            else
+            {
+                var outVerts = new Vector3[triCount * 3];
+                var outNorms = new Vector3[triCount * 3];
+                var outCols = new Color[triCount * 3];
+                var outTris = new int[triCount * 3];
+
+                for (int ti = 0; ti < triCount; ti++)
+                {
+                    ArchTri tri = curTris[ti];
+                    float midY = (tri.A.Pos.y + tri.B.Pos.y + tri.C.Pos.y) * (1f / 3f);
+                    int band = 0;
+                    while (band < cutYs.Length && midY > cutYs[band]) band++;
+
+                    float ledge = bandLedge[band];
+                    Color baseCol = bandCols[band];
+
+                    for (int k = 0; k < 3; k++)
+                    {
+                        ArchVert v = k == 0 ? tri.A : (k == 1 ? tri.B : tri.C);
+                        int vi = ti * 3 + k;
+
+                        outVerts[vi] = v.Pos + v.HorizOut * ledge;
+                        outNorms[vi] = v.Norm;
+
+                        Color col = baseCol;
+                        if (band == bandCols.Length - 1 && v.Norm.y > 0.30f)
+                        {
+                            float topT = SceneryNoise.SmoothStep(0.30f, 0.85f, v.Norm.y);
+                            col = Color.Lerp(col, RockCapTop, topT * 0.80f);
+                        }
+
+                        float underAO = v.Norm.y < 0f ? Mathf.Lerp(1.0f, 0.62f, -v.Norm.y) : 1.0f;
+                        float baseAO = band == 0
+                            ? Mathf.Lerp(0.76f, 1.0f, SceneryNoise.SmoothStep(-1.4f, 2.4f, v.Pos.y))
+                            : 1.0f;
+                        outCols[vi] = ScaleColor(col, Mathf.Clamp(underAO * baseAO, 0.48f, 1.06f));
+                        outTris[vi] = vi;
+                    }
+                }
+                b.AddSmoothWithNormals(outVerts, outNorms, outCols, outTris);
+            }
 
             // Seal every 3-4 cm horizontal ledge step with a crisp bevel lip quad (watertight, catches sun & seam shadow).
             for (int e = 0; e < cutEdges.Count; e++)
@@ -1321,10 +1535,17 @@ namespace CartoonRacer
                 float step = lHi - lLo;
                 if (Mathf.Abs(step) < 1e-4f) continue;
 
-                Vector3 aLo = edge.P0.Pos + edge.P0.HorizOut * lLo;
-                Vector3 bLo = edge.P1.Pos + edge.P1.HorizOut * lLo;
-                Vector3 aHi = edge.P0.Pos + edge.P0.HorizOut * lHi;
-                Vector3 bHi = edge.P1.Pos + edge.P1.HorizOut * lHi;
+                float crag0 = real
+                    ? (SceneryNoise.Fbm3D(edge.P0.Pos.x * 0.24f, edge.P0.Pos.y * 0.30f, edge.P0.Pos.z * 0.24f, 2, seed + 71) - 0.5f) * 0.26f
+                    : 0f;
+                float crag1 = real
+                    ? (SceneryNoise.Fbm3D(edge.P1.Pos.x * 0.24f, edge.P1.Pos.y * 0.30f, edge.P1.Pos.z * 0.24f, 2, seed + 71) - 0.5f) * 0.26f
+                    : 0f;
+
+                Vector3 aLo = edge.P0.Pos + edge.P0.HorizOut * (lLo + crag0);
+                Vector3 bLo = edge.P1.Pos + edge.P1.HorizOut * (lLo + crag1);
+                Vector3 aHi = edge.P0.Pos + edge.P0.HorizOut * (lHi + crag0);
+                Vector3 bHi = edge.P1.Pos + edge.P1.HorizOut * (lHi + crag1);
 
                 Vector3 nMid = (edge.P0.Norm + edge.P1.Norm) * 0.5f;
                 Vector3 lipHint = (step > 0f ? Vector3.down : Vector3.up)
@@ -1338,6 +1559,7 @@ namespace CartoonRacer
                 else
                     b.AddFlatQuad(aLo, aHi, bHi, bLo, lipCol, lipCol, lipCol, lipCol);
             }
+            if (real) SetSurf(b, 0);
 
             // Compact sandstone talus boulders grounding both wide feet of the arch (keeps total arch < 2,500 tris).
             Color baseRock = RockTints[0];
@@ -1940,14 +2162,17 @@ namespace CartoonRacer
                 : (variant == 1 ? new Color(0.49f, 0.40f, 0.31f) : new Color(0.60f, 0.53f, 0.45f));
             Color woodDark = Palette.Darker(woodSun, 0.46f);
 
+            bool real = SceneryMeshBuilder.BakeSurfaces;
             float postH = 1.36f + variant * 0.07f + SceneryNoise.Range(rng, -0.05f, 0.06f);
             float tiltX = SceneryNoise.Range(rng, -0.08f, 0.08f);
             float tiltZ = SceneryNoise.Range(rng, -0.06f, 0.06f);
+            if (real) SetSurf(b, RealLook.Bark, tint: 0.45f, shade: 0.10f);
             AddRoughTimber(b,
                 new Vector3(0f, -0.35f, 0f),
                 new Vector3(tiltX, postH, tiltZ),
                 0.115f, 0.095f, 5, woodSun, woodDark, seed);
 
+            if (real) SetSurf(b, RealLook.Planks, tint: 0.40f, shade: 0.04f);
             float[] railHeights = { 0.56f + SceneryNoise.Range(rng, -0.05f, 0.05f),
                                     1.06f + SceneryNoise.Range(rng, -0.06f, 0.06f) };
             for (int r = 0; r < 2; r++)
@@ -1962,6 +2187,7 @@ namespace CartoonRacer
                     Color.Lerp(woodSun, woodDark, r == 0 ? 0.12f : 0.0f), woodDark, seed + 50 + r * 37);
             }
 
+            if (real) SetSurf(b, 0);
             return b.ToMesh("FenceSegment_" + variant);
         }
 
@@ -1970,8 +2196,10 @@ namespace CartoonRacer
             var b = new SceneryMeshBuilder();
             Color woodSun = new Color(0.55f, 0.46f, 0.36f);
             Color woodDark = Palette.Darker(woodSun, 0.46f);
+            if (SceneryMeshBuilder.BakeSurfaces) SetSurf(b, RealLook.Bark, tint: 0.45f, shade: 0.10f);
             AddRoughTimber(b, new Vector3(0f, -0.35f, 0f), new Vector3(0.04f, 1.44f, -0.03f),
                 0.12f, 0.10f, 5, woodSun, woodDark, 11999);
+            if (SceneryMeshBuilder.BakeSurfaces) SetSurf(b, 0);
             return b.ToMesh("FenceEndPost");
         }
 
@@ -2131,6 +2359,7 @@ namespace CartoonRacer
             float y = -0.05f;
             float rad = 0.48f;
 
+            bool real = SceneryMeshBuilder.BakeSurfaces;
             for (int k = 0; k < tiers; k++)
             {
                 float h = SceneryNoise.Range(rng, 0.18f, 0.26f) * Mathf.Lerp(1.0f, 0.74f, k / (float)tiers);
@@ -2147,10 +2376,12 @@ namespace CartoonRacer
                 float yaw = SceneryNoise.Range(rng, 0f, 6.28f);
                 Vector3 fwd = new Vector3(Mathf.Cos(yaw), 0f, Mathf.Sin(yaw));
 
+                if (real) SetSurf(b, PickRockSurface(stone), tint: 0.45f, shade: k == 0 ? 0.14f : 0.04f);
                 b.AddEdgingStone(center, fwd, rx, h, rz, stone, topCol, baseAO, seed + k * 41);
                 y += h * 0.78f;
                 rad *= 0.76f;
             }
+            if (real) SetSurf(b, 0);
 
             return b.ToMesh("Cairn_" + variant);
         }
@@ -2160,6 +2391,7 @@ namespace CartoonRacer
             var b = new SceneryMeshBuilder();
             int seed = 13800 + variant * 199;
             var rng = new System.Random(seed);
+            bool real = SceneryMeshBuilder.BakeSurfaces;
 
             Color woodSun = variant == 0 ? new Color(0.58f, 0.48f, 0.37f) : new Color(0.52f, 0.44f, 0.35f);
             Color woodDark = Palette.Darker(woodSun, 0.45f);
@@ -2179,15 +2411,18 @@ namespace CartoonRacer
                 Vector3 midDir = ((p0 + p1) * 0.5f - center).normalized;
 
                 Color segCol = SceneryNoise.JitterColor(woodSun, 0.03f, rng);
+                if (real) SetSurf(b, RealLook.Planks, tint: 0.36f, shade: 0.06f);
                 AddBeamBetween(b, p0, p1, halfW: 0.044f, halfH: 0.052f, woodDark, segCol, midDir);
 
                 // Thin rusted iron tyre band hugging the outer edge.
                 Vector3 ir0 = p0 + (p0 - center).normalized * 0.050f;
                 Vector3 ir1 = p1 + (p1 - center).normalized * 0.050f;
+                if (real) SetSurf(b, RealLook.RustMetal, tint: 0.50f, shade: 0.08f);
                 AddBeamBetween(b, ir0, ir1, halfW: 0.046f, halfH: 0.015f, ironRust, ironRust, midDir);
             }
 
             // Chunky central hub along Z.
+            if (real) SetSurf(b, RealLook.Planks, tint: 0.36f, shade: 0.10f);
             AddBeamBetween(b, center - Vector3.forward * 0.13f, center + Vector3.forward * 0.13f,
                 halfW: 0.105f, halfH: 0.105f, woodDark, woodSun, Vector3.up);
 
@@ -2203,6 +2438,7 @@ namespace CartoonRacer
                 AddBeamBetween(b, s0, s1, halfW: 0.024f, halfH: 0.024f, woodDark, woodSun, Vector3.forward);
             }
 
+            if (real) SetSurf(b, 0);
             return b.ToMesh("CartWheel_" + variant);
         }
 
@@ -2210,6 +2446,7 @@ namespace CartoonRacer
         {
             var b = new SceneryMeshBuilder();
             int seed = 14400 + variant * 241;
+            bool real = SceneryMeshBuilder.BakeSurfaces;
 
             Color postLight = new Color(0.54f, 0.44f, 0.34f);
             Color postDark = Palette.Darker(postLight, 0.45f);
@@ -2221,10 +2458,12 @@ namespace CartoonRacer
             float tiltZ = variant == 0 ? -0.05f : 0.06f;
 
             // Crooked timber post sunk below ground.
+            if (real) SetSurf(b, RealLook.Bark, tint: 0.45f, shade: 0.08f);
             AddRoughTimber(b, new Vector3(0f, -0.35f, 0f), new Vector3(tiltX, postH, tiltZ),
                 0.095f, 0.080f, 5, postLight, postDark, seed);
 
             // Primary wooden arrow signboard nailed near top.
+            if (real) SetSurf(b, RealLook.Planks, tint: 0.38f, shade: 0.04f);
             AddSignArrowBoard(b,
                 origin: new Vector3(tiltX * 0.85f, postH - 0.34f, tiltZ * 0.85f + 0.085f),
                 dir: new Vector3(variant == 0 ? 1f : -1f, 0.05f, 0.12f).normalized,
@@ -2241,6 +2480,7 @@ namespace CartoonRacer
                     Color.Lerp(plankFace, postLight, 0.25f), plankEdge);
             }
 
+            if (real) SetSurf(b, 0);
             return b.ToMesh("SignPost_" + variant);
         }
 

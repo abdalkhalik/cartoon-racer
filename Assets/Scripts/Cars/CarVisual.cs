@@ -1303,6 +1303,9 @@ namespace CartoonRacer
                 _blobShadow.gameObject.SetActive(grounded);
         }
 
+        /// <summary>True while the ghost power makes the body see-through.</summary>
+        public bool IsGhosted { get { return _isGhosted; } }
+
         /// <summary>Ghost power: body goes see-through, restored to the solid paint after.</summary>
         public void SetGhosted(bool on, Color bodyColor)
         {

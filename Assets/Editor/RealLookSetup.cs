@@ -7,72 +7,147 @@ using UnityEngine;
 namespace CartoonRacerEditor
 {
     /// <summary>
-    /// Idempotently configures texture importers under <c>Assets/Resources/CRReal/</c> and creates
-    /// the pinned <c>Assets/Resources/CRMats/CR_SceneryReal.mat</c> template material so device
-    /// builds keep <c>CartoonRacer/SceneryReal</c> and load photo arrays/sky with the right settings.
+    /// Idempotently configures texture importers under <c>Assets/Resources/CRReal/</c> (including
+    /// <c>Surf/*_C</c>, <c>Surf/*_D</c>, <c>RealSky_*</c>, <c>RealLeaves</c>, <c>RealClouds</c>,
+    /// <c>RealPuffs</c>, <c>*_Skin</c>, <c>*_SkinN</c>) plus <c>Assets/Resources/UI/Levels/</c>
+    /// and <c>Assets/Resources/UI/Portraits/</c>, and creates the pinned template materials under
+    /// <c>Assets/Resources/CRMats/</c>.
     /// </summary>
     public static class RealLookSetup
     {
         internal const string RealDir = "Assets/Resources/CRReal";
+        internal const string UiLevelsDir = "Assets/Resources/UI/Levels";
+        internal const string UiPortraitsDir = "Assets/Resources/UI/Portraits";
+
+        const string RealDirPrefix = RealDir + "/";
+        const string SurfDirPrefix = RealDir + "/Surf/";
+        const string UiLevelsDirPrefix = UiLevelsDir + "/";
+        const string UiPortraitsDirPrefix = UiPortraitsDir + "/";
         const string MatsDir = "Assets/Resources/CRMats";
+
         const string SceneryRealMatPath = MatsDir + "/CR_SceneryReal.mat";
+        const string LeafRealMatPath = MatsDir + "/CR_LeafReal.mat";
+        const string GroundRealMatPath = MatsDir + "/CR_GroundReal.mat";
+        const string CloudRealMatPath = MatsDir + "/CR_CloudReal.mat";
+
         const string SceneryRealShaderName = "CartoonRacer/SceneryReal";
+        const string LeafRealShaderName = "CartoonRacer/LeafReal";
+        const string GroundRealShaderName = "CartoonRacer/GroundReal";
+        const string CloudRealShaderName = "CartoonRacer/CloudReal";
 
         [MenuItem("Cartoon Racer/Ensure Real Look Assets", false, 15)]
         public static void Ensure()
         {
-            bool savedAny = EnsureMaterialTemplate();
+            bool savedAny = EnsureMaterialTemplates();
 
-            if (AssetDatabase.IsValidFolder(RealDir))
-            {
-                string[] guids = AssetDatabase.FindAssets("", new[] { RealDir });
-                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                for (int i = 0; i < guids.Length; i++)
-                {
-                    string path = AssetDatabase.GUIDToAssetPath(guids[i]);
-                    if (string.IsNullOrEmpty(path) || !seen.Add(path)) continue;
-
-                    var importer = AssetImporter.GetAtPath(path) as TextureImporter;
-                    if (importer == null) continue;
-
-                    if (ConfigureTextureImporter(importer, path))
-                    {
-                        importer.SaveAndReimport();
-                        savedAny = true;
-                    }
-                }
-            }
+            if (EnsureTexturesInFolder(RealDir)) savedAny = true;
+            if (EnsureTexturesInFolder(UiLevelsDir)) savedAny = true;
+            if (EnsureTexturesInFolder(UiPortraitsDir)) savedAny = true;
 
             if (savedAny)
                 AssetDatabase.SaveAssets();
         }
 
-        static bool EnsureMaterialTemplate()
+        static bool EnsureTexturesInFolder(string folder)
+        {
+            if (!AssetDatabase.IsValidFolder(folder))
+                return false;
+
+            bool savedAny = false;
+            string[] guids = AssetDatabase.FindAssets("", new[] { folder });
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < guids.Length; i++)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guids[i]);
+                if (string.IsNullOrEmpty(path) || !seen.Add(path)) continue;
+
+                var importer = AssetImporter.GetAtPath(path) as TextureImporter;
+                if (importer == null) continue;
+
+                if (ConfigureTextureImporter(importer, path))
+                {
+                    importer.SaveAndReimport();
+                    savedAny = true;
+                }
+            }
+            return savedAny;
+        }
+
+        internal static bool IsManagedTexturePath(string normalizedPath)
+        {
+            if (string.IsNullOrEmpty(normalizedPath))
+                return false;
+
+            return normalizedPath.StartsWith(RealDirPrefix, StringComparison.OrdinalIgnoreCase)
+                || normalizedPath.StartsWith(UiLevelsDirPrefix, StringComparison.OrdinalIgnoreCase)
+                || normalizedPath.StartsWith(UiPortraitsDirPrefix, StringComparison.OrdinalIgnoreCase);
+        }
+
+        static bool EnsureMaterialTemplates()
         {
             if (!AssetDatabase.IsValidFolder("Assets/Resources"))
                 AssetDatabase.CreateFolder("Assets", "Resources");
             if (!AssetDatabase.IsValidFolder(MatsDir))
                 AssetDatabase.CreateFolder("Assets/Resources", "CRMats");
 
-            Shader shader = Shader.Find(SceneryRealShaderName);
+            bool dirty = false;
+
+            if (EnsureMaterial(SceneryRealMatPath, "CR_SceneryReal", SceneryRealShaderName, required: true, m =>
+            {
+                if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", Color.white);
+                if (m.HasProperty("_EmissionColor")) m.SetColor("_EmissionColor", Color.clear);
+                if (m.HasProperty("_RoadMode")) m.SetFloat("_RoadMode", 0f);
+                if (m.HasProperty("_WorldLayer")) m.SetFloat("_WorldLayer", 0f);
+                if (m.HasProperty("_WorldTile")) m.SetFloat("_WorldTile", 3f);
+                if (m.HasProperty("_NormalStrength")) m.SetFloat("_NormalStrength", 1f);
+                if (m.HasProperty("_MacroStrength")) m.SetFloat("_MacroStrength", 1f);
+            }))
+                dirty = true;
+
+            if (EnsureMaterial(LeafRealMatPath, "CR_LeafReal", LeafRealShaderName, required: true, m =>
+            {
+                if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", Color.white);
+                if (m.HasProperty("_Cutoff")) m.SetFloat("_Cutoff", 0.45f);
+            }))
+                dirty = true;
+
+            // GroundReal.shader may be authored in parallel; skip cleanly if not yet present.
+            if (EnsureMaterial(GroundRealMatPath, "CR_GroundReal", GroundRealShaderName, required: false, m =>
+            {
+                if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", Color.white);
+            }))
+                dirty = true;
+
+            // CloudReal.shader may be authored in parallel; skip cleanly if not yet present.
+            if (EnsureMaterial(CloudRealMatPath, "CR_CloudReal", CloudRealShaderName, required: false, m =>
+            {
+                if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", Color.white);
+            }))
+                dirty = true;
+
+            if (EnsureMaterial(MatsDir + "/CR_NightGlow.mat", "CR_NightGlow", "CartoonRacer/NightGlow", required: true, null))
+                dirty = true;
+
+            return dirty;
+        }
+
+        static bool EnsureMaterial(string assetPath, string name, string shaderName, bool required, Action<Material> configure)
+        {
+            Shader shader = Shader.Find(shaderName);
             if (shader == null)
             {
-                Debug.LogWarning("[RealLookSetup] Shader not found: " + SceneryRealShaderName);
+                if (required)
+                    Debug.LogWarning("[RealLookSetup] Shader not found: " + shaderName);
                 return false;
             }
 
-            Material mat = AssetDatabase.LoadAssetAtPath<Material>(SceneryRealMatPath);
+            Material mat = AssetDatabase.LoadAssetAtPath<Material>(assetPath);
             if (mat == null)
             {
-                mat = new Material(shader) { name = "CR_SceneryReal" };
+                mat = new Material(shader) { name = name };
                 mat.enableInstancing = true;
-                if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", Color.white);
-                if (mat.HasProperty("_RoadMode")) mat.SetFloat("_RoadMode", 0f);
-                if (mat.HasProperty("_WorldLayer")) mat.SetFloat("_WorldLayer", 0f);
-                if (mat.HasProperty("_WorldTile")) mat.SetFloat("_WorldTile", 3f);
-                if (mat.HasProperty("_NormalStrength")) mat.SetFloat("_NormalStrength", 1f);
-                if (mat.HasProperty("_MacroStrength")) mat.SetFloat("_MacroStrength", 1f);
-                AssetDatabase.CreateAsset(mat, SceneryRealMatPath);
+                if (configure != null) configure(mat);
+                AssetDatabase.CreateAsset(mat, assetPath);
                 return true;
             }
 
@@ -88,58 +163,157 @@ namespace CartoonRacerEditor
             if (importer == null || string.IsNullOrEmpty(assetPath))
                 return false;
 
-            string stem = Path.GetFileNameWithoutExtension(assetPath);
+            string normalized = assetPath.Replace('\\', '/');
+            string stem = Path.GetFileNameWithoutExtension(normalized);
             if (string.IsNullOrEmpty(stem))
                 return false;
 
-            if (string.Equals(stem, "RealSurfaces_Color", StringComparison.OrdinalIgnoreCase))
-                return ConfigureSurfaceArray(importer, sRGB: true);
+            if (normalized.StartsWith(UiLevelsDirPrefix, StringComparison.OrdinalIgnoreCase))
+                return ConfigureUiTexture(importer, TextureImporterFormat.ASTC_5x5);
 
-            if (string.Equals(stem, "RealSurfaces_Detail", StringComparison.OrdinalIgnoreCase))
-                return ConfigureSurfaceArray(importer, sRGB: false);
+            if (normalized.StartsWith(UiPortraitsDirPrefix, StringComparison.OrdinalIgnoreCase))
+                return ConfigureUiTexture(importer, TextureImporterFormat.ASTC_4x4);
 
-            if (string.Equals(stem, "RealSky_Afternoon", StringComparison.OrdinalIgnoreCase))
+            if (!normalized.StartsWith(RealDirPrefix, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (normalized.StartsWith(SurfDirPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                if (stem.EndsWith("_C", StringComparison.OrdinalIgnoreCase))
+                    return ConfigureSurfTexture(importer, sRGB: true, androidFormat: TextureImporterFormat.ASTC_6x6);
+
+                if (stem.EndsWith("_D", StringComparison.OrdinalIgnoreCase))
+                    return ConfigureSurfTexture(importer, sRGB: false, androidFormat: TextureImporterFormat.ASTC_8x8);
+
+                return false;
+            }
+
+            if (stem.StartsWith("RealBelow_", StringComparison.OrdinalIgnoreCase))
+            {
+                // Land seen from the air: tiles by mirroring, sharp at flat angles.
+                bool dirty = false;
+                if (importer.wrapMode != TextureWrapMode.Mirror) { importer.wrapMode = TextureWrapMode.Mirror; dirty = true; }
+                if (!importer.sRGBTexture) { importer.sRGBTexture = true; dirty = true; }
+                if (!importer.mipmapEnabled) { importer.mipmapEnabled = true; dirty = true; }
+                if (importer.maxTextureSize != 2048) { importer.maxTextureSize = 2048; dirty = true; }
+                if (importer.filterMode != FilterMode.Trilinear) { importer.filterMode = FilterMode.Trilinear; dirty = true; }
+                if (importer.anisoLevel != 4) { importer.anisoLevel = 4; dirty = true; }
+                if (importer.isReadable) { importer.isReadable = false; dirty = true; }
+                if (EnsurePlatform(importer, "Android", 2048, TextureImporterFormat.ASTC_6x6)) dirty = true;
+                if (EnsurePlatform(importer, "Standalone", 2048, TextureImporterFormat.BC7)) dirty = true;
+                return dirty;
+            }
+
+            if (stem.StartsWith("RealSky_", StringComparison.OrdinalIgnoreCase))
                 return ConfigureSkyTexture(importer);
 
+            if (string.Equals(stem, "RealLeaves", StringComparison.OrdinalIgnoreCase))
+                return ConfigureLeavesTexture(importer);
+
+            if (string.Equals(stem, "RealClouds", StringComparison.OrdinalIgnoreCase))
+                return ConfigureCloudsTexture(importer);
+
+            if (string.Equals(stem, "RealPuffs", StringComparison.OrdinalIgnoreCase))
+                return ConfigurePuffsTexture(importer);
+
             if (stem.EndsWith("_SkinN", StringComparison.OrdinalIgnoreCase))
-                return ConfigureSkinDetailTexture(importer);
+                return ConfigureSkinDetailTexture(importer, stem);
 
             if (stem.EndsWith("_Skin", StringComparison.OrdinalIgnoreCase))
-                return ConfigureSkinTexture(importer);
+                return ConfigureSkinColorTexture(importer);
 
             return false;
         }
 
-        static bool ConfigureSurfaceArray(TextureImporter importer, bool sRGB)
+        static bool ConfigureUiTexture(TextureImporter importer, TextureImporterFormat androidFormat)
         {
             bool dirty = false;
 
-            var settings = new TextureImporterSettings();
-            importer.ReadTextureSettings(settings);
-            if (settings.textureShape != TextureImporterShape.Texture2DArray
-                || settings.flipbookColumns != 4
-                || settings.flipbookRows != 4)
-            {
-                settings.textureShape = TextureImporterShape.Texture2DArray;
-                settings.flipbookColumns = 4;
-                settings.flipbookRows = 4;
-                importer.SetTextureSettings(settings);
-                dirty = true;
-            }
+            // Keep TextureImporterType.Default so UiKit's Resources.Load<Texture> keeps working,
+            // disable NPOT resizing and mipmaps so thumbnails and portraits stay sharp at native aspect.
+            if (importer.textureType != TextureImporterType.Default) { importer.textureType = TextureImporterType.Default; dirty = true; }
+            if (importer.textureShape != TextureImporterShape.Texture2D) { importer.textureShape = TextureImporterShape.Texture2D; dirty = true; }
+            if (!importer.sRGBTexture) { importer.sRGBTexture = true; dirty = true; }
+            if (importer.maxTextureSize != 1024) { importer.maxTextureSize = 1024; dirty = true; }
+            if (importer.npotScale != TextureImporterNPOTScale.None) { importer.npotScale = TextureImporterNPOTScale.None; dirty = true; }
+            if (importer.mipmapEnabled) { importer.mipmapEnabled = false; dirty = true; }
+            if (importer.wrapModeU != TextureWrapMode.Clamp) { importer.wrapModeU = TextureWrapMode.Clamp; dirty = true; }
+            if (importer.wrapModeV != TextureWrapMode.Clamp) { importer.wrapModeV = TextureWrapMode.Clamp; dirty = true; }
+            if (importer.filterMode != FilterMode.Bilinear) { importer.filterMode = FilterMode.Bilinear; dirty = true; }
+            if (importer.isReadable) { importer.isReadable = false; dirty = true; }
+            if (importer.textureCompression != TextureImporterCompression.Compressed) { importer.textureCompression = TextureImporterCompression.Compressed; dirty = true; }
+
+            if (EnsurePlatform(importer, "Android", 1024, androidFormat)) dirty = true;
+            if (EnsurePlatform(importer, "Standalone", 1024, TextureImporterFormat.BC7)) dirty = true;
+            if (EnsurePlatform(importer, "WebGL", 1024, TextureImporterFormat.Automatic, TextureImporterCompression.Compressed)) dirty = true;
+
+            return dirty;
+        }
+
+        static bool ConfigureCloudsTexture(TextureImporter importer)
+        {
+            bool dirty = false;
+
+            // Four linear data channels (R sun, G sky, B rim, A cover); keep raw RGB under low alpha.
+            if (importer.textureType != TextureImporterType.Default) { importer.textureType = TextureImporterType.Default; dirty = true; }
+            if (importer.textureShape != TextureImporterShape.Texture2D) { importer.textureShape = TextureImporterShape.Texture2D; dirty = true; }
+            if (importer.sRGBTexture) { importer.sRGBTexture = false; dirty = true; }
+            if (importer.alphaSource != TextureImporterAlphaSource.FromInput) { importer.alphaSource = TextureImporterAlphaSource.FromInput; dirty = true; }
+            if (importer.alphaIsTransparency) { importer.alphaIsTransparency = false; dirty = true; }
+            if (importer.maxTextureSize != 2048) { importer.maxTextureSize = 2048; dirty = true; }
+            if (!importer.mipmapEnabled) { importer.mipmapEnabled = true; dirty = true; }
+            if (importer.wrapModeU != TextureWrapMode.Clamp) { importer.wrapModeU = TextureWrapMode.Clamp; dirty = true; }
+            if (importer.wrapModeV != TextureWrapMode.Clamp) { importer.wrapModeV = TextureWrapMode.Clamp; dirty = true; }
+            if (importer.filterMode != FilterMode.Trilinear) { importer.filterMode = FilterMode.Trilinear; dirty = true; }
+            if (importer.isReadable) { importer.isReadable = false; dirty = true; }
+
+            if (EnsurePlatform(importer, "Android", 2048, TextureImporterFormat.ASTC_6x6)) dirty = true;
+            if (EnsurePlatform(importer, "Standalone", 2048, TextureImporterFormat.BC7)) dirty = true;
+
+            return dirty;
+        }
+
+        static bool ConfigurePuffsTexture(TextureImporter importer)
+        {
+            bool dirty = false;
+
+            // Grey shade + alpha; colours under empty pixels are already pre-filled so alphaIsTransparency stays false.
+            if (importer.textureType != TextureImporterType.Default) { importer.textureType = TextureImporterType.Default; dirty = true; }
+            if (importer.textureShape != TextureImporterShape.Texture2D) { importer.textureShape = TextureImporterShape.Texture2D; dirty = true; }
+            if (!importer.sRGBTexture) { importer.sRGBTexture = true; dirty = true; }
+            if (importer.alphaSource != TextureImporterAlphaSource.FromInput) { importer.alphaSource = TextureImporterAlphaSource.FromInput; dirty = true; }
+            if (importer.alphaIsTransparency) { importer.alphaIsTransparency = false; dirty = true; }
+            if (importer.maxTextureSize != 1024) { importer.maxTextureSize = 1024; dirty = true; }
+            if (!importer.mipmapEnabled) { importer.mipmapEnabled = true; dirty = true; }
+            if (importer.wrapModeU != TextureWrapMode.Clamp) { importer.wrapModeU = TextureWrapMode.Clamp; dirty = true; }
+            if (importer.wrapModeV != TextureWrapMode.Clamp) { importer.wrapModeV = TextureWrapMode.Clamp; dirty = true; }
+            if (importer.filterMode != FilterMode.Trilinear) { importer.filterMode = FilterMode.Trilinear; dirty = true; }
+            if (importer.isReadable) { importer.isReadable = false; dirty = true; }
+
+            if (EnsurePlatform(importer, "Android", 1024, TextureImporterFormat.ASTC_5x5)) dirty = true;
+            if (EnsurePlatform(importer, "Standalone", 1024, TextureImporterFormat.BC7)) dirty = true;
+
+            return dirty;
+        }
+
+        static bool ConfigureSurfTexture(TextureImporter importer, bool sRGB, TextureImporterFormat androidFormat)
+        {
+            bool dirty = false;
 
             if (importer.textureType != TextureImporterType.Default) { importer.textureType = TextureImporterType.Default; dirty = true; }
+            if (importer.textureShape != TextureImporterShape.Texture2D) { importer.textureShape = TextureImporterShape.Texture2D; dirty = true; }
             if (importer.sRGBTexture != sRGB) { importer.sRGBTexture = sRGB; dirty = true; }
-            if (importer.maxTextureSize != 4096) { importer.maxTextureSize = 4096; dirty = true; }
+            if (importer.maxTextureSize != 1024) { importer.maxTextureSize = 1024; dirty = true; }
             if (!importer.mipmapEnabled) { importer.mipmapEnabled = true; dirty = true; }
             if (importer.mipmapFilter != TextureImporterMipFilter.KaiserFilter) { importer.mipmapFilter = TextureImporterMipFilter.KaiserFilter; dirty = true; }
             if (importer.wrapModeU != TextureWrapMode.Repeat) { importer.wrapModeU = TextureWrapMode.Repeat; dirty = true; }
             if (importer.wrapModeV != TextureWrapMode.Repeat) { importer.wrapModeV = TextureWrapMode.Repeat; dirty = true; }
             if (importer.filterMode != FilterMode.Trilinear) { importer.filterMode = FilterMode.Trilinear; dirty = true; }
             if (importer.anisoLevel != 4) { importer.anisoLevel = 4; dirty = true; }
-            if (importer.isReadable) { importer.isReadable = false; dirty = true; }
+            if (!importer.isReadable) { importer.isReadable = true; dirty = true; }
 
-            if (EnsurePlatform(importer, "Android", 4096, TextureImporterFormat.ASTC_6x6)) dirty = true;
-            if (EnsurePlatform(importer, "Standalone", 4096, TextureImporterFormat.BC7)) dirty = true;
+            if (EnsurePlatform(importer, "Android", 1024, androidFormat)) dirty = true;
+            if (EnsurePlatform(importer, "Standalone", 1024, TextureImporterFormat.BC7)) dirty = true;
 
             return dirty;
         }
@@ -164,26 +338,53 @@ namespace CartoonRacerEditor
             return dirty;
         }
 
-        static bool ConfigureSkinDetailTexture(TextureImporter importer)
+        static bool ConfigureLeavesTexture(TextureImporter importer)
         {
             bool dirty = false;
 
             if (importer.textureType != TextureImporterType.Default) { importer.textureType = TextureImporterType.Default; dirty = true; }
             if (importer.textureShape != TextureImporterShape.Texture2D) { importer.textureShape = TextureImporterShape.Texture2D; dirty = true; }
-            if (importer.sRGBTexture) { importer.sRGBTexture = false; dirty = true; }
+            if (!importer.sRGBTexture) { importer.sRGBTexture = true; dirty = true; }
+            if (importer.alphaSource != TextureImporterAlphaSource.FromInput) { importer.alphaSource = TextureImporterAlphaSource.FromInput; dirty = true; }
+            if (!importer.alphaIsTransparency) { importer.alphaIsTransparency = true; dirty = true; }
             if (importer.maxTextureSize != 2048) { importer.maxTextureSize = 2048; dirty = true; }
             if (!importer.mipmapEnabled) { importer.mipmapEnabled = true; dirty = true; }
+            if (!importer.mipMapsPreserveCoverage) { importer.mipMapsPreserveCoverage = true; dirty = true; }
+            if (Mathf.Abs(importer.alphaTestReferenceValue - 0.45f) > 0.001f) { importer.alphaTestReferenceValue = 0.45f; dirty = true; }
+            if (importer.wrapModeU != TextureWrapMode.Clamp) { importer.wrapModeU = TextureWrapMode.Clamp; dirty = true; }
+            if (importer.wrapModeV != TextureWrapMode.Clamp) { importer.wrapModeV = TextureWrapMode.Clamp; dirty = true; }
             if (importer.filterMode != FilterMode.Trilinear) { importer.filterMode = FilterMode.Trilinear; dirty = true; }
-            if (importer.anisoLevel != 4) { importer.anisoLevel = 4; dirty = true; }
+            if (importer.anisoLevel != 2) { importer.anisoLevel = 2; dirty = true; }
             if (importer.isReadable) { importer.isReadable = false; dirty = true; }
 
-            if (EnsurePlatform(importer, "Android", 2048, TextureImporterFormat.ASTC_6x6)) dirty = true;
+            if (EnsurePlatform(importer, "Android", 2048, TextureImporterFormat.ASTC_5x5)) dirty = true;
             if (EnsurePlatform(importer, "Standalone", 2048, TextureImporterFormat.BC7)) dirty = true;
 
             return dirty;
         }
 
-        static bool ConfigureSkinTexture(TextureImporter importer)
+        static bool ConfigureSkinDetailTexture(TextureImporter importer, string stem)
+        {
+            bool keep2048 = string.Equals(stem, "Machine_roadster_real_SkinN", StringComparison.OrdinalIgnoreCase)
+                         || string.Equals(stem, "Rider_layla_real_SkinN", StringComparison.OrdinalIgnoreCase);
+            int maxSize = keep2048 ? 2048 : 1024;
+
+            bool dirty = false;
+            if (importer.textureType != TextureImporterType.Default) { importer.textureType = TextureImporterType.Default; dirty = true; }
+            if (importer.textureShape != TextureImporterShape.Texture2D) { importer.textureShape = TextureImporterShape.Texture2D; dirty = true; }
+            if (importer.sRGBTexture) { importer.sRGBTexture = false; dirty = true; }
+            if (importer.maxTextureSize != maxSize) { importer.maxTextureSize = maxSize; dirty = true; }
+            if (!importer.mipmapEnabled) { importer.mipmapEnabled = true; dirty = true; }
+            if (importer.anisoLevel != 4) { importer.anisoLevel = 4; dirty = true; }
+            if (importer.isReadable) { importer.isReadable = false; dirty = true; }
+
+            if (EnsurePlatform(importer, "Android", maxSize, TextureImporterFormat.ASTC_6x6)) dirty = true;
+            if (EnsurePlatform(importer, "Standalone", maxSize, TextureImporterFormat.BC7)) dirty = true;
+
+            return dirty;
+        }
+
+        static bool ConfigureSkinColorTexture(TextureImporter importer)
         {
             bool dirty = false;
 
@@ -196,11 +397,13 @@ namespace CartoonRacerEditor
             if (importer.isReadable) { importer.isReadable = false; dirty = true; }
 
             if (EnsurePlatform(importer, "Android", 2048, TextureImporterFormat.ASTC_6x6)) dirty = true;
+            if (EnsurePlatform(importer, "Standalone", 2048, TextureImporterFormat.BC7)) dirty = true;
 
             return dirty;
         }
 
-        static bool EnsurePlatform(TextureImporter importer, string platform, int maxSize, TextureImporterFormat format)
+        static bool EnsurePlatform(TextureImporter importer, string platform, int maxSize, TextureImporterFormat format,
+                                   TextureImporterCompression compression = TextureImporterCompression.Compressed)
         {
             TextureImporterPlatformSettings ps = importer.GetPlatformTextureSettings(platform);
             bool changed = false;
@@ -208,14 +411,16 @@ namespace CartoonRacerEditor
             if (!ps.overridden) { ps.overridden = true; changed = true; }
             if (ps.maxTextureSize != maxSize) { ps.maxTextureSize = maxSize; changed = true; }
             if (ps.format != format) { ps.format = format; changed = true; }
+            if (ps.textureCompression != compression) { ps.textureCompression = compression; changed = true; }
             if (changed) importer.SetPlatformTextureSettings(ps);
             return changed;
         }
     }
 
     /// <summary>
-    /// Applies real-look texture import settings on first import for assets under
-    /// <c>Assets/Resources/CRReal/</c> so fresh imports are right the first time.
+    /// Applies real-look and UI texture import settings on first import for assets under
+    /// <c>Assets/Resources/CRReal/</c> (including <c>Surf/</c>), <c>Assets/Resources/UI/Levels/</c>
+    /// and <c>Assets/Resources/UI/Portraits/</c> so fresh imports are right the first time.
     /// </summary>
     sealed class RealLookTexturePostprocessor : AssetPostprocessor
     {
@@ -223,7 +428,7 @@ namespace CartoonRacerEditor
         {
             if (string.IsNullOrEmpty(assetPath)) return;
             string normalized = assetPath.Replace('\\', '/');
-            if (!normalized.StartsWith(RealLookSetup.RealDir + "/", StringComparison.OrdinalIgnoreCase))
+            if (!RealLookSetup.IsManagedTexturePath(normalized))
                 return;
 
             var importer = assetImporter as TextureImporter;

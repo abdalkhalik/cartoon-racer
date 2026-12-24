@@ -997,7 +997,10 @@ namespace CartoonRacer
             var mf = go.AddComponent<MeshFilter>();
             mf.sharedMesh = mesh;
             var mr = go.AddComponent<MeshRenderer>();
-            mr.sharedMaterial = mat;
+            if (mesh != null && (SceneryMeshBuilder.BakeSurfaces || RealMesh.HasLeaves(mesh)))
+                RealMesh.SetMaterials(mr, mesh, mat);
+            else
+                mr.sharedMaterial = mat;
             bool isLight = LightWorldHelper.IsLight;
             mr.shadowCastingMode = (!isLight && castShadows) ? ShadowCastingMode.On : ShadowCastingMode.Off;
             if (isLight) mr.receiveShadows = false;
@@ -1081,6 +1084,112 @@ namespace CartoonRacer
             h = (h ^ (h >> 13)) * 1274126177u;
             return (int)((h ^ (h >> 16)) % (uint)mod);
         }
+
+        /// <summary>
+        /// Computes per-vertex outward miter unit directions (average of neighbouring segment outward
+        /// normals) along a closed wall polyline so adjacent wall pieces share the same end-face plane
+        /// across bends without wedge gaps or top-edge notches.
+        /// </summary>
+        public static void ComputeWallMiters(Vector3[] line, List<Vector3> centers, List<Vector3> rights,
+                                             int sideSign, out Vector3[] miterOuts)
+        {
+            int n = line.Length;
+            miterOuts = new Vector3[n];
+            var segOuts = new Vector3[n];
+
+            for (int i = 0; i < n; i++)
+            {
+                int iNext = (i + 1) % n;
+                Vector3 seg = line[iNext] - line[i];
+                seg.y = 0f;
+                Vector3 fwd = seg.sqrMagnitude > 1e-6f ? seg.normalized : Vector3.forward;
+                Vector3 rawOut = OutwardDir(
+                    (line[i] + line[iNext]) * 0.5f,
+                    (centers[i] + centers[iNext]) * 0.5f,
+                    (rights[i] + rights[iNext]) * 0.5f, sideSign);
+
+                Vector3 nOut = Vector3.Cross(Vector3.up, fwd).normalized;
+                if (Vector3.Dot(nOut, rawOut) < 0f) nOut = -nOut;
+                segOuts[i] = nOut;
+            }
+
+            for (int k = 0; k < n; k++)
+            {
+                int prev = (k - 1 + n) % n;
+                Vector3 sum = segOuts[prev] + segOuts[k];
+                miterOuts[k] = sum.sqrMagnitude > 1e-4f ? sum.normalized : segOuts[k];
+            }
+        }
+
+        /// <summary>
+        /// Appends a single wall segment whose start and end faces are turned to the neighbouring
+        /// miter directions (<paramref name="miterOut0"/>, <paramref name="miterOut1"/>), automatically
+        /// extending outer bend corners by <c>halfWidth * tan(halfBend) + extraOverlap</c> with zero
+        /// lengthwise top taper (eliminating bend wedge gaps and joint top-edge notches).
+        /// </summary>
+        public static void AddMiteredWallBlock(SceneryMeshBuilder b,
+                                               Vector3 p0, Vector3 p1,
+                                               float yBot0, float yTop0, float yBot1, float yTop1,
+                                               Vector3 miterOut0, Vector3 miterOut1,
+                                               float halfWidthBot, float halfWidthTop, float extraOverlap,
+                                               bool extendStart, bool extendEnd,
+                                               Color sideCol, Color topCol, Color baseAOCol,
+                                               bool capStart = false, bool capEnd = false)
+        {
+            Vector3 seg = p1 - p0;
+            seg.y = 0f;
+            float segLen = seg.magnitude;
+            if (segLen < 0.05f) return;
+            Vector3 fwd = seg / segLen;
+
+            Vector3 rightSide = Vector3.Cross(Vector3.up, fwd).normalized;
+            Vector3 segOut = rightSide;
+            if (Vector3.Dot(segOut, miterOut0 + miterOut1) < 0f) segOut = -rightSide;
+            float outToRight = Vector3.Dot(segOut, rightSide) >= 0f ? 1f : -1f;
+
+            Vector3 m0 = extendStart ? miterOut0 : segOut;
+            Vector3 m1 = extendEnd ? miterOut1 : segOut;
+            float invCos0 = 1f / Mathf.Clamp(Vector3.Dot(m0, segOut), 0.48f, 1.0f);
+            float invCos1 = 1f / Mathf.Clamp(Vector3.Dot(m1, segOut), 0.48f, 1.0f);
+
+            float ext0 = extendStart ? extraOverlap : 0f;
+            float ext1 = extendEnd ? extraOverlap : 0f;
+            float slopeBot = (yBot1 - yBot0) / segLen;
+            float slopeTop = (yTop1 - yTop0) / segLen;
+
+            Vector3 c0 = new Vector3(p0.x, 0f, p0.z) - fwd * ext0;
+            Vector3 c1 = new Vector3(p1.x, 0f, p1.z) + fwd * ext1;
+            float yb0 = yBot0 - slopeBot * ext0;
+            float yt0 = yTop0 - slopeTop * ext0;
+            float yb1 = yBot1 + slopeBot * ext1;
+            float yt1 = yTop1 + slopeTop * ext1;
+
+            Vector3 r0 = m0 * outToRight;
+            Vector3 r1 = m1 * outToRight;
+            float wb0 = halfWidthBot * invCos0;
+            float wt0 = halfWidthTop * invCos0;
+            float wb1 = halfWidthBot * invCos1;
+            float wt1 = halfWidthTop * invCos1;
+
+            Vector3 lBot0 = c0 - r0 * wb0 + Vector3.up * yb0;
+            Vector3 rBot0 = c0 + r0 * wb0 + Vector3.up * yb0;
+            Vector3 lTop0 = c0 - r0 * wt0 + Vector3.up * yt0;
+            Vector3 rTop0 = c0 + r0 * wt0 + Vector3.up * yt0;
+
+            Vector3 lBot1 = c1 - r1 * wb1 + Vector3.up * yb1;
+            Vector3 rBot1 = c1 + r1 * wb1 + Vector3.up * yb1;
+            Vector3 lTop1 = c1 - r1 * wt1 + Vector3.up * yt1;
+            Vector3 rTop1 = c1 + r1 * wt1 + Vector3.up * yt1;
+
+            // Top (+Y), Right (+r), Left (-r); optional end caps on genuine open wall ends / step breaks.
+            b.AddFlatQuad(lTop0, lTop1, rTop1, rTop0, topCol, topCol, topCol, topCol);
+            b.AddFlatQuad(rBot0, rTop0, rTop1, rBot1, baseAOCol, sideCol, sideCol, baseAOCol);
+            b.AddFlatQuad(lBot1, lTop1, lTop0, lBot0, baseAOCol, sideCol, sideCol, baseAOCol);
+            if (capStart)
+                b.AddFlatQuad(lBot0, lTop0, rTop0, rBot0, baseAOCol, sideCol, sideCol, baseAOCol);
+            if (capEnd)
+                b.AddFlatQuad(rBot1, rTop1, lTop1, lBot1, baseAOCol, sideCol, sideCol, baseAOCol);
+        }
     }
 
     internal sealed class BiomeSpatialChunkBaker
@@ -1090,7 +1199,87 @@ namespace CartoonRacer
             public Vector3[] Verts;
             public Vector3[] Norms;
             public Color32[] Colors;
+            public Vector4[] Uvs;
             public int[] Tris;
+
+            public Vector3[] LeafVerts;
+            public Vector3[] LeafNorms;
+            public Color32[] LeafColors;
+            public Vector4[] LeafUvs;
+            public int[] LeafTris;
+        }
+
+        sealed class LeafChunkAccumulator
+        {
+            readonly List<Vector3> _verts = new List<Vector3>(256);
+            readonly List<Vector3> _norms = new List<Vector3>(256);
+            readonly List<Color32> _colors = new List<Color32>(256);
+            readonly List<Vector4> _uvs = new List<Vector4>(256);
+            readonly List<int> _tris = new List<int>(384);
+
+            public int TriangleCount => _tris.Count / 3;
+
+            public void AddTransformed(Vector3[] srcVerts, Vector3[] srcNorms, Color32[] srcColors,
+                                       Vector4[] srcUvs, int[] srcTris, Vector3 pos, Quaternion rot, Vector3 scale)
+            {
+                if (srcVerts == null || srcTris == null || srcTris.Length == 0) return;
+                int vCount = srcVerts.Length;
+                bool hasNorms = srcNorms != null && srcNorms.Length == vCount;
+                bool hasCols = srcColors != null && srcColors.Length == vCount;
+                bool hasUvs = srcUvs != null && srcUvs.Length == vCount;
+
+                float invSx = Mathf.Abs(scale.x) > 1e-5f ? (1f / scale.x) : 1f;
+                float invSy = Mathf.Abs(scale.y) > 1e-5f ? (1f / scale.y) : 1f;
+                float invSz = Mathf.Abs(scale.z) > 1e-5f ? (1f / scale.z) : 1f;
+                Vector3 invScale = new Vector3(invSx, invSy, invSz);
+                bool flipWinding = (scale.x * scale.y * scale.z) < 0f;
+
+                int baseIdx = _verts.Count;
+                Color32 white32 = new Color32(255, 255, 255, 255);
+                for (int i = 0; i < vCount; i++)
+                {
+                    _verts.Add(pos + rot * Vector3.Scale(srcVerts[i], scale));
+                    if (hasNorms)
+                    {
+                        Vector3 n = rot * Vector3.Scale(srcNorms[i], invScale);
+                        _norms.Add(n.sqrMagnitude > 1e-10f ? n.normalized : Vector3.up);
+                    }
+                    else
+                    {
+                        _norms.Add(Vector3.up);
+                    }
+                    _colors.Add(hasCols ? srcColors[i] : white32);
+                    _uvs.Add(hasUvs ? srcUvs[i] : Vector4.zero);
+                }
+
+                if (!flipWinding)
+                {
+                    for (int i = 0; i < srcTris.Length; i++)
+                        _tris.Add(baseIdx + srcTris[i]);
+                }
+                else
+                {
+                    for (int i = 0; i < srcTris.Length; i += 3)
+                    {
+                        _tris.Add(baseIdx + srcTris[i]);
+                        _tris.Add(baseIdx + srcTris[i + 2]);
+                        _tris.Add(baseIdx + srcTris[i + 1]);
+                    }
+                }
+            }
+
+            public Mesh ToMesh(string name)
+            {
+                var mesh = new Mesh { name = name };
+                mesh.indexFormat = _verts.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+                mesh.SetVertices(_verts);
+                mesh.SetNormals(_norms);
+                mesh.SetColors(_colors);
+                mesh.SetUVs(0, _uvs);
+                mesh.SetTriangles(_tris, 0);
+                mesh.RecalculateBounds();
+                return mesh;
+            }
         }
 
         readonly float _minX;
@@ -1098,7 +1287,9 @@ namespace CartoonRacer
         readonly float _invSpanX;
         readonly float _invSpanZ;
         readonly int _grid;
+        readonly bool _bakeReal;
         readonly SceneryMeshBuilder[] _cells;
+        readonly LeafChunkAccumulator[] _leafCells;
         readonly Dictionary<Mesh, UnpackedMesh> _cache = new Dictionary<Mesh, UnpackedMesh>();
 
         public BiomeSpatialChunkBaker(float minX, float maxX, float minZ, float maxZ, int grid = 4)
@@ -1108,7 +1299,47 @@ namespace CartoonRacer
             _invSpanX = 1f / Mathf.Max(1f, maxX - minX);
             _invSpanZ = 1f / Mathf.Max(1f, maxZ - minZ);
             _grid = Mathf.Max(1, grid);
+            _bakeReal = SceneryMeshBuilder.BakeSurfaces;
             _cells = new SceneryMeshBuilder[_grid * _grid];
+            _leafCells = _bakeReal ? new LeafChunkAccumulator[_grid * _grid] : null;
+        }
+
+        static void CompactSubmesh(Vector3[] srcVerts, Vector3[] srcNorms, Color32[] srcCols, Vector4[] srcUvs,
+                                   int[] subTris, out Vector3[] outVerts, out Vector3[] outNorms,
+                                   out Color32[] outCols, out Vector4[] outUvs, out int[] outTris)
+        {
+            int srcCount = srcVerts.Length;
+            var remap = new int[srcCount];
+            for (int i = 0; i < srcCount; i++) remap[i] = -1;
+
+            bool hasNorms = srcNorms != null && srcNorms.Length == srcCount;
+            bool hasCols = srcCols != null && srcCols.Length == srcCount;
+            bool hasUvs = srcUvs != null && srcUvs.Length == srcCount;
+
+            int used = 0;
+            for (int i = 0; i < subTris.Length; i++)
+            {
+                int idx = subTris[i];
+                if (remap[idx] < 0) remap[idx] = used++;
+            }
+
+            outVerts = new Vector3[used];
+            outNorms = hasNorms ? new Vector3[used] : null;
+            outCols  = hasCols ? new Color32[used] : null;
+            outUvs   = hasUvs ? new Vector4[used] : null;
+            outTris  = new int[subTris.Length];
+
+            for (int i = 0; i < srcCount; i++)
+            {
+                int dst = remap[i];
+                if (dst < 0) continue;
+                outVerts[dst] = srcVerts[i];
+                if (hasNorms) outNorms[dst] = srcNorms[i];
+                if (hasCols) outCols[dst] = srcCols[i];
+                if (hasUvs) outUvs[dst] = srcUvs[i];
+            }
+            for (int i = 0; i < subTris.Length; i++)
+                outTris[i] = remap[subTris[i]];
         }
 
         public void Add(Mesh mesh, Vector3 pos, Quaternion rot, Vector3 scale, float normalUpBias = 0.20f)
@@ -1122,41 +1353,130 @@ namespace CartoonRacer
             UnpackedMesh data;
             if (!_cache.TryGetValue(mesh, out data))
             {
-                data = new UnpackedMesh
+                if (!_bakeReal)
                 {
-                    Verts = mesh.vertices,
-                    Norms = mesh.normals,
-                    Colors = mesh.colors32,
-                    Tris = mesh.triangles
-                };
+                    data = new UnpackedMesh
+                    {
+                        Verts = mesh.vertices,
+                        Norms = mesh.normals,
+                        Colors = mesh.colors32,
+                        Tris = mesh.triangles
+                    };
+                }
+                else
+                {
+                    Vector3[] verts = mesh.vertices;
+                    Vector3[] norms = mesh.normals;
+                    Color32[] cols = mesh.colors32;
+                    Vector4[] uvs = null;
+                    if (verts != null && verts.Length > 0)
+                    {
+                        var uvList = new List<Vector4>(verts.Length);
+                        mesh.GetUVs(0, uvList);
+                        if (uvList.Count == verts.Length)
+                            uvs = uvList.ToArray();
+                    }
+
+                    data = new UnpackedMesh();
+                    if (verts != null && verts.Length > 0)
+                    {
+                        if (mesh.subMeshCount > 1)
+                        {
+                            int[] sub0 = mesh.GetTriangles(0);
+                            if (sub0 != null && sub0.Length > 0)
+                            {
+                                CompactSubmesh(verts, norms, cols, uvs, sub0,
+                                    out data.Verts, out data.Norms, out data.Colors, out data.Uvs, out data.Tris);
+                            }
+
+                            int[] sub1 = mesh.GetTriangles(1);
+                            if (sub1 != null && sub1.Length > 0)
+                            {
+                                CompactSubmesh(verts, norms, cols, uvs, sub1,
+                                    out data.LeafVerts, out data.LeafNorms, out data.LeafColors, out data.LeafUvs, out data.LeafTris);
+                            }
+                        }
+                        else if (uvs != null && uvs.Length > 0 && uvs[0].z >= 99.5f)
+                        {
+                            data.LeafVerts = verts;
+                            data.LeafNorms = norms;
+                            data.LeafColors = cols;
+                            data.LeafUvs = uvs;
+                            data.LeafTris = mesh.triangles;
+                        }
+                        else
+                        {
+                            data.Verts = verts;
+                            data.Norms = norms;
+                            data.Colors = cols;
+                            data.Uvs = uvs;
+                            data.Tris = mesh.triangles;
+                        }
+                    }
+                }
                 _cache[mesh] = data;
             }
-            if (data.Verts == null || data.Tris == null || data.Tris.Length == 0) return;
+
+            bool hasSolid = data.Verts != null && data.Tris != null && data.Tris.Length > 0;
+            bool hasLeaf = _bakeReal && data.LeafVerts != null && data.LeafTris != null && data.LeafTris.Length > 0;
+            if (!hasSolid && !hasLeaf) return;
 
             int cx = Mathf.Clamp(Mathf.FloorToInt((pos.x - _minX) * _invSpanX * _grid), 0, _grid - 1);
             int cz = Mathf.Clamp(Mathf.FloorToInt((pos.z - _minZ) * _invSpanZ * _grid), 0, _grid - 1);
             int cellIdx = cz * _grid + cx;
-            SceneryMeshBuilder b = _cells[cellIdx];
-            if (b == null)
+
+            if (hasSolid)
             {
-                b = new SceneryMeshBuilder();
-                _cells[cellIdx] = b;
+                SceneryMeshBuilder b = _cells[cellIdx];
+                if (b == null)
+                {
+                    b = new SceneryMeshBuilder();
+                    _cells[cellIdx] = b;
+                }
+                if (_bakeReal)
+                    b.AddTransformedMesh(data.Verts, data.Norms, data.Colors, data.Tris, pos, rot, scale, normalUpBias, data.Uvs);
+                else
+                    b.AddTransformedMesh(data.Verts, data.Norms, data.Colors, data.Tris, pos, rot, scale, normalUpBias);
             }
 
-            b.AddTransformedMesh(data.Verts, data.Norms, data.Colors, data.Tris, pos, rot, scale, normalUpBias);
+            if (hasLeaf)
+            {
+                LeafChunkAccumulator lb = _leafCells[cellIdx];
+                if (lb == null)
+                {
+                    lb = new LeafChunkAccumulator();
+                    _leafCells[cellIdx] = lb;
+                }
+                lb.AddTransformed(data.LeafVerts, data.LeafNorms, data.LeafColors, data.LeafUvs, data.LeafTris, pos, rot, scale);
+            }
         }
 
         public void Emit(string prefix, Transform parent, Material mat, bool castShadows)
         {
+            Material leafMat = _bakeReal ? RealLook.Leaves() : null;
             for (int cz = 0; cz < _grid; cz++)
             {
                 for (int cx = 0; cx < _grid; cx++)
                 {
-                    SceneryMeshBuilder b = _cells[cz * _grid + cx];
-                    if (b == null || b.TriangleCount == 0) continue;
-                    string chunkName = prefix + "_" + cx + "_" + cz;
-                    BiomePlaceUtil.PlaceSceneryMesh(chunkName, parent, b.ToMesh(chunkName), mat,
-                        Vector3.zero, Quaternion.identity, Vector3.one, castShadows);
+                    int cellIdx = cz * _grid + cx;
+                    SceneryMeshBuilder b = _cells[cellIdx];
+                    if (b != null && b.TriangleCount > 0)
+                    {
+                        string chunkName = prefix + "_" + cx + "_" + cz;
+                        BiomePlaceUtil.PlaceSceneryMesh(chunkName, parent, b.ToMesh(chunkName), mat,
+                            Vector3.zero, Quaternion.identity, Vector3.one, castShadows);
+                    }
+
+                    if (_leafCells != null)
+                    {
+                        LeafChunkAccumulator lb = _leafCells[cellIdx];
+                        if (lb != null && lb.TriangleCount > 0)
+                        {
+                            string leafName = prefix + "_" + cx + "_" + cz + "_Leaves";
+                            BiomePlaceUtil.PlaceSceneryMesh(leafName, parent, lb.ToMesh(leafName), leafMat,
+                                Vector3.zero, Quaternion.identity, Vector3.one, castShadows);
+                        }
+                    }
                 }
             }
         }

@@ -78,6 +78,8 @@ namespace CartoonRacer
         ParticleSystem _dustPS;
         ParticleSystem _fogPS;
         float _accumSplash;
+        bool _splashFlat;
+        bool _splashOverWater;
         float _accumSnow;
         float _accumDust;
         float _accumFog;
@@ -309,6 +311,7 @@ namespace CartoonRacer
             _splashPS = CreateEmitter("WeatherRainSplashes",
                 MatFactory.ParticleAlpha(FXTextures.SoftRing, Color.white, 1),
                 0.65f, 72, 0.06f, _splashSizeCurve, _splashAlphaGrad, 0f, 0f);
+            _splashFlat = false;
 
             _snowPS = CreateEmitter("WeatherSnow",
                 MatFactory.ParticleAlpha(FXTextures.SoftPuff, Color.white, 2),
@@ -833,12 +836,31 @@ namespace CartoonRacer
             if (flatRight.sqrMagnitude < 1e-4f) flatRight = Vector3.right;
             flatRight.Normalize();
 
+            // Real look: rings of the rain drops lie flat on the road.
+            bool flat = RealLook.Active;
+            if (flat != _splashFlat)
+            {
+                _splashFlat = flat;
+                var sr = _splashPS.GetComponent<ParticleSystemRenderer>();
+                sr.renderMode = flat ? ParticleSystemRenderMode.HorizontalBillboard : ParticleSystemRenderMode.Billboard;
+                sr.alignment = flat ? ParticleSystemRenderSpace.World : ParticleSystemRenderSpace.View;
+                var sm = _splashPS.main;
+                sm.gravityModifier = flat ? 0f : 0.65f;
+            }
+
             float rate = (isRich ? 68f : 32f) * rainAmt * (isStorm ? 1.25f : 1.0f) * (reduced ? 0.5f : 1.0f);
             _accumSplash += rate * dt;
             int toEmit = (int)_accumSplash;
             if (toEmit > 3) toEmit = 3; // cap to at most 3 ground raycasts per frame for mobile speed
             if (toEmit <= 0) return;
             _accumSplash -= toEmit;
+
+            if (flat && Time.frameCount % 30 == 0 || flat && _splashOverWater == false && _splashPS.particleCount == 0)
+            {
+                var race = RaceManager.Instance;
+                _splashOverWater = race != null && race.Track != null && race.Track.Definition != null
+                                && race.Track.Definition.Vehicle.IsWater();
+            }
 
             for (int i = 0; i < toEmit; i++)
             {
@@ -851,6 +873,23 @@ namespace CartoonRacer
                 if (!Physics.Raycast(sampleTop, Vector3.down, out hit, 24f, ~0, QueryTriggerInteraction.Ignore))
                     continue;
                 if (hit.normal.y < 0.55f) continue;
+
+                if (flat)
+                {
+                    // Not on cars, not on open water (the waves are above the collider) and not on steep ground.
+                    if (hit.rigidbody != null || hit.normal.y < 0.95f || _splashOverWater) continue;
+                    var ring = new ParticleSystem.EmitParams();
+                    ring.position = hit.point + hit.normal * 0.03f;
+                    ring.velocity = Vector3.zero;
+                    ring.startSize = Random.Range(0.12f, 0.24f);
+                    ring.startLifetime = Random.Range(0.22f, 0.36f);
+                    Color rc = new Color(0.84f, 0.92f, 1.00f, 1f) * FX.RealAir();
+                    rc.a = Mathf.Lerp(0.14f, 0.26f, rainAmt);
+                    ring.startColor = rc;
+                    ring.rotation = Random.Range(0f, 360f);
+                    _splashPS.Emit(ring, 1);
+                    continue;
+                }
 
                 var ep = new ParticleSystem.EmitParams();
                 ep.position = hit.point + hit.normal * 0.05f;

@@ -560,13 +560,18 @@ namespace CartoonRacer
                 }
             }
 
-            // 3. Bake rich vertex colours (world ground tones, dusty shoulder band, hollows vs crests, slopes).
+            // 3. Bake rich vertex colours (world ground tones, dusty shoulder band, hollows vs crests, slopes)
+            //    and optional GroundReal terrain weights (UV0 = nearRoad, patch, 0, shade) for ready worlds.
+            bool realGround = !isRiverside && RealLook.ActiveFor(def);
             var colors = new Color32[total];
-            BuildVertexColors(def, xs, zs, dists, hills, normals, field.HalfWidth, hillAmp, seed, colors);
+            var realUvs = realGround ? new Vector4[total] : null;
+            BuildVertexColors(def, xs, zs, dists, hills, normals, field.HalfWidth, hillAmp, seed, colors, realGround, realUvs);
+            if (realGround)
+                NaturalizeRealTerrainColors(colors, def.Theme);
 
-            // 4. Split into <= 65k-vert chunks sharing one procedural TrackSurface terrain material.
+            // 4. Split into <= 65k-vert chunks sharing one terrain material (GroundReal when ready, TrackSurface otherwise; Riverside unchanged).
             var terrainRoot = CartoonRacer.Build.Empty("VisualTerrain", surfacesRoot).transform;
-            Material mat = RealLook.ActiveFor(def)
+            Material mat = (isRiverside && RealLook.ActiveFor(def))
                 ? RealLook.Surface(RealLook.SandyGround)
                 : MatFactory.TrackTerrainSurface(def);
 
@@ -583,7 +588,7 @@ namespace CartoonRacer
                     int xEnd = ((cx + 1) * quadsX) / chunksPerAxis;
                     if (xEnd <= xStart || zEnd <= zStart) continue;
 
-                    Mesh chunkMesh = BuildChunkMesh(xs, zs, ys, normals, colors, nx, xStart, xEnd, zStart, zEnd);
+                    Mesh chunkMesh = BuildChunkMesh(xs, zs, ys, normals, colors, realUvs, nx, xStart, xEnd, zStart, zEnd);
                     chunkMesh.name = "TerrainChunk_" + cx + "_" + cz;
 
                     var go = CartoonRacer.Build.MeshObject(chunkMesh.name, terrainRoot, chunkMesh, mat, false);
@@ -635,7 +640,7 @@ namespace CartoonRacer
         }
 
         static Mesh BuildChunkMesh(float[] xs, float[] zs, float[] ys, Vector3[] normals, Color32[] colors,
-                                   int gridNx, int xStart, int xEnd, int zStart, int zEnd)
+                                   Vector4[] uvs, int gridNx, int xStart, int xEnd, int zStart, int zEnd)
         {
             int cw = xEnd - xStart + 1;
             int ch = zEnd - zStart + 1;
@@ -645,6 +650,7 @@ namespace CartoonRacer
             var cVerts = new Vector3[vertCount];
             var cNorms = new Vector3[vertCount];
             var cCols = new Color32[vertCount];
+            var cUvs = uvs != null ? new List<Vector4>(vertCount) : null;
             var cTris = new int[triCount];
 
             for (int lz = 0; lz < ch; lz++)
@@ -660,6 +666,7 @@ namespace CartoonRacer
                     cVerts[d] = new Vector3(xs[gx], ys[s], zs[gz]);
                     cNorms[d] = normals[s];
                     cCols[d] = colors[s];
+                    if (cUvs != null) cUvs.Add(uvs[s]);
                 }
             }
 
@@ -686,9 +693,30 @@ namespace CartoonRacer
             mesh.vertices = cVerts;
             mesh.normals = cNorms;
             mesh.colors32 = cCols;
+            if (cUvs != null) mesh.SetUVs(0, cUvs);
             mesh.triangles = cTris;
             mesh.RecalculateBounds();
             return mesh;
+        }
+
+        /// <summary>
+        /// Gently pulls overly saturated cartoon vertex colours toward natural photographic tones
+        /// while keeping each world's own palette character intact (used only when real look is on).
+        /// </summary>
+        static void NaturalizeRealTerrainColors(Color32[] colors, TrackTheme theme)
+        {
+            if (colors == null) return;
+            float desat = theme == TrackTheme.CandyCanyon ? 0.14f
+                        : (theme == TrackTheme.Glacier || theme == TrackTheme.Dunes ? 0.18f : 0.24f);
+            for (int i = 0; i < colors.Length; i++)
+            {
+                Color c = colors[i];
+                float luma = 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
+                float r = Mathf.Lerp(c.r, luma, desat);
+                float g = Mathf.Lerp(c.g, luma, desat);
+                float b = Mathf.Lerp(c.b, luma, desat);
+                colors[i] = new Color(Mathf.Clamp01(r), Mathf.Clamp01(g), Mathf.Clamp01(b), 1f);
+            }
         }
 
         /// <summary>
@@ -713,7 +741,7 @@ namespace CartoonRacer
 
         static void BuildVertexColors(TrackDefinition def, float[] xs, float[] zs, float[] dists,
                                       float[] hills, Vector3[] normals, float halfWidth, float hillAmp,
-                                      int seed, Color32[] outColors)
+                                      int seed, Color32[] outColors, bool realGround, Vector4[] outUvs)
         {
             int nx = xs.Length;
             int nz = zs.Length;
@@ -775,12 +803,15 @@ namespace CartoonRacer
                         float washMask = washStreak * lowFlat * offRoad;
                         col = Color.Lerp(col, dryWashCol, washMask * 0.65f);
 
-                        // Subtle cracked-earth clay veins inside dry washes & low hollows.
-                        float crackA = Mathf.Abs(SceneryNoise.Value2D(x * 0.088f, z * 0.088f, seed + 811) * 2f - 1f);
-                        float crackB = Mathf.Abs(SceneryNoise.Value2D(x * 0.088f + 7.3f, z * 0.088f - 4.1f, seed + 823) * 2f - 1f);
-                        float crackLine = 1f - SceneryNoise.SmoothStep(0.0f, 0.24f, Mathf.Min(crackA, crackB));
-                        float crackArea = Mathf.Clamp01(washMask * 1.15f + lowFlat * (1f - sandT) * 0.45f) * offRoad;
-                        col = Color.Lerp(col, crackDarkCol, crackLine * crackArea * 0.34f);
+                        // Subtle cracked-earth clay veins inside dry washes & low hollows (removed in real mode: photo provides real cracks).
+                        if (!realGround)
+                        {
+                            float crackA = Mathf.Abs(SceneryNoise.Value2D(x * 0.088f, z * 0.088f, seed + 811) * 2f - 1f);
+                            float crackB = Mathf.Abs(SceneryNoise.Value2D(x * 0.088f + 7.3f, z * 0.088f - 4.1f, seed + 823) * 2f - 1f);
+                            float crackLine = 1f - SceneryNoise.SmoothStep(0.0f, 0.24f, Mathf.Min(crackA, crackB));
+                            float crackArea = Mathf.Clamp01(washMask * 1.15f + lowFlat * (1f - sandT) * 0.45f) * offRoad;
+                            col = Color.Lerp(col, crackDarkCol, crackLine * crackArea * 0.34f);
+                        }
 
                         // Scrubby olive-tan darker soil patches where desert shrubs & grass cluster.
                         float scrubNoise = SceneryNoise.Fbm2D(x * 0.024f + 19.3f, z * 0.024f - 13.7f, 2, seed + 881);
@@ -803,6 +834,12 @@ namespace CartoonRacer
                         col = Color.Lerp(col, wallCreaseCol, wallCrease * 0.26f);
 
                         outColors[idx] = col;
+                        if (outUvs != null)
+                        {
+                            float redPatch = Mathf.Clamp01(slopeMask * 0.75f + ochreMask * 0.48f + washMask * 0.45f);
+                            float shade = Mathf.Clamp01(wallCrease * 0.26f + lowFlat * 0.10f);
+                            outUvs[idx] = new Vector4(Mathf.Clamp01(dustyStrip), redPatch, 0f, shade);
+                        }
                     }
                 }
                 return;
@@ -920,62 +957,62 @@ namespace CartoonRacer
 
             if (def.Theme == TrackTheme.SunnyMeadow)
             {
-                PaintSunnyMeadowColors(xs, zs, dists, hills, normals, halfWidth, invAmp, seed, outColors);
+                PaintSunnyMeadowColors(xs, zs, dists, hills, normals, halfWidth, invAmp, seed, outColors, realGround, outUvs);
                 return;
             }
             if (def.Theme == TrackTheme.Forest)
             {
-                PaintForestColors(xs, zs, dists, hills, normals, halfWidth, invAmp, seed, outColors);
+                PaintForestColors(xs, zs, dists, hills, normals, halfWidth, invAmp, seed, outColors, realGround, outUvs);
                 return;
             }
             if (def.Theme == TrackTheme.Farm)
             {
-                PaintFarmColors(xs, zs, dists, hills, normals, halfWidth, invAmp, seed, outColors);
+                PaintFarmColors(xs, zs, dists, hills, normals, halfWidth, invAmp, seed, outColors, realGround, outUvs);
                 return;
             }
             if (def.Theme == TrackTheme.Swamp)
             {
-                PaintSwampColors(xs, zs, dists, hills, normals, halfWidth, invAmp, seed, outColors);
+                PaintSwampColors(xs, zs, dists, hills, normals, halfWidth, invAmp, seed, outColors, realGround, outUvs);
                 return;
             }
             if (def.Theme == TrackTheme.Dunes)
             {
-                PaintDunesColors(xs, zs, dists, hills, normals, halfWidth, invAmp, BiomeWorldLayout.LayoutSeed(def), outColors);
+                PaintDunesColors(xs, zs, dists, hills, normals, halfWidth, invAmp, BiomeWorldLayout.LayoutSeed(def), outColors, realGround, outUvs);
                 return;
             }
             if (def.Theme == TrackTheme.Beach)
             {
-                PaintBeachColors(xs, zs, dists, hills, normals, halfWidth, BiomeWorldLayout.LayoutSeed(def), outColors);
+                PaintBeachColors(xs, zs, dists, hills, normals, halfWidth, BiomeWorldLayout.LayoutSeed(def), outColors, realGround, outUvs);
                 return;
             }
             if (def.Theme == TrackTheme.Glacier)
             {
-                PaintGlacierColors(xs, zs, dists, hills, normals, halfWidth, invAmp, BiomeWorldLayout.LayoutSeed(def), outColors);
+                PaintGlacierColors(xs, zs, dists, hills, normals, halfWidth, invAmp, BiomeWorldLayout.LayoutSeed(def), outColors, realGround, outUvs);
                 return;
             }
             if (def.Theme == TrackTheme.Volcano)
             {
-                PaintVolcanoColors(xs, zs, dists, hills, normals, halfWidth, invAmp, BiomeWorldLayout.LayoutSeed(def), outColors);
+                PaintVolcanoColors(xs, zs, dists, hills, normals, halfWidth, invAmp, BiomeWorldLayout.LayoutSeed(def), outColors, realGround, outUvs);
                 return;
             }
             if (def.Theme == TrackTheme.CandyCanyon)
             {
-                PaintCandyCanyonColors(xs, zs, dists, hills, normals, halfWidth, invAmp, FantasyWorldLayout.LayoutSeed(def), outColors);
+                PaintCandyCanyonColors(xs, zs, dists, hills, normals, halfWidth, invAmp, FantasyWorldLayout.LayoutSeed(def), outColors, realGround, outUvs);
                 return;
             }
             if (def.Theme == TrackTheme.RobotFactory)
             {
-                PaintRobotFactoryColors(xs, zs, dists, hills, normals, halfWidth, FantasyWorldLayout.LayoutSeed(def), outColors);
+                PaintRobotFactoryColors(xs, zs, dists, hills, normals, halfWidth, FantasyWorldLayout.LayoutSeed(def), outColors, realGround, outUvs);
                 return;
             }
             if (def.Theme == TrackTheme.NeonCity)
             {
-                PaintNeonCityColors(xs, zs, dists, hills, normals, halfWidth, FantasyWorldLayout.LayoutSeed(def), outColors);
+                PaintNeonCityColors(xs, zs, dists, hills, normals, halfWidth, FantasyWorldLayout.LayoutSeed(def), outColors, realGround, outUvs);
                 return;
             }
             if (def.Theme == TrackTheme.Mine)
             {
-                PaintMineColors(xs, zs, dists, hills, normals, halfWidth, invAmp, FantasyWorldLayout.LayoutSeed(def), outColors);
+                PaintMineColors(xs, zs, dists, hills, normals, halfWidth, invAmp, FantasyWorldLayout.LayoutSeed(def), outColors, realGround, outUvs);
                 return;
             }
 
@@ -1020,12 +1057,15 @@ namespace CartoonRacer
                     col = Color.Lerp(col, hollowCol, wallCrease * 0.22f);
 
                     outColors[idx] = col;
+                    if (outUvs != null)
+                        outUvs[idx] = new Vector4(Mathf.Clamp01(shoulderBand), Mathf.Clamp01(hollowMask * 0.5f), 0f, Mathf.Clamp01(wallCrease * 0.24f));
                 }
             }
         }
 
         static void PaintSunnyMeadowColors(float[] xs, float[] zs, float[] dists, float[] hills,
-                                           Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors)
+                                           Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors,
+                                           bool realGround = false, Vector4[] outUvs = null)
         {
             // Natural rich pastoral greens (rendering around #4E8A2E to #7BAA45, never neon!) with
             // darker cool clover hollows, warm yellow-green sunlit hill crests, subtle paddock shifts,
@@ -1070,22 +1110,25 @@ namespace CartoonRacer
                     float paddockEdge;
                     GreenWorldLayout.SampleMeadowPaddock(x, z, seed, out paddockId, out paddockEdge);
                     float offRoadPad = SceneryNoise.SmoothStep(halfWidth + 5.5f, halfWidth + 14.0f, d);
+                    float hedgeBand = 0f;
                     if (offRoadPad > 0.01f)
                     {
+                        float padStrength = realGround ? 0.55f : 1.0f;
                         int toneKind = paddockId & 3;
                         if (toneKind == 0)
-                            col = Color.Lerp(col, meadowCool, 0.24f * offRoadPad);
+                            col = Color.Lerp(col, meadowCool, 0.24f * offRoadPad * padStrength);
                         else if (toneKind == 1)
-                            col = Color.Lerp(col, meadowWarm, 0.28f * offRoadPad);
+                            col = Color.Lerp(col, meadowWarm, 0.28f * offRoadPad * padStrength);
                         else if (toneKind == 2)
-                            col = Color.Lerp(col, meadowDark, 0.22f * offRoadPad);
+                            col = Color.Lerp(col, meadowDark, 0.22f * offRoadPad * padStrength);
                         else
-                            col = Color.Lerp(col, sunlitCrest, 0.18f * offRoadPad);
+                            col = Color.Lerp(col, sunlitCrest, 0.18f * offRoadPad * padStrength);
 
                         // Soft dark mossy band along meadow hedgerow lines so dividing hedges feel rooted.
                         if (paddockEdge < 4.5f)
                         {
                             float hBand = (1f - SceneryNoise.SmoothStep(0.8f, 4.5f, paddockEdge)) * offRoadPad;
+                            hedgeBand = hBand;
                             col = Color.Lerp(col, hedgeShadow, hBand * 0.36f);
                         }
                     }
@@ -1100,19 +1143,23 @@ namespace CartoonRacer
                     float crestMask = SceneryNoise.SmoothStep(0.24f, 0.82f, hNorm);
                     col = Color.Lerp(col, sunlitCrest, crestMask * 0.46f);
 
-                    // Sweeping sunlit wildflower meadows (yellow buttercups, soft daisies, lavender & rose clover).
-                    float flZone = GreenWorldLayout.SampleMeadowFlowerPatch(x, z, seed);
-                    if (flZone > 0.04f && d > halfWidth + 4.5f)
+                    // Sweeping sunlit wildflower meadows (skipped in real mode: flowers are real foliage cards, not painted vertex blobs).
+                    if (!realGround)
                     {
-                        float flDot = SceneryNoise.Value2D(x * 0.135f, z * 0.135f, seed + 823);
-                        float flBroad = flZone * (0.30f + 0.70f * SceneryNoise.SmoothStep(0.46f, 0.86f, flDot));
-                        float huePick = SceneryNoise.Hash(ix * 13 + 7, iz * 29 + 3, seed + 881);
-                        Color flCol = huePick < 0.42f ? flowerYellow
-                            : (huePick < 0.66f ? flowerPurple : (huePick < 0.84f ? flowerRose : flowerWhite));
-                        col = Color.Lerp(col, flCol, flBroad * 0.50f);
+                        float flZone = GreenWorldLayout.SampleMeadowFlowerPatch(x, z, seed);
+                        if (flZone > 0.04f && d > halfWidth + 4.5f)
+                        {
+                            float flDot = SceneryNoise.Value2D(x * 0.135f, z * 0.135f, seed + 823);
+                            float flBroad = flZone * (0.30f + 0.70f * SceneryNoise.SmoothStep(0.46f, 0.86f, flDot));
+                            float huePick = SceneryNoise.Hash(ix * 13 + 7, iz * 29 + 3, seed + 881);
+                            Color flCol = huePick < 0.42f ? flowerYellow
+                                : (huePick < 0.66f ? flowerPurple : (huePick < 0.84f ? flowerRose : flowerWhite));
+                            col = Color.Lerp(col, flCol, flBroad * 0.50f);
+                        }
                     }
 
                     // Winding dusty-tan country lane meandering across the central meadows.
+                    float laneWeight = 0f;
                     if (hasLane && d > halfWidth + 5.5f)
                     {
                         float laneDist = GreenWorldLayout.QueryLaneDistance(CurrentMeadowLane, x, z);
@@ -1120,12 +1167,15 @@ namespace CartoonRacer
                         {
                             float laneRoad = 1f - SceneryNoise.SmoothStep(CurrentMeadowLane.HalfWidth * 0.55f, CurrentMeadowLane.HalfWidth + 1.1f, laneDist);
                             float laneTrim = 1f - SceneryNoise.SmoothStep(CurrentMeadowLane.HalfWidth * 0.85f, CurrentMeadowLane.HalfWidth + 4.2f, laneDist);
+                            laneWeight = Mathf.Clamp01(laneRoad * 0.95f + laneTrim * 0.35f);
                             col = Color.Lerp(col, laneVerge, laneTrim * 0.52f);
                             col = Color.Lerp(col, Color.Lerp(laneVerge, laneDirt, 0.72f + 0.28f * fine), laneRoad * 0.90f);
                         }
                     }
 
                     // Duck-pond muddy shore rim & dark teal-green pond bed.
+                    float pondRimW = 0f;
+                    float pondBedW = 0f;
                     if (CurrentPonds != null)
                     {
                         for (int p = 0; p < CurrentPonds.Count; p++)
@@ -1133,8 +1183,12 @@ namespace CartoonRacer
                             float pf = GreenWorldLayout.SamplePondFactor(CurrentPonds[p], x, z, rimFeather: 4.5f, seed: seed + p * 97);
                             if (pf > 0.01f)
                             {
-                                col = Color.Lerp(col, pondShore, SceneryNoise.SmoothStep(0.05f, 0.45f, pf) * 0.75f);
-                                col = Color.Lerp(col, pondBed, SceneryNoise.SmoothStep(0.42f, 0.85f, pf) * 0.90f);
+                                float pr = SceneryNoise.SmoothStep(0.05f, 0.45f, pf);
+                                float pb = SceneryNoise.SmoothStep(0.42f, 0.85f, pf);
+                                if (pr > pondRimW) pondRimW = pr;
+                                if (pb > pondBedW) pondBedW = pb;
+                                col = Color.Lerp(col, pondShore, pr * 0.75f);
+                                col = Color.Lerp(col, pondBed, pb * 0.90f);
                             }
                         }
                     }
@@ -1148,12 +1202,20 @@ namespace CartoonRacer
                     col = Color.Lerp(col, wallCrease, creaseMask * 0.34f);
 
                     outColors[idx] = col;
+                    if (outUvs != null)
+                    {
+                        float nearW = Mathf.Clamp01(Mathf.Max(vergeBand, crestMask * 0.30f * (1f - darkMask)));
+                        float dirtW = Mathf.Clamp01(Mathf.Max(laneWeight, pondRimW * 0.78f));
+                        float shade = Mathf.Clamp01(creaseMask * 0.26f + hedgeBand * 0.20f + pondBedW * 0.28f);
+                        outUvs[idx] = new Vector4(nearW, dirtW, 0f, shade);
+                    }
                 }
             }
         }
 
         static void PaintForestColors(float[] xs, float[] zs, float[] dists, float[] hills,
-                                      Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors)
+                                      Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors,
+                                      bool realGround = false, Vector4[] outUvs = null)
         {
             // Dark shaded woodland moss & rich brown leaf/pine-needle litter under continuous forest canopy,
             // with brighter mossy green glades ONLY in actual clearings, slate outcrops and pebbly stream banks.
@@ -1209,6 +1271,7 @@ namespace CartoonRacer
                     col = Color.Lerp(col, slopeSlate, SceneryNoise.SmoothStep(0.09f, 0.27f, slope) * 0.56f);
 
                     // Decorative woodland stream pebbles & bed.
+                    float streamBedW = 0f;
                     if (CurrentStream.Points != null && CurrentStream.Points.Length >= 2)
                     {
                         float sY;
@@ -1217,6 +1280,7 @@ namespace CartoonRacer
                         {
                             float bankF = 1f - SceneryNoise.SmoothStep(CurrentStream.HalfWidth * 0.7f, CurrentStream.HalfWidth + 5.5f, sd);
                             float bedF = 1f - SceneryNoise.SmoothStep(CurrentStream.HalfWidth * 0.35f, CurrentStream.HalfWidth * 1.15f, sd);
+                            streamBedW = bedF;
                             col = Color.Lerp(col, streamBank, bankF * 0.65f);
                             col = Color.Lerp(col, streamBed, bedF * 0.88f);
                         }
@@ -1231,12 +1295,20 @@ namespace CartoonRacer
                     col = Color.Lerp(col, darkHumus, creaseMask * 0.50f);
 
                     outColors[idx] = col;
+                    if (outUvs != null)
+                    {
+                        float nearLeaves = Mathf.Clamp01(Mathf.Max(vergeBand, litterMask * 0.55f));
+                        float gladeW = Mathf.Clamp01(clearingMask * 0.88f);
+                        float shade = Mathf.Clamp01(creaseMask * 0.30f + underCanopy * 0.14f + streamBedW * 0.25f);
+                        outUvs[idx] = new Vector4(nearLeaves, gladeW, 0f, shade);
+                    }
                 }
             }
         }
 
         static void PaintFarmColors(float[] xs, float[] zs, float[] dists, float[] hills,
-                                    Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors)
+                                    Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors,
+                                    bool realGround = false, Vector4[] outUvs = null)
         {
             // Natural earthy pasture greens (NOT neon!) + patchwork striped crop rows
             // (golden wheat, green vegetable/corn rows, ploughed warm loam, mown hayfields).
@@ -1271,15 +1343,17 @@ namespace CartoonRacer
                     Color baseGrass = Color.Lerp(pastureDark, pastureBase, Mathf.Clamp01(patch * 0.72f + fine * 0.28f));
 
                     // Striped agricultural crop parcels outside the immediate road verge.
+                    // In real mode remove cartoon vertex stripes and let Soil / DryGrass / Grass photo layers carry the fields.
                     int cropKind;
                     float stripe, fieldMask;
                     GreenWorldLayout.SampleFarmField(x, z, seed, out cropKind, out stripe, out fieldMask);
+                    float effStripe = realGround ? (0.50f + (fine - 0.5f) * 0.22f) : stripe;
 
                     Color cropCol;
-                    if (cropKind == 0)      cropCol = Color.Lerp(wheatFurrow, wheatSun, stripe);
-                    else if (cropKind == 1) cropCol = Color.Lerp(cropSoil, cropLeaf, stripe);
-                    else if (cropKind == 2) cropCol = Color.Lerp(loamDark, loamLight, stripe);
-                    else                    cropCol = Color.Lerp(hayField, hayRow, stripe);
+                    if (cropKind == 0)      cropCol = Color.Lerp(wheatFurrow, wheatSun, effStripe);
+                    else if (cropKind == 1) cropCol = Color.Lerp(cropSoil, cropLeaf, effStripe);
+                    else if (cropKind == 2) cropCol = Color.Lerp(loamDark, loamLight, effStripe);
+                    else                    cropCol = Color.Lerp(hayField, hayRow, effStripe);
 
                     // Subtle organic modulation so crop rows feel sun-dappled rather than synthetic stripes.
                     float microVar = 0.92f + 0.16f * fine;
@@ -1290,7 +1364,8 @@ namespace CartoonRacer
 
                     float offRoad = SceneryNoise.SmoothStep(halfWidth + 7.5f, halfWidth + 16.5f, d);
                     float gentleSlope = 1f - SceneryNoise.SmoothStep(0.14f, 0.30f, 1f - Mathf.Clamp01(normals[idx].y));
-                    Color col = Color.Lerp(baseGrass, cropCol, fieldMask * offRoad * gentleSlope * 0.92f);
+                    float parcelW = fieldMask * offRoad * gentleSlope;
+                    Color col = Color.Lerp(baseGrass, cropCol, parcelW * 0.92f);
 
                     // Warm country dirt verge along the fences/hedges.
                     float edgeNoise = (fine - 0.5f) * 3.8f;
@@ -1301,12 +1376,19 @@ namespace CartoonRacer
                     col = Color.Lerp(col, hedgeCrease, wallCrease * 0.34f);
 
                     outColors[idx] = col;
+                    if (outUvs != null)
+                    {
+                        float soilW = Mathf.Clamp01(Mathf.Max(vergeBand, (cropKind == 2 ? parcelW * 0.88f : 0f)));
+                        float grainW = Mathf.Clamp01((cropKind == 0 || cropKind == 3) ? parcelW * 0.85f : 0f);
+                        outUvs[idx] = new Vector4(soilW, grainW, 0f, Mathf.Clamp01(wallCrease * 0.26f));
+                    }
                 }
             }
         }
 
         static void PaintSwampColors(float[] xs, float[] zs, float[] dists, float[] hills,
-                                     Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors)
+                                     Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors,
+                                     bool realGround = false, Vector4[] outUvs = null)
         {
             // Distinct mossy-green bayou islands surrounded by wet peat rims and dark murky water
             // channels — lifted slightly so the muddy road track reads clearly in the swamp gloom.
@@ -1356,6 +1438,7 @@ namespace CartoonRacer
                     }
 
                     // Dedicated deeper lily-pad pond basins.
+                    float pondWetW = 0f;
                     if (CurrentPonds != null)
                     {
                         for (int p = 0; p < CurrentPonds.Count; p++)
@@ -1363,6 +1446,7 @@ namespace CartoonRacer
                             float pf = GreenWorldLayout.SamplePondFactor(CurrentPonds[p], x, z, rimFeather: 4.0f, seed: seed + p * 97);
                             if (pf > 0.01f)
                             {
+                                if (pf > pondWetW) pondWetW = pf;
                                 col = Color.Lerp(col, wetMud, SceneryNoise.SmoothStep(0.05f, 0.42f, pf) * 0.74f);
                                 col = Color.Lerp(col, deepWater, SceneryNoise.SmoothStep(0.38f, 0.80f, pf) * 0.95f);
                             }
@@ -1378,12 +1462,20 @@ namespace CartoonRacer
                     col = Color.Lerp(col, wetMud, creaseMask * 0.50f);
 
                     outColors[idx] = col;
+                    if (outUvs != null)
+                    {
+                        float mudW = Mathf.Clamp01(Mathf.Max(vergeBand, Mathf.Max(wet * 0.95f, pondWetW)));
+                        float islandGrassW = Mathf.Clamp01(SceneryNoise.SmoothStep(0.18f, 0.62f, hNorm) * (1f - mudW * 0.85f));
+                        float shade = Mathf.Clamp01(creaseMask * 0.28f + Mathf.Max(wet, pondWetW) * 0.24f);
+                        outUvs[idx] = new Vector4(mudW, islandGrassW, 0f, shade);
+                    }
                 }
             }
         }
 
         static void PaintDunesColors(float[] xs, float[] zs, float[] dists, float[] hills,
-                                     Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors)
+                                     Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors,
+                                     bool realGround = false, Vector4[] outUvs = null)
         {
             // Golden Sahara erg sand (pale sunlit gold + warm amber-ochre shadow slip-faces + crisp ripple bands,
             // lush oasis shore ring — completely distinct from Mesa's terracotta red!).
@@ -1416,25 +1508,31 @@ namespace CartoonRacer
                     float fine = SceneryNoise.Value2D(x * 0.065f + 7.1f, z * 0.065f - 11.3f, seed + 613);
 
                     // Bake windward sunlit gold vs leeward amber-ochre shadow slip-face + crisp ripple bands!
+                    // In real mode soften painted ripple stripes because DuneSand photo provides natural wind ripples.
                     float sunT = Mathf.Clamp01(sunlitFace * 0.5f + 0.5f);
                     Color baseSand = Color.Lerp(sandShadow, sandSun, sunT);
-                    Color col = Color.Lerp(sandRipple, baseSand, 0.52f + 0.48f * rippleBand);
+                    float effRipple = realGround ? Mathf.Lerp(0.75f, rippleBand, 0.25f) : rippleBand;
+                    Color col = Color.Lerp(sandRipple, baseSand, 0.52f + 0.48f * effRipple);
 
                     // Bright golden highlight along wind-swept knife-edge crests!
                     float crestMask = SceneryNoise.SmoothStep(0.54f, 0.94f, ergH) * SceneryNoise.SmoothStep(0.15f, 0.70f, sunT);
-                    col = Color.Lerp(col, sandCrest, crestMask * 0.68f);
+                    col = Color.Lerp(col, sandCrest, crestMask * (realGround ? 0.42f : 0.68f));
 
                     // Pale ochre exposed rock pockets on steeper slopes (never red!).
                     float slope = 1f - Mathf.Clamp01(normals[idx].y);
                     col = Color.Lerp(col, ochreRock, SceneryNoise.SmoothStep(0.14f, 0.32f, slope) * 0.35f);
 
                     // Lush green oasis rim & damp spring bed.
+                    float hardpanW = 0f;
+                    float oasisShade = 0f;
                     if (CurrentDunes.HasOasis)
                     {
                         float of = BiomeWorldLayout.SampleBasinFactor(CurrentDunes.Oasis, x, z, rimFeather: 11.0f, seed: seed + 311);
                         if (of > 0.01f)
                         {
                             float grassRing = SceneryNoise.SmoothStep(0.06f, 0.48f, of) * (1f - SceneryNoise.SmoothStep(0.62f, 0.88f, of));
+                            hardpanW = Mathf.Max(hardpanW, SceneryNoise.SmoothStep(0.08f, 0.65f, of) * 0.80f);
+                            oasisShade = SceneryNoise.SmoothStep(0.45f, 0.88f, of) * 0.24f;
                             col = Color.Lerp(col, oasisGrass, grassRing * 0.82f);
                             col = Color.Lerp(col, oasisSilt, SceneryNoise.SmoothStep(0.55f, 0.88f, of) * 0.86f);
                         }
@@ -1445,6 +1543,7 @@ namespace CartoonRacer
                     {
                         float dc = Vector2.Distance(new Vector2(x, z), new Vector2(CurrentDunes.Camp.Center.x, CurrentDunes.Camp.Center.z));
                         float campM = 1f - SceneryNoise.SmoothStep(CurrentDunes.Camp.Radius * 0.55f, CurrentDunes.Camp.Radius * 1.15f, dc);
+                        hardpanW = Mathf.Max(hardpanW, campM * 0.75f);
                         col = Color.Lerp(col, campSand, campM * 0.55f);
                     }
 
@@ -1457,12 +1556,18 @@ namespace CartoonRacer
                     col = Color.Lerp(col, wallCrease, crease * 0.28f);
 
                     outColors[idx] = col;
+                    if (outUvs != null)
+                    {
+                        float flatPan = (1f - SceneryNoise.SmoothStep(0.08f, 0.35f, ergH)) * 0.42f;
+                        outUvs[idx] = new Vector4(Mathf.Clamp01(vergeBand), Mathf.Clamp01(Mathf.Max(hardpanW, flatPan)), 0f, Mathf.Clamp01(crease * 0.22f + oasisShade));
+                    }
                 }
             }
         }
 
         static void PaintBeachColors(float[] xs, float[] zs, float[] dists, float[] hills,
-                                     Vector3[] normals, float halfWidth, int seed, Color32[] outColors)
+                                     Vector3[] normals, float halfWidth, int seed, Color32[] outColors,
+                                     bool realGround = false, Vector4[] outUvs = null)
         {
             // Warm golden tropical sand (#E9CF98 to #D9B77A), richer wet shoreline sand (#C9A26A),
             // lush coastal dune-grass islands in the interior, and glowing shallow turquoise seabed!
@@ -1493,7 +1598,7 @@ namespace CartoonRacer
 
                     float patch = SceneryNoise.Fbm2D(x * 0.017f, z * 0.017f, 3, seed + 503);
                     float fine = SceneryNoise.Value2D(x * 0.068f + 9.2f, z * 0.068f - 6.1f, seed + 613);
-                    float ripWave = 0.5f + 0.5f * Mathf.Sin((x * 0.14f + z * 0.09f) + patch * 4.5f);
+                    float ripWave = realGround ? 0.65f : (0.5f + 0.5f * Mathf.Sin((x * 0.14f + z * 0.09f) + patch * 4.5f));
 
                     // Base warm golden sand (#E9CF98 <-> #D9B77A) with gentle wind-ripple depth.
                     Color col = Color.Lerp(goldenSandMid, goldenSandLit, Mathf.Clamp01(patch * 0.68f + fine * 0.32f));
@@ -1509,24 +1614,31 @@ namespace CartoonRacer
                     }
 
                     // Lush grassy coastal dune islands across the dry interior (breaks up sand from the air!).
+                    float inlandGrassW = 0f;
                     if (seaD < -4.5f && d > halfWidth + 6.5f)
                     {
                         float grassNoise = SceneryNoise.Fbm2D(x * 0.019f + 17.3f, z * 0.019f - 13.7f, 3, seed + 709);
                         float grassMask = SceneryNoise.SmoothStep(0.45f, 0.72f, grassNoise)
                                         * SceneryNoise.SmoothStep(-4.5f, -12.5f, seaD)
                                         * SceneryNoise.SmoothStep(halfWidth + 6.5f, halfWidth + 16.0f, d);
+                        inlandGrassW = grassMask;
                         Color gCol = Color.Lerp(duneGrassLit, duneGrassDeep, SceneryNoise.SmoothStep(0.58f, 0.84f, grassNoise));
                         col = Color.Lerp(col, gCol, grassMask * 0.72f);
                     }
 
                     // Distinct darker wet sand tidal band hugging both the ocean coast & infield turquoise lagoon!
+                    float shoreShade = 0f;
                     if (seaD > -8.5f)
                     {
                         float wetBand = SceneryNoise.SmoothStep(-8.2f, -1.0f, seaD) * (1f - SceneryNoise.SmoothStep(0.6f, 4.0f, seaD));
+                        shoreShade = wetBand * 0.18f;
                         col = Color.Lerp(col, wetShoreSand, wetBand * 0.84f);
                         float subT = SceneryNoise.SmoothStep(-0.3f, 3.2f, seaD);
                         float deepT = SceneryNoise.SmoothStep(8.0f, 30.0f, seaD);
-                        col = Color.Lerp(col, Color.Lerp(shallowBed, deepSeaBed, deepT), subT * 0.94f);
+                        Color bedCol = realGround
+                            ? Color.Lerp(new Color(0.44f, 0.68f, 0.62f), new Color(0.14f, 0.36f, 0.44f), deepT)
+                            : Color.Lerp(shallowBed, deepSeaBed, deepT);
+                        col = Color.Lerp(col, bedCol, subT * 0.94f);
                     }
 
                     // Warm golden sand verge along the beach fences + subtle contact shadow line.
@@ -1537,12 +1649,15 @@ namespace CartoonRacer
                     col = Color.Lerp(col, fenceCrease, crease * 0.28f);
 
                     outColors[idx] = col;
+                    if (outUvs != null)
+                        outUvs[idx] = new Vector4(Mathf.Clamp01(vergeBand), Mathf.Clamp01(inlandGrassW), 0f, Mathf.Clamp01(crease * 0.22f + shoreShade));
                 }
             }
         }
 
         static void PaintGlacierColors(float[] xs, float[] zs, float[] dists, float[] hills,
-                                       Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors)
+                                       Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors,
+                                       bool realGround = false, Vector4[] outUvs = null)
         {
             // Shaded alpine snow: near-white on sunlit tops (#F2F6FA), soft powder-blue in shadow
             // and hollows (#BFD3E6), plus crisp directional wind ridges & sastrugi drift lines!
@@ -1589,12 +1704,13 @@ namespace CartoonRacer
                     float hollowMask = (1f - SceneryNoise.SmoothStep(0.04f, 0.42f, hNorm)) * (1f - broadHollow * 0.45f);
                     col = Color.Lerp(col, snowHollowBl, hollowMask * 0.55f);
 
-                    // Crisp directional wind ridges & sastrugi drift lines across both flats and slopes!
+                    // Crisp directional wind ridges & sastrugi drift lines across both flats and slopes (softened in real mode).
                     float offRoad = SceneryNoise.SmoothStep(halfWidth + 3.5f, halfWidth + 12.5f, d);
+                    float driftStr = realGround ? 0.32f : 1.0f;
                     float troughMask = (1f - driftLine) * (0.45f + 0.55f * (1f - driftH));
-                    col = Color.Lerp(col, snowDeepShd, troughMask * offRoad * 0.46f);
+                    col = Color.Lerp(col, snowDeepShd, troughMask * offRoad * 0.46f * driftStr);
                     float ridgeCrest = SceneryNoise.SmoothStep(0.58f, 0.94f, driftH) * SceneryNoise.SmoothStep(0.42f, 0.85f, driftLine);
-                    col = Color.Lerp(col, snowSunTop, ridgeCrest * offRoad * 0.65f);
+                    col = Color.Lerp(col, snowSunTop, ridgeCrest * offRoad * 0.65f * driftStr);
 
                     // Sunlit hilltop crests stay bright #F2F6FA.
                     col = Color.Lerp(col, snowSunTop, SceneryNoise.SmoothStep(0.48f, 0.90f, hNorm) * 0.42f);
@@ -1603,7 +1719,8 @@ namespace CartoonRacer
                     // Blue ice veins & exposed grey-blue alpine rock on steep valley slopes.
                     float slope = 1f - Mathf.Clamp01(normals[idx].y);
                     float icePatch = SceneryNoise.SmoothStep(0.48f, 0.76f, SceneryNoise.Fbm2D(x * 0.022f - 19f, z * 0.022f + 23f, 2, seed + 709));
-                    col = Color.Lerp(col, iceGlint, SceneryNoise.SmoothStep(0.07f, 0.22f, slope) * icePatch * 0.68f);
+                    float iceWeight = SceneryNoise.SmoothStep(0.07f, 0.22f, slope) * icePatch;
+                    col = Color.Lerp(col, iceGlint, iceWeight * 0.68f);
                     col = Color.Lerp(col, alpineSlate, SceneryNoise.SmoothStep(0.16f, 0.34f, slope) * 0.80f);
 
                     // Frozen alpine lake beds.
@@ -1613,7 +1730,11 @@ namespace CartoonRacer
                         {
                             float lf = BiomeWorldLayout.SampleBasinFactor(CurrentGlacier.FrozenLakes[lIdx], x, z, rimFeather: 4.5f, seed: seed + 601 + lIdx * 37);
                             if (lf > 0.01f)
-                                col = Color.Lerp(col, lakeIceBed, SceneryNoise.SmoothStep(0.25f, 0.78f, lf) * 0.92f);
+                            {
+                                float lakeW = SceneryNoise.SmoothStep(0.25f, 0.78f, lf);
+                                if (lakeW > iceWeight) iceWeight = lakeW;
+                                col = Color.Lerp(col, lakeIceBed, lakeW * 0.92f);
+                            }
                         }
                     }
 
@@ -1625,12 +1746,15 @@ namespace CartoonRacer
                     col = Color.Lerp(col, fenceShadow, crease * 0.48f);
 
                     outColors[idx] = col;
+                    if (outUvs != null)
+                        outUvs[idx] = new Vector4(Mathf.Clamp01(vergeBand), Mathf.Clamp01(iceWeight), 0f, Mathf.Clamp01(crease * 0.24f + hollowMask * 0.14f));
                 }
             }
         }
 
         static void PaintVolcanoColors(float[] xs, float[] zs, float[] dists, float[] hills,
-                                       Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors)
+                                       Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors,
+                                       bool realGround = false, Vector4[] outUvs = null)
         {
             // High-contrast volcanic basalt & ash flats, lighter volcanic ash verge so dark obsidian
             // verge rocks pop sharply, glowing-ember scorched lava banks, and vibrant outer jungle patches!
@@ -1671,6 +1795,7 @@ namespace CartoonRacer
                     if (jf > 0.02f)
                     {
                         Color jCol = Color.Lerp(jungleLoam, jungleMoss, Mathf.Clamp01(patch * 0.6f + fine * 0.4f));
+                        if (SceneryMeshBuilder.BakeSurfaces) jCol = Color.Lerp(new Color(0.15f, 0.16f, 0.09f), new Color(0.23f, 0.22f, 0.12f), Mathf.Clamp01(patch * 0.6f + fine * 0.4f));
                         col = Color.Lerp(col, jCol, jf * 0.90f);
                     }
 
@@ -1712,12 +1837,18 @@ namespace CartoonRacer
                     col = Color.Lerp(col, wallCrease, wallC * 0.45f);
 
                     outColors[idx] = col;
+                    if (outUvs != null)
+                    {
+                        float burntNear = Mathf.Clamp01(Mathf.Max(vergeBand, lavaHeat * 0.85f));
+                        outUvs[idx] = new Vector4(burntNear, Mathf.Clamp01(jf), 0f, Mathf.Clamp01(wallC * 0.30f));
+                    }
                 }
             }
         }
 
         static void PaintCandyCanyonColors(float[] xs, float[] zs, float[] dists, float[] hills,
-                                           Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors)
+                                           Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors,
+                                           bool realGround = false, Vector4[] outUvs = null)
         {
             // Broad (>= 20 m), soft pastel confectionery ground patches:
             // strawberry pink (#F2A7C3), mint (#A8E6CF), vanilla cream (#F6E7C1), light caramel (#E2B98A),
@@ -1729,6 +1860,13 @@ namespace CartoonRacer
             Color chocoSoilRim   = new Color(0.490f, 0.295f, 0.165f); // #7D4B2A milk-chocolate earth near rivers
             Color chocoSoilDeep  = new Color(0.265f, 0.130f, 0.065f); // #442110 rich dark cocoa soil & riverbed
             Color waferShadow    = new Color(0.675f, 0.490f, 0.325f);
+            if (realGround)
+            {
+                // The photo of icing is nearly white, so the colours start stronger.
+                strawberryPink = new Color(0.935f, 0.440f, 0.590f);
+                mintPastel = new Color(0.440f, 0.835f, 0.680f);
+                vanillaCream = new Color(0.965f, 0.850f, 0.700f);
+            }
 
             int nx = xs.Length;
             int nz = zs.Length;
@@ -1800,12 +1938,18 @@ namespace CartoonRacer
                     col = Color.Lerp(col, waferShadow, crease * 0.28f);
 
                     outColors[idx] = col;
+                    if (outUvs != null)
+                    {
+                        float icingPatch = Mathf.Clamp01((1f - tB) * 0.72f + SceneryNoise.SmoothStep(0.35f, 0.82f, hNorm) * 0.45f) * (1f - chocoFactor);
+                        outUvs[idx] = new Vector4(Mathf.Clamp01(vergeBand), icingPatch, 0f, Mathf.Clamp01(crease * 0.22f + chocoFactor * 0.20f));
+                    }
                 }
             }
         }
 
         static void PaintRobotFactoryColors(float[] xs, float[] zs, float[] dists, float[] hills,
-                                            Vector3[] normals, float halfWidth, int seed, Color32[] outColors)
+                                            Vector3[] normals, float halfWidth, int seed, Color32[] outColors,
+                                            bool realGround = false, Vector4[] outUvs = null)
         {
             // Broad (>= 20 m), soft concrete greys and dark asphalt patches with gentle weathered oil stains
             // (crisp yellow-black hazard bands and painted bay lines are real flat mesh quads!).
@@ -1852,13 +1996,17 @@ namespace CartoonRacer
                     col = Color.Lerp(col, oilStainSoft, stainMask * 0.50f);
 
                     // Soft dark oil soak beneath glossy oil puddles.
+                    float oilBasinW = 0f;
                     if (CurrentFactory.OilPuddles != null)
                     {
                         for (int op = 0; op < CurrentFactory.OilPuddles.Count; op++)
                         {
                             float pf = BiomeWorldLayout.SampleBasinFactor(CurrentFactory.OilPuddles[op], x, z, rimFeather: 5.5f, seed: seed + 131 + op * 31);
                             if (pf > 0.02f)
+                            {
+                                if (pf > oilBasinW) oilBasinW = pf;
                                 col = Color.Lerp(col, oilPuddleSoil, pf * 0.74f);
+                            }
                         }
                     }
 
@@ -1870,12 +2018,15 @@ namespace CartoonRacer
                     col = Color.Lerp(col, wallCrease, crease * 0.36f);
 
                     outColors[idx] = col;
+                    if (outUvs != null)
+                        outUvs[idx] = new Vector4(Mathf.Clamp01(vergeBand), Mathf.Clamp01(Mathf.Max(asphaltMask, oilBasinW)), 0f, Mathf.Clamp01(crease * 0.28f + stainMask * 0.16f + oilBasinW * 0.22f));
                 }
             }
         }
 
         static void PaintNeonCityColors(float[] xs, float[] zs, float[] dists, float[] hills,
-                                        Vector3[] normals, float halfWidth, int seed, Color32[] outColors)
+                                        Vector3[] normals, float halfWidth, int seed, Color32[] outColors,
+                                        bool realGround = false, Vector4[] outUvs = null)
         {
             // Dark night metropolis asphalt & slate-blue sidewalk plazas with subtle wet sheen variation
             // and faint ambient cyan/pink city-light bounce across downtown blocks!
@@ -1920,19 +2071,23 @@ namespace CartoonRacer
 
                     col = Color.Lerp(col, sidewalkCol, inBlock * offRoad * 0.72f);
 
-                    // Subtle reflected neon cyan & hot-pink ambient tint pooling across wet downtown blocks!
+                    // Subtle reflected neon cyan & hot-pink ambient tint pooling across wet downtown blocks (kept subtle in real mode).
                     float bouncePick = SceneryNoise.Hash(bx * 7 + 3, bz * 11 + 5, seed + 709);
                     float wetGlow = SceneryNoise.SmoothStep(0.46f, 0.80f, patch) * offRoad * (1f - SceneryNoise.SmoothStep(140f, 240f, d));
-                    col = Color.Lerp(col, bouncePick > 0.5f ? cyanBounce : pinkBounce, wetGlow * 0.30f);
+                    col = Color.Lerp(col, bouncePick > 0.5f ? cyanBounce : pinkBounce, wetGlow * (realGround ? 0.12f : 0.30f));
 
                     // Darker wet sheen underneath glossy reflective puddle patches.
+                    float neonPuddleW = 0f;
                     if (CurrentNeon.Puddles != null)
                     {
                         for (int np = 0; np < CurrentNeon.Puddles.Count; np++)
                         {
                             float pf = BiomeWorldLayout.SampleBasinFactor(CurrentNeon.Puddles[np], x, z, rimFeather: 2.2f, seed: seed + 191 + np * 37);
                             if (pf > 0.02f)
+                            {
+                                if (pf > neonPuddleW) neonPuddleW = pf;
                                 col = Color.Lerp(col, puddleBase, pf * 0.85f);
+                            }
                         }
                     }
 
@@ -1944,12 +2099,18 @@ namespace CartoonRacer
                     col = Color.Lerp(col, curbLine, crease * 0.45f);
 
                     outColors[idx] = col;
+                    if (outUvs != null)
+                    {
+                        float avenueAsphalt = Mathf.Clamp01(Mathf.Max((1f - inBlock) * offRoad, neonPuddleW));
+                        outUvs[idx] = new Vector4(Mathf.Clamp01(vergeBand), avenueAsphalt, 0f, Mathf.Clamp01(crease * 0.30f + neonPuddleW * 0.18f));
+                    }
                 }
             }
         }
 
         static void PaintMineColors(float[] xs, float[] zs, float[] dists, float[] hills,
-                                    Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors)
+                                    Vector3[] normals, float halfWidth, float invAmp, int seed, Color32[] outColors,
+                                    bool realGround = false, Vector4[] outUvs = null)
         {
             // Dim-but-readable subterranean cavern stone: cool slate-charcoal floor, stratified rock slopes
             // with warm copper-ochre mineral bands, crushed gravel verge & faint glowing crystal pool bounce!
@@ -1987,7 +2148,7 @@ namespace CartoonRacer
                     float wallMask = Mathf.Clamp01(SceneryNoise.SmoothStep(0.08f, 0.26f, slope) + SceneryNoise.SmoothStep(0.28f, 0.82f, hNorm) * 0.55f);
 
                     Color bandCol = strataWave > 0.35f ? strataLight : (strataWave < -0.35f ? strataCopper : slateMid);
-                    col = Color.Lerp(col, bandCol, wallMask * 0.65f);
+                    col = Color.Lerp(col, bandCol, wallMask * (realGround ? 0.25f : 0.65f));
 
                     // Faint turquoise-cyan mineral glow ringing the waterfall pool & secondary crystal pools.
                     float poolInfluence = 0f;
@@ -2006,8 +2167,9 @@ namespace CartoonRacer
                     }
                     if (poolInfluence > 0.02f)
                     {
-                        col = Color.Lerp(col, poolGlowRim, SceneryNoise.SmoothStep(0.04f, 0.52f, poolInfluence) * 0.72f);
-                        col = Color.Lerp(col, poolDeepBed, SceneryNoise.SmoothStep(0.45f, 0.88f, poolInfluence) * 0.85f);
+                        float glowAmt = realGround ? 0.45f : 1.0f;
+                        col = Color.Lerp(col, poolGlowRim, SceneryNoise.SmoothStep(0.04f, 0.52f, poolInfluence) * 0.72f * glowAmt);
+                        col = Color.Lerp(col, poolDeepBed, SceneryNoise.SmoothStep(0.45f, 0.88f, poolInfluence) * 0.85f * glowAmt);
                     }
 
                     // Crushed mine-track gravel shoulder along the timber-and-rock barrier.
@@ -2018,6 +2180,8 @@ namespace CartoonRacer
                     col = Color.Lerp(col, wallCrease, crease * 0.48f);
 
                     outColors[idx] = col;
+                    if (outUvs != null)
+                        outUvs[idx] = new Vector4(Mathf.Clamp01(vergeBand), Mathf.Clamp01(Mathf.Max(wallMask * 0.70f, poolInfluence)), 0f, Mathf.Clamp01(crease * 0.30f + poolInfluence * 0.20f));
                 }
             }
         }

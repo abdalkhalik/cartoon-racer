@@ -42,11 +42,13 @@ namespace CartoonRacer
         const float GroundLossGrace = 0.06f;
         const float BrakeMarkMinSpeed = 25f / 3.6f;
 
-        // Real-look (old Baghdad) per-car live dust particle caps & parameters.
-        const int RealBalancedPlayerDustCap = 60;
-        const int RealBalancedRivalDustCap = 24;
-        const int RealBestPlayerDustCap = 110;
-        const int RealBestRivalDustCap = 40;
+        // Real-look per-car live dust particle caps & parameters (many overlapping <= 2.2 m puffs).
+        const int RealBalancedPlayerDustCap = 72;
+        const int RealBalancedRivalDustCap = 28;
+        const int RealBestPlayerDustCap = 128;
+        const int RealBestRivalDustCap = 48;
+        const float RealMaxPuffSize = 2.15f;
+        const float RealNearCamCullSq = 3.0f * 3.0f;
         const float RealEdgeSandBand = 1.6f;
         const float RealKerbBreakBand = 0.30f;
         const float RealWetTrackLength = 25.0f;
@@ -55,6 +57,7 @@ namespace CartoonRacer
         static readonly Color RealSandBaseColor = new Color(0.78f, 0.68f, 0.53f, 1f);
 
         internal static readonly List<WheelFX> ActiveInstances = new List<WheelFX>(12);
+        static readonly ParticleSystem.Particle[] RealCullBuf = new ParticleSystem.Particle[144];
         static float _nearestRivalFixedTime = -1f;
         static WheelFX _nearestRival0;
         static WheelFX _nearestRival1;
@@ -70,10 +73,10 @@ namespace CartoonRacer
         LookTier _configuredTier = LookTier.Classic;
 
         // Real-look pooled emitters (created lazily only when RealLook.Active).
-        ParticleSystem _realDustPS;
-        ParticleSystem _realGravelPS;
-        ParticleSystem _realSplashDropPS;
-        ParticleSystem _realSplashSheetPS;
+        ParticleSystem _realDustPS;            // RealPuffs tiles 0..7: dust, smoke, snow powder, low mist
+        ParticleSystem _realGravelPS;          // 3..8 cm dark mud/gravel clumps in bouncing arcs
+        ParticleSystem _realWaterSplashPS;     // RealPuffs tiles 8..11: standing upward water splashes
+        ParticleSystem _realWaterDropBurstPS;  // RealPuffs tiles 12..15: loose drop bursts & snow flakes
         Transform _gravelBouncePlane;
         bool _realSystemsBuilt;
         LookTier _realConfiguredTier = LookTier.Classic;
@@ -123,6 +126,8 @@ namespace CartoonRacer
         static Gradient _realDustAlphaGrad;
         static AnimationCurve _realSplashFanSizeCurve;
         static Gradient _realSplashFanAlphaGrad;
+        static AnimationCurve _realDropBurstSizeCurve;
+        static Gradient _realDropBurstAlphaGrad;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetRealStatics()
@@ -136,6 +141,8 @@ namespace CartoonRacer
             _realDustAlphaGrad = null;
             _realSplashFanSizeCurve = null;
             _realSplashFanAlphaGrad = null;
+            _realDropBurstSizeCurve = null;
+            _realDropBurstAlphaGrad = null;
             RealLensDrops.ResetStatics();
         }
 
@@ -424,8 +431,8 @@ namespace CartoonRacer
             {
                 if (_realDustPS != null) _realDustPS.Clear();
                 if (_realGravelPS != null) _realGravelPS.Clear();
-                if (_realSplashDropPS != null) _realSplashDropPS.Clear();
-                if (_realSplashSheetPS != null) _realSplashSheetPS.Clear();
+                if (_realWaterSplashPS != null) _realWaterSplashPS.Clear();
+                if (_realWaterDropBurstPS != null) _realWaterDropBurstPS.Clear();
             }
         }
 
@@ -513,7 +520,12 @@ namespace CartoonRacer
                 if (grime != null)
                 {
                     grime.AddWet(freshEntry ? (0.14f + strength * 0.22f) : (0.04f * strength));
-                    grime.AddMud(freshEntry ? (0.04f + strength * 0.08f) : (0.015f * strength));
+                    TrackTheme pt = WorldLook.CurrentTheme;
+                    if (pt != TrackTheme.Glacier && pt != TrackTheme.RobotFactory
+                        && pt != TrackTheme.NeonCity && pt != TrackTheme.CandyCanyon)
+                    {
+                        grime.AddMud(freshEntry ? (0.012f + strength * 0.018f) : (0.003f * strength));
+                    }
                 }
 
                 _wheelRealSplashCooldown[i] = freshEntry ? 0.20f : 0.28f;
@@ -708,6 +720,12 @@ namespace CartoonRacer
 
             if (isWaterVehicle)
             {
+                if (RealLook.Active)
+                {
+                    UpdateRealWaterVehicleFX(dt, tier, isBest, allowParticles, allowSkids, lodRateScale,
+                        fwd, lat, groundSpeed, landedAfterAir);
+                    return;
+                }
                 UpdateWaterVehicleFX(dt, isBest, allowParticles, allowSkids, lodRateScale, liveBudget,
                     fwd, lat, groundSpeed, landedAfterAir);
                 return;
@@ -1648,6 +1666,17 @@ namespace CartoonRacer
         /// <summary>Surface-matched dust colour used by landing rings and impact dust.</summary>
         public static Color GetLandingDustColor(CarController car)
         {
+            if (RealLook.Active)
+            {
+                TrackTheme realTheme = WorldLook.CurrentTheme;
+                SurfaceType surf = car != null ? car.Surface.Type : SurfaceType.Asphalt;
+                bool off = car != null && car.IsOffRoad;
+                float rainWet = Weather.Active ? Mathf.Max(Weather.RainAmount, Weather.Wetness) : 0f;
+                RealGroundStyle style = ResolveRealGround(realTheme, surf, off, rainWet);
+                Color rc = style.DustColor;
+                rc.a = 0.68f;
+                return rc;
+            }
             if (car == null) return new Color(0.84f, 0.78f, 0.66f, 0.85f);
             TrackTheme theme = WorldLook.CurrentTheme;
             WheelMaterialKind kind = ResolveMaterial(car.Surface.Type, car.IsOffRoad, theme, car.Vehicle.IsWater());
@@ -1851,20 +1880,20 @@ namespace CartoonRacer
         }
 
         // =====================================================================================
-        //  REAL-LOOK (OLD BAGHDAD) DUST, GRAVEL, TYRE SMOKE/MARKS & PUDDLE SPLASHES
-        //  Runs strictly when RealLook.Active is true; all other worlds stay byte-identical.
+        //  REAL-LOOK DUST, GRAVEL, WATER SPLASHES, SNOW, TYRE SMOKE & FURROW MARKS
+        //  Uses FXTextures.RealPuffs (tiles 0..7 dust/mist, 8..11 splashes, 12..15 drop bursts).
+        //  Runs strictly when RealLook.Active is true; Classic & non-real worlds stay untouched.
         // =====================================================================================
 
         static void EnsureRealCurves()
         {
             if (_realDustSizeCurve != null) return;
 
-            // Grows smoothly from ~0.5 m at spawn to ~2.5 m across its 1.3..2.2 s lifetime.
+            // Grows ~2.15x over life (0.46 -> 1.00) so startSize equals peak size (<= 2.2 m).
             _realDustSizeCurve = new AnimationCurve(
-                new Keyframe(0.00f, 0.23f, 1.5f, 1.5f),
-                new Keyframe(0.24f, 0.56f, 0.9f, 0.9f),
-                new Keyframe(0.64f, 0.88f, 0.45f, 0.45f),
-                new Keyframe(1.00f, 1.04f, 0.12f, 0.12f));
+                new Keyframe(0.00f, 0.46f, 1.15f, 1.15f),
+                new Keyframe(0.42f, 0.80f, 0.58f, 0.58f),
+                new Keyframe(1.00f, 1.00f, 0.14f, 0.14f));
 
             _realDustAlphaGrad = new Gradient();
             _realDustAlphaGrad.SetKeys(
@@ -1872,15 +1901,16 @@ namespace CartoonRacer
                 new[]
                 {
                     new GradientAlphaKey(0.00f, 0.00f),
-                    new GradientAlphaKey(1.00f, 0.11f),
-                    new GradientAlphaKey(0.76f, 0.52f),
+                    new GradientAlphaKey(1.00f, 0.14f),
+                    new GradientAlphaKey(0.76f, 0.48f),
+                    new GradientAlphaKey(0.22f, 0.80f),
                     new GradientAlphaKey(0.00f, 1.00f)
                 });
 
             _realSplashFanSizeCurve = new AnimationCurve(
-                new Keyframe(0.00f, 0.34f, 2.6f, 2.6f),
-                new Keyframe(0.38f, 0.98f, 0.8f, 0.8f),
-                new Keyframe(1.00f, 1.24f, 0.15f, 0.15f));
+                new Keyframe(0.00f, 0.45f, 2.4f, 2.4f),
+                new Keyframe(0.35f, 0.96f, 0.7f, 0.7f),
+                new Keyframe(1.00f, 1.12f, 0.1f, 0.1f));
 
             _realSplashFanAlphaGrad = new Gradient();
             _realSplashFanAlphaGrad.SetKeys(
@@ -1889,7 +1919,23 @@ namespace CartoonRacer
                 {
                     new GradientAlphaKey(0.00f, 0.00f),
                     new GradientAlphaKey(0.95f, 0.10f),
-                    new GradientAlphaKey(0.68f, 0.55f),
+                    new GradientAlphaKey(0.72f, 0.52f),
+                    new GradientAlphaKey(0.00f, 1.00f)
+                });
+
+            _realDropBurstSizeCurve = new AnimationCurve(
+                new Keyframe(0.00f, 0.62f, 1.4f, 1.4f),
+                new Keyframe(0.55f, 1.00f, 0.3f, 0.3f),
+                new Keyframe(1.00f, 1.08f, 0.0f, 0.0f));
+
+            _realDropBurstAlphaGrad = new Gradient();
+            _realDropBurstAlphaGrad.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[]
+                {
+                    new GradientAlphaKey(0.00f, 0.00f),
+                    new GradientAlphaKey(1.00f, 0.10f),
+                    new GradientAlphaKey(0.75f, 0.56f),
                     new GradientAlphaKey(0.00f, 1.00f)
                 });
         }
@@ -1918,49 +1964,41 @@ namespace CartoonRacer
             {
                 EnsureRealCurves();
 
-                // 1. Real street dust / long-drift smoke / fine mist (4x4 turbulent straight-alpha sheet).
+                // 1. Dust, smoke, snow powder & low water mist: RealPuffs tiles 0..7, fades out < 3 m from camera.
                 Material dustMat = MatFactory.TransparentSurface(
-                    FXTextures.RealDustSheet, Color.white, false, false, 0, 1.5f, 3.2f);
+                    FXTextures.RealPuffs, Color.white, false, false, 0, 3.0f, 5.4f);
                 ConfigureSoftParticlesIfAvailable(dustMat, true);
 
-                _realDustPS = BuildEmitter("RealDust", dustMat, 0f, 1.65f,
-                    _realDustSizeCurve, _realDustAlphaGrad, RealBestPlayerDustCap, 0.36f);
+                _realDustPS = BuildEmitter("RealDust", dustMat, 0f, 1.85f,
+                    _realDustSizeCurve, _realDustAlphaGrad, RealBestPlayerDustCap, 0.20f);
                 var dMain = _realDustPS.main;
-                dMain.startLifetime = 1.8f;
+                dMain.startLifetime = 1.6f;
 
-                var dSheet = _realDustPS.textureSheetAnimation;
-                dSheet.enabled = true;
-                dSheet.mode = ParticleSystemAnimationMode.Grid;
-                dSheet.numTilesX = 4;
-                dSheet.numTilesY = 4;
-                dSheet.animation = ParticleSystemAnimationType.WholeSheet;
-                dSheet.frameOverTime = new ParticleSystem.MinMaxCurve(0f);
-                dSheet.startFrame = new ParticleSystem.MinMaxCurve(0f, 15.99f / 16f);
-                dSheet.cycleCount = 1;
+                FX.ConfigureRealPuffsSheet(_realDustPS, 0, 7);
 
                 var dForce = _realDustPS.forceOverLifetime;
                 dForce.enabled = true;
                 dForce.space = ParticleSystemSimulationSpace.World;
-                dForce.x = 0.55f;
-                dForce.y = 0.13f;
-                dForce.z = 0.28f;
+                dForce.x = 0.45f;
+                dForce.y = 0.06f;
+                dForce.z = 0.22f;
 
-                // 2. Gravel stones: stretched dark quads thrown from drifting wheels that bounce once.
+                // 2. Mud clumps & gravel grit (3..8 cm) thrown up in arcs that bounce once.
                 var planeGo = new GameObject("RealGravelBouncePlane");
                 planeGo.transform.SetParent(_fxRoot, false);
                 planeGo.transform.rotation = Quaternion.identity;
                 _gravelBouncePlane = planeGo.transform;
 
                 Material gravelMat = MatFactory.TransparentSurface(
-                    FXTextures.Droplet, Color.white, false, false, 1, 1.0f, 2.4f);
+                    FXTextures.Droplet, Color.white, false, false, 1, 1.5f, 3.0f);
 
-                _realGravelPS = BuildEmitter("RealGravel", gravelMat, 1.85f, 0.25f,
-                    _chunkSizeCurve, _chunkAlphaGrad, 24, 0.05f);
+                _realGravelPS = BuildEmitter("RealGravel", gravelMat, 2.35f, 0.22f,
+                    _chunkSizeCurve, _chunkAlphaGrad, 24, 0.04f);
                 var gRend = _realGravelPS.GetComponent<ParticleSystemRenderer>();
                 gRend.renderMode = ParticleSystemRenderMode.Stretch;
                 gRend.cameraVelocityScale = 0f;
-                gRend.velocityScale = 0.028f;
-                gRend.lengthScale = 1.55f;
+                gRend.velocityScale = 0.022f;
+                gRend.lengthScale = 1.45f;
 
                 var gColl = _realGravelPS.collision;
                 gColl.enabled = true;
@@ -1969,34 +2007,33 @@ namespace CartoonRacer
                 gColl.bounce = new ParticleSystem.MinMaxCurve(0.42f);
                 gColl.dampen = new ParticleSystem.MinMaxCurve(0.36f);
                 gColl.lifetimeLoss = new ParticleSystem.MinMaxCurve(0.62f);
-                gColl.radiusScale = 0.2f;
+                gColl.radiusScale = 0.15f;
 
-                // 3. Stretched refractive puddle drops (light core, dark edge).
-                Material dropMat = MatFactory.TransparentSurface(
-                    FXTextures.RealWaterDrop, Color.white, false, true, 3, 1.0f, 2.4f);
-                ConfigureSoftParticlesIfAvailable(dropMat, false);
+                // 3. Standing upward water splashes (RealPuffs row 2 = tiles 8..11, foot 6% above tile bottom).
+                Material splashMat = MatFactory.TransparentSurface(
+                    FXTextures.RealPuffs, Color.white, false, false, 2, 2.6f, 4.8f);
+                ConfigureSoftParticlesIfAvailable(splashMat, true);
 
-                _realSplashDropPS = BuildEmitter("RealPuddleDrops", dropMat, 1.75f, 0.35f,
-                    _chunkSizeCurve, _chunkAlphaGrad, 96, 0.10f);
-                var dropRend = _realSplashDropPS.GetComponent<ParticleSystemRenderer>();
-                dropRend.renderMode = ParticleSystemRenderMode.Stretch;
-                dropRend.cameraVelocityScale = 0f;
-                dropRend.velocityScale = 0.048f;
-                dropRend.lengthScale = 2.15f;
+                _realWaterSplashPS = BuildEmitter("RealWaterSplashes", splashMat, 1.45f, 0.65f,
+                    _realSplashFanSizeCurve, _realSplashFanAlphaGrad, 56, 0.24f);
+                FX.ConfigureRealPuffsSheet(_realWaterSplashPS, 8, 11);
+                var splashRend = _realWaterSplashPS.GetComponent<ParticleSystemRenderer>();
+                splashRend.renderMode = ParticleSystemRenderMode.Billboard;
+                splashRend.alignment = ParticleSystemRenderSpace.View;
+                // Shift quad upward by 0.44 * size so the splash foot (6% above tile bottom) sits at particle pos.
+                splashRend.pivot = new Vector3(0f, 0.44f, 0f);
 
-                // 4. Flat opening fan splash sheets falling apart under gravity in 0.35..0.6 s.
-                Material fanMat = MatFactory.TransparentSurface(
-                    FXTextures.RealSplashFan, Color.white, false, true, 2, 1.2f, 2.8f);
-                ConfigureSoftParticlesIfAvailable(fanMat, true);
+                // 4. Loose drop bursts & flying snow flakes (RealPuffs row 3 = tiles 12..15).
+                Material burstMat = MatFactory.TransparentSurface(
+                    FXTextures.RealPuffs, Color.white, false, false, 3, 2.5f, 4.6f);
+                ConfigureSoftParticlesIfAvailable(burstMat, false);
 
-                _realSplashSheetPS = BuildEmitter("RealPuddleFans", fanMat, 1.45f, 0.75f,
-                    _realSplashFanSizeCurve, _realSplashFanAlphaGrad, 24, 0.28f);
-                var fanMain = _realSplashSheetPS.main;
-                fanMain.startRotation3D = true;
-                var fanRend = _realSplashSheetPS.GetComponent<ParticleSystemRenderer>();
-                fanRend.renderMode = ParticleSystemRenderMode.Mesh;
-                fanRend.mesh = FX.QuadMesh();
-                fanRend.alignment = ParticleSystemRenderSpace.World;
+                _realWaterDropBurstPS = BuildEmitter("RealDropBursts", burstMat, 1.55f, 0.45f,
+                    _realDropBurstSizeCurve, _realDropBurstAlphaGrad, 64, 0.18f);
+                FX.ConfigureRealPuffsSheet(_realWaterDropBurstPS, 12, 15);
+                var burstRend = _realWaterDropBurstPS.GetComponent<ParticleSystemRenderer>();
+                burstRend.renderMode = ParticleSystemRenderMode.Billboard;
+                burstRend.alignment = ParticleSystemRenderSpace.View;
 
                 _realSystemsBuilt = true;
                 _realConfiguredTier = LookTier.Classic;
@@ -2011,8 +2048,389 @@ namespace CartoonRacer
                     : (best ? RealBestRivalDustCap : RealBalancedRivalDustCap);
                 SetMaxParticles(_realDustPS, dustCap);
                 SetMaxParticles(_realGravelPS, best ? 24 : 14);
-                SetMaxParticles(_realSplashDropPS, best ? 120 : 68);
-                SetMaxParticles(_realSplashSheetPS, best ? 24 : 16);
+                SetMaxParticles(_realWaterSplashPS, best ? 56 : 32);
+                SetMaxParticles(_realWaterDropBurstPS, best ? 64 : 36);
+            }
+        }
+
+        /// <summary>Life of a spray card that must be gone before its lower edge reaches the road.</summary>
+        static float LifeAbove(float upSpeed, float lift, float gravity, float wanted)
+        {
+            float g = 9.81f * gravity;
+            float t = (upSpeed + Mathf.Sqrt(Mathf.Max(0f, upSpeed * upSpeed + 2f * g * Mathf.Max(0.02f, lift)))) / g;
+            return Mathf.Max(0.12f, Mathf.Min(wanted, t));
+        }
+
+        static void CullNearCamera(ParticleSystem ps)
+        {
+            if (ps == null || ps.particleCount <= 0) return;
+            Camera cam = Camera.main;
+            if (cam == null) return;
+            Vector3 camPos = cam.transform.position;
+            int count = ps.GetParticles(RealCullBuf);
+            bool modified = false;
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 d = RealCullBuf[i].position - camPos;
+                if (d.x * d.x + d.y * d.y + d.z * d.z < RealNearCamCullSq)
+                {
+                    RealCullBuf[i].remainingLifetime = 0f;
+                    modified = true;
+                }
+            }
+            if (modified)
+                ps.SetParticles(RealCullBuf, count);
+        }
+
+        // ---- Real-Look Boats & Speedboats: RealPuffs standing splashes (8..11), drop bursts (12..15), mist (0..7) ----
+        void UpdateRealWaterVehicleFX(float dt, LookTier tier, bool isBest, bool allowParticles, bool allowWakes,
+                                      float lodRateScale, float fwd, float lat, float groundSpeed, float landedAfterAir)
+        {
+            EnsureRealEmitters(tier);
+
+            bool isSpeedboat = _car.Vehicle == VehicleType.Speedboat;
+            float scaleX = Mathf.Max(0.5f, transform.lossyScale.x);
+            float scaleY = Mathf.Clamp(transform.lossyScale.y, 0.6f, 1.25f);
+            float topSpeed = Mathf.Max(10f, _car.TopSpeed);
+            float speedNorm = Mathf.Clamp01((groundSpeed - 1.0f) / (topSpeed * 0.85f));
+
+            Vector3 carForward = transform.forward;
+            Vector3 flatFwd = new Vector3(carForward.x, 0f, carForward.z);
+            if (flatFwd.sqrMagnitude < 1e-4f) flatFwd = Vector3.forward;
+            flatFwd.Normalize();
+            Vector3 flatRight = new Vector3(flatFwd.z, 0f, -flatFwd.x);
+
+            float waterY = transform.position.y - 0.35f * scaleY;
+            bool[] wg = _car.WheelGrounded;
+            Vector3[] wp = _car.WheelPoint;
+            float sumY = 0f;
+            int gCount = 0;
+            for (int wi = 0; wi < 4; wi++)
+            {
+                if (wg[wi]) { sumY += wp[wi].y; gCount++; }
+            }
+            if (gCount > 0) waterY = sumY / gCount;
+
+            Vector3 hullCenter = new Vector3(transform.position.x, waterY, transform.position.z);
+            float hullHalfW = (isSpeedboat ? 0.82f : 0.72f) * scaleX;
+            float sternBack = (isSpeedboat ? 2.05f : 1.78f) * scaleX;
+            float bowFwd = (isSpeedboat ? 1.85f : 1.60f) * scaleX;
+
+            Vector3 portStern = hullCenter - flatFwd * (sternBack * 0.78f) - flatRight * hullHalfW;
+            Vector3 stbdStern = hullCenter - flatFwd * (sternBack * 0.78f) + flatRight * hullHalfW;
+            Vector3 centerStern = hullCenter - flatFwd * sternBack;
+            Vector3 portBow = hullCenter + flatFwd * (bowFwd * 0.72f) - flatRight * (hullHalfW * 0.86f);
+            Vector3 stbdBow = hullCenter + flatFwd * (bowFwd * 0.72f) + flatRight * (hullHalfW * 0.86f);
+
+            float wakeLife = isSpeedboat ? 4.2f : 3.4f;
+            float sideWakeHalfW = (isSpeedboat ? 0.44f : 0.36f) * scaleX;
+            float centerWakeHalfW = (isSpeedboat ? 0.78f : 0.62f) * scaleX;
+            float sideExpand = isSpeedboat ? 0.56f : 0.40f;
+            float centerExpand = isSpeedboat ? 0.32f : 0.24f;
+
+            // 1. Pooled foam wake ribbons (unchanged water surface wake).
+            if (allowWakes && groundSpeed > 1.2f)
+            {
+                float wakeGate = Mathf.Clamp01((groundSpeed - 1.2f) / 4.2f);
+                byte sideAlpha = (byte)Mathf.Clamp(Mathf.RoundToInt(Mathf.Lerp(95f, 228f, speedNorm) * wakeGate), 0, 235);
+                byte centerAlpha = (byte)Mathf.Clamp(Mathf.RoundToInt(Mathf.Lerp(70f, 190f, speedNorm) * wakeGate), 0, 210);
+
+                Color32 sideCol = new Color32(244, 250, 255, sideAlpha);
+                Color32 centerCol = new Color32(236, 248, 255, centerAlpha);
+
+                WaterWakeMarks.AddSample(ref _wakes[0], portStern, sideWakeHalfW, sideCol, wakeLife, sideExpand);
+                WaterWakeMarks.AddSample(ref _wakes[1], stbdStern, sideWakeHalfW, sideCol, wakeLife, sideExpand);
+                WaterWakeMarks.AddSample(ref _wakes[2], centerStern, centerWakeHalfW, centerCol, wakeLife * 0.85f, centerExpand);
+            }
+            else
+            {
+                WaterWakeMarks.EndStrip(ref _wakes[0], portStern, sideWakeHalfW, wakeLife, sideExpand);
+                WaterWakeMarks.EndStrip(ref _wakes[1], stbdStern, sideWakeHalfW, wakeLife, sideExpand);
+                WaterWakeMarks.EndStrip(ref _wakes[2], centerStern, centerWakeHalfW, wakeLife * 0.85f, centerExpand);
+            }
+
+            if (!allowParticles) return;
+
+            CullNearCamera(_realDustPS);
+
+            Color sunCol = ResolveRealSunColor();
+            Color waterTint = new Color(
+                Mathf.Clamp01(0.92f * Mathf.Lerp(1f, sunCol.r, 0.28f)),
+                Mathf.Clamp01(0.96f * Mathf.Lerp(1f, sunCol.g, 0.28f)),
+                1.00f, 1f) * FX.RealAir();
+            var race = RaceManager.Instance;
+            if (race != null && race.Track != null && race.Track.Definition != null && race.Track.Definition.Name == "Choco Rapids")
+                waterTint = new Color(waterTint.r * 0.50f, waterTint.g * 0.31f, waterTint.b * 0.19f, 1f); // milk chocolate
+            waterTint.a = 1f;
+
+            // 2. Big splash when landing from a wave/ramp jump.
+            if (landedAfterAir >= 0.16f)
+            {
+                float impact = Mathf.Clamp01((landedAfterAir - 0.14f) / 0.55f);
+                EmitRealBoatLandingSplash(hullCenter, flatFwd, flatRight, hullHalfW, bowFwd, sternBack,
+                    fwd, impact, isBest, isSpeedboat, waterTint, scaleY);
+            }
+
+            if (groundSpeed < 2.0f) return;
+
+            // Few enough splashes that boat and driver stay in view.
+            float tierScale = (isBest ? 0.75f : 0.55f) * lodRateScale;
+            float turnBias = Mathf.Clamp(lat / 7.5f, -1f, 1f);
+            float bowIntensity = Mathf.Clamp01((groundSpeed - 2.0f) / (topSpeed * 0.72f)) * (isSpeedboat ? 1.25f : 0.95f);
+
+            // 3. Two standing side splash sheets beside the bow, larger on the loaded outside hull in turns.
+            float portTurn = Mathf.Max(0f, -turnBias);
+            float stbdTurn = Mathf.Max(0f,  turnBias);
+            EmitRealBoatSideSheet(ref _accumBowSprayL, portBow, flatFwd, -flatRight,
+                fwd, bowIntensity * (1f + portTurn * 0.85f), speedNorm, 1f + portTurn * 0.35f,
+                tierScale, isSpeedboat, waterTint, scaleY, dt);
+            EmitRealBoatSideSheet(ref _accumBowSprayR, stbdBow, flatFwd,  flatRight,
+                fwd, bowIntensity * (1f + stbdTurn * 0.85f), speedNorm, 1f + stbdTurn * 0.35f,
+                tierScale, isSpeedboat, waterTint, scaleY, dt);
+
+            // 4. Standing splashes + loose drop bursts + low 0.10 mist behind the stern.
+            EmitRealBoatSternSplash(centerStern, flatFwd, flatRight, fwd, speedNorm,
+                tierScale, isSpeedboat, waterTint, scaleY, dt);
+        }
+
+        void EmitRealBoatSideSheet(ref float accum, Vector3 bowPos, Vector3 flatFwd, Vector3 outDir,
+                                   float forwardSpeed, float intensity, float speedNorm, float turnSizeBoost,
+                                   float tierScale, bool isSpeedboat, Color waterTint, float scaleY, float dt)
+        {
+            if (intensity < 0.08f || _realWaterSplashPS == null) return;
+
+            float rate = (isSpeedboat ? 26f : 20f) * intensity * tierScale;
+            accum += rate * dt;
+            int count = (int)accum;
+            if (count > 3) count = 3;
+            if (count <= 0) return;
+            accum -= count;
+
+            // Water thrown up by the bow travels with the boat, so the sheet hugs the hull.
+            Vector3 inherit = flatFwd * (forwardSpeed * 0.58f);
+            for (int k = 0; k < count; k++)
+            {
+                // Water splash fan (tiles 8..11), size 0.5..1.5 m, life 0.28..0.5 s, thrown outwards.
+                float splashSize = Mathf.Clamp(
+                    Mathf.Lerp(0.50f, isSpeedboat ? 1.20f : 1.00f, speedNorm) * turnSizeBoost * Random.Range(0.75f, 1.25f) * scaleY,
+                    0.45f, 1.90f);
+                var epSplash = new ParticleSystem.EmitParams();
+                epSplash.position = bowPos + (outDir * Random.Range(0.05f, 0.24f) - flatFwd * Random.Range(0f, 0.45f)) * scaleY;
+                epSplash.velocity = inherit
+                                  + outDir * (Random.Range(2.2f, 4.4f) + speedNorm * (isSpeedboat ? 2.4f : 1.4f))
+                                  + Vector3.up * (Random.Range(1.0f, 2.2f) + speedNorm * (isSpeedboat ? 1.4f : 0.8f))
+                                  - flatFwd * Random.Range(0.7f, 1.8f);
+                epSplash.startSize = splashSize;
+                epSplash.startLifetime = Random.Range(0.28f, 0.50f);
+                Color sCol = Vary(waterTint, 0.03f);
+                sCol.a = Mathf.Lerp(0.30f, 0.44f, speedNorm);
+                epSplash.startColor = sCol;
+                epSplash.rotation = Random.Range(-30f, 30f);
+                epSplash.angularVelocity = Random.Range(-12f, 12f);
+                _realWaterSplashPS.Emit(epSplash, 1);
+
+                // Loose burst of drops (tiles 12..15) thrown outside the splash sheet.
+                if (_realWaterDropBurstPS != null)
+                {
+                    var epDrop = new ParticleSystem.EmitParams();
+                    epDrop.position = bowPos + (outDir * Random.Range(0.18f, 0.42f) + Vector3.up * 0.25f) * scaleY;
+                    epDrop.velocity = inherit
+                                    + outDir * (Random.Range(3.0f, 5.8f) + speedNorm * 2.2f)
+                                    + Vector3.up * (Random.Range(1.6f, 3.2f) + speedNorm * 1.4f)
+                                    - flatFwd * Random.Range(0.6f, 1.6f);
+                    epDrop.startSize = Mathf.Lerp(0.40f, 0.80f, speedNorm) * Random.Range(0.75f, 1.20f) * scaleY;
+                    epDrop.startLifetime = Random.Range(0.30f, 0.52f);
+                    Color dCol = Vary(waterTint, 0.03f);
+                    dCol.a = Mathf.Lerp(0.34f, 0.48f, speedNorm);
+                    epDrop.startColor = dCol;
+                    epDrop.rotation = Random.Range(0f, 360f);
+                    epDrop.angularVelocity = Random.Range(-45f, 45f);
+                    _realWaterDropBurstPS.Emit(epDrop, 1);
+                }
+
+                // Low soft mist from tiles 0..7 at alpha ~0.10.
+                if (k == 0 && _realDustPS != null && Random.value < 0.60f)
+                {
+                    var epMist = new ParticleSystem.EmitParams();
+                    epMist.position = bowPos + (outDir * Random.Range(0.25f, 0.65f) + Vector3.up * 0.16f) * scaleY;
+                    epMist.velocity = inherit + outDir * Random.Range(1.2f, 2.6f) + Vector3.up * Random.Range(0.25f, 0.65f);
+                    epMist.startSize = Mathf.Clamp(Mathf.Lerp(1.05f, 1.85f, speedNorm) * scaleY, 0.85f, RealMaxPuffSize);
+                    epMist.startLifetime = Random.Range(0.75f, 1.35f);
+                    epMist.startColor = new Color(waterTint.r, waterTint.g, waterTint.b, Random.Range(0.08f, 0.12f));
+                    epMist.rotation = Random.Range(0f, 360f);
+                    epMist.angularVelocity = Random.Range(-16f, 16f);
+                    _realDustPS.Emit(epMist, 1);
+                }
+            }
+        }
+
+        void EmitRealBoatSternSplash(Vector3 sternPos, Vector3 flatFwd, Vector3 flatRight,
+                                     float forwardSpeed, float speedNorm, float tierScale,
+                                     bool isSpeedboat, Color waterTint, float scaleY, float dt)
+        {
+            float jetStrength = isSpeedboat
+                ? Mathf.Pow(Mathf.Clamp01((speedNorm - 0.06f) / 0.94f), 1.1f)
+                : Mathf.Clamp01(speedNorm * 0.72f);
+            if (jetStrength < 0.06f) return;
+
+            Vector3 backDir = -flatFwd;
+            Vector3 inherit = flatFwd * (forwardSpeed * 0.42f);
+
+            // Splashes behind the stern (tiles 8..11).
+            float splashRate = (isSpeedboat ? 24f : 15f) * jetStrength * tierScale;
+            _accumRoosterPuff += splashRate * dt;
+            int sCount = (int)_accumRoosterPuff;
+            if (sCount > 2) sCount = 2;
+            if (sCount > 0 && _realWaterSplashPS != null)
+            {
+                _accumRoosterPuff -= sCount;
+                for (int i = 0; i < sCount; i++)
+                {
+                    float backSpd = isSpeedboat ? Mathf.Lerp(2.2f, 7.2f, jetStrength) : Mathf.Lerp(1.2f, 3.2f, jetStrength);
+                    float upSpd = isSpeedboat ? Mathf.Lerp(1.0f, 2.6f, jetStrength) : Mathf.Lerp(0.5f, 1.4f, jetStrength);
+
+                    var ep = new ParticleSystem.EmitParams();
+                    ep.position = sternPos + (backDir * Random.Range(0.05f, 0.40f) + flatRight * Random.Range(-0.32f, 0.32f)) * scaleY;
+                    ep.velocity = inherit + backDir * (backSpd * Random.Range(0.85f, 1.15f))
+                                + Vector3.up * (upSpd * Random.Range(0.85f, 1.15f))
+                                + flatRight * Random.Range(-0.85f, 0.85f);
+                    ep.startSize = Mathf.Clamp(
+                        Mathf.Lerp(0.55f, isSpeedboat ? 1.15f : 0.90f, jetStrength) * Random.Range(0.75f, 1.25f) * scaleY,
+                        0.45f, 1.70f);
+                    ep.startLifetime = Random.Range(0.30f, 0.54f);
+                    Color c = Vary(waterTint, 0.03f);
+                    c.a = Mathf.Lerp(0.30f, 0.44f, jetStrength);
+                    ep.startColor = c;
+                    ep.rotation = Random.Range(-28f, 28f);
+                    ep.angularVelocity = Random.Range(-12f, 12f);
+                    _realWaterSplashPS.Emit(ep, 1);
+                }
+            }
+
+            // Loose drop bursts (tiles 12..15) + low mist (tiles 0..7, alpha 0.10).
+            float dropRate = (isSpeedboat ? 18f : 10f) * jetStrength * tierScale;
+            _accumRoosterDrop += dropRate * dt;
+            int dCount = (int)_accumRoosterDrop;
+            if (dCount > 2) dCount = 2;
+            if (dCount > 0)
+            {
+                _accumRoosterDrop -= dCount;
+                for (int d = 0; d < dCount; d++)
+                {
+                    if (_realWaterDropBurstPS != null)
+                    {
+                        float backSpd = isSpeedboat ? Mathf.Lerp(3.0f, 8.8f, jetStrength) : Mathf.Lerp(1.6f, 4.0f, jetStrength);
+                        float upSpd = isSpeedboat ? Mathf.Lerp(1.5f, 3.4f, jetStrength) : Mathf.Lerp(0.9f, 2.0f, jetStrength);
+
+                        var epD = new ParticleSystem.EmitParams();
+                        epD.position = sternPos + (backDir * Random.Range(0.10f, 0.45f) + flatRight * Random.Range(-0.28f, 0.28f) + Vector3.up * 0.22f) * scaleY;
+                        epD.velocity = inherit + backDir * (backSpd * Random.Range(0.85f, 1.15f))
+                                     + Vector3.up * (upSpd * Random.Range(0.85f, 1.15f))
+                                     + flatRight * Random.Range(-1.1f, 1.1f);
+                        epD.startSize = Mathf.Lerp(0.42f, 0.88f, jetStrength) * Random.Range(0.75f, 1.20f) * scaleY;
+                        epD.startLifetime = Random.Range(0.32f, 0.56f);
+                        Color dc = Vary(waterTint, 0.03f);
+                        dc.a = Mathf.Lerp(0.40f, 0.55f, jetStrength);
+                        epD.startColor = dc;
+                        epD.rotation = Random.Range(0f, 360f);
+                        epD.angularVelocity = Random.Range(-50f, 50f);
+                        _realWaterDropBurstPS.Emit(epD, 1);
+                    }
+
+                    if (d == 0 && _realDustPS != null && Random.value < 0.65f)
+                    {
+                        var epM = new ParticleSystem.EmitParams();
+                        epM.position = sternPos + (backDir * Random.Range(0.35f, 0.90f) + flatRight * Random.Range(-0.45f, 0.45f) + Vector3.up * 0.22f) * scaleY;
+                        epM.velocity = inherit + backDir * Random.Range(0.8f, 2.2f) + Vector3.up * Random.Range(0.25f, 0.70f);
+                        epM.startSize = Mathf.Clamp(Mathf.Lerp(1.15f, 2.05f, jetStrength) * scaleY, 0.90f, RealMaxPuffSize);
+                        epM.startLifetime = Random.Range(0.85f, 1.45f);
+                        epM.startColor = new Color(waterTint.r, waterTint.g, waterTint.b, Random.Range(0.08f, 0.12f));
+                        epM.rotation = Random.Range(0f, 360f);
+                        epM.angularVelocity = Random.Range(-16f, 16f);
+                        _realDustPS.Emit(epM, 1);
+                    }
+                }
+            }
+        }
+
+        void EmitRealBoatLandingSplash(Vector3 hullCenter, Vector3 flatFwd, Vector3 flatRight,
+                                       float hullHalfW, float bowFwd, float sternBack,
+                                       float forwardSpeed, float impact, bool isBest, bool isSpeedboat,
+                                       Color waterTint, float scaleY)
+        {
+            Vector3 inherit = flatFwd * (forwardSpeed * 0.18f);
+            float scaleBoost = (isSpeedboat ? 1.15f : 1.00f) * Mathf.Lerp(0.85f, 1.35f, impact);
+            int splashTotal = Mathf.RoundToInt(Mathf.Lerp(8f, isBest ? 14f : 10f, impact));
+            int dropTotal = Mathf.RoundToInt(Mathf.Lerp(10f, isBest ? 18f : 12f, impact));
+
+            if (_realWaterSplashPS != null)
+            {
+                for (int i = 0; i < splashTotal; i++)
+                {
+                    float ang = (i / (float)splashTotal) * (Mathf.PI * 2f) + Random.Range(-0.18f, 0.18f);
+                    Vector3 radDir = flatRight * Mathf.Cos(ang) + flatFwd * Mathf.Sin(ang);
+                    Vector3 pos = hullCenter
+                                + flatRight * (Mathf.Cos(ang) * hullHalfW * 1.15f)
+                                + flatFwd * (Mathf.Sin(ang) * ((bowFwd + sternBack) * 0.42f));
+
+                    var ep = new ParticleSystem.EmitParams();
+                    ep.position = pos;
+                    ep.velocity = inherit + radDir * (Random.Range(2.4f, 5.2f) * scaleBoost)
+                                + Vector3.up * (Random.Range(1.8f, 3.8f) * scaleBoost);
+                    ep.startSize = Mathf.Clamp(Random.Range(1.45f, 2.35f) * scaleBoost * scaleY, 1.10f, 2.40f);
+                    ep.startLifetime = Random.Range(0.45f, 0.70f);
+                    Color c = Vary(waterTint, 0.03f);
+                    c.a = Mathf.Lerp(0.62f, 0.84f, impact);
+                    ep.startColor = c;
+                    ep.rotation = Random.Range(-22f, 22f);
+                    ep.angularVelocity = Random.Range(-14f, 14f);
+                    _realWaterSplashPS.Emit(ep, 1);
+                }
+            }
+
+            if (_realWaterDropBurstPS != null)
+            {
+                for (int d = 0; d < dropTotal; d++)
+                {
+                    float ang = (d / (float)dropTotal) * (Mathf.PI * 2f) + Random.Range(-0.15f, 0.15f);
+                    Vector3 radDir = flatRight * Mathf.Cos(ang) + flatFwd * Mathf.Sin(ang);
+                    Vector3 pos = hullCenter
+                                + flatRight * (Mathf.Cos(ang) * hullHalfW * 1.05f)
+                                + flatFwd * (Mathf.Sin(ang) * ((bowFwd + sternBack) * 0.40f))
+                                + Vector3.up * 0.25f;
+
+                    var ep = new ParticleSystem.EmitParams();
+                    ep.position = pos;
+                    ep.velocity = inherit + radDir * (Random.Range(3.0f, 6.2f) * scaleBoost)
+                                + Vector3.up * (Random.Range(3.0f, 5.8f) * scaleBoost);
+                    ep.startSize = Random.Range(0.65f, 1.35f) * scaleY;
+                    ep.startLifetime = Random.Range(0.42f, 0.72f);
+                    Color c = Vary(waterTint, 0.03f);
+                    c.a = 0.82f;
+                    ep.startColor = c;
+                    ep.rotation = Random.Range(0f, 360f);
+                    ep.angularVelocity = Random.Range(-60f, 60f);
+                    _realWaterDropBurstPS.Emit(ep, 1);
+                }
+            }
+
+            if (_realDustPS != null)
+            {
+                int mistTotal = isBest ? 6 : 4;
+                for (int m = 0; m < mistTotal; m++)
+                {
+                    float ang = (m / (float)mistTotal) * (Mathf.PI * 2f);
+                    Vector3 radDir = flatRight * Mathf.Cos(ang) + flatFwd * Mathf.Sin(ang);
+                    var ep = new ParticleSystem.EmitParams();
+                    ep.position = hullCenter + radDir * (hullHalfW * 1.25f) + Vector3.up * 0.25f;
+                    ep.velocity = inherit + radDir * Random.Range(1.6f, 3.2f) + Vector3.up * Random.Range(0.4f, 1.0f);
+                    ep.startSize = Mathf.Clamp(Random.Range(1.40f, 2.10f) * scaleY, 1.0f, RealMaxPuffSize);
+                    ep.startLifetime = Random.Range(0.85f, 1.45f);
+                    ep.startColor = new Color(waterTint.r, waterTint.g, waterTint.b, Random.Range(0.09f, 0.13f));
+                    ep.rotation = Random.Range(0f, 360f);
+                    ep.angularVelocity = Random.Range(-18f, 18f);
+                    _realDustPS.Emit(ep, 1);
+                }
             }
         }
 
@@ -2053,18 +2471,264 @@ namespace CartoonRacer
             return (track.Width * 0.5f) - lateral;
         }
 
+        struct RealGroundStyle
+        {
+            public Color DustColor;
+            public Color GritColor;
+            public Color32 DrySkidRgb;
+            public Color32 WetSkidRgb;
+            public float DustRateScale;
+            public float AlphaScale;
+            public bool AllowTyreSmoke;
+            public bool IsRainSpray;
+            public bool IsSnow;
+            public bool IsMud;
+            public bool IsLooseFurrow;
+        }
+
+        static RealGroundStyle ResolveRealGround(TrackTheme theme, SurfaceType surf, bool offRoad, float rainWet01)
+        {
+            if (theme == TrackTheme.Riverside)
+            {
+                return new RealGroundStyle
+                {
+                    DustColor = RealSandBaseColor,
+                    GritColor = new Color(0.36f, 0.31f, 0.24f, 0.94f),
+                    DrySkidRgb = offRoad ? new Color32(166, 142, 102, 120) : new Color32(18, 17, 16, 175),
+                    WetSkidRgb = new Color32(22, 20, 18, 155),
+                    DustRateScale = 1.0f,
+                    AlphaScale = 1.0f,
+                    AllowTyreSmoke = !offRoad,
+                    IsRainSpray = false,
+                    IsSnow = false,
+                    IsMud = false,
+                    IsLooseFurrow = offRoad
+                };
+            }
+
+            // Rain on paved/wet roads or rainy NeonCity/Factory/Meadow/Forest/Beach -> crisp water spray, never grey balls!
+            bool rainActive = rainWet01 > 0.16f || (theme == TrackTheme.NeonCity && surf != SurfaceType.Snow && surf != SurfaceType.Ice);
+            bool pavedSurface = surf == SurfaceType.Asphalt || surf == SurfaceType.Metal || surf == SurfaceType.Rock;
+            if (rainActive && (!offRoad || theme == TrackTheme.NeonCity || theme == TrackTheme.RobotFactory)
+                && theme != TrackTheme.Glacier && theme != TrackTheme.Swamp)
+            {
+                bool looseWet = surf == SurfaceType.Dirt || surf == SurfaceType.Sand || surf == SurfaceType.Gravel || surf == SurfaceType.Grass;
+                return new RealGroundStyle
+                {
+                    DustColor = new Color(0.84f, 0.89f, 0.94f, 1f),
+                    GritColor = looseWet ? new Color(0.32f, 0.25f, 0.18f, 0.92f) : new Color(0.76f, 0.82f, 0.88f, 0.84f),
+                    DrySkidRgb = looseWet ? new Color32(112, 92, 64, 125) : new Color32(18, 19, 22, 165),
+                    WetSkidRgb = looseWet ? new Color32(96, 78, 54, 130) : new Color32(16, 18, 21, 145),
+                    DustRateScale = 0.95f,
+                    AlphaScale = 0.72f,
+                    AllowTyreSmoke = false,
+                    IsRainSpray = true,
+                    IsSnow = false,
+                    IsMud = looseWet,
+                    IsLooseFurrow = looseWet
+                };
+            }
+
+            if (theme == TrackTheme.Glacier || surf == SurfaceType.Snow || surf == SurfaceType.Ice)
+            {
+                return new RealGroundStyle
+                {
+                    DustColor = new Color(0.95f, 0.97f, 1.00f, 1f),
+                    GritColor = new Color(0.88f, 0.93f, 0.98f, 0.90f),
+                    DrySkidRgb = new Color32(174, 192, 210, 120),
+                    WetSkidRgb = new Color32(146, 168, 192, 120),
+                    DustRateScale = 1.25f,
+                    AlphaScale = 1.05f,
+                    AllowTyreSmoke = false,
+                    IsRainSpray = false,
+                    IsSnow = true,
+                    IsMud = false,
+                    IsLooseFurrow = true
+                };
+            }
+
+            switch (theme)
+            {
+                case TrackTheme.Swamp:
+                    return new RealGroundStyle
+                    {
+                        DustColor = new Color(0.36f, 0.32f, 0.22f, 1f),
+                        GritColor = new Color(0.22f, 0.19f, 0.12f, 0.95f),
+                        DrySkidRgb = new Color32(84, 72, 48, 135),
+                        WetSkidRgb = new Color32(68, 58, 38, 140),
+                        DustRateScale = 0.95f,
+                        AlphaScale = 0.95f,
+                        AllowTyreSmoke = false,
+                        IsRainSpray = false,
+                        IsSnow = false,
+                        IsMud = true,
+                        IsLooseFurrow = true
+                    };
+                case TrackTheme.Farm:
+                    return new RealGroundStyle
+                    {
+                        DustColor = offRoad ? new Color(0.50f, 0.40f, 0.28f, 1f) : new Color(0.64f, 0.53f, 0.38f, 1f),
+                        GritColor = new Color(0.30f, 0.22f, 0.14f, 0.94f),
+                        // Lighter earth/grass furrow instead of dark black lines.
+                        DrySkidRgb = new Color32(140, 114, 78, 120),
+                        WetSkidRgb = new Color32(98, 78, 52, 130),
+                        DustRateScale = 1.05f,
+                        AlphaScale = 0.96f,
+                        AllowTyreSmoke = !offRoad && pavedSurface,
+                        IsRainSpray = false,
+                        IsSnow = false,
+                        IsMud = offRoad || rainWet01 > 0.14f,
+                        IsLooseFurrow = true
+                    };
+                case TrackTheme.SunnyMeadow:
+                case TrackTheme.Forest:
+                    {
+                        bool isDirtSurface = offRoad || surf == SurfaceType.Dirt || surf == SurfaceType.Gravel || surf == SurfaceType.Grass;
+                        return new RealGroundStyle
+                        {
+                            DustColor = offRoad
+                                ? new Color(0.50f, 0.44f, 0.30f, 1f)
+                                : (isDirtSurface ? new Color(0.64f, 0.53f, 0.38f, 1f) : new Color(0.58f, 0.50f, 0.38f, 1f)),
+                            GritColor = offRoad ? new Color(0.28f, 0.30f, 0.19f, 0.92f) : new Color(0.34f, 0.28f, 0.21f, 0.94f),
+                            // Dirt Rally, Iron Valley, Pine Hollow & off-road leave lighter earth furrows, NOT black lines!
+                            DrySkidRgb = isDirtSurface ? new Color32(146, 118, 82, 122) : new Color32(22, 21, 20, 175),
+                            WetSkidRgb = isDirtSurface ? new Color32(104, 84, 58, 128) : new Color32(24, 22, 20, 155),
+                            DustRateScale = isDirtSurface ? 1.05f : 0.72f,
+                            AlphaScale = isDirtSurface ? 0.92f : 0.85f,
+                            AllowTyreSmoke = !isDirtSurface && pavedSurface,
+                            IsRainSpray = false,
+                            IsSnow = false,
+                            IsMud = rainWet01 > 0.16f && isDirtSurface,
+                            IsLooseFurrow = isDirtSurface
+                        };
+                    }
+                case TrackTheme.Dunes:
+                    return new RealGroundStyle
+                    {
+                        DustColor = new Color(0.84f, 0.74f, 0.52f, 1f),
+                        GritColor = new Color(0.60f, 0.49f, 0.32f, 0.94f),
+                        // Lighter sunlit sand furrow, never black lines.
+                        DrySkidRgb = new Color32(182, 154, 104, 118),
+                        WetSkidRgb = new Color32(142, 118, 78, 122),
+                        DustRateScale = 1.22f,
+                        AlphaScale = 1.02f,
+                        AllowTyreSmoke = false,
+                        IsRainSpray = false,
+                        IsSnow = false,
+                        IsMud = false,
+                        IsLooseFurrow = true
+                    };
+                case TrackTheme.Beach:
+                    return new RealGroundStyle
+                    {
+                        DustColor = new Color(0.82f, 0.77f, 0.62f, 1f),
+                        GritColor = new Color(0.58f, 0.53f, 0.40f, 0.92f),
+                        // Pale coastal sand furrow, never black lines.
+                        DrySkidRgb = new Color32(188, 174, 134, 115),
+                        WetSkidRgb = new Color32(146, 134, 102, 122),
+                        DustRateScale = 1.12f,
+                        AlphaScale = 0.96f,
+                        AllowTyreSmoke = !offRoad && pavedSurface,
+                        IsRainSpray = false,
+                        IsSnow = false,
+                        IsMud = false,
+                        IsLooseFurrow = true
+                    };
+                case TrackTheme.Mesa:
+                    return new RealGroundStyle
+                    {
+                        DustColor = new Color(0.74f, 0.50f, 0.36f, 1f),
+                        GritColor = new Color(0.48f, 0.29f, 0.20f, 0.94f),
+                        // Lighter terracotta-tan gravel furrow, not dark black lines.
+                        DrySkidRgb = new Color32(168, 118, 84, 122),
+                        WetSkidRgb = new Color32(128, 86, 60, 128),
+                        DustRateScale = 1.15f,
+                        AlphaScale = 0.98f,
+                        AllowTyreSmoke = !offRoad && pavedSurface,
+                        IsRainSpray = false,
+                        IsSnow = false,
+                        IsMud = false,
+                        IsLooseFurrow = true
+                    };
+                case TrackTheme.Volcano:
+                    return new RealGroundStyle
+                    {
+                        DustColor = new Color(0.38f, 0.36f, 0.37f, 1f),
+                        GritColor = new Color(0.20f, 0.18f, 0.19f, 0.95f),
+                        DrySkidRgb = new Color32(36, 33, 34, 165),
+                        WetSkidRgb = new Color32(26, 24, 25, 150),
+                        DustRateScale = 1.10f,
+                        AlphaScale = 0.96f,
+                        AllowTyreSmoke = !offRoad && surf == SurfaceType.Asphalt,
+                        IsRainSpray = false,
+                        IsSnow = false,
+                        IsMud = false,
+                        IsLooseFurrow = false
+                    };
+                case TrackTheme.Mine:
+                    return new RealGroundStyle
+                    {
+                        DustColor = new Color(0.50f, 0.51f, 0.55f, 1f),
+                        GritColor = new Color(0.32f, 0.33f, 0.37f, 0.94f),
+                        DrySkidRgb = new Color32(72, 73, 80, 140),
+                        WetSkidRgb = new Color32(52, 54, 60, 135),
+                        DustRateScale = 0.98f,
+                        AlphaScale = 0.92f,
+                        AllowTyreSmoke = false,
+                        IsRainSpray = false,
+                        IsSnow = false,
+                        IsMud = false,
+                        IsLooseFurrow = false
+                    };
+                case TrackTheme.CandyCanyon:
+                    return new RealGroundStyle
+                    {
+                        DustColor = offRoad ? new Color(0.46f, 0.30f, 0.19f, 1f) : new Color(0.88f, 0.80f, 0.68f, 1f),
+                        GritColor = offRoad ? new Color(0.28f, 0.16f, 0.09f, 0.92f) : new Color(0.66f, 0.52f, 0.36f, 0.92f),
+                        DrySkidRgb = offRoad ? new Color32(118, 78, 48, 120) : new Color32(186, 154, 114, 112),
+                        WetSkidRgb = new Color32(96, 62, 38, 125),
+                        DustRateScale = 0.95f,
+                        AlphaScale = 0.90f,
+                        AllowTyreSmoke = false,
+                        IsRainSpray = false,
+                        IsSnow = false,
+                        IsMud = false,
+                        IsLooseFurrow = true
+                    };
+                default: // RobotFactory, dry NeonCity
+                    return new RealGroundStyle
+                    {
+                        DustColor = new Color(0.48f, 0.49f, 0.52f, 1f),
+                        GritColor = new Color(0.28f, 0.29f, 0.32f, 0.94f),
+                        DrySkidRgb = new Color32(22, 22, 26, 175),
+                        WetSkidRgb = new Color32(16, 18, 22, 150),
+                        DustRateScale = 0.62f,
+                        AlphaScale = 0.78f,
+                        AllowTyreSmoke = true,
+                        IsRainSpray = false,
+                        IsSnow = false,
+                        IsMud = false,
+                        IsLooseFurrow = false
+                    };
+            }
+        }
+
         void UpdateRealLookWheelFX(float dt, LookTier tier, bool isBest, bool allowParticles,
                                    bool allowSkids, float lodRateScale,
                                    float fwd, float lat, float groundSpeed)
         {
             EnsureRealEmitters(tier);
+            CullNearCamera(_realDustPS);
 
-            // Sync gentle Baghdad breeze into the dust force module without allocations.
+            TrackTheme theme = WorldLook.CurrentTheme;
+            float rainWet01 = Weather.Active ? Mathf.Clamp01(Mathf.Max(Weather.RainAmount, Weather.Wetness)) : 0f;
+
+            // Sync gentle breeze into the dust force module without allocations.
             var dForce = _realDustPS.forceOverLifetime;
-            Vector3 wind = Weather.Active ? Weather.WindVector * 0.25f : Vector3.zero;
-            dForce.x = 0.55f + wind.x;
-            dForce.y = 0.13f;
-            dForce.z = 0.28f + wind.z;
+            Vector3 wind = Weather.Active ? Weather.WindVector * 0.22f : Vector3.zero;
+            dForce.x = 0.42f + wind.x;
+            dForce.y = 0.05f;
+            dForce.z = 0.20f + wind.z;
 
             if (groundSpeed < 0.75f)
             {
@@ -2105,17 +2769,14 @@ namespace CartoonRacer
             Vector3[] wheelNormals = _car.WheelNormal;
             bool[] wheelOffRoad = _car.WheelOffRoad;
 
+            bool isTank = _car.Vehicle == VehicleType.Tank;
             float scaleX = Mathf.Max(0.5f, transform.lossyScale.x);
-            float scaleY = Mathf.Max(0.5f, transform.lossyScale.y);
+            float scaleY = Mathf.Clamp(transform.lossyScale.y, 0.6f, isTank ? 1.05f : 1.15f);
             Vector3 carForward = transform.forward;
             Vector3 carRight = transform.right;
             Vector3 carVel = _car.Body != null ? _car.Body.linearVelocity : (carForward * fwd + carRight * lat);
             Color sunCol = ResolveRealSunColor();
-            Color sandTint = new Color(
-                RealSandBaseColor.r * sunCol.r,
-                RealSandBaseColor.g * sunCol.g,
-                RealSandBaseColor.b * sunCol.b,
-                1f);
+            Color sunMul = Color.Lerp(Color.white, sunCol, theme == TrackTheme.Riverside ? 0.90f : 0.55f) * FX.RealAir();
 
             int wheelCount = _car.Vehicle == VehicleType.Bike ? 2 : 4;
             bool useDualRibs = _car.IsPlayer;
@@ -2137,13 +2798,15 @@ namespace CartoonRacer
                 _gravelBouncePlane.rotation = Quaternion.identity;
             }
 
-            // Car-wide gravel cap: strictly <= 6 stones per second from drifting wheels.
-            bool anyDriftingWheel = (_car.IsDrifting || handbraking || (rearSlipDeg > 11f && rearGripUse > 0.85f)) && groundSpeed > 3.5f;
+            // Car-wide gravel/clump cap: strictly <= 6 clumps per second from drifting/muddy/dirt wheels.
+            bool anyDriftingWheel = (_car.IsDrifting || handbraking || (rearSlipDeg > 11f && rearGripUse > 0.85f)
+                || theme == TrackTheme.Swamp || _car.Surface.Type == SurfaceType.Dirt || _car.Surface.Type == SurfaceType.Gravel)
+                && groundSpeed > 3.5f;
             int gravelBurstAvailable = 0;
             if (allowParticles && anyDriftingWheel && _realGravelPS != null)
             {
-                float driftIntensity = Mathf.Clamp01(Mathf.Max(rearSlipDeg / 20f, _car.IsDrifting ? 0.65f : 0f));
-                float gravelRate = Mathf.Min(RealMaxGravelPerSec, Mathf.Lerp(2.5f, RealMaxGravelPerSec, driftIntensity) * lodRateScale);
+                float driftIntensity = Mathf.Clamp01(Mathf.Max(rearSlipDeg / 20f, _car.IsDrifting ? 0.65f : 0.25f));
+                float gravelRate = Mathf.Min(RealMaxGravelPerSec, Mathf.Lerp(2.2f, RealMaxGravelPerSec, driftIntensity) * lodRateScale);
                 _accumRealGravel = Mathf.Min(_accumRealGravel + gravelRate * dt, 2.0f);
                 gravelBurstAvailable = (int)_accumRealGravel;
                 _accumRealGravel -= gravelBurstAvailable;
@@ -2154,6 +2817,7 @@ namespace CartoonRacer
             }
 
             float grimeDustAccum = 0f;
+            float grimeMudAccum = 0f;
 
             for (int i = 0; i < wheelCount; i++)
             {
@@ -2193,6 +2857,13 @@ namespace CartoonRacer
                 bool nearEdgeSand = offRoad || distFromEdge <= RealEdgeSandBand;
                 float edgeSand01 = offRoad ? 1.0f : Mathf.Clamp01(1f - distFromEdge / RealEdgeSandBand);
 
+                RealGroundStyle groundStyle = ResolveRealGround(theme, _car.Surface.Type, offRoad, rainWet01);
+                Color worldDustTint = new Color(
+                    Mathf.Clamp01(groundStyle.DustColor.r * sunMul.r),
+                    Mathf.Clamp01(groundStyle.DustColor.g * sunMul.g),
+                    Mathf.Clamp01(groundStyle.DustColor.b * sunMul.b),
+                    1f);
+
                 float slipDeg = isFront ? frontSlipDeg : rearSlipDeg;
                 float gripUse = isFront ? frontGripUse : rearGripUse;
                 bool lateralSlide = slipDeg > 9.0f && gripUse > 0.85f;
@@ -2218,18 +2889,19 @@ namespace CartoonRacer
                 if (sideAxis.sqrMagnitude < 1e-4f) sideAxis = carRight;
                 sideAxis.Normalize();
 
-                // ---- 1. Real Tyre Marks: darker, thinner, 2 soft ribs, broken at kerbs ----
-                bool onKerb = offRoad || distFromEdge < RealKerbBreakBand || normal.y < 0.965f;
+                // ---- 1. Real Tyre Marks: fine dark rubber on asphalt, lighter furrows on dirt/sand/snow ----
+                bool onKerb = (!groundStyle.IsLooseFurrow && offRoad) || distFromEdge < RealKerbBreakBand || normal.y < 0.965f;
                 bool kerbCrossed = onKerb != _wheelWasOnKerb[i];
                 _wheelWasOnKerb[i] = onKerb;
 
                 float wetStrength = (_realWetDist[i] > 0.01f && _realWetTime[i] > 0.01f)
                     ? Mathf.Clamp01(_realWetDist[i] / RealWetTrackLength) * Mathf.Clamp01(_realWetTime[i] / RealWetDrySeconds)
-                    : 0f;
+                    : (groundStyle.IsRainSpray ? 0.42f : 0f);
 
-                float ribHalfW = 0.048f * scaleX;
-                float ribOffset = 0.054f * scaleX;
-                float singleThinHalfW = 0.098f * scaleX;
+                float tankWidthMul = isTank ? 1.55f : 1.0f;
+                float ribHalfW = (groundStyle.IsLooseFurrow ? 0.064f : 0.046f) * scaleX * tankWidthMul;
+                float ribOffset = (groundStyle.IsLooseFurrow ? 0.068f : 0.052f) * scaleX * tankWidthMul;
+                float singleThinHalfW = (groundStyle.IsLooseFurrow ? 0.128f : 0.096f) * scaleX * tankWidthMul;
 
                 if (!allowSkids || onKerb || kerbCrossed || groundSpeed < 1.6f)
                 {
@@ -2241,10 +2913,13 @@ namespace CartoonRacer
                 else
                 {
                     float speedGate = Mathf.Clamp01((groundSpeed - 1.6f) / 3.0f);
-                    float dryAlpha = (!isFront || brakingHard || (lateralSlide && slipDeg > 13f)) && slideStrength > 0.04f
-                        ? Mathf.Clamp01(slideStrength * 0.90f) * speedGate
+                    float slideDryAlpha = (!isFront || brakingHard || (lateralSlide && slipDeg > 13f)) && slideStrength > 0.04f
+                        ? Mathf.Clamp01(slideStrength * 0.88f) * speedGate
                         : 0f;
-                    float wetAlpha = wetStrength > 0.02f ? (0.62f * wetStrength * speedGate) : 0f;
+                    // On dirt, sand, gravel and snow leave gentle continuous lighter furrows behind rear wheels.
+                    float furrowAlpha = (groundStyle.IsLooseFurrow && !isFront) ? (0.34f * speedGate) : 0f;
+                    float dryAlpha = Mathf.Max(slideDryAlpha, furrowAlpha);
+                    float wetAlpha = wetStrength > 0.02f ? (0.58f * wetStrength * speedGate) : 0f;
 
                     bool emitWet = wetAlpha > dryAlpha && wetAlpha > 0.03f;
                     bool emitDry = !emitWet && dryAlpha > 0.04f;
@@ -2254,13 +2929,13 @@ namespace CartoonRacer
                         Color32 markCol;
                         if (emitWet)
                         {
-                            byte a = (byte)Mathf.Clamp(Mathf.RoundToInt(wetAlpha * 165f), 0, 165);
-                            markCol = new Color32(18, 16, 14, a);
+                            byte a = (byte)Mathf.Clamp(Mathf.RoundToInt(wetAlpha * groundStyle.WetSkidRgb.a), 0, 175);
+                            markCol = new Color32(groundStyle.WetSkidRgb.r, groundStyle.WetSkidRgb.g, groundStyle.WetSkidRgb.b, a);
                         }
                         else
                         {
-                            byte a = (byte)Mathf.Clamp(Mathf.RoundToInt(dryAlpha * 205f), 0, 205);
-                            markCol = new Color32(14, 13, 12, a);
+                            byte a = (byte)Mathf.Clamp(Mathf.RoundToInt(dryAlpha * groundStyle.DrySkidRgb.a), 0, 185);
+                            markCol = new Color32(groundStyle.DrySkidRgb.r, groundStyle.DrySkidRgb.g, groundStyle.DrySkidRgb.b, a);
                         }
 
                         if (useDualRibs && (!emitWet || _car.IsPlayer))
@@ -2292,52 +2967,89 @@ namespace CartoonRacer
                 float sideSign = WheelSideSign(_car.Vehicle, i);
                 Vector3 outDir = sideAxis * sideSign;
 
-                // ---- 2. Real Street Dust (soft large low trailing veil behind rear wheels) ----
-                bool emitDustWheel = !isFront || offRoad || edgeSand01 > 0.35f || brakingHard;
-                if (emitDustWheel && dustLive < dustCap && !_wheelInRealPuddle[i])
+                // ---- 2. Real Ground Dust / Snow Powder / Rain Water Spray ----
+                // Keep tank emission strictly on the rear tracks so nothing rises in front of the chase camera.
+                bool emitDustWheel = isTank
+                    ? !isFront
+                    : (!isFront || offRoad || edgeSand01 > 0.45f || brakingHard || groundStyle.IsRainSpray);
+
+                if (emitDustWheel && !_wheelInRealPuddle[i])
                 {
-                    float axleWeight = isFront ? (offRoad ? 0.55f : (edgeSand01 > 0.35f ? 0.45f : 0.35f)) : 1.0f;
-                    // Thin at walking pace (~1.2 m/s), fuller low veil at speed, much more in drifts/braking/edge sand/off-road.
+                    float axleWeight = isFront ? (offRoad ? 0.50f : 0.35f) : 1.0f;
                     float walkToCruise = Mathf.Clamp01((groundSpeed - 0.8f) / 14.0f);
-                    float boost = slideStrength * 1.45f + (brakingHard ? 0.85f : 0f) + edgeSand01 * 1.35f + (offRoad ? 0.75f : 0f);
-                    float wetDamp = Mathf.Lerp(1.0f, 0.25f, wetStrength);
-                    float dustIntensity = Mathf.Clamp01((0.18f + walkToCruise * 0.55f + boost * 0.65f) * wetDamp);
+                    float boost = slideStrength * 1.40f + (brakingHard ? 0.80f : 0f) + edgeSand01 * 1.15f + (offRoad ? 0.65f : 0f);
+                    float wetDamp = groundStyle.IsRainSpray ? 1.0f : Mathf.Lerp(1.0f, 0.25f, wetStrength);
+                    float dustIntensity = Mathf.Clamp01((0.18f + walkToCruise * 0.55f + boost * 0.62f) * wetDamp);
 
-                    float baseRate = _car.IsPlayer
-                        ? (isBest ? 10.5f : 6.5f)
-                        : (isBest ? 4.8f : 3.2f);
-                    float rate = baseRate * (0.28f + walkToCruise * 0.75f + boost * 0.95f) * axleWeight * wetDamp * lodRateScale;
-
-                    _accumRealDust[i] += rate * dt;
-                    int toEmit = (int)_accumRealDust[i];
-                    if (toEmit > 2) toEmit = 2;
-                    if (toEmit > 0)
+                    if (groundStyle.IsRainSpray)
                     {
-                        _accumRealDust[i] -= toEmit;
-                        for (int k = 0; k < toEmit && dustLive < dustCap; k++)
+                        // Wet roads in rain: small splashes (tiles 8..11) + drop bursts (12..15) + low mist (0..7 at 0.10).
+                        if (!isFront && groundSpeed > 4.2f)
                         {
-                            EmitRealDustParticle(contactPos, normal, carVel, backDir, outDir,
-                                dustIntensity, edgeSand01, slideStrength, sandTint, scaleY);
-                            dustLive++;
+                            float sprayRate = (_car.IsPlayer ? (isBest ? 12f : 7.5f) : 4.5f) * (0.35f + walkToCruise * 0.85f) * lodRateScale;
+                            _accumRealDust[i] += sprayRate * dt;
+                            int sEmit = (int)_accumRealDust[i];
+                            if (sEmit > 2) sEmit = 2;
+                            if (sEmit > 0)
+                            {
+                                _accumRealDust[i] -= sEmit;
+                                for (int k = 0; k < sEmit; k++)
+                                    EmitRealWetRoadSpray(contactPos, normal, carVel, backDir, outDir, walkToCruise, sunCol, scaleY, dustLive < dustCap);
+                            }
+                        }
+                    }
+                    else if (dustLive < dustCap)
+                    {
+                        // Overlapping medium-sized puffs (tiles 0..7) <= 2.2 m.
+                        float baseRate = _car.IsPlayer
+                            ? (isBest ? 14.5f : 9.2f)
+                            : (isBest ? 6.2f : 4.0f);
+                        if (isTank) baseRate *= 0.85f;
+                        float rate = baseRate * groundStyle.DustRateScale * (0.28f + walkToCruise * 0.78f + boost * 0.90f) * axleWeight * wetDamp * lodRateScale;
+
+                        _accumRealDust[i] += rate * dt;
+                        int toEmit = (int)_accumRealDust[i];
+                        if (toEmit > 3) toEmit = 3;
+                        if (toEmit > 0)
+                        {
+                            _accumRealDust[i] -= toEmit;
+                            for (int k = 0; k < toEmit && dustLive < dustCap; k++)
+                            {
+                                EmitRealDustParticle(contactPos, normal, carVel, backDir, outDir,
+                                    dustIntensity, edgeSand01, slideStrength, worldDustTint, groundStyle.AlphaScale,
+                                    groundStyle.IsSnow, isTank, scaleY);
+                                dustLive++;
+                            }
+                        }
+
+                        // Snow worlds: crisp snow flakes from row 3 (tiles 12..15) alongside white powder.
+                        if (groundStyle.IsSnow && !isFront && groundSpeed > 3.5f && _realWaterDropBurstPS != null
+                            && Random.value < (isBest ? 0.55f : 0.34f) * lodRateScale)
+                        {
+                            EmitRealSnowFlakeBurst(contactPos, normal, carVel, backDir, outDir, walkToCruise, scaleY);
                         }
                     }
 
-                    if (!isFront && (nearEdgeSand || slideStrength > 0.3f))
-                        grimeDustAccum += (0.015f + edgeSand01 * 0.035f + slideStrength * 0.02f) * dt;
+                    // Gentle nudge to CarGrime only during off-road/drift (CarGrime enforces the slow 2-lap world caps).
+                    if (!isFront && !groundStyle.IsRainSpray && (offRoad || slideStrength > 0.35f))
+                        grimeDustAccum += (0.0006f + (offRoad ? 0.0008f : 0f)) * dt;
+                    if (!isFront && groundStyle.IsMud && (offRoad || slideStrength > 0.25f))
+                        grimeMudAccum += (0.0010f + slideStrength * 0.0012f) * dt;
                 }
 
-                // ---- 3. Gravel stones from drifting wheels (2..7 m/s, <= 6/s total, 1 bounce) ----
-                if (!isFront && gravelBurstAvailable > 0 && (_car.IsDrifting || handbraking || slideStrength > 0.40f))
+                // ---- 3. Small dark mud/gravel clumps (3..8 cm) thrown up in arcs (<= 6/s total, 1 bounce) ----
+                if (!isFront && !groundStyle.IsSnow && !groundStyle.IsRainSpray && gravelBurstAvailable > 0
+                    && (_car.IsDrifting || handbraking || slideStrength > 0.38f || groundStyle.IsMud || groundStyle.IsLooseFurrow))
                 {
-                    EmitRealGravelStone(contactPos, normal, carVel, backDir, outDir, scaleY);
+                    EmitRealGravelStone(contactPos, normal, carVel, backDir, outDir, groundStyle.GritColor, groundStyle.IsMud, scaleY);
                     gravelBurstAvailable--;
                 }
 
-                // ---- 4. Tyre smoke only in long drifts on clean dry stone: whiter and thinner ----
-                if (!isFront && _realLongDriftTimer > 0.65f && !nearEdgeSand && !_wheelInRealPuddle[i] && wetStrength < 0.08f && dustLive < dustCap)
+                // ---- 4. Tyre smoke only in long drifts on clean dry road/stone: whiter and thinner ----
+                if (!isFront && groundStyle.AllowTyreSmoke && _realLongDriftTimer > 0.65f && !nearEdgeSand && !_wheelInRealPuddle[i] && wetStrength < 0.08f && dustLive < dustCap)
                 {
                     float smokeStrength = Mathf.Clamp01((_realLongDriftTimer - 0.65f) / 0.90f) * Mathf.Clamp01(slideStrength);
-                    float smokeRate = (_car.IsPlayer ? (isBest ? 7.0f : 4.2f) : 2.5f) * smokeStrength * lodRateScale;
+                    float smokeRate = (_car.IsPlayer ? (isBest ? 8.5f : 5.2f) : 3.0f) * smokeStrength * lodRateScale;
                     _accumRealSmoke[i] += smokeRate * dt;
                     int sEmit = (int)_accumRealSmoke[i];
                     if (sEmit > 2) sEmit = 2;
@@ -2353,86 +3065,180 @@ namespace CartoonRacer
                 }
             }
 
-            if (grimeDustAccum > 0f)
+            if (grimeDustAccum > 0f || grimeMudAccum > 0f)
             {
                 var grime = CarGrime.Of(_car);
-                if (grime != null) grime.AddDust(grimeDustAccum);
+                if (grime != null)
+                {
+                    if (grimeDustAccum > 0f) grime.AddDust(grimeDustAccum);
+                    if (grimeMudAccum > 0f) grime.AddMud(grimeMudAccum);
+                }
             }
         }
 
         void EmitRealDustParticle(Vector3 contactPos, Vector3 normal, Vector3 carVel,
                                   Vector3 backDir, Vector3 outDir,
                                   float dustIntensity, float edgeSand01, float slideStrength,
-                                  Color sandTint, float scaleY)
+                                  Color dustTint, float alphaScale, bool isSnow, bool isTank, float scaleY)
         {
-            // Keep low above the road and soft: alpha 0.05..0.16, final size 1.7..2.6 m (starts ~0.5 m), life 1.3..2.2 s.
-            float alpha = Mathf.Lerp(0.05f, 0.16f, Mathf.Clamp01(dustIntensity * 0.72f + edgeSand01 * 0.25f + slideStrength * 0.25f));
-            Color col = Vary(sandTint, 0.035f);
+            // Alpha peak 0.10..0.28 (snow powder ~0.20), size grows ~2.1x over life and stays strictly <= 2.2 m.
+            float rawAlpha = isSnow
+                ? Mathf.Lerp(0.14f, 0.22f, dustIntensity)
+                : Mathf.Lerp(0.10f, 0.24f, Mathf.Clamp01(dustIntensity * 0.72f + edgeSand01 * 0.25f + slideStrength * 0.25f));
+            float alpha = Mathf.Clamp(rawAlpha * alphaScale, 0.08f, 0.27f);
+            Color col = Vary(dustTint, 0.03f);
             col.a = alpha;
 
+            float backOff = isTank ? Random.Range(0.45f, 0.95f) : Random.Range(0.18f, 0.52f);
             Vector3 spawnPos = contactPos
-                             + backDir * Random.Range(0.18f, 0.55f) * scaleY
-                             + outDir * Random.Range(-0.14f, 0.28f) * scaleY
-                             + normal * Random.Range(0.12f, 0.24f) * scaleY;
+                             + backDir * backOff * scaleY
+                             + outDir * Random.Range(-0.12f, 0.24f) * scaleY
+                             + normal * Random.Range(0.08f, isTank ? 0.14f : 0.20f) * scaleY;
 
-            // Velocity = 25% of car's velocity + subtle backward/outward billow and slight upward lift.
-            Vector3 vel = carVel * 0.25f
+            // Keep dust low and trailing behind wheels so it never walls off the chase camera.
+            Vector3 vel = carVel * (isTank ? 0.16f : 0.22f)
                         + backDir * Random.Range(0.45f, 1.35f)
-                        + outDir * (Random.Range(0.15f, 0.95f) + slideStrength * 0.85f)
-                        + normal * Random.Range(0.16f, 0.42f);
+                        + outDir * (Random.Range(0.12f, 0.85f) + slideStrength * 0.80f)
+                        + normal * Random.Range(0.08f, isTank ? 0.22f : 0.34f);
+
+            float maxPeak = isTank ? 1.85f : RealMaxPuffSize;
+            float peakSize = Mathf.Clamp(
+                Mathf.Lerp(1.05f, maxPeak, dustIntensity) * Random.Range(0.86f, 1.06f) * scaleY,
+                0.70f, RealMaxPuffSize);
 
             var ep = new ParticleSystem.EmitParams();
             ep.position = spawnPos;
             ep.velocity = vel;
-            ep.startSize = Mathf.Lerp(1.85f, 2.55f, dustIntensity) * Random.Range(0.88f, 1.06f) * scaleY;
-            ep.startLifetime = Random.Range(1.30f, 2.20f);
+            ep.startSize = peakSize;
+            ep.startLifetime = Random.Range(1.05f, 1.85f);
             ep.startColor = col;
-            // Small upright tilt range keeps the baked darker lower side at the bottom!
-            ep.rotation = Random.Range(-18f, 18f);
-            ep.angularVelocity = Random.Range(-11f, 11f);
+            ep.rotation = Random.Range(0f, 360f);
+            ep.angularVelocity = Random.Range(-18f, 18f);
             _realDustPS.Emit(ep, 1);
+        }
+
+        void EmitRealSnowFlakeBurst(Vector3 contactPos, Vector3 normal, Vector3 carVel,
+                                    Vector3 backDir, Vector3 outDir, float speed01, float scaleY)
+        {
+            var ep = new ParticleSystem.EmitParams();
+            ep.position = contactPos + (backDir * Random.Range(0.15f, 0.40f) + outDir * Random.Range(-0.10f, 0.22f) + normal * 0.10f) * scaleY;
+            ep.velocity = carVel * 0.22f
+                        + backDir * Random.Range(1.4f, 3.8f) * Mathf.Lerp(0.6f, 1.2f, speed01)
+                        + outDir * Random.Range(0.2f, 1.4f)
+                        + normal * Random.Range(0.9f, 2.2f);
+            ep.startSize = Random.Range(0.32f, 0.68f) * scaleY;
+            ep.startLifetime = Random.Range(0.34f, 0.62f);
+            ep.startColor = new Color(0.96f, 0.98f, 1.00f, Random.Range(0.64f, 0.86f)) * FX.RealAir();
+            ep.rotation = Random.Range(0f, 360f);
+            ep.angularVelocity = Random.Range(-55f, 55f);
+            _realWaterDropBurstPS.Emit(ep, 1);
+        }
+
+        void EmitRealWetRoadSpray(Vector3 contactPos, Vector3 normal, Vector3 carVel,
+                                  Vector3 backDir, Vector3 outDir, float speed01,
+                                  Color sunCol, float scaleY, bool allowMist)
+        {
+            Color waterCol = new Color(
+                Mathf.Clamp01(0.88f * Mathf.Lerp(1f, sunCol.r, 0.25f)),
+                Mathf.Clamp01(0.93f * Mathf.Lerp(1f, sunCol.g, 0.25f)),
+                0.98f, 1f);
+
+            waterCol *= FX.RealAir();
+            waterCol.a = 1f;
+
+            // Small standing splash behind the wet tyre (tiles 8..11), gone before it falls back onto the road.
+            if (_realWaterSplashPS != null && Random.value < 0.40f)
+            {
+                float upS = Random.Range(0.55f, 1.15f);
+                var epS = new ParticleSystem.EmitParams();
+                epS.position = contactPos + (backDir * Random.Range(0.10f, 0.26f) + outDir * Random.Range(0.02f, 0.14f)) * scaleY + normal * 0.05f;
+                epS.velocity = carVel * 0.24f
+                             + backDir * Random.Range(1.2f, 3.2f) * Mathf.Lerp(0.6f, 1.25f, speed01)
+                             + outDir * Random.Range(0.35f, 1.10f)
+                             + normal * upS;
+                epS.startSize = Mathf.Lerp(0.32f, 0.62f, speed01) * Random.Range(0.85f, 1.15f) * scaleY;
+                epS.startLifetime = LifeAbove(upS, 0.05f, 1.45f, Random.Range(0.22f, 0.36f));
+                epS.startColor = new Color(waterCol.r, waterCol.g, waterCol.b, Mathf.Lerp(0.18f, 0.30f, speed01));
+                epS.rotation = Random.Range(-18f, 18f);
+                epS.angularVelocity = Random.Range(-12f, 12f);
+                _realWaterSplashPS.Emit(epS, 1);
+            }
+
+            // A few loose drops (tiles 12..15).
+            if (_realWaterDropBurstPS != null && Random.value < 0.35f)
+            {
+                float upD = Random.Range(0.95f, 1.95f) * Mathf.Lerp(0.6f, 1.2f, speed01);
+                float sizeD = Mathf.Lerp(0.26f, 0.48f, speed01) * Random.Range(0.80f, 1.18f) * scaleY;
+                var epD = new ParticleSystem.EmitParams();
+                epD.position = contactPos + (backDir * Random.Range(0.12f, 0.30f) + outDir * Random.Range(-0.06f, 0.18f)) * scaleY + normal * (sizeD * 0.5f + 0.04f);
+                epD.velocity = carVel * 0.26f
+                             + backDir * Random.Range(1.8f, 4.4f) * Mathf.Lerp(0.6f, 1.25f, speed01)
+                             + outDir * Random.Range(0.35f, 1.55f)
+                             + normal * upD;
+                epD.startSize = sizeD;
+                epD.startLifetime = LifeAbove(upD, 0.04f, 1.55f, Random.Range(0.26f, 0.44f));
+                epD.startColor = new Color(waterCol.r, waterCol.g, waterCol.b, Mathf.Lerp(0.20f, 0.34f, speed01));
+                epD.rotation = Random.Range(0f, 360f);
+                epD.angularVelocity = Random.Range(-45f, 45f);
+                _realWaterDropBurstPS.Emit(epD, 1);
+            }
+
+            // The spray itself: low soft mist trailing the wheel (tiles 0..7).
+            if (allowMist && _realDustPS != null)
+            {
+                float sizeM = Mathf.Clamp(Mathf.Lerp(0.55f, 1.10f, speed01) * scaleY, 0.50f, RealMaxPuffSize);
+                var epM = new ParticleSystem.EmitParams();
+                epM.position = contactPos + backDir * (Random.Range(0.24f, 0.58f) * scaleY) + normal * (sizeM * 0.30f);
+                epM.velocity = carVel * 0.24f + backDir * Random.Range(0.8f, 1.8f) + outDir * Random.Range(0.10f, 0.55f) + normal * Random.Range(0.12f, 0.32f);
+                epM.startSize = sizeM;
+                epM.startLifetime = Random.Range(0.50f, 0.90f);
+                epM.startColor = new Color(waterCol.r, waterCol.g, waterCol.b, Random.Range(0.12f, 0.20f));
+                epM.rotation = Random.Range(0f, 360f);
+                epM.angularVelocity = Random.Range(-15f, 15f);
+                _realDustPS.Emit(epM, 1);
+            }
         }
 
         void EmitRealTyreSmoke(Vector3 contactPos, Vector3 normal, Vector3 carVel,
                                Vector3 backDir, Vector3 outDir, float smokeStrength,
                                Color sunCol, float scaleY)
         {
-            // Whiter and thinner than street dust, only during long drifts on clean stone.
+            // Whiter and thinner than street dust, only during long drifts on clean stone/asphalt.
             Color col = new Color(
                 Mathf.Clamp01(0.92f * Mathf.Lerp(1f, sunCol.r, 0.45f)),
                 Mathf.Clamp01(0.91f * Mathf.Lerp(1f, sunCol.g, 0.45f)),
                 Mathf.Clamp01(0.90f * Mathf.Lerp(1f, sunCol.b, 0.45f)),
-                Mathf.Lerp(0.04f, 0.09f, smokeStrength));
+                Mathf.Lerp(0.10f, 0.18f, smokeStrength)) * FX.RealAir();
 
             var ep = new ParticleSystem.EmitParams();
-            ep.position = contactPos + (backDir * Random.Range(0.12f, 0.35f) + normal * Random.Range(0.12f, 0.22f)) * scaleY;
+            ep.position = contactPos + (backDir * Random.Range(0.12f, 0.35f) + normal * Random.Range(0.10f, 0.18f)) * scaleY;
             ep.velocity = carVel * 0.22f
                         + backDir * Random.Range(0.35f, 0.95f)
                         + outDir * Random.Range(0.25f, 1.05f)
-                        + normal * Random.Range(0.28f, 0.62f);
-            ep.startSize = Mathf.Lerp(1.15f, 1.85f, smokeStrength) * Random.Range(0.88f, 1.12f) * scaleY;
-            ep.startLifetime = Random.Range(1.05f, 1.65f);
+                        + normal * Random.Range(0.20f, 0.46f);
+            ep.startSize = Mathf.Clamp(Mathf.Lerp(1.05f, 1.75f, smokeStrength) * Random.Range(0.88f, 1.12f) * scaleY, 0.80f, RealMaxPuffSize);
+            ep.startLifetime = Random.Range(0.95f, 1.55f);
             ep.startColor = col;
-            ep.rotation = Random.Range(-22f, 22f);
-            ep.angularVelocity = Random.Range(-16f, 16f);
+            ep.rotation = Random.Range(0f, 360f);
+            ep.angularVelocity = Random.Range(-18f, 18f);
             _realDustPS.Emit(ep, 1);
         }
 
         void EmitRealGravelStone(Vector3 contactPos, Vector3 normal, Vector3 carVel,
-                                 Vector3 backDir, Vector3 outDir, float scaleY)
+                                 Vector3 backDir, Vector3 outDir, Color gritColor, bool isMudClump, float scaleY)
         {
             if (_realGravelPS == null) return;
-            float stoneShade = Random.Range(0.24f, 0.44f);
-            Color col = new Color(stoneShade * 1.12f, stoneShade * 0.98f, stoneShade * 0.78f, 0.94f);
+            Color col = Vary(gritColor, 0.05f);
 
             var ep = new ParticleSystem.EmitParams();
-            ep.position = contactPos + (backDir * 0.14f + outDir * Random.Range(-0.10f, 0.18f) + normal * 0.08f) * scaleY;
+            ep.position = contactPos + (backDir * 0.14f + outDir * Random.Range(-0.10f, 0.18f) + normal * 0.07f) * scaleY;
             ep.velocity = carVel * 0.15f
-                        + backDir * Random.Range(2.0f, 7.0f)
+                        + backDir * Random.Range(2.0f, 6.8f)
                         + outDir * Random.Range(-0.75f, 1.75f)
-                        + normal * Random.Range(1.35f, 2.85f);
-            ep.startSize = Random.Range(0.055f, 0.098f) * scaleY;
-            ep.startLifetime = Random.Range(0.48f, 0.74f);
+                        + normal * Random.Range(1.55f, 3.15f);
+            // Strictly 3 to 8 cm small dark mud/gravel clumps.
+            ep.startSize = isMudClump ? Random.Range(0.042f, 0.080f) : Random.Range(0.030f, 0.068f);
+            ep.startLifetime = Random.Range(0.45f, 0.72f);
             ep.startColor = col;
             _realGravelPS.Emit(ep, 1);
         }
@@ -2441,9 +3247,9 @@ namespace CartoonRacer
                                   Vector3 carVel, float groundSpeed, float speed01,
                                   bool isBest, bool freshEntry)
         {
-            if (_realSplashDropPS == null || _realSplashSheetPS == null) return;
+            if (_realWaterSplashPS == null || _realWaterDropBurstPS == null) return;
 
-            float scaleY = Mathf.Max(0.5f, transform.lossyScale.y);
+            float scaleY = Mathf.Clamp(transform.lossyScale.y, 0.6f, 1.15f);
             Vector3 carFwd = transform.forward;
             Vector3 carRight = transform.right;
 
@@ -2455,96 +3261,77 @@ namespace CartoonRacer
             sideAxis.Normalize();
 
             Color sunCol = ResolveRealSunColor();
-            float speedScale = Mathf.Lerp(0.55f, 1.45f, speed01);
+            Color waterCol = new Color(
+                Mathf.Clamp01(0.92f * Mathf.Lerp(1f, sunCol.r, 0.30f)),
+                Mathf.Clamp01(0.96f * Mathf.Lerp(1f, sunCol.g, 0.30f)),
+                1.00f, 1f) * FX.RealAir();
+            float speedScale = Mathf.Lerp(0.55f, 1.40f, speed01);
 
-            // 1. Stretched bright refractive drops sprayed to BOTH sides of the wheel (14..40 on entry).
-            int dropCount;
-            if (freshEntry)
-            {
-                if (_car.IsPlayer)
-                    dropCount = isBest ? Mathf.RoundToInt(Mathf.Lerp(18f, 40f, speed01)) : Mathf.RoundToInt(Mathf.Lerp(14f, 28f, speed01));
-                else
-                    dropCount = isBest ? Mathf.RoundToInt(Mathf.Lerp(14f, 26f, speed01)) : Mathf.RoundToInt(Mathf.Lerp(14f, 20f, speed01));
-            }
-            else
-            {
-                dropCount = _car.IsPlayer ? (isBest ? 10 : 7) : 5;
-            }
-
-            Vector3 inheritVel = carVel * 0.28f;
-            for (int d = 0; d < dropCount; d++)
-            {
-                float sideSign = (d & 1) == 0 ? -1f : 1f;
-                Vector3 outSide = sideAxis * sideSign;
-
-                var ep = new ParticleSystem.EmitParams();
-                ep.position = contactPos + (outSide * Random.Range(0.06f, 0.24f) + backDir * Random.Range(-0.10f, 0.18f) + normal * 0.06f) * scaleY;
-                ep.velocity = inheritVel
-                            + outSide * (Random.Range(1.7f, 4.4f) * speedScale)
-                            + normal * (Random.Range(1.5f, 4.0f) * speedScale)
-                            + backDir * (Random.Range(0.2f, 1.8f) * speedScale);
-                ep.startSize = Mathf.Lerp(0.065f, 0.145f, speed01) * Random.Range(0.72f, 1.32f) * scaleY;
-                ep.startLifetime = Mathf.Lerp(0.32f, 0.56f, speed01) * Random.Range(0.84f, 1.16f);
-                ep.startColor = Vary(new Color(
-                    Mathf.Clamp01(0.95f * Mathf.Lerp(1f, sunCol.r, 0.35f)),
-                    Mathf.Clamp01(0.98f * Mathf.Lerp(1f, sunCol.g, 0.35f)),
-                    1.00f,
-                    Random.Range(0.68f, 0.92f)), 0.03f);
-                _realSplashDropPS.Emit(ep, 1);
-            }
-
-            // 2. 2 to 4 flat splash sheets opening like a fan to both sides, breaking apart in 0.35..0.6 s.
+            // 1. Standing splash fans (tiles 8..11) to BOTH sides of the wheel, opening & falling under gravity.
             int sheetCount = freshEntry
-                ? (speed01 > 0.60f ? 4 : (speed01 > 0.25f ? 3 : 2))
+                ? (speed01 > 0.55f ? 6 : 4)
                 : (_car.IsPlayer ? 2 : 1);
 
             for (int s = 0; s < sheetCount; s++)
             {
                 float sideSign = (s & 1) == 0 ? -1f : 1f;
                 Vector3 outSide = sideAxis * sideSign;
-                float tiltOut = Random.Range(0.55f, 0.85f);
-                Vector3 fanUp = (normal * 0.78f + outSide * tiltOut + backDir * Random.Range(0.05f, 0.22f)).normalized;
-                Vector3 fanRight = Vector3.ProjectOnPlane(carFwd * 0.80f - outSide * 0.55f, fanUp);
-                if (fanRight.sqrMagnitude < 1e-4f) fanRight = carFwd;
-                fanRight.Normalize();
-                Vector3 fanFace = Vector3.Cross(fanRight, fanUp);
-                if (fanFace.sqrMagnitude < 1e-4f) fanFace = outSide;
-                Quaternion rot = Quaternion.LookRotation(fanFace.normalized, fanUp);
 
                 var ep = new ParticleSystem.EmitParams();
-                ep.position = contactPos + (outSide * Random.Range(0.14f, 0.30f) + normal * 0.14f) * scaleY;
+                ep.position = contactPos + (outSide * Random.Range(0.10f, 0.24f) + backDir * Random.Range(-0.08f, 0.16f)) * scaleY;
                 ep.velocity = carVel * 0.24f
-                            + outSide * (Random.Range(1.4f, 3.0f) * speedScale)
-                            + normal * (Random.Range(1.2f, 2.5f) * speedScale)
-                            + backDir * (Random.Range(0.1f, 0.9f) * speedScale);
-                ep.startSize = Mathf.Lerp(0.70f, 1.40f, speed01) * Random.Range(0.86f, 1.14f) * scaleY;
+                            + outSide * (Random.Range(1.6f, 3.4f) * speedScale)
+                            + normal * (Random.Range(1.2f, 2.6f) * speedScale)
+                            + backDir * (Random.Range(0.2f, 1.2f) * speedScale);
+                ep.startSize = Mathf.Lerp(0.55f, 1.25f, speed01) * Random.Range(0.86f, 1.14f) * scaleY;
                 ep.startLifetime = Random.Range(0.35f, 0.60f);
-                ep.rotation3D = rot.eulerAngles;
-                ep.startColor = new Color(
-                    Mathf.Clamp01(0.94f * Mathf.Lerp(1f, sunCol.r, 0.3f)),
-                    Mathf.Clamp01(0.97f * Mathf.Lerp(1f, sunCol.g, 0.3f)),
-                    1.00f,
-                    Mathf.Lerp(0.42f, 0.66f, speed01));
-                _realSplashSheetPS.Emit(ep, 1);
+                ep.startColor = new Color(waterCol.r, waterCol.g, waterCol.b, Mathf.Lerp(0.48f, 0.74f, speed01));
+                ep.rotation = sideSign * Random.Range(6f, 22f);
+                ep.angularVelocity = Random.Range(-14f, 14f);
+                _realWaterSplashPS.Emit(ep, 1);
             }
 
-            // 3. Fine water mist hanging briefly over the splash.
+            // 2. Loose bursts of drops (tiles 12..15) sprayed outward to both sides.
+            int burstCount = freshEntry
+                ? (_car.IsPlayer ? (isBest ? 10 : 7) : 5)
+                : (_car.IsPlayer ? 3 : 2);
+            Vector3 inheritVel = carVel * 0.28f;
+            for (int d = 0; d < burstCount; d++)
+            {
+                float sideSign = (d & 1) == 0 ? -1f : 1f;
+                Vector3 outSide = sideAxis * sideSign;
+
+                var ep = new ParticleSystem.EmitParams();
+                ep.position = contactPos + (outSide * Random.Range(0.08f, 0.26f) + backDir * Random.Range(-0.10f, 0.18f) + normal * 0.08f) * scaleY;
+                ep.velocity = inheritVel
+                            + outSide * (Random.Range(2.0f, 4.6f) * speedScale)
+                            + normal * (Random.Range(1.6f, 3.8f) * speedScale)
+                            + backDir * (Random.Range(0.2f, 1.8f) * speedScale);
+                ep.startSize = Mathf.Lerp(0.42f, 0.92f, speed01) * Random.Range(0.78f, 1.22f) * scaleY;
+                ep.startLifetime = Mathf.Lerp(0.32f, 0.56f, speed01) * Random.Range(0.85f, 1.15f);
+                ep.startColor = Vary(new Color(waterCol.r, waterCol.g, waterCol.b, Random.Range(0.62f, 0.86f)), 0.03f);
+                ep.rotation = Random.Range(0f, 360f);
+                ep.angularVelocity = Random.Range(-50f, 50f);
+                _realWaterDropBurstPS.Emit(ep, 1);
+            }
+
+            // 3. Fine water mist (tiles 0..7, alpha ~0.10) hanging briefly over the splash.
             if (_realDustPS != null)
             {
-                int mistCount = freshEntry ? (isBest ? 5 : 3) : 1;
+                int mistCount = freshEntry ? (isBest ? 4 : 3) : 1;
                 for (int m = 0; m < mistCount; m++)
                 {
                     float sideSign = (m & 1) == 0 ? -1f : 1f;
                     var ep = new ParticleSystem.EmitParams();
-                    ep.position = contactPos + (sideAxis * (sideSign * Random.Range(0.10f, 0.45f)) + normal * Random.Range(0.15f, 0.38f)) * scaleY;
+                    ep.position = contactPos + (sideAxis * (sideSign * Random.Range(0.10f, 0.40f)) + normal * Random.Range(0.12f, 0.30f)) * scaleY;
                     ep.velocity = carVel * 0.22f
-                                + sideAxis * (sideSign * Random.Range(0.6f, 2.0f) * speedScale)
-                                + normal * Random.Range(0.35f, 1.15f);
-                    ep.startSize = Mathf.Lerp(0.80f, 1.55f, speed01) * Random.Range(0.85f, 1.18f) * scaleY;
+                                + sideAxis * (sideSign * Random.Range(0.6f, 1.9f) * speedScale)
+                                + normal * Random.Range(0.28f, 0.85f);
+                    ep.startSize = Mathf.Clamp(Mathf.Lerp(0.85f, 1.55f, speed01) * Random.Range(0.85f, 1.15f) * scaleY, 0.70f, RealMaxPuffSize);
                     ep.startLifetime = Random.Range(0.55f, 0.95f);
-                    ep.startColor = new Color(0.86f * sunCol.r, 0.90f * sunCol.g, 0.93f * sunCol.b, Mathf.Lerp(0.06f, 0.13f, speed01));
-                    ep.rotation = Random.Range(-20f, 20f);
-                    ep.angularVelocity = Random.Range(-15f, 15f);
+                    ep.startColor = new Color(waterCol.r, waterCol.g, waterCol.b, Random.Range(0.08f, 0.12f));
+                    ep.rotation = Random.Range(0f, 360f);
+                    ep.angularVelocity = Random.Range(-16f, 16f);
                     _realDustPS.Emit(ep, 1);
                 }
             }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace CartoonRacer
 {
@@ -59,6 +60,28 @@ namespace CartoonRacer
         static readonly int PropSnowCover = Shader.PropertyToID("_CRSnowCover");
         static readonly int PropGlobalSkyTop = Shader.PropertyToID("_CRSkyTopColor");
         static readonly int PropGlobalSkyHorizon = Shader.PropertyToID("_CRSkyHorizonColor");
+        static readonly int PropRealSky = Shader.PropertyToID("_CRRealSky");
+        static readonly int PropRealSkyYaw = Shader.PropertyToID("_CRRealSkyYaw");
+        static readonly int PropRealSkyGrade = Shader.PropertyToID("_CRSkyGrade");
+
+        static readonly int PropTopColor = Shader.PropertyToID("_TopColor");
+        static readonly int PropHorizonColor = Shader.PropertyToID("_HorizonColor");
+        static readonly int PropBottomColor = Shader.PropertyToID("_BottomColor");
+        static readonly int PropHorizonSharpness = Shader.PropertyToID("_HorizonSharpness");
+        static readonly int PropSunDirection = Shader.PropertyToID("_SunDirection");
+        static readonly int PropSunColor = Shader.PropertyToID("_SunColor");
+        static readonly int PropSunSize = Shader.PropertyToID("_SunSize");
+        static readonly int PropCloudColor = Shader.PropertyToID("_CloudColor");
+        static readonly int PropCloudCover = Shader.PropertyToID("_CloudCover");
+        static readonly int PropCloudScale = Shader.PropertyToID("_CloudScale");
+        static readonly int PropCloudSpeed = Shader.PropertyToID("_CloudSpeed");
+        static readonly int PropOvercast = Shader.PropertyToID("_Overcast");
+        static readonly int PropLightningFlash = Shader.PropertyToID("_LightningFlash");
+        static readonly int PropBelowDetail = Shader.PropertyToID("_BelowDetail");
+        static readonly int PropBelowAccentColor = Shader.PropertyToID("_BelowAccentColor");
+        static readonly int PropPhotoSky = Shader.PropertyToID("_PhotoSky");
+
+        static readonly Color RealPaddockHorizon = new Color(0.760f, 0.824f, 0.878f);
 
         static readonly Vector3[] HullDirections =
         {
@@ -141,6 +164,7 @@ namespace CartoonRacer
         int _springs;
         int _body;
         LookTier _builtTier;
+        bool _builtReal;
 
         // ---- stage hierarchy -----------------------------------------------------------
         GameObject _stageRoot;
@@ -156,6 +180,13 @@ namespace CartoonRacer
         Mesh _standMesh;
         Mesh _machineBlobMesh;
         Mesh _riderBlobMesh;
+        readonly List<Mesh> _realOwnedMeshes = new List<Mesh>(16);
+        Material _realSkyMat;
+        GameObject _realProbeGo;
+        ReflectionProbe _realProbe;
+        GameObject _realVolumeGo;
+        Volume _realVolume;
+        VolumeProfile _realVolumeProfile;
         ParticleSystem _upgradeSparks;
 
         // Stage lights (key either reuses WorldLook sun or is owned locally)
@@ -297,6 +328,9 @@ namespace CartoonRacer
         float _savedSnow;
         Color _savedSkyTop;
         Color _savedSkyHorizon;
+        float _savedRealSkyYaw;
+        Vector4 _savedRealSkyGrade;
+        Texture _savedRealSkyTex;
         WeatherFX _suppressedWeatherFx;
         bool _savedWeatherFxActive;
         AmbientWorldFX _suppressedAmbientFx;
@@ -324,16 +358,19 @@ namespace CartoonRacer
         public void Show(Scene scene, VehicleType vehicle, int paintIndex, string riderId,
                          int engine, int tyres, int springs, int body)
         {
+            RealLook.BeginMenu();
+
             string normRider = RiderCatalog.NormalizeId(riderId);
             int eng = Mathf.Clamp(engine, 0, 3);
             int tyr = Mathf.Clamp(tyres, 0, 3);
             int spr = Mathf.Clamp(springs, 0, 3);
             int bod = Mathf.Clamp(body, 0, 3);
             LookTier tier = LookSettings.Current;
+            bool realActive = RealLook.Active;
             CarArchetype archetype = CarArchetypes.ForIndex(paintIndex);
 
             bool wasVisible = IsVisible && _hasState && _stageRoot != null;
-            bool tierChanged = !wasVisible || tier != _builtTier;
+            bool tierChanged = !wasVisible || tier != _builtTier || realActive != _builtReal;
             bool sceneChanged = !wasVisible || scene != _scene || tierChanged;
             bool vehicleChanged = !wasVisible || vehicle != _vehicle || tierChanged;
             bool archetypeChanged = !vehicleChanged
@@ -374,6 +411,7 @@ namespace CartoonRacer
             _springs = spr;
             _body = bod;
             _builtTier = tier;
+            _builtReal = realActive;
             _hasState = true;
 
             if (sceneChanged)
@@ -424,6 +462,9 @@ namespace CartoonRacer
                 _riderRoot.localPosition = _riderLocalPos;
                 _riderRoot.localRotation = Quaternion.Euler(0f, RiderFacingYawDeg, 0f);
             }
+
+            if (sceneChanged && _builtReal)
+                RenderRealStageReflectionProbe(scene, tier);
 
             IsVisible = true;
 
@@ -568,17 +609,59 @@ namespace CartoonRacer
             // If LookTier changed or WorldLook.Apply ran while the stage was open, re-sync stage lighting.
             if (_hasState)
             {
-                if (LookSettings.Current != _builtTier)
+                RealLook.BeginMenu();
+                if (LookSettings.Current != _builtTier || RealLook.Active != _builtReal)
                 {
                     Show(_scene, _vehicle, _paintIndex, _riderId, _engine, _tyres, _springs, _body);
                     return;
                 }
-                if (RenderSettings.fog || RenderSettings.skybox != null)
+                bool envDrifted = _builtReal && _scene == Scene.Menu
+                    ? (RenderSettings.skybox != _realSkyMat)
+                    : (RenderSettings.fog || RenderSettings.skybox != null);
+                if (envDrifted)
+                {
                     ApplyStageAtmosphereAndLights(_scene, _builtTier);
+                    if (_builtReal)
+                        RenderRealStageReflectionProbe(_scene, _builtTier);
+                }
             }
 
             ComputeFraming(ResolveCameraAspect(cam));
             ApplyCameraPoseToBound();
+        }
+
+        /// <summary>
+        /// Cleanly tears down the open stage, executes <paramref name="applyWorldLook"/> on the
+        /// restored camera/environment, re-syncs <see cref="RealLook.BeginMenu"/>, and reopens the
+        /// stage in the newly chosen look tier (both Classic -&gt; Balanced/Best and back).
+        /// </summary>
+        public void RebuildForLookChange(Camera camera, CameraFollow follow, Action applyWorldLook)
+        {
+            if (!IsVisible || !_hasState)
+            {
+                if (applyWorldLook != null) applyWorldLook();
+                return;
+            }
+
+            Scene savedScene = _scene;
+            VehicleType savedVehicle = _vehicle;
+            int savedPaint = _paintIndex;
+            string savedRider = _riderId;
+            int savedEng = _engine;
+            int savedTyr = _tyres;
+            int savedSpr = _springs;
+            int savedBod = _body;
+            float savedYaw = _turntableYaw;
+
+            Hide();
+            if (applyWorldLook != null) applyWorldLook();
+            RealLook.BeginMenu();
+
+            Show(savedScene, savedVehicle, savedPaint, savedRider, savedEng, savedTyr, savedSpr, savedBod);
+            _turntableYaw = savedYaw;
+            if (_turntableRoot != null)
+                _turntableRoot.localRotation = Quaternion.Euler(0f, _turntableYaw, 0f);
+            ApplyToCamera(camera, follow);
         }
 
         /// <summary>
@@ -589,6 +672,7 @@ namespace CartoonRacer
         {
             IsVisible = false;
             _hasState = false;
+            _builtReal = false;
             _hasProjection = false;
             _hasMachineHull = false;
             _framedAspect = -1f;
@@ -598,6 +682,7 @@ namespace CartoonRacer
             for (int i = 0; i < _bounceTargets.Length; i++)
                 _bounceTargets[i] = null;
 
+            DestroyRealStageExtras();
             RestoreBoundCamera();
             RestoreEnvironment();
 
@@ -626,6 +711,52 @@ namespace CartoonRacer
             DestroyOwnedMesh(ref _standMesh);
             DestroyOwnedMesh(ref _machineBlobMesh);
             DestroyOwnedMesh(ref _riderBlobMesh);
+            DestroyRealOwnedMeshes();
+        }
+
+        void DestroyRealOwnedMeshes()
+        {
+            for (int i = 0; i < _realOwnedMeshes.Count; i++)
+            {
+                if (_realOwnedMeshes[i] != null)
+                    Build.SafeDestroy(_realOwnedMeshes[i]);
+            }
+            _realOwnedMeshes.Clear();
+        }
+
+        void DestroyRealStageExtras()
+        {
+            if (_realVolumeGo != null)
+            {
+                Build.SafeDestroy(_realVolumeGo);
+                _realVolumeGo = null;
+                _realVolume = null;
+            }
+            if (_realVolumeProfile != null)
+            {
+                if (_realVolumeProfile.components != null)
+                {
+                    for (int i = 0; i < _realVolumeProfile.components.Count; i++)
+                    {
+                        if (_realVolumeProfile.components[i] != null)
+                            Build.SafeDestroy(_realVolumeProfile.components[i]);
+                    }
+                    _realVolumeProfile.components.Clear();
+                }
+                Build.SafeDestroy(_realVolumeProfile);
+                _realVolumeProfile = null;
+            }
+            if (_realProbeGo != null)
+            {
+                Build.SafeDestroy(_realProbeGo);
+                _realProbeGo = null;
+                _realProbe = null;
+            }
+            if (_realSkyMat != null)
+            {
+                Build.SafeDestroy(_realSkyMat);
+                _realSkyMat = null;
+            }
         }
 
         static void DestroyOwnedMesh(ref Mesh mesh)
@@ -662,9 +793,19 @@ namespace CartoonRacer
                 _sceneryRoot = null;
             }
             DestroyOwnedMesh(ref _extensionMesh);
+            DestroyRealOwnedMeshes();
 
             _sceneryRoot = Build.Empty("Scenery", _stageRoot.transform, Vector3.zero);
             Transform root = _sceneryRoot.transform;
+
+            if (_builtReal)
+            {
+                if (scene == Scene.Garage)
+                    RealStage.BuildGarage(root, tier, _realOwnedMeshes);
+                else
+                    RealStage.BuildPaddock(root, tier, _realOwnedMeshes);
+                return;
+            }
 
             string setName = scene == Scene.Menu ? "Set_paddock" : "Set_garage";
             bool hi = tier >= LookTier.Best;
@@ -947,6 +1088,9 @@ namespace CartoonRacer
             _savedSnow = Shader.GetGlobalFloat(PropSnowCover);
             _savedSkyTop = Shader.GetGlobalColor(PropGlobalSkyTop);
             _savedSkyHorizon = Shader.GetGlobalColor(PropGlobalSkyHorizon);
+            _savedRealSkyYaw = Shader.GetGlobalFloat(PropRealSkyYaw);
+            _savedRealSkyGrade = Shader.GetGlobalVector(PropRealSkyGrade);
+            _savedRealSkyTex = Shader.GetGlobalTexture(PropRealSky);
 
             // Prevent active race weather or ambient particles from raining into the stage.
             _suppressedWeatherFx = null;
@@ -985,6 +1129,13 @@ namespace CartoonRacer
 
         void ApplyStageAtmosphereAndLights(Scene scene, LookTier tier)
         {
+            if (_builtReal && tier != LookTier.Classic)
+            {
+                ApplyRealStageAtmosphereAndLights(scene, tier);
+                return;
+            }
+
+            DestroyRealStageExtras();
             bool isMenu = scene == Scene.Menu;
             bool isLight = tier == LookTier.Classic;
 
@@ -1091,6 +1242,295 @@ namespace CartoonRacer
             }
         }
 
+        void ApplyRealStageAtmosphereAndLights(Scene scene, LookTier tier)
+        {
+            bool isMenu = scene == Scene.Menu;
+
+            Shader.SetGlobalFloat(PropWet, 0f);
+            Shader.SetGlobalFloat(PropPuddle, 0f);
+            Shader.SetGlobalFloat(PropRain, 0f);
+            Shader.SetGlobalFloat(PropSnowCover, 0f);
+
+            if (_lightsRoot != null)
+            {
+                DetachAndDestroy(_lightsRoot);
+                _lightsRoot = null;
+                if (_keyLightOwned)
+                {
+                    _keyLight = null;
+                    _keyLightOwned = false;
+                }
+                _rimLight = null;
+                _fillLight = null;
+            }
+            _lightsRoot = Build.Empty("Lights", _stageRoot.transform, Vector3.zero);
+            Transform lRoot = _lightsRoot.transform;
+
+            if (_savedSun.Light != null)
+            {
+                _keyLight = _savedSun.Light;
+                _keyLightOwned = false;
+            }
+            else
+            {
+                var keyGo = Build.Empty("StageKeyLight", lRoot, Vector3.zero);
+                _keyLight = keyGo.AddComponent<Light>();
+                _keyLight.type = LightType.Directional;
+                _keyLightOwned = true;
+            }
+            _keyLight.enabled = true;
+            _keyLight.useColorTemperature = false;
+            _keyLight.shadows = LightShadows.Soft;
+            _keyLight.shadowBias = 0.012f;
+            _keyLight.shadowNormalBias = 0.06f;
+            RenderSettings.sun = _keyLight;
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
+
+            if (isMenu)
+            {
+                // Early-summer club-race meadow paddock: RealSky_Clear photo sky, soft morning sun from front-left,
+                // cool sky shadows, gentle horizon haze blending the rolling hills seamlessly into the sky.
+                Quaternion sunRot = Quaternion.Euler(43.0f, 38.0f, 0f);
+                Vector3 toSun = -(sunRot * Vector3.forward);
+                _keyLight.transform.rotation = sunRot;
+                _keyLight.color = new Color(1.00f, 0.95f, 0.84f);
+                _keyLight.intensity = 2.05f;
+                _keyLight.shadowStrength = 0.80f;
+
+                Color skyTop = new Color(0.24f, 0.56f, 0.88f);
+                Color skyHor = RealPaddockHorizon;
+                Color skyBot = new Color(0.32f, 0.42f, 0.24f);
+
+                RenderSettings.ambientSkyColor = new Color(0.48f, 0.65f, 0.88f) * 0.78f;
+                RenderSettings.ambientEquatorColor = new Color(0.64f, 0.68f, 0.62f) * 0.78f;
+                RenderSettings.ambientGroundColor = new Color(0.38f, 0.42f, 0.28f) * 0.78f;
+
+                RenderSettings.fog = true;
+                RenderSettings.fogMode = FogMode.Linear;
+                RenderSettings.fogColor = skyHor;
+                RenderSettings.fogStartDistance = 58f;
+                RenderSettings.fogEndDistance = 245f;
+
+                EnsureRealSkyMaterial();
+                if (_realSkyMat != null)
+                {
+                    _realSkyMat.SetColor(PropTopColor, skyTop);
+                    _realSkyMat.SetColor(PropHorizonColor, skyHor);
+                    _realSkyMat.SetColor(PropBottomColor, skyBot);
+                    _realSkyMat.SetFloat(PropHorizonSharpness, 3.6f);
+                    _realSkyMat.SetVector(PropSunDirection, new Vector4(toSun.x, toSun.y, toSun.z, 0f));
+                    _realSkyMat.SetColor(PropSunColor, new Color(1.00f, 0.96f, 0.88f));
+                    _realSkyMat.SetFloat(PropSunSize, 0.048f);
+                    _realSkyMat.SetColor(PropCloudColor, new Color(0.98f, 0.98f, 0.98f));
+                    _realSkyMat.SetFloat(PropCloudCover, 0.26f);
+                    _realSkyMat.SetFloat(PropCloudScale, 2.5f);
+                    _realSkyMat.SetFloat(PropCloudSpeed, 0.016f);
+                    _realSkyMat.SetFloat(PropOvercast, 0f);
+                    _realSkyMat.SetFloat(PropLightningFlash, 0f);
+                    _realSkyMat.SetFloat(PropBelowDetail, 0f);
+                    _realSkyMat.SetColor(PropBelowAccentColor, skyBot);
+                    _realSkyMat.SetFloat(PropPhotoSky, 1f);
+                    RenderSettings.skybox = _realSkyMat;
+                }
+
+                if (RealLook.Sky != null)
+                    Shader.SetGlobalTexture(PropRealSky, RealLook.Sky);
+                float sunAzU = Mathf.Atan2(toSun.x, toSun.z) / (2f * Mathf.PI);
+                Shader.SetGlobalFloat(PropRealSkyYaw, Mathf.Repeat(0.600f - sunAzU, 1f));
+                Shader.SetGlobalVector(PropRealSkyGrade, new Vector4(0.08f, 0.50f, 10f / 90f, 0f));
+                Shader.SetGlobalColor(PropGlobalSkyTop, new Color(skyTop.r, skyTop.g, skyTop.b, 1f));
+                Shader.SetGlobalColor(PropGlobalSkyHorizon, new Color(skyHor.r, skyHor.g, skyHor.b, 1f));
+            }
+            else
+            {
+                // Old brick workshop in morning light: one soft directional key from the left steel window
+                // side with soft shadows, warm floor/brick bounce, cool sky fill, NO hard white rim.
+                _keyLight.transform.rotation = Quaternion.LookRotation(
+                    new Vector3(0.72f, -0.54f, 0.43f).normalized, Vector3.up);
+                _keyLight.color = new Color(1.00f, 0.91f, 0.76f);
+                _keyLight.intensity = 1.82f;
+                _keyLight.shadowStrength = 0.78f;
+
+                RenderSettings.ambientSkyColor = new Color(0.46f, 0.56f, 0.72f);
+                RenderSettings.ambientEquatorColor = new Color(0.56f, 0.50f, 0.43f);
+                RenderSettings.ambientGroundColor = new Color(0.42f, 0.36f, 0.29f);
+                RenderSettings.fog = false;
+                RenderSettings.skybox = null;
+
+                // Subtle cool-sky shadow-side fill so black rubber tyres still show sidewall & tread detail.
+                var fillGo = Build.Empty("WindowCoolFill", lRoot, new Vector3(4.6f, 2.3f, -3.8f));
+                _fillLight = fillGo.AddComponent<Light>();
+                _fillLight.type = LightType.Point;
+                _fillLight.color = new Color(0.76f, 0.86f, 1.00f);
+                _fillLight.intensity = 6.2f;
+                _fillLight.range = 16f;
+                _fillLight.shadows = LightShadows.None;
+
+                // Bind black sky inside the enclosed brick workshop so Crafted.shader's SampleRealEnv
+                // switches to 100% live ReflectionProbe (clear reflections of brick walls, sunlit windows & lamps).
+                Shader.SetGlobalTexture(PropRealSky, Texture2D.blackTexture);
+                Shader.SetGlobalVector(PropRealSkyGrade, Vector4.zero);
+                Shader.SetGlobalColor(PropGlobalSkyTop, new Color(0.54f, 0.50f, 0.44f, 1f));
+                Shader.SetGlobalColor(PropGlobalSkyHorizon, new Color(0.46f, 0.40f, 0.34f, 1f));
+            }
+
+            ApplyRealStageVolume(isMenu, tier);
+        }
+
+        void EnsureRealSkyMaterial()
+        {
+            if (_realSkyMat != null) return;
+            var template = Resources.Load<Material>("CRMats/CR_Sky");
+            if (template != null)
+            {
+                _realSkyMat = new Material(template) { name = "CR_StageSky_Runtime" };
+                return;
+            }
+            Shader sh = Shader.Find("CartoonRacer/GradientSky");
+            if (sh != null)
+                _realSkyMat = new Material(sh) { name = "CR_StageSky_Runtime" };
+        }
+
+        void ApplyRealStageVolume(bool isMenu, LookTier tier)
+        {
+            if (_realVolumeGo == null || _realVolume == null)
+            {
+                _realVolumeGo = new GameObject("CR_StageLookVolume");
+                _realVolumeGo.transform.SetParent(_stageRoot.transform, false);
+                _realVolume = _realVolumeGo.AddComponent<Volume>();
+                _realVolume.isGlobal = true;
+                _realVolume.weight = 1f;
+                _realVolume.priority = 20f; // overrides WorldLook's priority 10 while stage is visible
+                VolumeManager.instance.Unregister(_realVolume);
+                VolumeManager.instance.Register(_realVolume);
+            }
+
+            if (_realVolumeProfile == null)
+            {
+                _realVolumeProfile = ScriptableObject.CreateInstance<VolumeProfile>();
+                _realVolumeProfile.name = "CR_StageLookProfile_Runtime";
+            }
+
+            _realVolume.sharedProfile = _realVolumeProfile;
+            _realVolume.enabled = true;
+
+            bool highQuality = tier == LookTier.Best;
+
+            Tonemapping tm = GetOrAddVolumeComp<Tonemapping>(_realVolumeProfile);
+            tm.active = true;
+            tm.mode.overrideState = true;
+            tm.mode.value = TonemappingMode.ACES;
+
+            // Natural exposure so white overalls never burn out and black tyres still show tread.
+            ColorAdjustments ca = GetOrAddVolumeComp<ColorAdjustments>(_realVolumeProfile);
+            ca.active = true;
+            ca.postExposure.overrideState = true;
+            ca.postExposure.value = isMenu ? 0.06f : 0.08f;
+            ca.contrast.overrideState = true;
+            ca.contrast.value = isMenu ? 6f : 5f;
+            ca.saturation.overrideState = true;
+            ca.saturation.value = -2f;
+            ca.colorFilter.overrideState = true;
+            ca.colorFilter.value = Color.white;
+
+            WhiteBalance wb = GetOrAddVolumeComp<WhiteBalance>(_realVolumeProfile);
+            wb.active = true;
+            wb.temperature.overrideState = true;
+            wb.temperature.value = isMenu ? 1f : 2f;
+            wb.tint.overrideState = true;
+            wb.tint.value = 0f;
+
+            // High threshold + minimal scatter -> zero bloom haze over overalls, paint or windows.
+            Bloom bl = GetOrAddVolumeComp<Bloom>(_realVolumeProfile);
+            bl.active = true;
+            bl.threshold.overrideState = true;
+            bl.threshold.value = 1.48f;
+            bl.intensity.overrideState = true;
+            bl.intensity.value = 0.09f;
+            bl.scatter.overrideState = true;
+            bl.scatter.value = 0.52f;
+            bl.tint.overrideState = true;
+            bl.tint.value = Color.white;
+            bl.highQualityFiltering.overrideState = true;
+            bl.highQualityFiltering.value = highQuality;
+            bl.downscale.overrideState = true;
+            bl.downscale.value = highQuality ? BloomDownscaleMode.Half : BloomDownscaleMode.Quarter;
+
+            Vignette vig = GetOrAddVolumeComp<Vignette>(_realVolumeProfile);
+            vig.active = true;
+            vig.color.overrideState = true;
+            vig.color.value = isMenu ? new Color(0.06f, 0.09f, 0.10f) : new Color(0.08f, 0.07f, 0.06f);
+            vig.intensity.overrideState = true;
+            vig.intensity.value = isMenu ? 0.10f : 0.12f;
+            vig.smoothness.overrideState = true;
+            vig.smoothness.value = 0.50f;
+            vig.rounded.overrideState = true;
+            vig.rounded.value = false;
+        }
+
+        static T GetOrAddVolumeComp<T>(VolumeProfile profile) where T : VolumeComponent
+        {
+            T comp;
+            if (!profile.TryGet(out comp) || comp == null)
+                comp = profile.Add<T>(true);
+            return comp;
+        }
+
+        void RenderRealStageReflectionProbe(Scene scene, LookTier tier)
+        {
+            if (!QualitySettings.realtimeReflectionProbes || _stageRoot == null)
+            {
+                if (_realProbeGo != null)
+                {
+                    Build.SafeDestroy(_realProbeGo);
+                    _realProbeGo = null;
+                    _realProbe = null;
+                }
+                return;
+            }
+
+            if (_realProbeGo == null || _realProbe == null)
+            {
+                _realProbeGo = new GameObject("CR_StageReflectionProbe");
+                _realProbeGo.transform.SetParent(_stageRoot.transform, false);
+                _realProbe = _realProbeGo.AddComponent<ReflectionProbe>();
+            }
+
+            bool isMenu = scene == Scene.Menu;
+            _realProbeGo.transform.localPosition = new Vector3(0f, isMenu ? 1.85f : 1.35f, 0f);
+            _realProbe.mode = ReflectionProbeMode.Realtime;
+            _realProbe.refreshMode = ReflectionProbeRefreshMode.ViaScripting;
+            _realProbe.timeSlicingMode = ReflectionProbeTimeSlicingMode.AllFacesAtOnce;
+            _realProbe.resolution = tier >= LookTier.Best ? 256 : 128;
+            _realProbe.clearFlags = isMenu ? ReflectionProbeClearFlags.Skybox : ReflectionProbeClearFlags.SolidColor;
+            _realProbe.backgroundColor = isMenu ? RealPaddockHorizon : new Color(0.32f, 0.28f, 0.24f);
+            _realProbe.cullingMask = ~0;
+            _realProbe.boxProjection = !isMenu;
+            _realProbe.center = Vector3.zero;
+            _realProbe.size = isMenu ? new Vector3(44f, 20f, 44f) : new Vector3(22f, 12f, 34f);
+            _realProbe.nearClipPlane = 0.25f;
+            _realProbe.farClipPlane = isMenu ? 220f : 42f;
+            _realProbe.importance = 20; // overrides WorldLook's probe at the stage
+            _realProbe.intensity = 1f;
+
+            // Hide hero machine & standing rider during synchronous probe bake so the car reflects
+            // the actual brick workshop / sunlit windows / meadow sky, never itself.
+            bool turnWasActive = _turntableRoot != null && _turntableRoot.gameObject.activeSelf;
+            bool riderWasActive = _riderRoot != null && _riderRoot.gameObject.activeSelf;
+            if (turnWasActive) _turntableRoot.gameObject.SetActive(false);
+            if (riderWasActive) _riderRoot.gameObject.SetActive(false);
+            try
+            {
+                _realProbe.RenderProbe();
+            }
+            finally
+            {
+                if (turnWasActive && _turntableRoot != null) _turntableRoot.gameObject.SetActive(true);
+                if (riderWasActive && _riderRoot != null) _riderRoot.gameObject.SetActive(true);
+            }
+        }
+
         void RestoreEnvironment()
         {
             if (!_envCaptured) return;
@@ -1126,6 +1566,13 @@ namespace CartoonRacer
             Shader.SetGlobalFloat(PropSnowCover, _savedSnow);
             Shader.SetGlobalColor(PropGlobalSkyTop, _savedSkyTop);
             Shader.SetGlobalColor(PropGlobalSkyHorizon, _savedSkyHorizon);
+            Shader.SetGlobalFloat(PropRealSkyYaw, _savedRealSkyYaw);
+            Shader.SetGlobalVector(PropRealSkyGrade, _savedRealSkyGrade);
+            if (RealLook.Sky != null)
+                Shader.SetGlobalTexture(PropRealSky, RealLook.Sky);
+            else if (_savedRealSkyTex != null)
+                Shader.SetGlobalTexture(PropRealSky, _savedRealSkyTex);
+            _savedRealSkyTex = null;
 
             if (_suppressedWeatherFx != null)
             {
@@ -1289,6 +1736,8 @@ namespace CartoonRacer
             if (_machineVisual == null) return;
             DetachExistingUpgradeRoots(_machineVisual.transform);
             UpgradeParts.Apply(_machineVisual, engine, tyres, springs, body);
+            if (_builtReal && _machineVisual.CraftedBody)
+                _machineVisual.SetBodyColor(Palette.BodyColor(_paintIndex));
         }
 
         static void DetachExistingUpgradeRoots(Transform node)
@@ -2676,7 +3125,9 @@ namespace CartoonRacer
 
         static RiderRig TryCreateStandingShowcaseRig(Transform parent, string riderId, bool hi, bool isLight)
         {
-            CraftedAsset asset = CraftedAsset.Load(RiderCatalog.AssetName(riderId, hi));
+            CraftedAsset asset = isLight
+                ? CraftedAsset.Load(RiderCatalog.AssetName(riderId, hi))
+                : RiderCatalog.LoadAsset(riderId, hi);
             if (asset == null) return null;
 
             var rigGo = Build.Empty("RiderRig", parent, Vector3.zero);
@@ -2979,16 +3430,19 @@ namespace CartoonRacer
             _curHeadRoll = Mathf.Lerp(_curHeadRoll, targetHeadRoll, lookSmooth);
             _curChestYaw = Mathf.Lerp(_curChestYaw, targetChestYaw, lookSmooth);
             _curChestPitch = Mathf.Lerp(_curChestPitch, targetChestPitch, lookSmooth);
-            float targetChestRoll = -4.8f - sway * 0.9f + _fistBlend * 3.5f;
+            float targetChestRoll = _builtReal
+                ? (-3.8f - sway * 0.6f + _fistBlend * 3.0f)
+                : (-4.8f - sway * 0.9f + _fistBlend * 3.5f);
             _curChestRoll = Mathf.Lerp(_curChestRoll, targetChestRoll, lookSmooth);
 
             // 1. Contrapposto weight shift onto right leg (+X in rider space) + breathing.
+            // Keep the classic cartoon stance untouched when real look is off.
             float legLen = _rider.LegR.Valid ? (_rider.LegR.UpperLen + _rider.LegR.LowerLen) : 0.78f;
-            float baseHipDrop = -Mathf.Clamp(legLen * 0.038f, 0.022f, 0.044f);
-            float hipShiftX = 0.054f + sway * 0.008f;
-            float hipDropY = baseHipDrop + breath * 0.006f + _fistBlend * 0.012f;
+            float baseHipDrop = -Mathf.Clamp(legLen * (_builtReal ? 0.032f : 0.038f), 0.020f, 0.044f);
+            float hipShiftX = _builtReal ? (0.044f + sway * 0.006f) : (0.054f + sway * 0.008f);
+            float hipDropY = baseHipDrop + breath * (_builtReal ? 0.004f : 0.006f) + _fistBlend * 0.012f;
             float hipShiftZ = 0.008f;
-            float hipRoll = 5.2f + sway * 0.8f;
+            float hipRoll = _builtReal ? (4.2f + sway * 0.6f) : (5.2f + sway * 0.8f);
 
             if (_rider.Hips != null)
             {
@@ -3013,11 +3467,11 @@ namespace CartoonRacer
             }
 
             if (_rider.ClavL != null)
-                _rider.ClavL.localRotation = Quaternion.Euler(0f, 0f, breath * 1.4f - 2.5f);
+                _rider.ClavL.localRotation = Quaternion.Euler(0f, 0f, breath * (_builtReal ? 0.9f : 1.4f) - (_builtReal ? 3.2f : 2.5f));
             if (_rider.ClavR != null)
             {
                 float rLift = _waveBlend * 14f + _fistBlend * 12f;
-                _rider.ClavR.localRotation = Quaternion.Euler(-_fistBlend * 6f, 0f, -breath * 1.4f + 2.5f + rLift);
+                _rider.ClavR.localRotation = Quaternion.Euler(-_fistBlend * 6f, 0f, -breath * (_builtReal ? 0.9f : 1.4f) + 2.5f + rLift);
             }
 
             // 3. Neck & head gaze.
@@ -3045,9 +3499,9 @@ namespace CartoonRacer
             if (_rider.LegL.Valid)
             {
                 Vector3 footLTarget = rigSpace.TransformPoint(new Vector3(
-                    _rider.FootLBindLocal.x - 0.042f,
+                    _rider.FootLBindLocal.x - (_builtReal ? 0.052f : 0.042f),
                     _rider.FootLBindLocal.y,
-                    _rider.FootLBindLocal.z + 0.098f));
+                    _rider.FootLBindLocal.z + (_builtReal ? 0.112f : 0.098f)));
                 Vector3 kneeLPole = rigSpace.TransformDirection(new Vector3(-0.22f, 0.08f, 1.00f).normalized);
                 SolveTwoBoneLimb(in _rider.LegL, footLTarget, kneeLPole, scale);
                 _rider.LegL.End.rotation = rigSpace.rotation * Quaternion.Euler(0f, -16f, 0f);
@@ -3062,16 +3516,17 @@ namespace CartoonRacer
             {
                 float reachL = (_rider.ArmL.UpperLen + _rider.ArmL.LowerLen) * scale;
                 Vector3 shL = _rider.ArmL.Upper.position;
-                Vector3 idleHandL = shL
-                    - right * (0.15f * reachL)
-                    - up * ((0.90f - breath * 0.015f) * reachL)
-                    + fwd * (0.14f * reachL);
+                Vector3 idleHandL = _builtReal
+                    ? shL - right * (0.11f * reachL) - up * ((0.875f - breath * 0.010f) * reachL) + fwd * (0.11f * reachL)
+                    : shL - right * (0.15f * reachL) - up * ((0.90f - breath * 0.015f) * reachL) + fwd * (0.14f * reachL);
                 Vector3 fistHandL = shL
                     - right * (0.18f * reachL)
                     - up * (0.76f * reachL)
                     + fwd * (0.28f * reachL);
                 Vector3 targetL = Vector3.Lerp(idleHandL, fistHandL, _fistBlend);
-                Vector3 poleL = (-right * 0.72f - up * 0.25f - fwd * 0.65f).normalized;
+                Vector3 poleL = _builtReal
+                    ? (-right * 0.44f - up * 0.34f - fwd * 0.83f).normalized
+                    : (-right * 0.72f - up * 0.25f - fwd * 0.65f).normalized;
                 SolveTwoBoneLimb(in _rider.ArmL, targetL, poleL, scale);
             }
 
@@ -3080,11 +3535,12 @@ namespace CartoonRacer
                 float reachR = (_rider.ArmR.UpperLen + _rider.ArmR.LowerLen) * scale;
                 Vector3 shR = _rider.ArmR.Upper.position;
 
-                Vector3 idleHandR = shR
-                    + right * (0.14f * reachR)
-                    - up * ((0.91f - breath * 0.015f) * reachR)
-                    + fwd * (0.13f * reachR);
-                Vector3 idlePoleR = (right * 0.72f - up * 0.25f - fwd * 0.65f).normalized;
+                Vector3 idleHandR = _builtReal
+                    ? shR + right * (0.09f * reachR) - up * ((0.885f - breath * 0.010f) * reachR) + fwd * (0.10f * reachR)
+                    : shR + right * (0.14f * reachR) - up * ((0.91f - breath * 0.015f) * reachR) + fwd * (0.13f * reachR);
+                Vector3 idlePoleR = _builtReal
+                    ? (right * 0.42f - up * 0.34f - fwd * 0.84f).normalized
+                    : (right * 0.72f - up * 0.25f - fwd * 0.65f).normalized;
 
                 float waveOsc = Mathf.Sin(_gestureTimer * 9.6f);
                 Vector3 waveHandR = shR
@@ -3450,8 +3906,11 @@ namespace CartoonRacer
 
             _boundCamera.transform.SetPositionAndRotation(CameraPose.position, CameraPose.rotation);
             _boundCamera.fieldOfView = StageCameraFov;
-            _boundCamera.clearFlags = CameraClearFlags.SolidColor;
-            _boundCamera.backgroundColor = _scene == Scene.Menu ? MenuSkyColor : GarageSkyColor;
+            bool usePhotoSky = _builtReal && _scene == Scene.Menu && _realSkyMat != null;
+            _boundCamera.clearFlags = usePhotoSky ? CameraClearFlags.Skybox : CameraClearFlags.SolidColor;
+            _boundCamera.backgroundColor = usePhotoSky
+                ? RealPaddockHorizon
+                : (_scene == Scene.Menu ? MenuSkyColor : GarageSkyColor);
 
             if (_hasProjection)
                 _boundCamera.projectionMatrix = _cameraProjection;

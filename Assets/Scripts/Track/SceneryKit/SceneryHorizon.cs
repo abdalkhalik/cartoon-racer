@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -14,6 +15,8 @@ namespace CartoonRacer
                                        TrackField field, Material sceneryMat)
         {
             if (field == null) return null;
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return BuildRealHorizon(sceneryRoot, def, field, sceneryMat);
             if (def.Theme == TrackTheme.Riverside)
                 return BuildRiversideSkyline(sceneryRoot, def, field, sceneryMat);
             if (def.Theme == TrackTheme.SunnyMeadow || def.Theme == TrackTheme.Forest
@@ -1718,6 +1721,2953 @@ namespace CartoonRacer
         static Color ScaleGemRgb(Color c, float mul)
         {
             return new Color(Mathf.Clamp01(c.r * mul), Mathf.Clamp01(c.g * mul), Mathf.Clamp01(c.b * mul), 1f);
+        }
+
+        // =====================================================================================
+        //  REAL-LOOK ALL-WORLD HORIZONS (POLAR SMOOTH-NORMAL TERRAIN RINGS, WARPED 6-OCTAVE
+        //  RIDGED MULTIFRACTAL + FALL-LINE EROSION GULLIES, ALPHA-CUT LEAF TREELINES,
+        //  MULTI-DEPTH FACTORY & NIGHT CITY SKYLINES, STRICT <= 34K VERTEX BUDGET)
+        // =====================================================================================
+
+        static GameObject BuildRealHorizon(Transform sceneryRoot, TrackDefinition def,
+                                           TrackField field, Material sceneryMat)
+        {
+            bool usePhotoSky = RealLook.Active && RealLook.Sky != null && def.Theme != TrackTheme.Mine;
+            if (usePhotoSky)
+                HidePhotoSkyDoubles(sceneryRoot);
+
+            Vector3 mid = field.TrackMid;
+            float halfSpanX = (field.TrackMax.x - field.TrackMin.x) * 0.5f;
+            float halfSpanZ = (field.TrackMax.z - field.TrackMin.z) * 0.5f;
+
+            float innerRx = Mathf.Clamp(halfSpanX + 195f, 345f, 445f);
+            float innerRz = Mathf.Clamp(halfSpanZ + 205f, 335f, 435f);
+            float outerRx = innerRx + 88f;
+            float outerRz = innerRz + 88f;
+
+            int seed = (def.Name != null ? def.Name.GetHashCode() : 41) ^ ((int)def.Theme * 7919);
+
+            // Riverside stays strictly unchanged (exact same code path and helpers as before).
+            if (def.Theme == TrackTheme.Riverside)
+            {
+                var rivBuilder = new SceneryMeshBuilder();
+                BuildRealRiversideSkyline(rivBuilder, mid, field.SlabTopY - 4f, innerRx, innerRz, outerRx, outerRz, seed);
+                rivBuilder.Surface = RealLook.None;
+                rivBuilder.SurfaceShade = 0f;
+
+                Mesh rivMesh = rivBuilder.ToMesh("HorizonRing_Real_" + def.Theme);
+                var rivGo = CartoonRacer.Build.MeshObject("HorizonRing", sceneryRoot, rivMesh, RealLook.Surface(), false);
+                rivGo.isStatic = true;
+                var rivMr = rivGo.GetComponent<MeshRenderer>();
+                if (rivMr != null)
+                {
+                    rivMr.shadowCastingMode = ShadowCastingMode.Off;
+                    rivMr.receiveShadows = false;
+                }
+                return rivGo;
+            }
+
+            bool isBest = LookSettings.Current == LookTier.Best;
+            int cols = isBest ? 320 : 200;
+            float baseY = field.SlabTopY - 10f;
+
+            Color skyHor = GetRealSkyHorizonColor(def);
+            Color hazeCol = new Color(skyHor.r * 0.75f, skyHor.g * 0.75f, skyHor.b * 0.75f, 1f);
+
+            // Near foot starts 60-90 m behind the main scenery edge (~halfSpan + 145..160 m)
+            // while keeping far crests comfortably inside camera farClipPlane (600 m).
+            float nearRx = Mathf.Clamp(halfSpanX + 145f, 315f, 385f);
+            float nearRz = Mathf.Clamp(halfSpanZ + 150f, 305f, 375f);
+
+            var acc = new HorizonMeshAccum(isBest ? 24000 : 16000, isBest ? 120000 : 75000);
+            HorizonMeshAccum glowAcc = null;
+            Color glowCol = Color.white;
+            float glowStr = 1.45f;
+
+            switch (def.Theme)
+            {
+                case TrackTheme.SunnyMeadow:
+                    BuildRealMeadowHorizon(acc, def, mid, baseY, nearRx, nearRz, cols, skyHor, hazeCol, seed);
+                    break;
+
+                case TrackTheme.Farm:
+                    BuildRealFarmHorizon(acc, mid, baseY, nearRx, nearRz, cols, skyHor, hazeCol, seed);
+                    break;
+
+                case TrackTheme.Forest:
+                    BuildRealForestHorizon(acc, mid, baseY, halfSpanX, halfSpanZ, cols, isBest, skyHor, hazeCol, seed);
+                    break;
+
+                case TrackTheme.Swamp:
+                    BuildRealSwampHorizon(acc, mid, baseY, halfSpanX, halfSpanZ, cols, isBest, skyHor, hazeCol, seed);
+                    break;
+
+                case TrackTheme.Dunes:
+                    BuildRealDunesHorizon(acc, mid, baseY, nearRx, nearRz, cols, skyHor, hazeCol, seed);
+                    break;
+
+                case TrackTheme.Beach:
+                    BuildRealBeachHorizon(acc, mid, field.SlabTopY - 0.68f, halfSpanX, halfSpanZ, cols, skyHor, hazeCol, seed);
+                    break;
+
+                case TrackTheme.Mesa:
+                    BuildRealMesaHorizon(acc, mid, baseY, nearRx, nearRz, cols, skyHor, hazeCol, seed);
+                    break;
+
+                case TrackTheme.Glacier:
+                    BuildRealGlacierHorizonV2(acc, mid, baseY, nearRx, nearRz, cols, skyHor, hazeCol, seed);
+                    break;
+
+                case TrackTheme.Volcano:
+                    glowAcc = new HorizonMeshAccum(512, 1024);
+                    glowCol = new Color(0.98f, 0.34f, 0.07f);
+                    glowStr = 2.15f;
+                    BuildRealVolcanoHorizonV2(acc, glowAcc, mid, baseY, halfSpanX, halfSpanZ, cols, skyHor, hazeCol, seed);
+                    break;
+
+                case TrackTheme.RobotFactory:
+                    glowAcc = new HorizonMeshAccum(2200, 3400);
+                    glowCol = Color.white;
+                    glowStr = def.Name == "Neon Moto GP" ? 1.50f : 1.30f;
+                    BuildRealFactorySkylineV2(acc, glowAcc, def, mid, field.SlabTopY - 6f, halfSpanX, halfSpanZ, isBest, skyHor, hazeCol, seed);
+                    break;
+
+                case TrackTheme.NeonCity:
+                    glowAcc = new HorizonMeshAccum(isBest ? 15000 : 10000, isBest ? 23000 : 15000);
+                    glowCol = Color.white;
+                    glowStr = 1.48f;
+                    BuildRealNightCitySkylineV2(acc, glowAcc, mid, field.SlabTopY - 6f, halfSpanX, halfSpanZ, isBest, skyHor, hazeCol, seed);
+                    break;
+
+                case TrackTheme.Mine:
+                    BuildRealMineHorizonV2(acc, mid, baseY, halfSpanX, halfSpanZ, cols, seed);
+                    break;
+
+                case TrackTheme.CandyCanyon:
+                    BuildRealCandyHorizonV2(acc, mid, baseY, nearRx, nearRz, cols, skyHor, hazeCol, seed);
+                    break;
+
+                default:
+                    BuildRealDefaultHorizon(acc, mid, baseY, nearRx, nearRz, cols, skyHor, hazeCol, seed);
+                    break;
+            }
+
+            Material realMat = RealLook.Surface();
+            Mesh mesh = acc.ToMesh("HorizonRing_Real_" + def.Theme);
+            var go = CartoonRacer.Build.MeshObject("HorizonRing", sceneryRoot, mesh, realMat, false);
+            go.isStatic = true;
+            var mr = go.GetComponent<MeshRenderer>();
+            if (mr != null)
+            {
+                RealMesh.SetMaterials(mr, mesh, realMat);
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+            }
+
+            if (glowAcc != null && glowAcc.TriangleCount > 0)
+            {
+                Material gMat = RealLook.Glow(glowCol, glowStr);
+                Mesh gMesh = glowAcc.ToMesh("HorizonGlow_" + def.Theme);
+                var gGo = CartoonRacer.Build.MeshObject("HorizonGlow_" + def.Theme, go.transform, gMesh, gMat, false);
+                gGo.isStatic = true;
+                var gMr = gGo.GetComponent<MeshRenderer>();
+                if (gMr != null)
+                {
+                    gMr.shadowCastingMode = ShadowCastingMode.Off;
+                    gMr.receiveShadows = false;
+                }
+            }
+
+            return go;
+        }
+
+        static void HidePhotoSkyDoubles(Transform sceneryRoot)
+        {
+            if (sceneryRoot == null) return;
+            var renderers = sceneryRoot.GetComponentsInChildren<MeshRenderer>(true);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                MeshRenderer mr = renderers[i];
+                if (mr == null) continue;
+                string n = mr.gameObject.name;
+                if (n == "Sun" || n == "Moon" || n == "SkySun" || n == "SkyMoon"
+                    || n == "PaintedCloud" || n == "BigCloud" || n == "HorizonCloud")
+                {
+                    mr.enabled = false;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Eroded natural horizon ridge ring using multi-octave ridged noise, drainage couloirs and
+        /// large-tile photo surfaces (via AddQuadWithUV) on inner rings to prevent repetition at distance.
+        /// </summary>
+        static void AddRealRidgedRing(SceneryMeshBuilder b, Vector3 center, float baseY,
+                                      float rx, float rz, int segments,
+                                      float minHeight, float maxHeight, float ridgeDepth,
+                                      float plateauBias, float erosionStrength,
+                                      int surfaceId, float largeTileScale,
+                                      Color lowCol, Color midCol, Color highCol, int seed)
+        {
+            const int rows = 5;
+            var grid = new Vector3[rows, segments];
+            var cols = new Color[rows, segments];
+            var arcU = new float[segments + 1];
+
+            float[] rOff = { -ridgeDepth * 0.48f, -ridgeDepth * 0.14f, 0f, ridgeDepth * 0.45f, ridgeDepth * 0.95f };
+            float[] hMul = { 0.00f, 0.46f, 1.00f, 0.88f, 0.04f };
+            float circum = Mathf.PI * (rx + rz);
+
+            for (int j = 0; j < segments; j++)
+            {
+                float u = j / (float)segments;
+                arcU[j] = u * circum * largeTileScale;
+                float a = u * Mathf.PI * 2f;
+                float ca = Mathf.Cos(a);
+                float sa = Mathf.Sin(a);
+
+                float broad = SceneryNoise.Fbm2D(ca * 2.3f + 9.4f, sa * 2.3f - 6.7f, 3, seed);
+                float ridgeRaw = SceneryNoise.Fbm2D(ca * 5.2f - 4.1f, sa * 5.2f + 7.8f, 3, seed + 53);
+                float sharpRidge = 1.0f - Mathf.Abs(ridgeRaw * 2.0f - 1.0f);
+                sharpRidge *= sharpRidge;
+                float crag = SceneryNoise.Value2D(ca * 12.5f + 2.3f, sa * 12.5f - 5.1f, seed + 109);
+
+                float combined = Mathf.Clamp01(broad * 0.56f + sharpRidge * (0.28f + erosionStrength * 0.22f) + (crag - 0.5f) * 0.18f);
+
+                // Stepped mesa plateaus when plateauBias > 0.
+                float plateau = Mathf.Clamp01((combined - 0.24f) * 2.1f);
+                plateau = plateau < 0.34f ? plateau * 0.62f : (plateau < 0.72f ? 0.56f + (plateau - 0.34f) * 0.22f : 0.92f + (plateau - 0.72f) * 0.26f);
+                float hFactor = Mathf.Lerp(combined, plateau, plateauBias);
+                float peakH = Mathf.Lerp(minHeight, maxHeight, Mathf.Clamp01(hFactor));
+
+                float rJitter = 0.93f + 0.15f * SceneryNoise.Value2D(ca * 4.1f, sa * 4.1f, seed + 173);
+                float radX = rx * rJitter;
+                float radZ = rz * rJitter;
+
+                for (int r = 0; r < rows; r++)
+                {
+                    // Carve eroded drainage gullies along inner flanks.
+                    float gully = (r == 1 || r == 2)
+                        ? (SceneryNoise.Value2D(ca * 9.5f + r * 0.4f, sa * 9.5f - r * 0.3f, seed + 241) - 0.5f) * erosionStrength * 16f
+                        : 0f;
+                    float wx = center.x + ca * (radX + rOff[r] + gully);
+                    float wz = center.z + sa * (radZ + rOff[r] + gully);
+                    float wy = baseY + peakH * hMul[r];
+                    grid[r, j] = new Vector3(wx, wy, wz);
+
+                    Color c = r == 0 ? Palette.Darker(lowCol, 0.10f)
+                            : (r == 1 ? midCol : (r == 2 ? highCol : (r == 3 ? Color.Lerp(highCol, midCol, 0.35f) : lowCol)));
+                    cols[r, j] = c;
+                }
+            }
+            arcU[segments] = circum * largeTileScale;
+
+            b.Surface = surfaceId;
+            b.SurfaceTint = surfaceId > 0 ? 0.32f : 0f;
+            b.SurfaceShade = 0.08f;
+
+            for (int r = 0; r < rows - 1; r++)
+            {
+                for (int j = 0; j < segments; j++)
+                {
+                    int jn = (j + 1) % segments;
+                    Vector3 v00 = grid[r, j], v01 = grid[r, jn], v11 = grid[r + 1, jn], v10 = grid[r + 1, j];
+                    float u0 = arcU[j], u1 = arcU[j + 1];
+                    Vector2 uv00 = new Vector2(u0, (v00.y - baseY) * largeTileScale);
+                    Vector2 uv01 = new Vector2(u1, (v01.y - baseY) * largeTileScale);
+                    Vector2 uv11 = new Vector2(u1, (v11.y - baseY) * largeTileScale);
+                    Vector2 uv10 = new Vector2(u0, (v10.y - baseY) * largeTileScale);
+
+                    Vector3 faceCenter = (v00 + v01 + v10 + v11) * 0.25f;
+                    Vector3 toTrack = new Vector3(center.x - faceCenter.x, 0f, center.z - faceCenter.z).normalized;
+                    Vector3 expected = r < 2 ? (toTrack * 0.72f + Vector3.up * 0.68f) : (-toTrack * 0.60f + Vector3.up * 0.80f);
+                    if (Vector3.Dot(Vector3.Cross(v01 - v00, v11 - v00), expected) >= 0f)
+                        b.AddQuadWithUV(v00, v01, v11, v10, cols[r, j], cols[r, jn], cols[r + 1, jn], cols[r + 1, j], uv00, uv01, uv11, uv10);
+                    else
+                        b.AddQuadWithUV(v00, v10, v11, v01, cols[r, j], cols[r + 1, j], cols[r + 1, jn], cols[r, jn], uv00, uv10, uv11, uv01);
+                }
+            }
+            b.Surface = RealLook.None;
+            b.SurfaceShade = 0f;
+        }
+
+        // Riverside real skyline (kept strictly unchanged).
+        static void BuildRealRiversideSkyline(SceneryMeshBuilder b, Vector3 mid, float baseY,
+                                              float innerRx, float innerRz, float outerRx, float outerRz, int seed)
+        {
+            Color hazeBase  = new Color(0.755f, 0.700f, 0.595f);
+            Color hazeTop   = new Color(0.835f, 0.790f, 0.700f);
+            Color hazeAlt   = new Color(0.795f, 0.745f, 0.645f);
+            Color hazePalm  = new Color(0.560f, 0.615f, 0.535f);
+            Color hazePalmT = new Color(0.655f, 0.695f, 0.625f);
+            Color outerLow  = new Color(0.820f, 0.795f, 0.745f);
+            Color outerHigh = new Color(0.870f, 0.855f, 0.810f);
+
+            const int blocks = 64;
+            for (int i = 0; i < blocks; i++)
+            {
+                float a = (i / (float)blocks) * (Mathf.PI * 2f);
+                float ca = Mathf.Cos(a), sa = Mathf.Sin(a);
+                float rJit = 0.94f + 0.12f * SceneryNoise.Hash(i, 3, seed);
+                Vector3 pos = new Vector3(mid.x + ca * innerRx * rJit, baseY, mid.z + sa * innerRz * rJit);
+                Vector3 inward = new Vector3(-ca, 0f, -sa).normalized;
+                Vector3 tangent = Vector3.Cross(Vector3.up, inward).normalized;
+                bool southRiverVista = sa < -0.10f;
+                if (!southRiverVista && SceneryNoise.Hash(i, 11, seed) < 0.14f) continue;
+
+                float bw = Mathf.Lerp(14f, 34f, SceneryNoise.Hash(i, 17, seed));
+                float bd = Mathf.Lerp(10f, 18f, SceneryNoise.Hash(i, 23, seed));
+                float bh = Mathf.Lerp(9f, southRiverVista ? 19f : 16f, SceneryNoise.Hash(i, 29, seed));
+
+                b.Surface = (i % 2 == 0) ? RealLook.WornPlaster : RealLook.YellowBrick;
+                b.SurfaceTint = 0.22f;
+                b.SurfaceShade = 0.06f;
+                AddFlatHorizonBlock(b, pos, tangent, inward, bw, bh, bd, (i % 2 == 0) ? hazeBase : hazeAlt, hazeTop);
+
+                if (SceneryNoise.Hash(i, 37, seed) > 0.45f)
+                {
+                    float w2 = bw * 0.48f;
+                    float h2 = bh + Mathf.Lerp(2.5f, 5.5f, SceneryNoise.Hash(i, 41, seed));
+                    Vector3 off = tangent * ((i % 2 == 0 ? 1f : -1f) * bw * 0.24f) - inward * 3.5f;
+                    AddFlatHorizonBlock(b, pos + off, tangent, inward, w2, h2, bd * 0.8f, hazeAlt, hazeTop);
+                }
+
+                if (SceneryNoise.Hash(i, 53, seed) > 0.34f)
+                {
+                    b.Surface = RealLook.None;
+                    int palms = 1 + (SceneryNoise.Hash(i, 59, seed) > 0.55f ? 1 : 0);
+                    for (int p = 0; p < palms; p++)
+                    {
+                        float sideOff = (p == 0 ? 1f : -1f) * (bw * 0.52f + 4f + SceneryNoise.Hash(i, 61 + p, seed) * 6f);
+                        Vector3 pp = pos + tangent * sideOff + inward * 6f;
+                        float ph = Mathf.Lerp(16f, 25f, SceneryNoise.Hash(i, 71 + p, seed));
+                        AddHorizonPalmSilhouette(b, pp, tangent, inward, ph, hazePalm, hazePalmT);
+                    }
+                }
+            }
+
+            b.Surface = RealLook.None;
+            AddRealRidgedRing(b, mid, baseY - 2f, outerRx, outerRz, 56, 7f, 15f, 34f,
+                0.78f, 0.25f, RealLook.None, 0.06f, outerLow, outerHigh, outerHigh, seed + 991);
+        }
+
+        // =====================================================================================
+        //  DIRECT SHARED-VERTEX MESH ACCUMULATOR & FAST NOISE FOR REAL HORIZONS
+        // =====================================================================================
+
+        const int TerrainRows = 22;     // rows 0..19 near foot -> crest, rows 20..21 back (stop 2 rows after crest)
+        const int CrestRowIndex = 19;
+        const float NormalDiffStep = 4.0f;
+        const float InvTwoPi = 1f / (Mathf.PI * 2f);
+
+        sealed class HorizonMeshAccum
+        {
+            public readonly List<Vector3> Verts;
+            public readonly List<Vector3> Norms;
+            public readonly List<Color32> Colors;
+            public readonly List<Vector4> Uvs;
+            public readonly List<int> Tris;
+            public List<int> LeafTris;
+
+            public HorizonMeshAccum(int vertCap, int triCap)
+            {
+                Verts = new List<Vector3>(vertCap);
+                Norms = new List<Vector3>(vertCap);
+                Colors = new List<Color32>(vertCap);
+                Uvs = new List<Vector4>(vertCap);
+                Tris = new List<int>(triCap);
+            }
+
+            public int TriangleCount => (Tris.Count + (LeafTris != null ? LeafTris.Count : 0)) / 3;
+
+            public int AddVertex(Vector3 p, Vector3 n, Color32 c, Vector4 uv)
+            {
+                int idx = Verts.Count;
+                Verts.Add(p);
+                Norms.Add(n);
+                Colors.Add(c);
+                Uvs.Add(uv);
+                return idx;
+            }
+
+            public void AddTri(int a, int b, int c)
+            {
+                Tris.Add(a);
+                Tris.Add(b);
+                Tris.Add(c);
+            }
+
+            public void AddSolidQuad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 n,
+                                     Color32 ca, Color32 cb, Color32 cc, Color32 cd,
+                                     Vector4 ua, Vector4 ub, Vector4 uc, Vector4 ud)
+            {
+                int i = Verts.Count;
+                Verts.Add(a); Verts.Add(b); Verts.Add(c); Verts.Add(d);
+                Norms.Add(n); Norms.Add(n); Norms.Add(n); Norms.Add(n);
+                Colors.Add(ca); Colors.Add(cb); Colors.Add(cc); Colors.Add(cd);
+                Uvs.Add(ua); Uvs.Add(ub); Uvs.Add(uc); Uvs.Add(ud);
+                Tris.Add(i); Tris.Add(i + 1); Tris.Add(i + 2);
+                Tris.Add(i); Tris.Add(i + 2); Tris.Add(i + 3);
+            }
+
+            public void AddSolidTri(Vector3 a, Vector3 b, Vector3 c, Vector3 n,
+                                    Color32 ca, Color32 cb, Color32 cc,
+                                    Vector4 ua, Vector4 ub, Vector4 uc)
+            {
+                int i = Verts.Count;
+                Verts.Add(a); Verts.Add(b); Verts.Add(c);
+                Norms.Add(n); Norms.Add(n); Norms.Add(n);
+                Colors.Add(ca); Colors.Add(cb); Colors.Add(cc);
+                Uvs.Add(ua); Uvs.Add(ub); Uvs.Add(uc);
+                Tris.Add(i); Tris.Add(i + 1); Tris.Add(i + 2);
+            }
+
+            public void AddLeafCard(Vector3 foot, Vector3 up, Vector3 side, int card,
+                                    Color32 colBot, Color32 colTop, Vector3 norm, float shade)
+            {
+                if (LeafTris == null) LeafTris = new List<int>(2048);
+                float cardZ = 100f + Mathf.Clamp(card, 0, 15);
+                float w = Mathf.Clamp01(shade);
+                Vector3 halfSide = side * 0.5f;
+                Vector3 p0 = foot - halfSide;
+                Vector3 p1 = foot + halfSide;
+                Vector3 p2 = foot + up + halfSide;
+                Vector3 p3 = foot + up - halfSide;
+
+                int i = Verts.Count;
+                Verts.Add(p0); Verts.Add(p1); Verts.Add(p2); Verts.Add(p3);
+                Norms.Add(norm); Norms.Add(norm); Norms.Add(norm); Norms.Add(norm);
+                Colors.Add(colBot); Colors.Add(colBot); Colors.Add(colTop); Colors.Add(colTop);
+                Uvs.Add(new Vector4(0f, 0f, cardZ, w));
+                Uvs.Add(new Vector4(1f, 0f, cardZ, w));
+                Uvs.Add(new Vector4(1f, 1f, cardZ, w));
+                Uvs.Add(new Vector4(0f, 1f, cardZ, w));
+                LeafTris.Add(i); LeafTris.Add(i + 3); LeafTris.Add(i + 2);
+                LeafTris.Add(i); LeafTris.Add(i + 2); LeafTris.Add(i + 1);
+            }
+
+            public Mesh ToMesh(string name)
+            {
+                var mesh = new Mesh { name = name };
+                mesh.indexFormat = Verts.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+                mesh.SetVertices(Verts);
+                mesh.SetNormals(Norms);
+                mesh.SetColors(Colors);
+                mesh.SetUVs(0, Uvs);
+                bool hasLeaves = LeafTris != null && LeafTris.Count >= 3;
+                if (hasLeaves)
+                {
+                    mesh.subMeshCount = 2;
+                    mesh.SetTriangles(Tris, 0);
+                    mesh.SetTriangles(LeafTris, 1);
+                }
+                else
+                {
+                    mesh.SetTriangles(Tris, 0);
+                }
+                mesh.RecalculateBounds();
+                return mesh;
+            }
+        }
+
+        enum RealTerrainStyle
+        {
+            Rolling = 0,
+            FarmFields = 1,
+            Mountain = 2,
+            ForestSlope = 3,
+            SwampFlat = 4,
+            Dunes = 5,
+            BeachIslands = 6,
+            Mesa = 7,
+            Glacier = 8,
+            VolcanoAsh = 9,
+            MineWall = 10,
+            Candy = 11
+        }
+
+        struct TerrainRingSpec
+        {
+            public Vector3 Center;
+            public float BaseY;
+            public float FootRx;
+            public float FootRz;
+            public float FrontDepth;
+            public float BackDepth;
+            public float MaxHeight;
+            public float MinCrestFrac;
+            public int Columns;
+            public int Seed;
+
+            public RealTerrainStyle Style;
+            public float RidgedWeight;
+            public float FbmWeight;
+            public float RidgedFreq;
+            public float FbmFreq;
+            public float WarpAmp;
+            public float WarpFreq;
+            public float GullyStrength;
+            public float GullyBaseFreq;
+
+            public float SaddleAzRad;
+            public float SaddleHalfWidth;
+            public float SaddleDepth;
+
+            public int SurfaceId;
+            public float TileMetres;
+
+            public Color FlatColA;
+            public Color FlatColB;
+            public Color SteepCol;
+            public Color ScreeCol;
+            public Color AccentColA;
+            public Color AccentColB;
+            public Color HazeColor;
+            public Color SkyHorizon;
+            public float HazeMix;
+            public float BaseOcclusion;
+            public float ClipY;
+            public bool CapToSky;
+        }
+
+        static Color GetRealSkyHorizonColor(TrackDefinition def)
+        {
+            if (def == null) return RenderSettings.fogColor;
+            if (def.Name == "Neon Moto GP")
+                return new Color(0.380f, 0.270f, 0.520f, 1f);
+
+            switch (def.Theme)
+            {
+                case TrackTheme.SunnyMeadow:
+                case TrackTheme.Beach:
+                case TrackTheme.Mesa:
+                    return new Color(0.760f, 0.824f, 0.878f, 1f);
+                case TrackTheme.Farm:
+                case TrackTheme.Dunes:
+                case TrackTheme.CandyCanyon:
+                    return new Color(0.930f, 0.885f, 0.800f, 1f);
+                case TrackTheme.Forest:
+                case TrackTheme.Swamp:
+                    return new Color(0.774f, 0.796f, 0.778f, 1f);
+                case TrackTheme.Volcano:
+                    return new Color(0.760f, 0.450f, 0.240f, 1f);
+                case TrackTheme.Glacier:
+                    return new Color(0.789f, 0.815f, 0.833f, 1f);
+                case TrackTheme.RobotFactory:
+                    return new Color(0.640f, 0.680f, 0.720f, 1f);
+                case TrackTheme.NeonCity:
+                    return new Color(0.380f, 0.270f, 0.520f, 1f);
+                case TrackTheme.Mine:
+                    return new Color(0.055f, 0.062f, 0.080f, 1f);
+                default:
+                    return RenderSettings.fogColor;
+            }
+        }
+
+        static Color32 ToOpaque32(Color c)
+        {
+            return new Color32(
+                (byte)Mathf.RoundToInt(Mathf.Clamp01(c.r) * 255f),
+                (byte)Mathf.RoundToInt(Mathf.Clamp01(c.g) * 255f),
+                (byte)Mathf.RoundToInt(Mathf.Clamp01(c.b) * 255f),
+                255);
+        }
+
+        static Color CapColorBelowSky(Color c, Color skyHor)
+        {
+            float capR = Mathf.Max(0.10f, skyHor.r * 0.62f);
+            float capG = Mathf.Max(0.10f, skyHor.g * 0.62f);
+            float capB = Mathf.Max(0.10f, skyHor.b * 0.62f);
+            return new Color(
+                c.r > capR ? capR : c.r,
+                c.g > capG ? capG : c.g,
+                c.b > capB ? capB : c.b,
+                1f);
+        }
+
+        static Color ClampAlbedo(Color c, float minVal = 0.10f, float maxVal = 0.42f)
+        {
+            return new Color(
+                Mathf.Clamp(c.r, minVal, maxVal),
+                Mathf.Clamp(c.g, minVal, maxVal),
+                Mathf.Clamp(c.b, minVal, maxVal),
+                1f);
+        }
+
+        static float FastHash2D(int x, int y, int seed)
+        {
+            unchecked
+            {
+                uint h = (uint)(x * 374761393 + y * 668265263 + seed * 1442695041);
+                h = (h ^ (h >> 13)) * 1274126177u;
+                h ^= (h >> 16);
+                return (h & 0x00FFFFFFu) * (1f / 16777216f);
+            }
+        }
+
+        static float FastVal2D(float x, float y, int seed)
+        {
+            int ix = (int)x;
+            if (x < ix) ix--;
+            int iy = (int)y;
+            if (y < iy) iy--;
+            float fx = x - ix;
+            float fy = y - iy;
+            float ux = fx * fx * (3f - 2f * fx);
+            float uy = fy * fy * (3f - 2f * fy);
+
+            float a = FastHash2D(ix, iy, seed);
+            float b = FastHash2D(ix + 1, iy, seed);
+            float c = FastHash2D(ix, iy + 1, seed);
+            float d = FastHash2D(ix + 1, iy + 1, seed);
+
+            float ab = a + (b - a) * ux;
+            float cd = c + (d - c) * ux;
+            return ab + (cd - ab) * uy;
+        }
+
+        static float FastVal2DPeriodicX(float x, float y, int periodX, int seed)
+        {
+            int ix = (int)x;
+            if (x < ix) ix--;
+            int iy = (int)y;
+            if (y < iy) iy--;
+            float fx = x - ix;
+            float fy = y - iy;
+            float ux = fx * fx * (3f - 2f * fx);
+            float uy = fy * fy * (3f - 2f * fy);
+
+            int x0 = ix % periodX;
+            if (x0 < 0) x0 += periodX;
+            int x1 = x0 + 1;
+            if (x1 >= periodX) x1 = 0;
+
+            float a = FastHash2D(x0, iy, seed);
+            float b = FastHash2D(x1, iy, seed);
+            float c = FastHash2D(x0, iy + 1, seed);
+            float d = FastHash2D(x1, iy + 1, seed);
+
+            float ab = a + (b - a) * ux;
+            float cd = c + (d - c) * ux;
+            return ab + (cd - ab) * uy;
+        }
+
+        static float FastFbm2(float x, float y, int seed)
+        {
+            float n0 = FastVal2D(x, y, seed);
+            float rx = (0.80f * x - 0.60f * y) * 2.03f + 13.7f;
+            float ry = (0.60f * x + 0.80f * y) * 2.03f + 29.1f;
+            float n1 = FastVal2D(rx, ry, seed + 97);
+            return n0 * 0.6666667f + n1 * 0.3333333f;
+        }
+
+        static float FastFbm3(float x, float y, int seed)
+        {
+            float n0 = FastVal2D(x, y, seed);
+            float rx = (0.80f * x - 0.60f * y) * 2.03f + 13.7f;
+            float ry = (0.60f * x + 0.80f * y) * 2.03f + 29.1f;
+            float n1 = FastVal2D(rx, ry, seed + 97);
+            float rx2 = (0.80f * rx - 0.60f * ry) * 2.03f + 13.7f;
+            float ry2 = (0.60f * rx + 0.80f * ry) * 2.03f + 29.1f;
+            float n2 = FastVal2D(rx2, ry2, seed + 194);
+            return (n0 * 4f + n1 * 2f + n2) * (1f / 7f);
+        }
+
+        /// <summary>
+        /// 6-octave ridged multifractal with per-octave gain feedback from the previous octave,
+        /// sampled in world (x, z) with domain rotation between octaves.
+        /// </summary>
+        static float RidgedMultifractal6(float x, float z, float baseFreq, float gain, int seed)
+        {
+            float sum = 0f;
+            float amp = 0.5f;
+            float weight = 1.0f;
+            float norm = 0f;
+            float px = x * baseFreq;
+            float pz = z * baseFreq;
+
+            for (int o = 0; o < 6; o++)
+            {
+                float n = FastVal2D(px, pz, seed + o * 137);
+                float sig = 1.0f - Mathf.Abs(n * 2.0f - 1.0f);
+                sig *= sig;
+                sig *= weight;
+                weight = sig * gain;
+                if (weight > 1f) weight = 1f;
+                else if (weight < 0f) weight = 0f;
+
+                sum += sig * amp;
+                norm += amp;
+
+                float nx = 0.80f * px - 0.60f * pz;
+                float nz = 0.60f * px + 0.80f * pz;
+                px = nx * 2.04f + 19.31f;
+                pz = nz * 2.04f + 37.73f;
+                amp *= 0.5f;
+            }
+            return norm > 0f ? Mathf.Clamp01(sum / norm) : 0f;
+        }
+
+        // =====================================================================================
+        //  UNIFIED POLAR TERRAIN RING GENERATOR (SHARED VERTICES, 4 m CENTRAL-DIFFERENCE NORMALS)
+        // =====================================================================================
+
+        static float EvalRingEnvelope(float rOff, in TerrainRingSpec spec, out float frontT)
+        {
+            if (rOff <= 0f)
+            {
+                frontT = 0f;
+                return 0f;
+            }
+
+            float u = rOff / Mathf.Max(1f, spec.FrontDepth);
+            if (u <= 1f)
+            {
+                frontT = u;
+                switch (spec.Style)
+                {
+                    case RealTerrainStyle.Mesa:
+                        if (u < 0.40f)
+                        {
+                            float s = u / 0.40f;
+                            return 0.32f * Mathf.Pow(s, 1.35f);
+                        }
+                        if (u < 0.72f)
+                            return 0.32f + 0.64f * SceneryNoise.SmoothStep(0.40f, 0.72f, u);
+                        return 0.96f + 0.04f * SceneryNoise.SmoothStep(0.72f, 1.00f, u);
+
+                    case RealTerrainStyle.Mountain:
+                    case RealTerrainStyle.Glacier:
+                    case RealTerrainStyle.VolcanoAsh:
+                    case RealTerrainStyle.MineWall:
+                    {
+                        float s = SceneryNoise.SmoothStep(0f, 1f, u);
+                        return Mathf.Pow(s, 1.18f);
+                    }
+
+                    case RealTerrainStyle.BeachIslands:
+                    case RealTerrainStyle.Dunes:
+                        return SceneryNoise.SmoothStep(0f, 1f, u);
+
+                    default:
+                        return SceneryNoise.SmootherStep(0f, 1f, u);
+                }
+            }
+
+            frontT = 1f;
+            float b = Mathf.Clamp01((rOff - spec.FrontDepth) / Mathf.Max(1f, spec.BackDepth));
+            float backDrop = spec.Style == RealTerrainStyle.BeachIslands ? 0.22f
+                : (spec.Style == RealTerrainStyle.Glacier || spec.Style == RealTerrainStyle.Mountain
+                   || spec.Style == RealTerrainStyle.Dunes ? 0.54f : 0.68f);
+            return 1f - (1f - backDrop) * (b * b);
+        }
+
+        static float EvalRingHeight(float wx, float wz, float warpX, float warpZ,
+                                    float cachedGapRaw, bool evalGapLive, int gullyPeriod,
+                                    in TerrainRingSpec spec,
+                                    out float ridgedOut, out float gullyOut, out float frontTOut, out float islandOut)
+        {
+            float dx = wx - spec.Center.x;
+            float dz = wz - spec.Center.z;
+            float r = Mathf.Sqrt(dx * dx + dz * dz);
+            float invR = r > 1f ? (1f / r) : 1f;
+            float ca = dx * invR;
+            float sa = dz * invR;
+
+            float rx = spec.FootRx;
+            float rz = spec.FootRz;
+            float rFoot = Mathf.Sqrt(rx * rx * ca * ca + rz * rz * sa * sa);
+            float rOff = r - rFoot;
+
+            float env = EvalRingEnvelope(rOff, in spec, out frontTOut);
+            if (env <= 0.0001f)
+            {
+                ridgedOut = 0f;
+                gullyOut = 0f;
+                islandOut = 0f;
+                return 0f;
+            }
+
+            float px = wx + warpX;
+            float pz = wz + warpZ;
+
+            float gain = spec.Style == RealTerrainStyle.Glacier || spec.Style == RealTerrainStyle.MineWall ? 2.15f : 1.95f;
+            float ridged = RidgedMultifractal6(px, pz, spec.RidgedFreq, gain, spec.Seed + 101);
+            float fbm = FastFbm3(px * spec.FbmFreq - 19.4f, pz * spec.FbmFreq + 31.7f, spec.Seed + 211);
+            ridgedOut = ridged;
+
+            float gapRaw = evalGapLive
+                ? FastFbm2(wx * 0.0017f + 71.3f, wz * 0.0017f - 53.1f, spec.Seed + 401)
+                : cachedGapRaw;
+
+            float gapMask;
+            float h;
+            islandOut = 1f;
+
+            switch (spec.Style)
+            {
+                case RealTerrainStyle.Mesa:
+                {
+                    // Wide desert flats between crisp stepped table mountains.
+                    float stepA = SceneryNoise.SmootherStep(0.30f, 0.50f, gapRaw);
+                    float stepB = SceneryNoise.SmootherStep(0.58f, 0.78f, gapRaw);
+                    float mesaMass = Mathf.Lerp(spec.MinCrestFrac, 1.0f, stepA * 0.58f + stepB * 0.42f);
+                    float capVar = 0.80f + 0.20f * (spec.RidgedWeight * ridged + spec.FbmWeight * fbm);
+                    h = env * mesaMass * capVar * spec.MaxHeight;
+                    break;
+                }
+
+                case RealTerrainStyle.Dunes:
+                {
+                    // Long curved Sahara sand dunes: 1-|noise| sharp crests with asymmetric windward/leeward profile.
+                    const float wX = 0.78f;
+                    const float wZ = 0.625f;
+                    float along = px * wX + pz * wZ;
+                    float across = px * -wZ + pz * wX;
+                    float curve = Mathf.Sin(across * 0.0095f + spec.Seed * 0.13f) * 26f
+                                + (FastVal2D(px * 0.0042f, pz * 0.0042f, spec.Seed + 313) - 0.5f) * 34f;
+                    float phase = (along + curve) * 0.0095f;
+                    float f = phase - Mathf.Floor(phase);
+                    // Gentle sunlit windward rise (0..0.72), sharp crest, steep dark lee slipface (0.72..1.0).
+                    float asymProfile = f < 0.72f
+                        ? Mathf.Pow(f / 0.72f, 0.86f)
+                        : Mathf.Pow((1f - f) / 0.28f, 1.18f);
+                    float nCrest = FastVal2D(px * 0.0056f + 17.1f, pz * 0.0056f - 23.4f, spec.Seed + 353);
+                    float crestRidge = 1f - Mathf.Abs(nCrest * 2f - 1f);
+                    gapMask = Mathf.Lerp(spec.MinCrestFrac, 1.0f, SceneryNoise.SmootherStep(0.22f, 0.78f, gapRaw));
+                    float duneShape = Mathf.Clamp01(asymProfile * 0.58f + crestRidge * 0.28f + ridged * 0.14f);
+                    h = env * duneShape * gapMask * spec.MaxHeight;
+                    break;
+                }
+
+                case RealTerrainStyle.BeachIslands:
+                {
+                    float islRaw = evalGapLive
+                        ? FastFbm2(wx * 0.0023f + 43.1f, wz * 0.0023f - 19.7f, spec.Seed + 457)
+                        : cachedGapRaw;
+                    float isl = SceneryNoise.SmootherStep(0.47f, 0.73f, islRaw);
+                    islandOut = isl;
+                    if (isl <= 0.001f)
+                    {
+                        gullyOut = 0f;
+                        return 0f;
+                    }
+                    float shape = spec.RidgedWeight * ridged + spec.FbmWeight * fbm;
+                    h = env * isl * (0.45f + 0.55f * shape) * spec.MaxHeight;
+                    break;
+                }
+
+                case RealTerrainStyle.Candy:
+                {
+                    gapMask = Mathf.Lerp(spec.MinCrestFrac, 1.0f, SceneryNoise.SmootherStep(0.22f, 0.78f, gapRaw));
+                    float rawShape = Mathf.Clamp01(spec.RidgedWeight * ridged + spec.FbmWeight * fbm) * gapMask;
+                    // Gentle sponge-cake tiers with rounded shoulders and crisp biscuit cliff drops.
+                    float terr = rawShape * 3.0f;
+                    int ti = (int)terr;
+                    float tf = terr - ti;
+                    float stepped = (ti + SceneryNoise.SmootherStep(0.18f, 0.82f, tf)) * (1f / 3f);
+                    h = env * Mathf.Lerp(rawShape, stepped, 0.42f) * spec.MaxHeight;
+                    break;
+                }
+
+                default:
+                {
+                    gapMask = Mathf.Lerp(spec.MinCrestFrac, 1.0f, SceneryNoise.SmootherStep(0.22f, 0.78f, gapRaw));
+                    float baseShape = Mathf.Clamp01(spec.RidgedWeight * ridged + spec.FbmWeight * fbm);
+                    // Stretch dynamic range slightly so crests reach full max height while valleys breathe.
+                    baseShape = Mathf.Clamp01(baseShape * 1.14f - 0.04f);
+                    h = env * baseShape * gapMask * spec.MaxHeight;
+                    break;
+                }
+            }
+
+            // Optional localized saddle dip (e.g. Volcano Ring 1 opening a clear vista to the Hero Cone).
+            if (spec.SaddleDepth > 0.001f)
+            {
+                float ang = Mathf.Atan2(dz, dx);
+                float dAz = Mathf.Abs(WrapAngleDelta(ang, spec.SaddleAzRad)) / Mathf.Max(0.05f, spec.SaddleHalfWidth);
+                if (dAz < 2.4f)
+                {
+                    float dip = Mathf.Exp(-(dAz * dAz));
+                    h *= Mathf.Lerp(1f, 1f - spec.SaddleDepth, dip);
+                }
+            }
+
+            // Fall-line erosion gullies: ridged noise stretched 5x in (angle * radius) and 0.6x in r,
+            // strongest in the middle of the front slope, seamless around 0..2pi.
+            float gullyCut = 0f;
+            if (spec.GullyStrength > 0.001f && h > 0.25f)
+            {
+                float ang = Mathf.Atan2(dz, dx);
+                if (ang < 0f) ang += Mathf.PI * 2f;
+                float uAng = ang * InvTwoPi;
+                float rCoord = r * (spec.GullyBaseFreq * 0.6f);
+
+                int pMeander = gullyPeriod / 3;
+                if (pMeander < 8) pMeander = 8;
+                float meander = (FastVal2DPeriodicX(uAng * pMeander, rCoord * 1.35f, pMeander, spec.Seed + 677) - 0.5f)
+                              * (0.45f / gullyPeriod);
+                float uM = uAng + meander;
+
+                float g0 = FastVal2DPeriodicX(uM * gullyPeriod, rCoord, gullyPeriod, spec.Seed + 701);
+                float gr0 = 1f - Mathf.Abs(g0 * 2f - 1f);
+                gr0 *= gr0;
+
+                int p2 = gullyPeriod * 2;
+                float g1 = FastVal2DPeriodicX(uM * p2 + 0.37f, rCoord * 2.05f + 11.3f, p2, spec.Seed + 739);
+                float gr1 = 1f - Mathf.Abs(g1 * 2f - 1f);
+                gr1 *= gr1;
+
+                float gullyRaw = gr0 * 0.70f + gr1 * 0.30f;
+                float midSlope = Mathf.Sin(frontTOut * Mathf.PI);
+                midSlope = midSlope * (0.70f + 0.30f * midSlope);
+                gullyCut = gullyRaw * midSlope;
+                h = Mathf.Max(0f, h - h * spec.GullyStrength * gullyCut);
+            }
+
+            gullyOut = gullyCut;
+            return h;
+        }
+
+        static Color PickFieldColor4(int ix, int iz, int seed, Color c0, Color c1, Color c2, Color c3)
+        {
+            float h = FastHash2D(ix * 19 + 5, iz * 37 + 11, seed);
+            if (h < 0.25f) return c0;
+            if (h < 0.50f) return c1;
+            if (h < 0.75f) return c2;
+            return c3;
+        }
+
+        static void SampleSmoothFieldGrid(float wx, float wz, float cellW, float cellH, int seed,
+                                          Color c0, Color c1, Color c2, Color c3,
+                                          out Color fieldCol, out float hedgeMask)
+        {
+            const float cosA = 0.9135f;
+            const float sinA = 0.4067f;
+            float rx = wx * cosA - wz * sinA;
+            float rz = wx * sinA + wz * cosA;
+
+            float gx = rx / cellW;
+            float gz = rz / cellH;
+            int ix = (int)gx; if (gx < ix) ix--;
+            int iz = (int)gz; if (gz < iz) iz--;
+            float fx = gx - ix;
+            float fz = gz - iz;
+
+            // Smooth 10 m transition across field borders (never hard edges).
+            float bx = Mathf.Clamp(10f / cellW, 0.06f, 0.32f);
+            float bz = Mathf.Clamp(10f / cellH, 0.06f, 0.32f);
+            float tx = SceneryNoise.SmoothStep(1f - bx, 1f, fx);
+            float tz = SceneryNoise.SmoothStep(1f - bz, 1f, fz);
+
+            Color p00 = PickFieldColor4(ix, iz, seed, c0, c1, c2, c3);
+            Color p10 = PickFieldColor4(ix + 1, iz, seed, c0, c1, c2, c3);
+            Color p01 = PickFieldColor4(ix, iz + 1, seed, c0, c1, c2, c3);
+            Color p11 = PickFieldColor4(ix + 1, iz + 1, seed, c0, c1, c2, c3);
+
+            Color r0 = Color.Lerp(p00, p10, tx);
+            Color r1 = Color.Lerp(p01, p11, tx);
+            fieldCol = Color.Lerp(r0, r1, tz);
+
+            float edgeDist = Mathf.Min(Mathf.Min(fx, 1f - fx) * cellW, Mathf.Min(fz, 1f - fz) * cellH);
+            hedgeMask = 1f - SceneryNoise.SmoothStep(1.5f, 9.5f, edgeDist);
+        }
+
+        static Color32 EvalTerrainColor(float wx, float wz, float h, Vector3 norm,
+                                        float ridged, float gully, float frontT,
+                                        in TerrainRingSpec spec, out float occOut)
+        {
+            float ny = Mathf.Clamp01(norm.y);
+            float elevNorm = Mathf.Clamp01(h / Mathf.Max(1f, spec.MaxHeight));
+            float patchN = FastFbm2(wx * 0.011f + 7.3f, wz * 0.011f - 13.9f, spec.Seed + 811);
+            float fineN = FastVal2D(wx * 0.028f - 19.1f, wz * 0.028f + 23.7f, spec.Seed + 857);
+
+            // Steep rock threshold around 34 degrees (cos 34 = 0.829), blended smoothly over ~10 m.
+            float steepRock = SceneryNoise.SmoothStep(0.875f, 0.775f, ny + (patchN - 0.5f) * 0.05f);
+            // Foot scree apron blended smoothly over the lower 15-20 m of the slope.
+            float screeMask = (1f - SceneryNoise.SmoothStep(0.04f, 0.24f, frontT)) * (1f - steepRock * 0.40f);
+
+            Color c = Color.Lerp(spec.FlatColA, spec.FlatColB, Mathf.Clamp01(patchN * 0.72f + fineN * 0.28f));
+            float extraOcc = 0f;
+
+            switch (spec.Style)
+            {
+                case RealTerrainStyle.Rolling:
+                {
+                    // Sunny Meadow / Dirt Rally: rolling downs with hedges & dark woodland patches.
+                    Color fieldCol;
+                    float hedgeMask;
+                    SampleSmoothFieldGrid(wx, wz, 96f, 76f, spec.Seed + 907,
+                        spec.FlatColA, spec.FlatColB,
+                        Color.Lerp(spec.FlatColA, spec.ScreeCol, 0.35f),
+                        Color.Lerp(spec.FlatColB, spec.FlatColA, 0.45f),
+                        out fieldCol, out hedgeMask);
+                    c = Color.Lerp(c, fieldCol, 0.68f);
+
+                    float woodNoise = FastFbm2(wx * 0.0085f + 31.4f, wz * 0.0085f - 27.1f, spec.Seed + 941);
+                    float woodPatch = SceneryNoise.SmoothStep(0.55f, 0.70f, woodNoise) * (1f - steepRock * 0.8f);
+                    float hedge = hedgeMask * (1f - steepRock * 0.85f) * 0.65f;
+                    float darkVeg = Mathf.Max(woodPatch * 0.88f, hedge);
+                    c = Color.Lerp(c, spec.AccentColA, darkVeg);
+                    extraOcc += darkVeg * 0.14f;
+
+                    c = Color.Lerp(c, spec.SteepCol, steepRock);
+                    c = Color.Lerp(c, spec.ScreeCol, screeMask * 0.55f);
+                    break;
+                }
+
+                case RealTerrainStyle.FarmFields:
+                {
+                    // Farm: low wide hills with golden wheat, ploughed soil, pasture & hedgerow lines.
+                    Color fieldCol;
+                    float hedgeMask;
+                    SampleSmoothFieldGrid(wx, wz, 108f, 82f, spec.Seed + 919,
+                        spec.FlatColA, spec.FlatColB, spec.AccentColA, spec.AccentColB,
+                        out fieldCol, out hedgeMask);
+                    c = fieldCol;
+                    Color hedgeCol = new Color(0.11f, 0.16f, 0.09f);
+                    float hedge = hedgeMask * (1f - steepRock * 0.8f) * 0.72f;
+                    c = Color.Lerp(c, hedgeCol, hedge);
+                    c = Color.Lerp(c, spec.SteepCol, steepRock * 0.85f);
+                    c = Color.Lerp(c, spec.ScreeCol, screeMask * 0.35f);
+                    extraOcc += hedge * 0.10f;
+                    break;
+                }
+
+                case RealTerrainStyle.ForestSlope:
+                {
+                    // Forest: wooded lower/mid slopes, mist pooling in low valleys, bare rocky mountains above.
+                    float alpineRock = SceneryNoise.SmoothStep(0.48f, 0.74f, elevNorm + (patchN - 0.5f) * 0.16f);
+                    float rockMask = Mathf.Max(steepRock, alpineRock * 0.85f);
+                    c = Color.Lerp(c, spec.SteepCol, rockMask);
+                    c = Color.Lerp(c, spec.ScreeCol, screeMask * 0.45f);
+
+                    // Mist settling softly in low valleys and gullies.
+                    float valleyMist = (1f - SceneryNoise.SmoothStep(0.08f, 0.44f, elevNorm))
+                                     * (0.45f + 0.55f * Mathf.Clamp01(gully * 1.4f + (1f - elevNorm) * 0.6f));
+                    c = Color.Lerp(c, spec.AccentColA, valleyMist * 0.48f);
+                    break;
+                }
+
+                case RealTerrainStyle.Dunes:
+                {
+                    // Sharp contrast between soft sunlit windward sand and steep dark lee slipface.
+                    float leeAlign = norm.x * 0.78f + norm.z * 0.625f;
+                    float leeMask = SceneryNoise.SmoothStep(-0.04f, 0.24f, leeAlign);
+                    c = Color.Lerp(c, spec.SteepCol, leeMask * 0.88f);
+                    c = Color.Lerp(c, spec.ScreeCol, screeMask * 0.45f);
+                    extraOcc += leeMask * 0.15f;
+                    break;
+                }
+
+                case RealTerrainStyle.BeachIslands:
+                {
+                    // Sandy beach right near the water, dark wet coastal cliffs (>34 deg), lush tropical scrub inland.
+                    float beachBand = 1f - SceneryNoise.SmoothStep(2.0f, 9.5f, h);
+                    c = Color.Lerp(c, spec.SteepCol, steepRock);
+                    c = Color.Lerp(c, spec.ScreeCol, beachBand * (1f - steepRock * 0.55f));
+                    break;
+                }
+
+                case RealTerrainStyle.Mesa:
+                {
+                    // Horizontal geological strata bands on vertical cliffs, buff scree apron at foot, dusty caprock top.
+                    float strataWarp = (patchN - 0.5f) * 7.5f;
+                    float yStrata = h + strataWarp;
+                    float bandWave = Mathf.Sin(yStrata * 0.34f) * 0.5f + 0.5f;
+                    float thinSeam = Mathf.Pow(Mathf.Abs(Mathf.Sin(yStrata * 0.78f + 0.7f)), 7.0f);
+
+                    Color cliffCol = Color.Lerp(spec.SteepCol, spec.AccentColA, SceneryNoise.SmoothStep(0.32f, 0.72f, bandWave));
+                    cliffCol = Color.Lerp(cliffCol, spec.AccentColB, thinSeam * 0.55f);
+
+                    float screeZone = 1f - SceneryNoise.SmoothStep(0.18f, 0.42f, frontT);
+                    float capZone = SceneryNoise.SmoothStep(0.68f, 0.84f, frontT) * (1f - steepRock);
+
+                    c = Color.Lerp(spec.ScreeCol, cliffCol, Mathf.Max(steepRock, 1f - screeZone));
+                    c = Color.Lerp(c, spec.FlatColA, capZone * 0.75f);
+                    c = Color.Lerp(c, spec.ScreeCol, screeZone * (1f - steepRock * 0.55f) * 0.82f);
+                    break;
+                }
+
+                case RealTerrainStyle.Glacier:
+                {
+                    // Alpine rock faces (> 45 deg), snow on slopes < 45 deg (cos 45 = 0.707), blue shade in shadow/gullies.
+                    float snowMask = SceneryNoise.SmoothStep(0.340f, 0.540f, ny + gully * 0.14f + (patchN - 0.5f) * 0.10f);
+                    // Glacier sun direction (SunPitch 17.1, SunYaw 48).
+                    const float sunX = -0.710f;
+                    const float sunY =  0.294f;
+                    const float sunZ = -0.639f;
+                    float sunDot = norm.x * sunX + norm.y * sunY + norm.z * sunZ;
+                    float shadeBlue = SceneryNoise.SmoothStep(0.28f, -0.22f, sunDot) * 0.55f + gully * 0.25f;
+
+                    Color rockCol = Color.Lerp(spec.SteepCol, spec.AccentColB, Mathf.Clamp01(shadeBlue * 0.55f));
+                    Color snowCol = Color.Lerp(spec.FlatColA, spec.AccentColA, Mathf.Clamp01(shadeBlue));
+                    c = Color.Lerp(rockCol, snowCol, snowMask);
+                    c = Color.Lerp(c, spec.ScreeCol, screeMask * 0.42f);
+                    break;
+                }
+
+                case RealTerrainStyle.Candy:
+                {
+                    // Hills of baked sponge cake, icing on gentle upper tops (cream + a little warm pink, NO purple),
+                    // baked biscuit cliffs (> 34 deg) and rich poured chocolate at foot & deep gullies.
+                    float icingTop = SceneryNoise.SmoothStep(0.84f, 0.93f, ny)
+                                   * SceneryNoise.SmoothStep(0.28f, 0.58f, elevNorm + (patchN - 0.5f) * 0.16f - gully * 0.12f);
+                    float pinkMask = SceneryNoise.SmoothStep(0.60f, 0.76f, FastFbm2(wx * 0.007f - 17.2f, wz * 0.007f + 41.3f, spec.Seed + 971));
+                    Color icingCol = Color.Lerp(spec.AccentColA, spec.AccentColB, pinkMask * 0.78f);
+
+                    c = Color.Lerp(c, spec.SteepCol, steepRock);
+                    c = Color.Lerp(c, icingCol, icingTop);
+                    float chocoPool = Mathf.Clamp01(screeMask * 0.85f + gully * 0.65f);
+                    c = Color.Lerp(c, spec.ScreeCol, chocoPool * (1f - icingTop * 0.6f));
+                    break;
+                }
+
+                default:
+                {
+                    c = Color.Lerp(c, spec.SteepCol, steepRock);
+                    c = Color.Lerp(c, spec.ScreeCol, screeMask * 0.65f);
+                    break;
+                }
+            }
+
+            // Darker gullies, lighter ridges.
+            float ridgeLight = Mathf.Clamp((ridged - 0.48f) * 0.24f, -0.08f, 0.14f);
+            float gullyDark = gully * 0.34f;
+            float reliefMul = Mathf.Clamp(1.0f + ridgeLight - gullyDark, 0.58f, 1.18f);
+            c.r *= reliefMul;
+            c.g *= reliefMul;
+            c.b *= reliefMul;
+
+            // Keep base terrain albedo strictly within [0.10, 0.42] (except dark Mine walls).
+            float minA = spec.Style == RealTerrainStyle.MineWall ? 0.07f : 0.10f;
+            c = ClampAlbedo(c, minA, spec.Style == RealTerrainStyle.Glacier ? 0.82f : 0.42f);
+
+            // Mix middle (35%) and far (60%) rings toward haze color (fog * 0.75), never lighter than sky behind it.
+            if (spec.HazeMix > 0.001f)
+                c = Color.Lerp(c, spec.HazeColor, spec.HazeMix);
+            if (spec.CapToSky)
+                c = CapColorBelowSky(c, spec.SkyHorizon);
+
+            occOut = Mathf.Clamp01(spec.BaseOcclusion + gully * 0.22f + screeMask * 0.08f + extraOcc);
+            return ToOpaque32(c);
+        }
+
+        static void AddRealTerrainRing(HorizonMeshAccum acc, in TerrainRingSpec spec)
+        {
+            int cols = spec.Columns;
+            int stride = cols + 1;
+            const int rows = TerrainRows;
+
+            // Precompute column trig, foot ellipse radius, and row radial offsets (zero per-vertex allocations).
+            var cosA = new float[stride];
+            var sinA = new float[stride];
+            var rFoot = new float[stride];
+            var sAccum = new float[stride];
+            var prevX = new float[stride];
+            var prevY = new float[stride];
+            var prevZ = new float[stride];
+            var rowOff = new float[rows];
+
+            for (int j = 0; j < stride; j++)
+            {
+                float a = (j == cols ? 0f : (j / (float)cols) * (Mathf.PI * 2f));
+                float ca = Mathf.Cos(a);
+                float sa = Mathf.Sin(a);
+                cosA[j] = ca;
+                sinA[j] = sa;
+                rFoot[j] = Mathf.Sqrt(spec.FootRx * spec.FootRx * ca * ca + spec.FootRz * spec.FootRz * sa * sa);
+            }
+
+            // 20 rows from near foot (0) to crest (19), plus 2 rows behind crest (20, 21).
+            for (int r = 0; r <= CrestRowIndex; r++)
+            {
+                float u = r / (float)CrestRowIndex;
+                if (spec.Style == RealTerrainStyle.Mesa)
+                {
+                    // Pack rows slightly tighter around the sheer cliff band (0.38..0.72).
+                    if (r <= 7) u = (r / 7f) * 0.40f;
+                    else if (r <= 14) u = 0.40f + ((r - 7) / 7f) * 0.32f;
+                    else u = 0.72f + ((r - 14) / 5f) * 0.28f;
+                }
+                rowOff[r] = u * spec.FrontDepth;
+            }
+            rowOff[20] = spec.FrontDepth + spec.BackDepth * 0.45f;
+            rowOff[21] = spec.FrontDepth + spec.BackDepth;
+
+            float rMean = (spec.FootRx + spec.FootRz) * 0.5f + spec.FrontDepth * 0.5f;
+            float circum = Mathf.PI * 2f * rMean;
+            float tile = Mathf.Clamp(spec.TileMetres, 18f, 40f);
+            float invTile = 1f / tile;
+            float uRings = Mathf.Max(8f, Mathf.Round(circum * invTile));
+            int gullyPeriod = Mathf.Max(24, Mathf.RoundToInt(circum * spec.GullyBaseFreq * 5f));
+            bool liveGap = spec.Style == RealTerrainStyle.Mesa || spec.Style == RealTerrainStyle.BeachIslands;
+            bool clipSubmerged = spec.Style == RealTerrainStyle.BeachIslands;
+            float surfZ = spec.SurfaceId > 0 ? (float)spec.SurfaceId : 0f;
+
+            // Row caches for optional submerged-quad omission (Beach islands) or direct indexing.
+            var rowVertPos = clipSubmerged ? new Vector3[2, stride] : null;
+            var rowVertNrm = clipSubmerged ? new Vector3[2, stride] : null;
+            var rowVertCol = clipSubmerged ? new Color32[2, stride] : null;
+            var rowVertUv  = clipSubmerged ? new Vector4[2, stride] : null;
+            var rowIdxBuf  = clipSubmerged ? new int[2, stride] : null;
+            int baseVertIdx = acc.Verts.Count;
+
+            for (int r = 0; r < rows; r++)
+            {
+                float rO = rowOff[r];
+                int curSlot = r & 1;
+                int prevSlot = 1 - curSlot;
+
+                for (int j = 0; j < stride; j++)
+                {
+                    float rad = rFoot[j] + rO;
+                    float wx = spec.Center.x + cosA[j] * rad;
+                    float wz = spec.Center.z + sinA[j] * rad;
+
+                    // Compute 40-80 m world-space domain warp once per vertex and reuse for +-4 m normal taps.
+                    float warpX = (FastFbm2(wx * spec.WarpFreq + 13.7f, wz * spec.WarpFreq - 29.3f, spec.Seed + 11) - 0.5f) * (2f * spec.WarpAmp);
+                    float warpZ = (FastFbm2(wx * spec.WarpFreq - 41.2f, wz * spec.WarpFreq + 17.9f, spec.Seed + 23) - 0.5f) * (2f * spec.WarpAmp);
+
+                    float gapRaw = spec.Style == RealTerrainStyle.BeachIslands
+                        ? FastFbm3(wx * 0.0023f + 43.1f, wz * 0.0023f - 19.7f, spec.Seed + 457)
+                        : FastFbm3(wx * 0.0017f + 71.3f, wz * 0.0017f - 53.1f, spec.Seed + 401);
+
+                    float ridged, gully, frontT, islandMask;
+                    float h = EvalRingHeight(wx, wz, warpX, warpZ, gapRaw, false, gullyPeriod, in spec,
+                        out ridged, out gully, out frontT, out islandMask);
+                    float wy = spec.BaseY + h;
+
+                    Vector3 normal;
+                    if (clipSubmerged && islandMask <= 0.001f)
+                    {
+                        normal = Vector3.up;
+                    }
+                    else
+                    {
+                        float dummyR, dummyG, dummyF, dummyI;
+                        float hL = EvalRingHeight(wx - NormalDiffStep, wz, warpX, warpZ, gapRaw, liveGap, gullyPeriod, in spec,
+                            out dummyR, out dummyG, out dummyF, out dummyI);
+                        float hR = EvalRingHeight(wx + NormalDiffStep, wz, warpX, warpZ, gapRaw, liveGap, gullyPeriod, in spec,
+                            out dummyR, out dummyG, out dummyF, out dummyI);
+                        float hD = EvalRingHeight(wx, wz - NormalDiffStep, warpX, warpZ, gapRaw, liveGap, gullyPeriod, in spec,
+                            out dummyR, out dummyG, out dummyF, out dummyI);
+                        float hU = EvalRingHeight(wx, wz + NormalDiffStep, warpX, warpZ, gapRaw, liveGap, gullyPeriod, in spec,
+                            out dummyR, out dummyG, out dummyF, out dummyI);
+
+                        float dhdx = (hR - hL) * (0.5f / NormalDiffStep);
+                        float dhdz = (hU - hD) * (0.5f / NormalDiffStep);
+                        float invLen = 1f / Mathf.Sqrt(dhdx * dhdx + 1f + dhdz * dhdz);
+                        normal = new Vector3(-dhdx * invLen, invLen, -dhdz * invLen);
+                    }
+
+                    if (r == 0)
+                    {
+                        sAccum[j] = 0f;
+                    }
+                    else
+                    {
+                        float ddx = wx - prevX[j];
+                        float ddy = wy - prevY[j];
+                        float ddz = wz - prevZ[j];
+                        sAccum[j] += Mathf.Sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
+                    }
+                    prevX[j] = wx;
+                    prevY[j] = wy;
+                    prevZ[j] = wz;
+
+                    float occ;
+                    Color32 col32 = EvalTerrainColor(wx, wz, h, normal, ridged, gully, frontT, in spec, out occ);
+                    float uCoord = (j / (float)cols) * uRings;
+                    float vCoord = sAccum[j] * invTile;
+                    Vector4 uv = new Vector4(uCoord, vCoord, surfZ, occ);
+
+                    if (clipSubmerged)
+                    {
+                        rowVertPos[curSlot, j] = new Vector3(wx, wy, wz);
+                        rowVertNrm[curSlot, j] = normal;
+                        rowVertCol[curSlot, j] = col32;
+                        rowVertUv[curSlot, j] = uv;
+                        rowIdxBuf[curSlot, j] = -1;
+                    }
+                    else
+                    {
+                        acc.AddVertex(new Vector3(wx, wy, wz), normal, col32, uv);
+                    }
+                }
+
+                if (r == 0) continue;
+
+                if (clipSubmerged)
+                {
+                    float clipY = spec.ClipY;
+                    for (int j = 0; j < cols; j++)
+                    {
+                        int jn = j + 1;
+                        if (rowVertPos[prevSlot, j].y <= clipY
+                            && rowVertPos[prevSlot, jn].y <= clipY
+                            && rowVertPos[curSlot, j].y <= clipY
+                            && rowVertPos[curSlot, jn].y <= clipY)
+                        {
+                            continue;
+                        }
+
+                        int a00 = EmitCachedRowVert(acc, rowIdxBuf, rowVertPos, rowVertNrm, rowVertCol, rowVertUv, prevSlot, j);
+                        int a01 = EmitCachedRowVert(acc, rowIdxBuf, rowVertPos, rowVertNrm, rowVertCol, rowVertUv, prevSlot, jn);
+                        int a10 = EmitCachedRowVert(acc, rowIdxBuf, rowVertPos, rowVertNrm, rowVertCol, rowVertUv, curSlot, j);
+                        int a11 = EmitCachedRowVert(acc, rowIdxBuf, rowVertPos, rowVertNrm, rowVertCol, rowVertUv, curSlot, jn);
+                        acc.AddTri(a00, a01, a11);
+                        acc.AddTri(a00, a11, a10);
+                    }
+                }
+                else
+                {
+                    int row0 = baseVertIdx + (r - 1) * stride;
+                    int row1 = baseVertIdx + r * stride;
+                    for (int j = 0; j < cols; j++)
+                    {
+                        int a00 = row0 + j;
+                        int a01 = a00 + 1;
+                        int a10 = row1 + j;
+                        int a11 = a10 + 1;
+                        acc.AddTri(a00, a01, a11);
+                        acc.AddTri(a00, a11, a10);
+                    }
+                }
+            }
+        }
+
+        static int EmitCachedRowVert(HorizonMeshAccum acc, int[,] idxBuf,
+                                     Vector3[,] posBuf, Vector3[,] nrmBuf, Color32[,] colBuf, Vector4[,] uvBuf,
+                                     int slot, int j)
+        {
+            int idx = idxBuf[slot, j];
+            if (idx >= 0) return idx;
+            idx = acc.AddVertex(posBuf[slot, j], nrmBuf[slot, j], colBuf[slot, j], uvBuf[slot, j]);
+            idxBuf[slot, j] = idx;
+            return idx;
+        }
+
+        // =====================================================================================
+        //  ALPHA-CUT LEAF TREELINE GENERATOR (FOREST & SWAMP — RealLook.Leaves(), NEVER TRIANGLES)
+        // =====================================================================================
+
+        static void AddRealLeafTreeline(HorizonMeshAccum acc, Vector3 center, float baseY,
+                                        float rx, float rz, float bandDepth,
+                                        int treeCount, float minH, float maxH, float minW, float maxW,
+                                        int[] cards, Color tintBotA, Color tintBotB, Color tintTopA, Color tintTopB,
+                                        Color hazeCol, float hazeMix, bool addCrossCards,
+                                        bool addBaseSkirt, int skirtSurface, Color skirtCol, int seed)
+        {
+            // Optional low solid dark wooded foot skirt behind the leaf cards so no sky leaks below tree bases.
+            if (addBaseSkirt)
+            {
+                const int skirtCols = 160;
+                int stride = skirtCols + 1;
+                float circum = Mathf.PI * (rx + rz);
+                float uTiles = Mathf.Max(8f, Mathf.Round(circum / 24f));
+                float surfZ = skirtSurface > 0 ? (float)skirtSurface : 0f;
+                Color32 cBot = ToOpaque32(Color.Lerp(skirtCol * 0.72f, hazeCol, hazeMix));
+                Color32 cTop = ToOpaque32(Color.Lerp(skirtCol, hazeCol, hazeMix));
+                int startIdx = acc.Verts.Count;
+
+                for (int j = 0; j < stride; j++)
+                {
+                    float a = (j == skirtCols ? 0f : (j / (float)skirtCols) * (Mathf.PI * 2f));
+                    float ca = Mathf.Cos(a);
+                    float sa = Mathf.Sin(a);
+                    float rEll = Mathf.Sqrt(rx * rx * ca * ca + rz * rz * sa * sa) + bandDepth * 0.25f;
+                    float wx = center.x + ca * rEll;
+                    float wz = center.z + sa * rEll;
+                    float canopy = FastFbm2(wx * 0.008f, wz * 0.008f, seed + 17);
+                    float h = Mathf.Lerp(minH * 0.45f, minH * 0.72f, canopy);
+                    Vector3 n = new Vector3(-ca * 0.75f, 0.66f, -sa * 0.75f).normalized;
+                    float u = (j / (float)skirtCols) * uTiles;
+                    acc.AddVertex(new Vector3(wx, baseY - 2f, wz), n, cBot, new Vector4(u, 0f, surfZ, 0.24f));
+                    acc.AddVertex(new Vector3(wx, baseY + h, wz), n, cTop, new Vector4(u, h / 24f, surfZ, 0.14f));
+                }
+                for (int j = 0; j < skirtCols; j++)
+                {
+                    int i0 = startIdx + j * 2;
+                    int i1 = i0 + 2;
+                    // Inward-facing quad: (bot0, bot1, top1, top0) -> Cross(+tangent, +up) = -radial (inward!).
+                    acc.AddTri(i0, i1, i1 + 1);
+                    acc.AddTri(i0, i1 + 1, i0 + 1);
+                }
+            }
+
+            // Many small irregular alpha-cut tree-top cards at 3 scales of height noise (zero sharp triangles).
+            int cardLen = cards.Length;
+            for (int i = 0; i < treeCount; i++)
+            {
+                float h0 = FastHash2D(i, 3, seed);
+                float h1 = FastHash2D(i, 11, seed);
+                float h2 = FastHash2D(i, 19, seed);
+                float h3 = FastHash2D(i, 29, seed);
+                float h4 = FastHash2D(i, 41, seed);
+
+                float a = ((i + (h0 - 0.5f) * 0.78f) / treeCount) * (Mathf.PI * 2f);
+                float ca = Mathf.Cos(a);
+                float sa = Mathf.Sin(a);
+                float rEll = Mathf.Sqrt(rx * rx * ca * ca + rz * rz * sa * sa);
+                float rOff = (h1 - 0.5f) * bandDepth;
+                float wx = center.x + ca * (rEll + rOff);
+                float wz = center.z + sa * (rEll + rOff);
+
+                // 3-scale organic canopy skyline variation (broad grove + cluster + individual tree).
+                float broad = FastVal2D(wx * 0.0055f + 9.1f, wz * 0.0055f - 14.3f, seed + 71);
+                float med   = FastVal2D(wx * 0.022f - 6.7f, wz * 0.022f + 19.4f, seed + 131);
+                float hNorm = Mathf.Clamp01(broad * 0.42f + med * 0.34f + h2 * 0.24f);
+
+                float treeH = Mathf.Lerp(minH, maxH, hNorm);
+                float treeW = Mathf.Lerp(minW, maxW, h3);
+
+                Vector3 inward = new Vector3(-ca, 0f, -sa);
+                Vector3 tangent = new Vector3(-sa, 0f, ca);
+                float yawJit = (h4 - 0.5f) * 0.90f;
+                float cy = Mathf.Cos(yawJit);
+                float sy = Mathf.Sin(yawJit);
+                Vector3 sideDir = tangent * cy + inward * sy;
+
+                float lean = (h0 - 0.5f) * 0.14f;
+                Vector3 upVec = (Vector3.up + tangent * lean).normalized * treeH;
+                Vector3 foot = new Vector3(wx, baseY - 1.5f + hNorm * 2.5f, wz);
+                Vector3 norm = (inward * 0.40f + Vector3.up * 0.92f).normalized;
+
+                Color cBot = Color.Lerp(tintBotA, tintBotB, h3);
+                Color cTop = Color.Lerp(tintTopA, tintTopB, h2);
+                if (hazeMix > 0.001f)
+                {
+                    cBot = Color.Lerp(cBot, hazeCol, hazeMix);
+                    cTop = Color.Lerp(cTop, hazeCol, hazeMix);
+                }
+
+                Color32 bot32 = ToOpaque32(cBot);
+                Color32 top32 = ToOpaque32(cTop);
+                int card = cards[i % cardLen];
+                float shade = Mathf.Lerp(0.20f, 0.08f, hNorm);
+
+                acc.AddLeafCard(foot, upVec, sideDir * treeW, card, bot32, top32, norm, shade);
+
+                // Crossed secondary card on every 3rd tree for rich volumetric crown depth from aerial views.
+                if (addCrossCards && (i % 3 == 0))
+                {
+                    Vector3 crossSide = (inward * cy - tangent * sy) * (treeW * 0.88f);
+                    int card2 = cards[(i + 1) % cardLen];
+                    acc.AddLeafCard(foot, upVec * 0.94f, crossSide, card2, bot32, top32, Vector3.up, shade + 0.04f);
+                }
+            }
+        }
+
+        // =====================================================================================
+        //  PER-WORLD REAL HORIZON BUILDERS
+        // =====================================================================================
+
+        static void BuildRealMeadowHorizon(HorizonMeshAccum acc, TrackDefinition def, Vector3 mid, float baseY,
+                                           float nearRx, float nearRz, int cols, Color skyHor, Color hazeCol, int seed)
+        {
+            bool isDirt = def.Surface == SurfaceType.Dirt;
+
+            // Ring 1: Near rolling pastoral downs with hedges & dark woodland patches.
+            var nearSpec = new TerrainRingSpec
+            {
+                Center = mid, BaseY = baseY,
+                FootRx = nearRx, FootRz = nearRz, FrontDepth = 74f, BackDepth = 24f,
+                MaxHeight = 46f, MinCrestFrac = 0.25f, Columns = cols, Seed = seed + 17,
+                Style = RealTerrainStyle.Rolling,
+                RidgedWeight = 0.30f, FbmWeight = 0.70f, RidgedFreq = 0.0032f, FbmFreq = 0.0018f,
+                WarpAmp = 52f, WarpFreq = 0.0026f, GullyStrength = 0.11f, GullyBaseFreq = 0.0080f,
+                SurfaceId = isDirt ? RealLook.DryGrass : RealLook.Grass, TileMetres = 26f,
+                FlatColA   = isDirt ? new Color(0.22f, 0.27f, 0.14f) : new Color(0.18f, 0.28f, 0.13f),
+                FlatColB   = isDirt ? new Color(0.28f, 0.31f, 0.17f) : new Color(0.24f, 0.34f, 0.16f),
+                SteepCol   = isDirt ? new Color(0.26f, 0.23f, 0.17f) : new Color(0.22f, 0.23f, 0.18f),
+                ScreeCol   = isDirt ? new Color(0.23f, 0.21f, 0.14f) : new Color(0.16f, 0.22f, 0.12f),
+                AccentColA = new Color(0.10f, 0.16f, 0.09f), // dark woodland patches & hedges
+                AccentColB = new Color(0.13f, 0.20f, 0.11f),
+                HazeColor = hazeCol, SkyHorizon = skyHor, HazeMix = 0.0f, BaseOcclusion = 0.04f, CapToSky = true
+            };
+            AddRealTerrainRing(acc, in nearSpec);
+
+            // Ring 2: Middle wooded downs (35% atmospheric haze).
+            var midSpec = nearSpec;
+            midSpec.BaseY = baseY - 2f;
+            midSpec.FootRx = nearRx + 48f;
+            midSpec.FootRz = nearRz + 48f;
+            midSpec.FrontDepth = 80f;
+            midSpec.MaxHeight = 72f;
+            midSpec.Seed = seed + 313;
+            midSpec.RidgedWeight = 0.38f;
+            midSpec.FbmWeight = 0.62f;
+            midSpec.WarpAmp = 60f;
+            midSpec.GullyStrength = 0.14f;
+            midSpec.SurfaceId = RealLook.MossCliff;
+            midSpec.TileMetres = 32f;
+            midSpec.FlatColA = new Color(0.16f, 0.24f, 0.15f);
+            midSpec.FlatColB = new Color(0.21f, 0.28f, 0.18f);
+            midSpec.AccentColA = new Color(0.10f, 0.15f, 0.10f);
+            midSpec.HazeMix = 0.35f;
+            midSpec.BaseOcclusion = 0.10f;
+            AddRealTerrainRing(acc, in midSpec);
+
+            // Ring 3: Far blue-grey hills (60% atmospheric haze, never white).
+            var farSpec = midSpec;
+            farSpec.BaseY = baseY - 4f;
+            farSpec.FootRx = nearRx + 92f;
+            farSpec.FootRz = nearRz + 92f;
+            farSpec.FrontDepth = 86f;
+            farSpec.MaxHeight = 104f;
+            farSpec.Seed = seed + 701;
+            farSpec.RidgedWeight = 0.46f;
+            farSpec.FbmWeight = 0.54f;
+            farSpec.WarpAmp = 72f;
+            farSpec.TileMetres = 38f;
+            farSpec.FlatColA = new Color(0.16f, 0.21f, 0.24f);
+            farSpec.FlatColB = new Color(0.20f, 0.25f, 0.29f);
+            farSpec.SteepCol = new Color(0.15f, 0.19f, 0.23f);
+            farSpec.ScreeCol = new Color(0.15f, 0.20f, 0.22f);
+            farSpec.AccentColA = new Color(0.13f, 0.18f, 0.20f);
+            farSpec.HazeMix = 0.60f;
+            farSpec.BaseOcclusion = 0.15f;
+            AddRealTerrainRing(acc, in farSpec);
+        }
+
+        static void BuildRealFarmHorizon(HorizonMeshAccum acc, Vector3 mid, float baseY,
+                                         float nearRx, float nearRz, int cols, Color skyHor, Color hazeCol, int seed)
+        {
+            // Ring 1: Low wide agricultural hills with blended harvest fields & hedgerows.
+            var nearSpec = new TerrainRingSpec
+            {
+                Center = mid, BaseY = baseY,
+                FootRx = nearRx, FootRz = nearRz, FrontDepth = 82f, BackDepth = 26f,
+                MaxHeight = 36f, MinCrestFrac = 0.25f, Columns = cols, Seed = seed + 29,
+                Style = RealTerrainStyle.FarmFields,
+                RidgedWeight = 0.22f, FbmWeight = 0.78f, RidgedFreq = 0.0028f, FbmFreq = 0.0017f,
+                WarpAmp = 54f, WarpFreq = 0.0025f, GullyStrength = 0.08f, GullyBaseFreq = 0.0075f,
+                SurfaceId = RealLook.DryGrass, TileMetres = 28f,
+                FlatColA   = new Color(0.35f, 0.29f, 0.15f), // ripe golden wheat field
+                FlatColB   = new Color(0.21f, 0.28f, 0.13f), // green pasture field
+                AccentColA = new Color(0.23f, 0.17f, 0.11f), // ploughed brown earth
+                AccentColB = new Color(0.31f, 0.27f, 0.16f), // cut stubble field
+                SteepCol   = new Color(0.24f, 0.20f, 0.14f),
+                ScreeCol   = new Color(0.22f, 0.21f, 0.13f),
+                HazeColor = hazeCol, SkyHorizon = skyHor, HazeMix = 0.0f, BaseOcclusion = 0.04f, CapToSky = true
+            };
+            AddRealTerrainRing(acc, in nearSpec);
+
+            // Ring 2: Middle broad farmland downs (35% warm afternoon haze).
+            var midSpec = nearSpec;
+            midSpec.BaseY = baseY - 2f;
+            midSpec.FootRx = nearRx + 52f;
+            midSpec.FootRz = nearRz + 52f;
+            midSpec.FrontDepth = 86f;
+            midSpec.MaxHeight = 56f;
+            midSpec.Seed = seed + 389;
+            midSpec.SurfaceId = RealLook.Grass;
+            midSpec.TileMetres = 34f;
+            midSpec.HazeMix = 0.35f;
+            midSpec.BaseOcclusion = 0.10f;
+            AddRealTerrainRing(acc, in midSpec);
+
+            // Ring 3: Far wide countryside hills (60% haze, capped below sky).
+            var farSpec = midSpec;
+            farSpec.BaseY = baseY - 4f;
+            farSpec.FootRx = nearRx + 96f;
+            farSpec.FootRz = nearRz + 96f;
+            farSpec.FrontDepth = 90f;
+            farSpec.MaxHeight = 76f;
+            farSpec.Seed = seed + 757;
+            farSpec.SurfaceId = RealLook.MossCliff;
+            farSpec.TileMetres = 38f;
+            farSpec.FlatColA = new Color(0.24f, 0.25f, 0.18f);
+            farSpec.FlatColB = new Color(0.20f, 0.24f, 0.18f);
+            farSpec.AccentColA = new Color(0.22f, 0.21f, 0.17f);
+            farSpec.AccentColB = new Color(0.25f, 0.25f, 0.20f);
+            farSpec.HazeMix = 0.60f;
+            farSpec.BaseOcclusion = 0.15f;
+            AddRealTerrainRing(acc, in farSpec);
+        }
+
+        static void BuildRealForestHorizon(HorizonMeshAccum acc, Vector3 mid, float baseY,
+                                           float halfSpanX, float halfSpanZ, int cols, bool isBest,
+                                           Color skyHor, Color hazeCol, int seed)
+        {
+            // Forest has mist fog (FogEnd = 260 m), so keep treeline & slopes well within misty visibility.
+            float treeRx = Mathf.Clamp(halfSpanX + 122f, 295f, 360f);
+            float treeRz = Mathf.Clamp(halfSpanZ + 126f, 285f, 348f);
+
+            int[] firCards = { RealPlants.CardFirTip, RealPlants.CardPineTuft, RealPlants.CardDenseLeaves, RealPlants.CardFirBough };
+            Color leafHaze = new Color(skyHor.r * 0.86f, skyHor.g * 0.88f, skyHor.b * 0.86f, 1f);
+            AddRealLeafTreeline(acc, mid, baseY + 6f, treeRx, treeRz, bandDepth: 22f,
+                treeCount: isBest ? 740 : 460, minH: 18f, maxH: 40f, minW: 11f, maxW: 19f,
+                firCards,
+                tintBotA: new Color(0.42f, 0.52f, 0.52f), tintBotB: new Color(0.48f, 0.58f, 0.56f),
+                tintTopA: new Color(0.54f, 0.64f, 0.62f), tintTopB: new Color(0.62f, 0.72f, 0.68f),
+                hazeCol: leafHaze, hazeMix: 0.22f, addCrossCards: true,
+                addBaseSkirt: true, skirtSurface: RealLook.ForestFloor, skirtCol: new Color(0.11f, 0.16f, 0.12f),
+                seed: seed + 131);
+
+            // Ring 1: Wooded slopes with mist pooling in the valleys.
+            var slopeSpec = new TerrainRingSpec
+            {
+                Center = mid, BaseY = baseY,
+                FootRx = treeRx + 14f, FootRz = treeRz + 14f, FrontDepth = 68f, BackDepth = 24f,
+                MaxHeight = 72f, MinCrestFrac = 0.25f, Columns = cols, Seed = seed + 307,
+                Style = RealTerrainStyle.ForestSlope,
+                RidgedWeight = 0.56f, FbmWeight = 0.44f, RidgedFreq = 0.0038f, FbmFreq = 0.0020f,
+                WarpAmp = 54f, WarpFreq = 0.0028f, GullyStrength = 0.20f, GullyBaseFreq = 0.0090f,
+                SurfaceId = RealLook.MossCliff, TileMetres = 24f,
+                FlatColA   = new Color(0.11f, 0.17f, 0.12f), // dense dark fir canopy slope
+                FlatColB   = new Color(0.15f, 0.22f, 0.15f),
+                SteepCol   = new Color(0.20f, 0.22f, 0.21f), // exposed mossy mountain cliff
+                ScreeCol   = new Color(0.13f, 0.17f, 0.13f),
+                AccentColA = new Color(0.40f, 0.44f, 0.42f), // cool valley mist tint
+                AccentColB = new Color(0.18f, 0.20f, 0.20f),
+                HazeColor = hazeCol, SkyHorizon = skyHor, HazeMix = 0.35f, BaseOcclusion = 0.08f, CapToSky = true
+            };
+            AddRealTerrainRing(acc, in slopeSpec);
+
+            // Ring 2: Tall rocky mountains rising above the misty wooded slopes.
+            var mtnSpec = slopeSpec;
+            mtnSpec.BaseY = baseY - 4f;
+            mtnSpec.FootRx = treeRx + 56f;
+            mtnSpec.FootRz = treeRz + 56f;
+            mtnSpec.FrontDepth = 82f;
+            mtnSpec.MaxHeight = 132f;
+            mtnSpec.MinCrestFrac = 0.30f;
+            mtnSpec.Seed = seed + 677;
+            mtnSpec.RidgedWeight = 0.72f;
+            mtnSpec.FbmWeight = 0.28f;
+            mtnSpec.WarpAmp = 66f;
+            mtnSpec.GullyStrength = 0.24f;
+            mtnSpec.SurfaceId = RealLook.Rock;
+            mtnSpec.TileMetres = 32f;
+            mtnSpec.FlatColA = new Color(0.13f, 0.18f, 0.15f);
+            mtnSpec.FlatColB = new Color(0.18f, 0.21f, 0.20f);
+            mtnSpec.SteepCol = new Color(0.24f, 0.26f, 0.28f);
+            mtnSpec.HazeMix = 0.55f;
+            mtnSpec.BaseOcclusion = 0.12f;
+            AddRealTerrainRing(acc, in mtnSpec);
+        }
+
+        static void BuildRealSwampHorizon(HorizonMeshAccum acc, Vector3 mid, float baseY,
+                                          float halfSpanX, float halfSpanZ, int cols, bool isBest,
+                                          Color skyHor, Color hazeCol, int seed)
+        {
+            // Swamp is flat: endless wall of misty cypress trees receding into humid fog (FogEnd = 260 m).
+            float nearTreeRx = Mathf.Clamp(halfSpanX + 106f, 280f, 345f);
+            float nearTreeRz = Mathf.Clamp(halfSpanZ + 110f, 270f, 332f);
+
+            int[] cypressCards = { RealPlants.CardFeatherLeaves, RealPlants.CardDenseLeaves, RealPlants.CardSmallLeaves, RealPlants.CardFeatherLeaves, RealPlants.CardBareTwigs };
+            Color leafHaze = new Color(skyHor.r * 0.88f, skyHor.g * 0.90f, skyHor.b * 0.86f, 1f);
+
+            // Near cypress wall in mist.
+            AddRealLeafTreeline(acc, mid, baseY + 6f, nearTreeRx, nearTreeRz, bandDepth: 24f,
+                treeCount: isBest ? 660 : 420, minH: 14f, maxH: 30f, minW: 12f, maxW: 21f,
+                cypressCards,
+                tintBotA: new Color(0.44f, 0.50f, 0.42f), tintBotB: new Color(0.50f, 0.56f, 0.46f),
+                tintTopA: new Color(0.56f, 0.62f, 0.54f), tintTopB: new Color(0.62f, 0.68f, 0.58f),
+                hazeCol: leafHaze, hazeMix: 0.28f, addCrossCards: true,
+                addBaseSkirt: true, skirtSurface: RealLook.MossCliff, skirtCol: new Color(0.14f, 0.18f, 0.13f),
+                seed: seed + 173);
+
+            // Far misty cypress wall behind for layered bayou depth.
+            AddRealLeafTreeline(acc, mid, baseY + 5f, nearTreeRx + 42f, nearTreeRz + 42f, bandDepth: 28f,
+                treeCount: isBest ? 460 : 280, minH: 20f, maxH: 36f, minW: 15f, maxW: 25f,
+                cypressCards,
+                tintBotA: new Color(0.50f, 0.56f, 0.48f), tintBotB: new Color(0.56f, 0.62f, 0.54f),
+                tintTopA: new Color(0.62f, 0.68f, 0.60f), tintTopB: new Color(0.68f, 0.74f, 0.66f),
+                hazeCol: leafHaze, hazeMix: 0.58f, addCrossCards: false,
+                addBaseSkirt: false, skirtSurface: RealLook.None, skirtCol: Color.black,
+                seed: seed + 419);
+
+            // Low flat misty marshland terrain band sealing the ground line behind the cypresses.
+            var flatSpec = new TerrainRingSpec
+            {
+                Center = mid, BaseY = baseY + 2f,
+                FootRx = nearTreeRx + 18f, FootRz = nearTreeRz + 18f, FrontDepth = 76f, BackDepth = 24f,
+                MaxHeight = 20f, MinCrestFrac = 0.45f, Columns = cols, Seed = seed + 733,
+                Style = RealTerrainStyle.SwampFlat,
+                RidgedWeight = 0.18f, FbmWeight = 0.82f, RidgedFreq = 0.0026f, FbmFreq = 0.0018f,
+                WarpAmp = 44f, WarpFreq = 0.0025f, GullyStrength = 0.06f, GullyBaseFreq = 0.0070f,
+                SurfaceId = RealLook.MossCliff, TileMetres = 28f,
+                FlatColA   = new Color(0.14f, 0.18f, 0.13f),
+                FlatColB   = new Color(0.18f, 0.22f, 0.16f),
+                SteepCol   = new Color(0.15f, 0.18f, 0.13f),
+                ScreeCol   = new Color(0.12f, 0.15f, 0.11f),
+                AccentColA = new Color(0.18f, 0.22f, 0.17f),
+                AccentColB = new Color(0.16f, 0.20f, 0.15f),
+                HazeColor = hazeCol, SkyHorizon = skyHor, HazeMix = 0.50f, BaseOcclusion = 0.12f, CapToSky = true
+            };
+            AddRealTerrainRing(acc, in flatSpec);
+        }
+
+        static void BuildRealDunesHorizon(HorizonMeshAccum acc, Vector3 mid, float baseY,
+                                          float nearRx, float nearRz, int cols, Color skyHor, Color hazeCol, int seed)
+        {
+            // Ring 1: Near sweeping Sahara dunes with sharp curved crestlines, soft sunlit windward & dark lee slipfaces.
+            var nearSpec = new TerrainRingSpec
+            {
+                Center = mid, BaseY = baseY + 2f,
+                FootRx = nearRx - 8f, FootRz = nearRz - 8f, FrontDepth = 78f, BackDepth = 26f,
+                MaxHeight = 48f, MinCrestFrac = 0.25f, Columns = cols, Seed = seed + 37,
+                Style = RealTerrainStyle.Dunes,
+                RidgedWeight = 0.52f, FbmWeight = 0.48f, RidgedFreq = 0.0034f, FbmFreq = 0.0020f,
+                WarpAmp = 62f, WarpFreq = 0.0026f, GullyStrength = 0.05f, GullyBaseFreq = 0.0070f,
+                SurfaceId = RealLook.DuneSand, TileMetres = 24f,
+                FlatColA   = new Color(0.38f, 0.30f, 0.18f), // warm golden sunlit windward sand
+                FlatColB   = new Color(0.41f, 0.34f, 0.21f), // bright sand crest
+                SteepCol   = new Color(0.18f, 0.13f, 0.08f), // steep dark shadowed lee slipface
+                ScreeCol   = new Color(0.30f, 0.23f, 0.14f), // sandy trough
+                AccentColA = new Color(0.34f, 0.26f, 0.16f),
+                AccentColB = new Color(0.24f, 0.18f, 0.11f),
+                HazeColor = hazeCol, SkyHorizon = skyHor, HazeMix = 0.0f, BaseOcclusion = 0.04f, CapToSky = true
+            };
+            AddRealTerrainRing(acc, in nearSpec);
+
+            // Ring 2: Middle erg dune chain (35% warm desert haze).
+            var midSpec = nearSpec;
+            midSpec.BaseY = baseY;
+            midSpec.FootRx = nearRx + 44f;
+            midSpec.FootRz = nearRz + 44f;
+            midSpec.FrontDepth = 84f;
+            midSpec.MaxHeight = 72f;
+            midSpec.Seed = seed + 353;
+            midSpec.WarpAmp = 70f;
+            midSpec.TileMetres = 30f;
+            midSpec.HazeMix = 0.35f;
+            midSpec.BaseOcclusion = 0.10f;
+            AddRealTerrainRing(acc, in midSpec);
+
+            // Ring 3: Far sweeping desert erg (60% warm afternoon haze).
+            var farSpec = midSpec;
+            farSpec.BaseY = baseY - 2f;
+            farSpec.FootRx = nearRx + 90f;
+            farSpec.FootRz = nearRz + 90f;
+            farSpec.FrontDepth = 88f;
+            farSpec.MaxHeight = 96f;
+            farSpec.Seed = seed + 719;
+            farSpec.SurfaceId = RealLook.Sandstone;
+            farSpec.TileMetres = 36f;
+            farSpec.HazeMix = 0.60f;
+            farSpec.BaseOcclusion = 0.15f;
+            AddRealTerrainRing(acc, in farSpec);
+        }
+
+        static void BuildRealBeachHorizon(HorizonMeshAccum acc, Vector3 mid, float seaY,
+                                          float halfSpanX, float halfSpanZ, int cols,
+                                          Color skyHor, Color hazeCol, int seed)
+        {
+            float baseSeaY = seaY - 3.2f;
+            float clipY = seaY - 1.1f;
+
+            // Ring 1: Coastal headlands & rocky tropical promontories separated by wide open ocean vistas.
+            var headlandSpec = new TerrainRingSpec
+            {
+                Center = mid, BaseY = baseSeaY,
+                FootRx = Mathf.Clamp(halfSpanX + 165f, 335f, 405f),
+                FootRz = Mathf.Clamp(halfSpanZ + 170f, 325f, 395f),
+                FrontDepth = 76f, BackDepth = 26f,
+                MaxHeight = 56f, MinCrestFrac = 0.0f, Columns = cols, Seed = seed + 53,
+                Style = RealTerrainStyle.BeachIslands,
+                RidgedWeight = 0.54f, FbmWeight = 0.46f, RidgedFreq = 0.0040f, FbmFreq = 0.0022f,
+                WarpAmp = 54f, WarpFreq = 0.0028f, GullyStrength = 0.18f, GullyBaseFreq = 0.0085f,
+                SurfaceId = RealLook.MossCliff, TileMetres = 24f,
+                FlatColA   = new Color(0.14f, 0.24f, 0.14f), // lush tropical headland forest
+                FlatColB   = new Color(0.19f, 0.28f, 0.17f),
+                SteepCol   = new Color(0.17f, 0.18f, 0.19f), // dark coastal volcanic cliffs
+                ScreeCol   = new Color(0.36f, 0.32f, 0.23f), // sandy beach cove edge
+                AccentColA = new Color(0.16f, 0.22f, 0.18f),
+                AccentColB = new Color(0.20f, 0.24f, 0.22f),
+                HazeColor = hazeCol, SkyHorizon = skyHor, HazeMix = 0.28f, BaseOcclusion = 0.06f,
+                ClipY = clipY, CapToSky = true
+            };
+            AddRealTerrainRing(acc, in headlandSpec);
+
+            // Ring 2: Distant volcanic islands far out on the sea (60% sea-horizon haze).
+            var farIslandSpec = headlandSpec;
+            farIslandSpec.FootRx = headlandSpec.FootRx + 74f;
+            farIslandSpec.FootRz = headlandSpec.FootRz + 74f;
+            farIslandSpec.FrontDepth = 86f;
+            farIslandSpec.MaxHeight = 86f;
+            farIslandSpec.Seed = seed + 613;
+            farIslandSpec.WarpAmp = 64f;
+            farIslandSpec.SurfaceId = RealLook.Rock;
+            farIslandSpec.TileMetres = 34f;
+            farIslandSpec.FlatColA = new Color(0.16f, 0.23f, 0.22f);
+            farIslandSpec.FlatColB = new Color(0.20f, 0.27f, 0.26f);
+            farIslandSpec.SteepCol = new Color(0.18f, 0.21f, 0.23f);
+            farIslandSpec.HazeMix = 0.60f;
+            farIslandSpec.BaseOcclusion = 0.14f;
+            AddRealTerrainRing(acc, in farIslandSpec);
+        }
+
+        static void BuildRealMesaHorizon(HorizonMeshAccum acc, Vector3 mid, float baseY,
+                                         float nearRx, float nearRz, int cols, Color skyHor, Color hazeCol, int seed)
+        {
+            // Warm slightly dusty horizon haze (still strictly capped below the clear sky so never white cardboard).
+            Color mesaHaze = new Color(hazeCol.r * 1.02f, hazeCol.g * 0.94f, hazeCol.b * 0.88f, 1f);
+
+            // Ring 1: Near table mountains with vertical cliffs, sedimentary bands, scree slopes & wide gaps.
+            var nearSpec = new TerrainRingSpec
+            {
+                Center = mid, BaseY = baseY,
+                FootRx = nearRx, FootRz = nearRz, FrontDepth = 76f, BackDepth = 26f,
+                MaxHeight = 72f, MinCrestFrac = 0.12f, Columns = cols, Seed = seed + 61,
+                Style = RealTerrainStyle.Mesa,
+                RidgedWeight = 0.56f, FbmWeight = 0.44f, RidgedFreq = 0.0036f, FbmFreq = 0.0020f,
+                WarpAmp = 52f, WarpFreq = 0.0028f, GullyStrength = 0.16f, GullyBaseFreq = 0.0090f,
+                SurfaceId = RealLook.RedRock, TileMetres = 26f,
+                FlatColA   = new Color(0.36f, 0.24f, 0.16f), // flat sun-baked caprock plateau
+                FlatColB   = new Color(0.32f, 0.21f, 0.14f),
+                SteepCol   = new Color(0.33f, 0.16f, 0.11f), // red terracotta vertical cliff
+                ScreeCol   = new Color(0.34f, 0.25f, 0.17f), // dusty buff talus scree slope
+                AccentColA = new Color(0.40f, 0.29f, 0.19f), // buff ochre sandstone strata band
+                AccentColB = new Color(0.18f, 0.10f, 0.08f), // dark thin bedding seam
+                HazeColor = mesaHaze, SkyHorizon = skyHor, HazeMix = 0.0f, BaseOcclusion = 0.06f, CapToSky = true
+            };
+            AddRealTerrainRing(acc, in nearSpec);
+
+            // Ring 2: Middle canyon mesas seen through the wide gaps (35% haze).
+            var midSpec = nearSpec;
+            midSpec.BaseY = baseY - 2f;
+            midSpec.FootRx = nearRx + 52f;
+            midSpec.FootRz = nearRz + 52f;
+            midSpec.FrontDepth = 82f;
+            midSpec.MaxHeight = 102f;
+            midSpec.Seed = seed + 409;
+            midSpec.WarpAmp = 62f;
+            midSpec.SurfaceId = RealLook.Cliff;
+            midSpec.TileMetres = 32f;
+            midSpec.HazeMix = 0.35f;
+            midSpec.BaseOcclusion = 0.10f;
+            AddRealTerrainRing(acc, in midSpec);
+
+            // Ring 3: Far desert mesa range (60% haze, never white).
+            var farSpec = midSpec;
+            farSpec.BaseY = baseY - 4f;
+            farSpec.FootRx = nearRx + 96f;
+            farSpec.FootRz = nearRz + 96f;
+            farSpec.FrontDepth = 88f;
+            farSpec.MaxHeight = 132f;
+            farSpec.Seed = seed + 823;
+            farSpec.WarpAmp = 72f;
+            farSpec.SurfaceId = RealLook.Sandstone;
+            farSpec.TileMetres = 38f;
+            farSpec.HazeMix = 0.60f;
+            farSpec.BaseOcclusion = 0.15f;
+            AddRealTerrainRing(acc, in farSpec);
+        }
+
+        static void BuildRealGlacierHorizonV2(HorizonMeshAccum acc, Vector3 mid, float baseY,
+                                              float nearRx, float nearRz, int cols, Color skyHor, Color hazeCol, int seed)
+        {
+            // Ring 1: Sharp alpine peaks, dark rock faces > 45 deg, snow < 45 deg with cool blue shade.
+            var nearSpec = new TerrainRingSpec
+            {
+                Center = mid, BaseY = baseY - 2f,
+                FootRx = nearRx - 4f, FootRz = nearRz - 4f, FrontDepth = 82f, BackDepth = 26f,
+                MaxHeight = 118f, MinCrestFrac = 0.25f, Columns = cols, Seed = seed + 79,
+                Style = RealTerrainStyle.Glacier,
+                RidgedWeight = 0.78f, FbmWeight = 0.22f, RidgedFreq = 0.0042f, FbmFreq = 0.0020f,
+                WarpAmp = 58f, WarpFreq = 0.0028f, GullyStrength = 0.26f, GullyBaseFreq = 0.0095f,
+                SurfaceId = RealLook.Cliff, TileMetres = 24f,
+                FlatColA   = new Color(0.80f, 0.82f, 0.84f), // snow in the sun (< 45 deg)
+                FlatColB   = new Color(0.72f, 0.76f, 0.81f),
+                SteepCol   = new Color(0.44f, 0.46f, 0.50f), // steep granite face
+                ScreeCol   = new Color(0.58f, 0.64f, 0.71f), // lower snow field
+                AccentColA = new Color(0.70f, 0.78f, 0.88f), // snow in the shade
+                AccentColB = new Color(0.46f, 0.51f, 0.59f), // rock in the shade
+                HazeColor = hazeCol, SkyHorizon = skyHor, HazeMix = 0.26f, BaseOcclusion = 0.0f, CapToSky = false
+            };
+            AddRealTerrainRing(acc, in nearSpec);
+
+            // Ring 2: Middle alpine summit range (35% haze).
+            var midSpec = nearSpec;
+            midSpec.BaseY = baseY - 4f;
+            midSpec.FootRx = nearRx + 50f;
+            midSpec.FootRz = nearRz + 50f;
+            midSpec.FrontDepth = 88f;
+            midSpec.MaxHeight = 158f;
+            midSpec.Seed = seed + 509;
+            midSpec.WarpAmp = 66f;
+            midSpec.SurfaceId = RealLook.Rock;
+            midSpec.TileMetres = 30f;
+            midSpec.HazeMix = 0.35f;
+            midSpec.BaseOcclusion = 0.10f;
+            AddRealTerrainRing(acc, in midSpec);
+
+            // Ring 3: Far alpine massif skyline (60% haze, capped below sky).
+            var farSpec = midSpec;
+            farSpec.BaseY = baseY - 6f;
+            farSpec.FootRx = nearRx + 94f;
+            farSpec.FootRz = nearRz + 94f;
+            farSpec.FrontDepth = 92f;
+            farSpec.MaxHeight = 192f;
+            farSpec.Seed = seed + 911;
+            farSpec.WarpAmp = 76f;
+            farSpec.SurfaceId = RealLook.PatchySnow;
+            farSpec.TileMetres = 36f;
+            farSpec.HazeMix = 0.60f;
+            farSpec.BaseOcclusion = 0.15f;
+            AddRealTerrainRing(acc, in farSpec);
+        }
+
+        static void BuildRealVolcanoHorizonV2(HorizonMeshAccum acc, HorizonMeshAccum glowAcc,
+                                              Vector3 mid, float baseY, float halfSpanX, float halfSpanZ,
+                                              int cols, Color skyHor, Color hazeCol, int seed)
+        {
+            float nearRx = Mathf.Clamp(halfSpanX + 128f, 300f, 368f);
+            float nearRz = Mathf.Clamp(halfSpanZ + 132f, 290f, 356f);
+            float heroAz = 118f * Mathf.Deg2Rad;
+
+            // Ring 1: Near dark volcanic ash hills (dipped smoothly at 118 deg so the hero cone towers behind).
+            var nearSpec = new TerrainRingSpec
+            {
+                Center = mid, BaseY = baseY,
+                FootRx = nearRx, FootRz = nearRz, FrontDepth = 72f, BackDepth = 24f,
+                MaxHeight = 68f, MinCrestFrac = 0.25f, Columns = cols, Seed = seed + 43,
+                Style = RealTerrainStyle.VolcanoAsh,
+                RidgedWeight = 0.62f, FbmWeight = 0.38f, RidgedFreq = 0.0040f, FbmFreq = 0.0020f,
+                WarpAmp = 54f, WarpFreq = 0.0028f, GullyStrength = 0.24f, GullyBaseFreq = 0.0095f,
+                SaddleAzRad = heroAz, SaddleHalfWidth = 0.34f, SaddleDepth = 0.62f,
+                SurfaceId = RealLook.BurntGround, TileMetres = 24f,
+                FlatColA   = new Color(0.11f, 0.10f, 0.11f), // dark charcoal volcanic ash
+                FlatColB   = new Color(0.16f, 0.14f, 0.14f), // dusty dark ash ridge
+                SteepCol   = new Color(0.13f, 0.11f, 0.12f), // dark basalt cliff
+                ScreeCol   = new Color(0.10f, 0.095f, 0.10f),
+                AccentColA = new Color(0.20f, 0.14f, 0.12f),
+                AccentColB = new Color(0.14f, 0.12f, 0.12f),
+                HazeColor = hazeCol, SkyHorizon = skyHor, HazeMix = 0.0f, BaseOcclusion = 0.06f, CapToSky = true
+            };
+            AddRealTerrainRing(acc, in nearSpec);
+
+            // Ring 2: Outer ash caldera ridge (45% sunset haze).
+            var farSpec = nearSpec;
+            farSpec.BaseY = baseY - 4f;
+            farSpec.FootRx = nearRx + 56f;
+            farSpec.FootRz = nearRz + 56f;
+            farSpec.FrontDepth = 84f;
+            farSpec.MaxHeight = 96f;
+            farSpec.SaddleDepth = 0.40f;
+            farSpec.Seed = seed + 619;
+            farSpec.WarpAmp = 68f;
+            farSpec.SurfaceId = RealLook.Cliff;
+            farSpec.TileMetres = 32f;
+            farSpec.HazeMix = 0.45f;
+            farSpec.BaseOcclusion = 0.12f;
+            AddRealTerrainRing(acc, in farSpec);
+
+            // Hero Stratovolcano Cone in ONE place (NNW 118 deg) with smooth 4 m central-difference normals,
+            // eroded radial ash gullies, jagged crater rim and subtle recessed lava glow (NO painted smoke clouds).
+            float coneDistX = nearRx + 88f;
+            float coneDistZ = nearRz + 88f;
+            Vector3 coneCenter = new Vector3(
+                mid.x + Mathf.Cos(heroAz) * coneDistX,
+                baseY - 6f,
+                mid.z + Mathf.Sin(heroAz) * coneDistZ);
+            AddRealSmoothVolcanoCone(acc, glowAcc, coneCenter, mid, 230f, 200f, 40f, 162f, skyHor, hazeCol, seed + 911);
+        }
+
+        static float EvalVolcanoConeHeight(float wx, float wz, Vector3 coneCenter, float baseRx, float baseRz,
+                                           float craterR, float height, float trackFacingAng, int seed,
+                                           out float gullyOut, out float elevNormOut)
+        {
+            float dx = wx - coneCenter.x;
+            float dz = wz - coneCenter.z;
+            float ang = Mathf.Atan2(dz, dx);
+            float ca = Mathf.Cos(ang);
+            float sa = Mathf.Sin(ang);
+
+            // Broad asymmetric shoulder buttresses so the cone feels like a real stratovolcano.
+            float dWest = WrapAngleDelta(ang, trackFacingAng - 1.35f);
+            float westShoulder = Mathf.Exp(-(dWest * dWest) / 0.30f) * 0.18f;
+            float dEast = WrapAngleDelta(ang, trackFacingAng + 1.50f);
+            float eastButtress = Mathf.Exp(-(dEast * dEast) / 0.24f) * 0.13f;
+
+            float baseR = Mathf.Sqrt(baseRx * baseRx * ca * ca + baseRz * baseRz * sa * sa) * (1f + westShoulder + eastButtress);
+            float r = Mathf.Sqrt(dx * dx + dz * dz);
+
+            if (r >= baseR)
+            {
+                gullyOut = 0f;
+                elevNormOut = 0f;
+                return 0f;
+            }
+
+            // Jagged crater rim height with two subtle lava-spill notches facing the track.
+            float rimCrag = (FastFbm2(ca * 3.8f + 5.1f, sa * 3.8f - 8.3f, seed + 61) - 0.5f) * 22f
+                          + Mathf.Sin(ang * 3f + 0.7f) * 6.5f;
+            float dSpillA = WrapAngleDelta(ang, trackFacingAng - 0.22f);
+            float dSpillB = WrapAngleDelta(ang, trackFacingAng + 0.30f);
+            float spillNotch = (Mathf.Exp(-(dSpillA * dSpillA) / 0.045f) + 0.8f * Mathf.Exp(-(dSpillB * dSpillB) / 0.055f)) * 12f;
+            float rimH = height + rimCrag - spillNotch;
+
+            if (r <= craterR)
+            {
+                // Inner crater bowl sloping smoothly down from rim to recessed magma floor.
+                float inT = Mathf.Clamp01(r / Mathf.Max(1f, craterR));
+                gullyOut = 0f;
+                elevNormOut = 0.92f;
+                return Mathf.Lerp(height - 16f, rimH, inT * inT);
+            }
+
+            // Sweeping concave outer ash slope (elevT = 1 at craterR, 0 at baseR).
+            float outU = (r - craterR) / Mathf.Max(1f, baseR - craterR);
+            float elevT = Mathf.Pow(1f - outU, 1.55f);
+            elevNormOut = elevT;
+
+            // Warped ridged detail + radial eroded volcanic gullies running straight down the flanks.
+            float warpX = (FastFbm2(wx * 0.004f + 11f, wz * 0.004f - 7f, seed + 17) - 0.5f) * 28f;
+            float warpZ = (FastFbm2(wx * 0.004f - 19f, wz * 0.004f + 13f, seed + 31) - 0.5f) * 28f;
+            float ridged = RidgedMultifractal6(wx + warpX, wz + warpZ, 0.0055f, 1.95f, seed + 109);
+
+            float uAng = (ang < 0f ? ang + Mathf.PI * 2f : ang) * InvTwoPi;
+            const int gPeriod = 36;
+            float gRaw = 1f - Mathf.Abs(FastVal2DPeriodicX(uAng * gPeriod, r * 0.006f, gPeriod, seed + 223) * 2f - 1f);
+            gRaw *= gRaw;
+            float midEnv = Mathf.Sin(outU * Mathf.PI);
+            gullyOut = gRaw * midEnv;
+
+            float h = rimH * elevT + (ridged - 0.45f) * 14f * midEnv + westShoulder * 28f * midEnv;
+            h = Mathf.Max(0f, h - h * 0.16f * gullyOut);
+            return h;
+        }
+
+        static void AddRealSmoothVolcanoCone(HorizonMeshAccum acc, HorizonMeshAccum glowAcc,
+                                             Vector3 coneCenter, Vector3 trackMid,
+                                             float baseRx, float baseRz, float craterR, float height,
+                                             Color skyHor, Color hazeCol, int seed)
+        {
+            const int cols = 72;
+            const int rows = 22;
+            int stride = cols + 1;
+            float trackFacingAng = Mathf.Atan2(trackMid.z - coneCenter.z, trackMid.x - coneCenter.x);
+
+            var cosA = new float[stride];
+            var sinA = new float[stride];
+            var baseRCol = new float[stride];
+            var sAccum = new float[stride];
+            var prevX = new float[stride];
+            var prevY = new float[stride];
+            var prevZ = new float[stride];
+            var rimPts = new Vector3[cols];
+
+            for (int j = 0; j < stride; j++)
+            {
+                float a = (j == cols ? 0f : (j / (float)cols) * (Mathf.PI * 2f));
+                float ca = Mathf.Cos(a);
+                float sa = Mathf.Sin(a);
+                cosA[j] = ca;
+                sinA[j] = sa;
+                float dWest = WrapAngleDelta(a, trackFacingAng - 1.35f);
+                float dEast = WrapAngleDelta(a, trackFacingAng + 1.50f);
+                float asym = 1f + Mathf.Exp(-(dWest * dWest) / 0.30f) * 0.18f + Mathf.Exp(-(dEast * dEast) / 0.24f) * 0.13f;
+                baseRCol[j] = Mathf.Sqrt(baseRx * baseRx * ca * ca + baseRz * baseRz * sa * sa) * asym;
+            }
+
+            Color ashFoot = new Color(0.10f, 0.095f, 0.105f);
+            Color ashMid  = new Color(0.15f, 0.135f, 0.145f);
+            Color ashRim  = new Color(0.24f, 0.140f, 0.110f);
+            const float tile = 26f;
+            float invTile = 1f / tile;
+            float uTiles = Mathf.Max(8f, Mathf.Round(Mathf.PI * (baseRx + baseRz) * 0.65f * invTile));
+
+            int baseVertIdx = acc.Verts.Count;
+            // Parameterize outward from inner crater (row 0) over crater rim (row 2) down to outer foot (row 21)
+            // so (a00, a01, a11) / (a00, a11, a10) faces strictly OUTWARD & UPWARD!
+            for (int r = 0; r < rows; r++)
+            {
+                for (int j = 0; j < stride; j++)
+                {
+                    float rad;
+                    if (r == 0) rad = craterR * 0.58f;
+                    else if (r == 1) rad = craterR * 0.84f;
+                    else
+                    {
+                        float outU = (r - 2) / (float)(rows - 3);
+                        rad = Mathf.Lerp(craterR, baseRCol[j], outU);
+                    }
+
+                    float wx = coneCenter.x + cosA[j] * rad;
+                    float wz = coneCenter.z + sinA[j] * rad;
+
+                    float gully, elevNorm;
+                    float h = EvalVolcanoConeHeight(wx, wz, coneCenter, baseRx, baseRz, craterR, height, trackFacingAng, seed,
+                        out gully, out elevNorm);
+                    float wy = coneCenter.y + h;
+
+                    if (r == 2 && j < cols)
+                        rimPts[j] = new Vector3(wx, wy, wz);
+
+                    float dg, de;
+                    float hL = EvalVolcanoConeHeight(wx - NormalDiffStep, wz, coneCenter, baseRx, baseRz, craterR, height, trackFacingAng, seed, out dg, out de);
+                    float hR = EvalVolcanoConeHeight(wx + NormalDiffStep, wz, coneCenter, baseRx, baseRz, craterR, height, trackFacingAng, seed, out dg, out de);
+                    float hD = EvalVolcanoConeHeight(wx, wz - NormalDiffStep, coneCenter, baseRx, baseRz, craterR, height, trackFacingAng, seed, out dg, out de);
+                    float hU = EvalVolcanoConeHeight(wx, wz + NormalDiffStep, coneCenter, baseRx, baseRz, craterR, height, trackFacingAng, seed, out dg, out de);
+                    float dhdx = (hR - hL) * (0.5f / NormalDiffStep);
+                    float dhdz = (hU - hD) * (0.5f / NormalDiffStep);
+                    float invLen = 1f / Mathf.Sqrt(dhdx * dhdx + 1f + dhdz * dhdz);
+                    Vector3 norm = new Vector3(-dhdx * invLen, invLen, -dhdz * invLen);
+
+                    if (r == 0) sAccum[j] = 0f;
+                    else
+                    {
+                        float ddx = wx - prevX[j], ddy = wy - prevY[j], ddz = wz - prevZ[j];
+                        sAccum[j] += Mathf.Sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
+                    }
+                    prevX[j] = wx; prevY[j] = wy; prevZ[j] = wz;
+
+                    Color c = Color.Lerp(ashFoot, ashMid, elevNorm);
+                    float rimGlow = SceneryNoise.SmoothStep(0.76f, 1.0f, elevNorm);
+                    c = Color.Lerp(c, ashRim, rimGlow * (r <= 2 ? 0.85f : 0.45f));
+                    float gMul = Mathf.Clamp(1f - gully * 0.32f, 0.65f, 1f);
+                    c.r *= gMul; c.g *= gMul; c.b *= gMul;
+                    c = Color.Lerp(c, hazeCol, 0.28f);
+                    c = CapColorBelowSky(c, skyHor);
+
+                    float occ = Mathf.Clamp01(0.08f + gully * 0.24f);
+                    Vector4 uv = new Vector4((j / (float)cols) * uTiles, sAccum[j] * invTile, (float)RealLook.Rock, occ);
+                    acc.AddVertex(new Vector3(wx, wy, wz), norm, ToOpaque32(c), uv);
+                }
+
+                if (r == 0) continue;
+                int row0 = baseVertIdx + (r - 1) * stride;
+                int row1 = baseVertIdx + r * stride;
+                for (int j = 0; j < cols; j++)
+                {
+                    int a00 = row0 + j;
+                    int a01 = a00 + 1;
+                    int a10 = row1 + j;
+                    int a11 = a10 + 1;
+                    acc.AddTri(a00, a01, a11);
+                    acc.AddTri(a00, a11, a10);
+                }
+            }
+
+            // Recessed glowing magma crater floor + 3 subtle meandering glowing lava fissures on track-facing flank.
+            if (glowAcc != null)
+            {
+                Vector3 craterFloor = new Vector3(coneCenter.x, coneCenter.y + height - 15.5f, coneCenter.z);
+                Color32 white32 = new Color32(255, 255, 255, 255);
+                Vector4 zUv = Vector4.zero;
+                int centerIdx = glowAcc.AddVertex(craterFloor, Vector3.up, white32, zUv);
+                int ringStart = glowAcc.Verts.Count;
+                for (int j = 0; j < cols; j++)
+                {
+                    Vector3 p = new Vector3(
+                        coneCenter.x + cosA[j] * (craterR * 0.62f),
+                        craterFloor.y + 0.8f,
+                        coneCenter.z + sinA[j] * (craterR * 0.62f));
+                    glowAcc.AddVertex(p, Vector3.up, white32, zUv);
+                }
+                for (int j = 0; j < cols; j++)
+                {
+                    int jn = (j + 1) % cols;
+                    glowAcc.AddTri(centerIdx, ringStart + jn, ringStart + j);
+                }
+
+                float[] flowOffsets = { -0.52f, -0.18f, 0.28f };
+                float[] flowEnds    = { 0.34f, 0.20f, 0.26f };
+                float[] flowDrifts  = { -0.22f, 0.18f, -0.15f };
+                const int fSteps = 14;
+                var leftPts = new Vector3[fSteps + 1];
+                var rightPts = new Vector3[fSteps + 1];
+
+                for (int f = 0; f < flowOffsets.Length; f++)
+                {
+                    float startA = trackFacingAng + flowOffsets[f];
+                    float ph = FastHash2D(f, 7, seed) * 6.28f;
+                    for (int s = 0; s <= fSteps; s++)
+                    {
+                        float u = s / (float)fSteps;
+                        float outU = Mathf.Lerp(0.02f, 1f - flowEnds[f], u);
+                        float ang = startA + flowDrifts[f] * u + Mathf.Sin(u * 6.4f + ph) * 0.12f * SceneryNoise.SmoothStep(0f, 0.2f, u);
+                        float ca = Mathf.Cos(ang);
+                        float sa = Mathf.Sin(ang);
+                        float dWest = WrapAngleDelta(ang, trackFacingAng - 1.35f);
+                        float dEast = WrapAngleDelta(ang, trackFacingAng + 1.50f);
+                        float asym = 1f + Mathf.Exp(-(dWest * dWest) / 0.30f) * 0.18f + Mathf.Exp(-(dEast * dEast) / 0.24f) * 0.13f;
+                        float bR = Mathf.Sqrt(baseRx * baseRx * ca * ca + baseRz * baseRz * sa * sa) * asym;
+                        float rad = Mathf.Lerp(craterR * 1.02f, bR, outU);
+                        float wx = coneCenter.x + ca * rad;
+                        float wz = coneCenter.z + sa * rad;
+                        float dg, de;
+                        float hy = coneCenter.y + EvalVolcanoConeHeight(wx, wz, coneCenter, baseRx, baseRz, craterR, height, trackFacingAng, seed, out dg, out de);
+
+                        Vector3 outDir = new Vector3(ca, 0f, sa);
+                        Vector3 tang = new Vector3(-sa, 0f, ca);
+                        Vector3 pMid = new Vector3(wx, hy, wz) + (outDir * 0.75f + Vector3.up * 0.66f) * 2.4f;
+                        float halfW = (2.2f + (f == 1 ? 0.7f : 0f)) * Mathf.Max(0.18f, 1f - u * 0.75f);
+                        leftPts[s] = pMid - tang * halfW;
+                        rightPts[s] = pMid + tang * halfW;
+                    }
+                    for (int s = 0; s < fSteps; s++)
+                    {
+                        Vector3 a0 = leftPts[s], a1 = leftPts[s + 1], b1 = rightPts[s + 1], b0 = rightPts[s];
+                        Vector3 fn = Vector3.Cross(a1 - a0, b1 - a0);
+                        Vector3 outCheck = ((a0 + b1) * 0.5f) - coneCenter;
+                        outCheck.y = 10f;
+                        if (Vector3.Dot(fn, outCheck) >= 0f)
+                            glowAcc.AddSolidQuad(a0, a1, b1, b0, fn.normalized, white32, white32, white32, white32, zUv, zUv, zUv, zUv);
+                        else
+                            glowAcc.AddSolidQuad(a0, b0, b1, a1, (-fn).normalized, white32, white32, white32, white32, zUv, zUv, zUv, zUv);
+                    }
+                }
+            }
+        }
+
+        static void BuildRealMineHorizonV2(HorizonMeshAccum acc, Vector3 mid, float baseY,
+                                           float halfSpanX, float halfSpanZ, int cols, int seed)
+        {
+            // Subterranean cave wall using the exact same terrain generator, close enough for FogEnd = 210 m, no sky!
+            float nearRx = Mathf.Clamp(halfSpanX + 95f, 265f, 325f);
+            float nearRz = Mathf.Clamp(halfSpanZ + 98f, 255f, 315f);
+            Color caveFog = new Color(0.055f, 0.062f, 0.080f, 1f);
+
+            var nearSpec = new TerrainRingSpec
+            {
+                Center = mid, BaseY = baseY,
+                FootRx = nearRx, FootRz = nearRz, FrontDepth = 56f, BackDepth = 20f,
+                MaxHeight = 148f, MinCrestFrac = 0.68f, Columns = cols, Seed = seed + 17,
+                Style = RealTerrainStyle.MineWall,
+                RidgedWeight = 0.74f, FbmWeight = 0.26f, RidgedFreq = 0.0048f, FbmFreq = 0.0024f,
+                WarpAmp = 44f, WarpFreq = 0.0032f, GullyStrength = 0.26f, GullyBaseFreq = 0.0105f,
+                SurfaceId = RealLook.Cliff, TileMetres = 20f,
+                FlatColA   = new Color(0.12f, 0.125f, 0.15f),
+                FlatColB   = new Color(0.17f, 0.165f, 0.19f),
+                SteepCol   = new Color(0.15f, 0.155f, 0.18f),
+                ScreeCol   = new Color(0.10f, 0.105f, 0.13f),
+                AccentColA = new Color(0.18f, 0.15f, 0.13f),
+                AccentColB = new Color(0.14f, 0.16f, 0.20f),
+                HazeColor = caveFog, SkyHorizon = caveFog, HazeMix = 0.0f, BaseOcclusion = 0.12f, CapToSky = false
+            };
+            AddRealTerrainRing(acc, in nearSpec);
+
+            // Tall enclosing outer cavern wall blocking any trace of sky.
+            var outerSpec = nearSpec;
+            outerSpec.BaseY = baseY - 4f;
+            outerSpec.FootRx = nearRx + 36f;
+            outerSpec.FootRz = nearRz + 36f;
+            outerSpec.FrontDepth = 68f;
+            outerSpec.MaxHeight = 215f;
+            outerSpec.MinCrestFrac = 0.78f;
+            outerSpec.Seed = seed + 257;
+            outerSpec.SurfaceId = RealLook.Rock;
+            outerSpec.TileMetres = 28f;
+            outerSpec.FlatColA = new Color(0.09f, 0.095f, 0.12f);
+            outerSpec.FlatColB = new Color(0.12f, 0.125f, 0.15f);
+            outerSpec.SteepCol = new Color(0.11f, 0.115f, 0.14f);
+            outerSpec.ScreeCol = new Color(0.08f, 0.085f, 0.11f);
+            outerSpec.HazeMix = 0.45f;
+            outerSpec.BaseOcclusion = 0.22f;
+            AddRealTerrainRing(acc, in outerSpec);
+        }
+
+        static void BuildRealCandyHorizonV2(HorizonMeshAccum acc, Vector3 mid, float baseY,
+                                            float nearRx, float nearRz, int cols, Color skyHor, Color hazeCol, int seed)
+        {
+            // Hills of sponge cake with icing on top and biscuit cliffs: baked golden, cream, chocolate, a little warm pink — NO purple!
+            var nearSpec = new TerrainRingSpec
+            {
+                Center = mid, BaseY = baseY,
+                FootRx = nearRx, FootRz = nearRz, FrontDepth = 76f, BackDepth = 24f,
+                MaxHeight = 58f, MinCrestFrac = 0.25f, Columns = cols, Seed = seed + 19,
+                Style = RealTerrainStyle.Candy,
+                RidgedWeight = 0.44f, FbmWeight = 0.56f, RidgedFreq = 0.0034f, FbmFreq = 0.0019f,
+                WarpAmp = 52f, WarpFreq = 0.0026f, GullyStrength = 0.15f, GullyBaseFreq = 0.0085f,
+                SurfaceId = RealLook.Sponge, TileMetres = 22f,
+                FlatColA   = new Color(0.38f, 0.27f, 0.14f), // baked golden sponge cake
+                FlatColB   = new Color(0.41f, 0.31f, 0.18f), // warm honey sponge
+                SteepCol   = new Color(0.31f, 0.19f, 0.10f), // crisp baked biscuit cliff (> 34 deg)
+                ScreeCol   = new Color(0.16f, 0.10f, 0.06f), // poured dark chocolate foot & gullies
+                AccentColA = new Color(0.41f, 0.37f, 0.31f), // creamy vanilla icing on top
+                AccentColB = new Color(0.40f, 0.25f, 0.24f), // warm strawberry pink icing (strictly B < G, NO purple!)
+                HazeColor = hazeCol, SkyHorizon = skyHor, HazeMix = 0.0f, BaseOcclusion = 0.04f, CapToSky = true
+            };
+            AddRealTerrainRing(acc, in nearSpec);
+
+            // Ring 2: Middle biscuit-cliff & sponge hills (35% warm afternoon bakery haze).
+            var midSpec = nearSpec;
+            midSpec.BaseY = baseY - 2f;
+            midSpec.FootRx = nearRx + 50f;
+            midSpec.FootRz = nearRz + 50f;
+            midSpec.FrontDepth = 82f;
+            midSpec.MaxHeight = 84f;
+            midSpec.Seed = seed + 271;
+            midSpec.WarpAmp = 62f;
+            midSpec.SurfaceId = RealLook.Biscuit;
+            midSpec.TileMetres = 28f;
+            midSpec.HazeMix = 0.35f;
+            midSpec.BaseOcclusion = 0.09f;
+            AddRealTerrainRing(acc, in midSpec);
+
+            // Ring 3: Far warm cream-and-biscuit hills (60% warm afternoon haze, capped below sky).
+            var farSpec = midSpec;
+            farSpec.BaseY = baseY - 4f;
+            farSpec.FootRx = nearRx + 96f;
+            farSpec.FootRz = nearRz + 96f;
+            farSpec.FrontDepth = 88f;
+            farSpec.MaxHeight = 110f;
+            farSpec.Seed = seed + 643;
+            farSpec.WarpAmp = 72f;
+            farSpec.SurfaceId = RealLook.Meringue;
+            farSpec.TileMetres = 34f;
+            farSpec.HazeMix = 0.60f;
+            farSpec.BaseOcclusion = 0.14f;
+            AddRealTerrainRing(acc, in farSpec);
+        }
+
+        static void BuildRealDefaultHorizon(HorizonMeshAccum acc, Vector3 mid, float baseY,
+                                            float nearRx, float nearRz, int cols, Color skyHor, Color hazeCol, int seed)
+        {
+            var nearSpec = new TerrainRingSpec
+            {
+                Center = mid, BaseY = baseY,
+                FootRx = nearRx, FootRz = nearRz, FrontDepth = 76f, BackDepth = 24f,
+                MaxHeight = 56f, MinCrestFrac = 0.25f, Columns = cols, Seed = seed + 13,
+                Style = RealTerrainStyle.Mountain,
+                RidgedWeight = 0.50f, FbmWeight = 0.50f, RidgedFreq = 0.0034f, FbmFreq = 0.0019f,
+                WarpAmp = 54f, WarpFreq = 0.0026f, GullyStrength = 0.15f, GullyBaseFreq = 0.0085f,
+                SurfaceId = RealLook.StoneBlock, TileMetres = 26f,
+                FlatColA = new Color(0.24f, 0.23f, 0.20f), FlatColB = new Color(0.29f, 0.27f, 0.23f),
+                SteepCol = new Color(0.18f, 0.17f, 0.16f), ScreeCol = new Color(0.20f, 0.19f, 0.17f),
+                AccentColA = new Color(0.22f, 0.21f, 0.19f), AccentColB = new Color(0.26f, 0.24f, 0.21f),
+                HazeColor = hazeCol, SkyHorizon = skyHor, HazeMix = 0.0f, BaseOcclusion = 0.05f, CapToSky = true
+            };
+            AddRealTerrainRing(acc, in nearSpec);
+
+            var farSpec = nearSpec;
+            farSpec.FootRx = nearRx + 68f;
+            farSpec.FootRz = nearRz + 68f;
+            farSpec.MaxHeight = 88f;
+            farSpec.Seed = seed + 449;
+            farSpec.TileMetres = 34f;
+            farSpec.HazeMix = 0.50f;
+            farSpec.BaseOcclusion = 0.12f;
+            AddRealTerrainRing(acc, in farSpec);
+        }
+
+        // =====================================================================================
+        //  ARCHITECTURAL PRIMITIVE HELPERS FOR REAL FACTORY & NIGHT CITY SKYLINES
+        // =====================================================================================
+
+        static void AddHorizonBox(HorizonMeshAccum acc, Vector3 baseCenter, Vector3 right, Vector3 fwd,
+                                  float w, float h, float d, Color32 botCol, Color32 topCol, Color32 roofCol,
+                                  int surfaceId, float tileMetres, float shade, bool includeBack = false)
+        {
+            float hw = w * 0.5f;
+            float hd = d * 0.5f;
+            Vector3 up = Vector3.up * h;
+            Vector3 b00 = baseCenter - right * hw - fwd * hd;
+            Vector3 b10 = baseCenter + right * hw - fwd * hd;
+            Vector3 b11 = baseCenter + right * hw + fwd * hd;
+            Vector3 b01 = baseCenter - right * hw + fwd * hd;
+            Vector3 t00 = b00 + up;
+            Vector3 t10 = b10 + up;
+            Vector3 t11 = b11 + up;
+            Vector3 t01 = b01 + up;
+
+            float invT = 1f / Mathf.Max(4f, tileMetres);
+            float uW = w * invT;
+            float uD = d * invT;
+            float vH = h * invT;
+            float z = surfaceId > 0 ? (float)surfaceId : 0f;
+            float sBot = Mathf.Clamp01(shade + 0.10f);
+            float sTop = Mathf.Clamp01(shade);
+
+            // Front (+fwd, facing track).
+            acc.AddSolidQuad(b11, t11, t01, b01, fwd, botCol, topCol, topCol, botCol,
+                new Vector4(0f, 0f, z, sBot), new Vector4(0f, vH, z, sTop),
+                new Vector4(uW, vH, z, sTop), new Vector4(uW, 0f, z, sBot));
+            // Right (+right).
+            acc.AddSolidQuad(b10, t10, t11, b11, right, botCol, topCol, topCol, botCol,
+                new Vector4(0f, 0f, z, sBot), new Vector4(0f, vH, z, sTop),
+                new Vector4(uD, vH, z, sTop), new Vector4(uD, 0f, z, sBot));
+            // Left (-right).
+            acc.AddSolidQuad(b01, t01, t00, b00, -right, botCol, topCol, topCol, botCol,
+                new Vector4(0f, 0f, z, sBot), new Vector4(0f, vH, z, sTop),
+                new Vector4(uD, vH, z, sTop), new Vector4(uD, 0f, z, sBot));
+            // Roof (+Y).
+            acc.AddSolidQuad(t00, t01, t11, t10, Vector3.up, roofCol, roofCol, roofCol, roofCol,
+                new Vector4(0f, 0f, z, sTop), new Vector4(0f, uD, z, sTop),
+                new Vector4(uW, uD, z, sTop), new Vector4(uW, 0f, z, sTop));
+            if (includeBack)
+            {
+                acc.AddSolidQuad(b00, t00, t10, b10, -fwd, botCol, topCol, topCol, botCol,
+                    new Vector4(0f, 0f, z, sBot), new Vector4(0f, vH, z, sTop),
+                    new Vector4(uW, vH, z, sTop), new Vector4(uW, 0f, z, sBot));
+            }
+        }
+
+        static void AddHorizonBeam(HorizonMeshAccum acc, Vector3 a, Vector3 b, float halfW, float halfH,
+                                   Color32 col, int surfaceId, float tileMetres, float shade)
+        {
+            Vector3 seg = b - a;
+            float len = seg.magnitude;
+            if (len < 0.05f) return;
+            Vector3 fwd = seg / len;
+            Vector3 refUp = Mathf.Abs(fwd.y) > 0.92f ? Vector3.right : Vector3.up;
+            Vector3 side = Vector3.Cross(refUp, fwd).normalized * halfW;
+            Vector3 up = Vector3.Cross(fwd, side.normalized).normalized * halfH;
+
+            Vector3 a0 = a - side - up, a1 = a + side - up, a2 = a + side + up, a3 = a - side + up;
+            Vector3 b0 = b - side - up, b1 = b + side - up, b2 = b + side + up, b3 = b - side + up;
+
+            float invT = 1f / Mathf.Max(4f, tileMetres);
+            float uL = len * invT;
+            float z = surfaceId > 0 ? (float)surfaceId : 0f;
+            Vector4 uv0 = new Vector4(0f, 0f, z, shade);
+            Vector4 uv1 = new Vector4(uL, 0f, z, shade);
+            Vector4 uv2 = new Vector4(uL, 0.25f, z, shade);
+            Vector4 uv3 = new Vector4(0f, 0.25f, z, shade);
+
+            Vector3 nUp = up.normalized;
+            Vector3 nSide = side.normalized;
+            acc.AddSolidQuad(a3, b3, b2, a2, nUp, col, col, col, col, uv0, uv1, uv2, uv3);
+            acc.AddSolidQuad(a1, b1, b0, a0, -nUp, col, col, col, col, uv0, uv1, uv2, uv3);
+            acc.AddSolidQuad(a2, b2, b1, a1, nSide, col, col, col, col, uv0, uv1, uv2, uv3);
+            acc.AddSolidQuad(a0, b0, b3, a3, -nSide, col, col, col, col, uv0, uv1, uv2, uv3);
+        }
+
+        static void AddHorizonCylinder(HorizonMeshAccum acc, Vector3 baseCenter, float rBot, float rTop, float h,
+                                       int segs, Color32 botCol, Color32 topCol, Color32 capCol,
+                                       int surfaceId, float tileMetres, float shade, bool capTop)
+        {
+            float invT = 1f / Mathf.Max(4f, tileMetres);
+            float circum = Mathf.PI * (rBot + rTop);
+            float uTiles = Mathf.Max(1f, Mathf.Round(circum * invT));
+            float vH = h * invT;
+            float z = surfaceId > 0 ? (float)surfaceId : 0f;
+            float sBot = Mathf.Clamp01(shade + 0.08f);
+            float sTop = Mathf.Clamp01(shade);
+
+            int stride = segs + 1;
+            int start = acc.Verts.Count;
+            float slopeY = (rBot - rTop) / Mathf.Max(0.1f, h);
+
+            for (int j = 0; j < stride; j++)
+            {
+                float a = (j == segs ? 0f : (j / (float)segs) * (Mathf.PI * 2f));
+                float ca = Mathf.Cos(a);
+                float sa = Mathf.Sin(a);
+                Vector3 n = new Vector3(ca, slopeY, sa).normalized;
+                float u = (j / (float)segs) * uTiles;
+                acc.AddVertex(new Vector3(baseCenter.x + ca * rBot, baseCenter.y, baseCenter.z + sa * rBot),
+                    n, botCol, new Vector4(u, 0f, z, sBot));
+                acc.AddVertex(new Vector3(baseCenter.x + ca * rTop, baseCenter.y + h, baseCenter.z + sa * rTop),
+                    n, topCol, new Vector4(u, vH, z, sTop));
+            }
+            for (int j = 0; j < segs; j++)
+            {
+                int i0 = start + j * 2;
+                int i1 = i0 + 2;
+                // Verified outward winding: (bot_j, top_j, top_jn) and (bot_j, top_jn, bot_jn).
+                acc.AddTri(i0, i0 + 1, i1 + 1);
+                acc.AddTri(i0, i1 + 1, i1);
+            }
+
+            if (capTop && rTop > 0.05f)
+            {
+                Vector3 topC = new Vector3(baseCenter.x, baseCenter.y + h, baseCenter.z);
+                Vector4 uvC = new Vector4(0.5f, 0.5f, z, sTop);
+                int cIdx = acc.AddVertex(topC, Vector3.up, capCol, uvC);
+                int edgeStart = acc.Verts.Count;
+                for (int j = 0; j < segs; j++)
+                {
+                    float a = (j / (float)segs) * (Mathf.PI * 2f);
+                    float ca = Mathf.Cos(a), sa = Mathf.Sin(a);
+                    acc.AddVertex(new Vector3(baseCenter.x + ca * rTop, baseCenter.y + h, baseCenter.z + sa * rTop),
+                        Vector3.up, capCol, new Vector4(0.5f + ca * 0.5f, 0.5f + sa * 0.5f, z, sTop));
+                }
+                for (int j = 0; j < segs; j++)
+                {
+                    int jn = (j + 1) % segs;
+                    acc.AddTri(cIdx, edgeStart + jn, edgeStart + j);
+                }
+            }
+        }
+
+        static Color MixArchitectureHaze(Color baseCol, Color hazeCol, Color skyHor, float hazeMix)
+        {
+            Color c = ClampAlbedo(baseCol, 0.07f, 0.40f);
+            if (hazeMix > 0.001f)
+                c = Color.Lerp(c, hazeCol, hazeMix);
+            return CapColorBelowSky(c, skyHor);
+        }
+
+        // =====================================================================================
+        //  FACTORY SKYLINE — HALLS, CRANES, GAS HOLDERS, COOLING TOWERS, CHIMNEYS AT 3 DEPTHS
+        //  8 TO 14 FLOORS OF DETAIL IN THE OUTLINE (NOT SINGLE BOXES), NO PAINTED SKY CLOUDS
+        // =====================================================================================
+
+        static void BuildRealFactorySkylineV2(HorizonMeshAccum acc, HorizonMeshAccum glowAcc,
+                                              TrackDefinition def, Vector3 mid, float baseY,
+                                              float halfSpanX, float halfSpanZ, bool isBest,
+                                              Color skyHor, Color hazeCol, int seed)
+        {
+            bool isNight = def.Name == "Neon Moto GP";
+
+            // Low dark industrial horizon apron sealing the base behind all three skyline depths.
+            float r0x = Mathf.Clamp(halfSpanX + 128f, 305f, 368f);
+            float r0z = Mathf.Clamp(halfSpanZ + 132f, 295f, 356f);
+            float[] depthAdd  = { 0f, 56f, 114f };
+            float[] hazeMixes = { 0.06f, 0.35f, 0.60f };
+            int[] slotCounts  = isBest ? new[] { 46, 44, 38 } : new[] { 34, 32, 28 };
+
+            // Sealing dark horizon embankment behind depth 3 so zero sky gap appears under buildings.
+            {
+                const int bCols = 96;
+                int stride = bCols + 1;
+                Color32 bBot = ToOpaque32(MixArchitectureHaze(new Color(0.11f, 0.12f, 0.13f), hazeCol, skyHor, 0.55f));
+                Color32 bTop = ToOpaque32(MixArchitectureHaze(new Color(0.15f, 0.16f, 0.18f), hazeCol, skyHor, 0.60f));
+                int start = acc.Verts.Count;
+                for (int j = 0; j < stride; j++)
+                {
+                    float a = (j == bCols ? 0f : (j / (float)bCols) * (Mathf.PI * 2f));
+                    float ca = Mathf.Cos(a), sa = Mathf.Sin(a);
+                    float r = Mathf.Sqrt((r0x + 125f) * (r0x + 125f) * ca * ca + (r0z + 125f) * (r0z + 125f) * sa * sa);
+                    float wx = mid.x + ca * r, wz = mid.z + sa * r;
+                    Vector3 n = new Vector3(-ca * 0.85f, 0.52f, -sa * 0.85f).normalized;
+                    acc.AddVertex(new Vector3(wx, baseY - 4f, wz), n, bBot, new Vector4(0f, 0f, 0f, 0.18f));
+                    acc.AddVertex(new Vector3(wx, baseY + 14f, wz), n, bTop, new Vector4(0f, 0f, 0f, 0.14f));
+                }
+                for (int j = 0; j < bCols; j++)
+                {
+                    int i0 = start + j * 2, i1 = i0 + 2;
+                    acc.AddTri(i0, i1, i1 + 1);
+                    acc.AddTri(i0, i1 + 1, i0 + 1);
+                }
+            }
+
+            Color[] wallTones =
+            {
+                new Color(0.18f, 0.19f, 0.21f), // weathered galvanized steel
+                new Color(0.24f, 0.23f, 0.22f), // stained industrial concrete
+                new Color(0.26f, 0.18f, 0.14f), // dark industrial red brick
+                new Color(0.16f, 0.20f, 0.22f), // slate painted steel
+                new Color(0.22f, 0.20f, 0.18f)  // soot-darkened warehouse
+            };
+            Color darkTrim = new Color(0.11f, 0.12f, 0.14f);
+            Color warmLamp = isNight ? new Color(0.98f, 0.72f, 0.34f) : new Color(0.96f, 0.78f, 0.42f);
+            Color redWarn  = new Color(0.98f, 0.16f, 0.10f);
+
+            for (int depth = 0; depth < 3; depth++)
+            {
+                int count = slotCounts[depth];
+                float rx = r0x + depthAdd[depth];
+                float rz = r0z + depthAdd[depth];
+                float hMix = hazeMixes[depth];
+                float heightMul = depth == 0 ? 1.0f : (depth == 1 ? 1.24f : 1.48f);
+                float shade = depth == 0 ? 0.08f : (depth == 1 ? 0.12f : 0.16f);
+                float angOff = depth * 0.055f;
+
+                Color32 steelDark32 = ToOpaque32(MixArchitectureHaze(darkTrim, hazeCol, skyHor, hMix));
+                Color32 steelMid32  = ToOpaque32(MixArchitectureHaze(new Color(0.21f, 0.23f, 0.25f), hazeCol, skyHor, hMix));
+                Color32 roof32      = ToOpaque32(MixArchitectureHaze(new Color(0.24f, 0.26f, 0.28f), hazeCol, skyHor, hMix));
+                float lampScale = depth == 0 ? 1.0f : (depth == 1 ? 0.76f : 0.56f);
+                Color32 lamp32 = ToOpaque32(warmLamp * lampScale);
+                Color32 red32  = ToOpaque32(redWarn * (depth == 2 ? 0.80f : 1.0f));
+
+                for (int i = 0; i < count; i++)
+                {
+                    int sKey = seed + depth * 1009 + i * 37;
+                    float h0 = FastHash2D(i, 3, sKey);
+                    float h1 = FastHash2D(i, 11, sKey);
+                    float h2 = FastHash2D(i, 19, sKey);
+                    float h3 = FastHash2D(i, 29, sKey);
+
+                    // Leave deliberate skyline sightline gaps so rear cranes, gas holders & chimneys peek through.
+                    if (depth == 0 && h0 < 0.14f) continue;
+                    if (depth == 1 && h0 < 0.10f) continue;
+
+                    float a = (i / (float)count) * (Mathf.PI * 2f) + angOff + (h1 - 0.5f) * 0.04f;
+                    float ca = Mathf.Cos(a);
+                    float sa = Mathf.Sin(a);
+                    float rJit = (h2 - 0.5f) * 22f;
+                    float rEll = Mathf.Sqrt(rx * rx * ca * ca + rz * rz * sa * sa) + rJit;
+
+                    Vector3 pos = new Vector3(mid.x + ca * rEll, baseY, mid.z + sa * rEll);
+                    Vector3 inward = new Vector3(-ca, 0f, -sa);
+                    Vector3 tangent = new Vector3(-sa, 0f, ca);
+
+                    Color baseTint = wallTones[(i + depth * 2) % wallTones.Length];
+                    Color32 wallBot = ToOpaque32(MixArchitectureHaze(baseTint * 0.78f, hazeCol, skyHor, hMix));
+                    Color32 wallTop = ToOpaque32(MixArchitectureHaze(baseTint, hazeCol, skyHor, hMix));
+                    int surfMain = (i + depth) % 3 == 0 ? RealLook.Corrugated
+                        : ((i + depth) % 3 == 1 ? RealLook.StainedWall : RealLook.RedBrick);
+
+                    int archetype = (i + depth * 3) % 5;
+
+                    if (archetype == 0)
+                    {
+                        // Multi-bay saw-tooth assembly hall + stepped 8-10 floor control wing + rooftop monitor & vents.
+                        float bw = Mathf.Lerp(32f, 48f, h1);
+                        float bd = Mathf.Lerp(18f, 26f, h2);
+                        float bh = Mathf.Lerp(16f, 24f, h3) * heightMul;
+                        AddHorizonBox(acc, pos, tangent, inward, bw, bh, bd, wallBot, wallTop, roof32, surfMain, 18f, shade);
+
+                        // 4 saw-tooth monitor bays along the hall roof.
+                        int teeth = 4;
+                        float tw = bw / teeth;
+                        for (int t = 0; t < teeth; t++)
+                        {
+                            float tx = -bw * 0.5f + (t + 0.5f) * tw;
+                            AddHorizonBox(acc, pos + tangent * tx + Vector3.up * bh, tangent, inward,
+                                tw * 0.56f, 5.2f * heightMul, bd * 0.84f, steelDark32, steelMid32, roof32, RealLook.Corrugated, 18f, shade);
+                        }
+
+                        // Stepped 8-10 floor side boiler/control tower wing with horizontal floor spandrel bands!
+                        float wingW = bw * 0.34f;
+                        float wingH = Mathf.Lerp(28f, 38f, h2) * heightMul;
+                        Vector3 wingPos = pos + tangent * (bw * 0.42f) - inward * (bd * 0.14f);
+                        AddHorizonBox(acc, wingPos, tangent, inward, wingW, wingH, bd * 0.78f, wallBot, wallTop, roof32, RealLook.StainedWall, 18f, shade);
+                        AddHorizonBox(acc, wingPos + Vector3.up * wingH, tangent, inward, wingW * 0.62f, 6.0f * heightMul, bd * 0.52f, steelDark32, steelMid32, roof32, RealLook.PaintedSteel, 18f, shade);
+
+                        // Clerestory warm window strips on the wing (8-10 floor detail!).
+                        if (glowAcc != null && (isNight || depth < 2))
+                            AddFactoryWindowBands(glowAcc, wingPos + inward * (bd * 0.39f + 0.25f), tangent, inward, wingW * 0.78f, wingH * 0.22f, wingH * 0.90f, isBest ? 6 : 4, lamp32, sKey);
+
+                        // Overhead steel pipe bridge spanning sideways off the hall.
+                        Vector3 pipeA = pos - tangent * (bw * 0.48f) + Vector3.up * (bh * 0.72f);
+                        Vector3 pipeB = pipeA - tangent * 18f;
+                        AddHorizonBeam(acc, pipeA, pipeB, 1.3f, 1.5f, steelDark32, RealLook.PaintedSteel, 18f, shade);
+                    }
+                    else if (archetype == 1)
+                    {
+                        // Tall stepped Boiler / Power House (10-14 floors = 34..54 m) with horizontal ledges, hoppers & twin chimneys!
+                        float bw = Mathf.Lerp(26f, 40f, h1);
+                        float bd = Mathf.Lerp(20f, 28f, h2);
+                        float baseH = Mathf.Lerp(15f, 22f, h3) * heightMul;
+                        float midH  = Mathf.Lerp(32f, 48f, h1) * heightMul;
+                        AddHorizonBox(acc, pos, tangent, inward, bw, baseH, bd, wallBot, wallTop, roof32, surfMain, 18f, shade);
+                        AddHorizonBox(acc, pos - inward * 2f, tangent, inward, bw * 0.68f, midH, bd * 0.76f, wallBot, wallTop, roof32, RealLook.StainedWall, 18f, shade);
+
+                        // Horizontal structural floor spandrel ribs creating 8-14 distinct floor divisions in the outline!
+                        int floors = isBest ? 8 : 5;
+                        for (int fl = 1; fl <= floors; fl++)
+                        {
+                            float fy = Mathf.Lerp(baseH * 0.75f, midH - 1.2f, fl / (float)(floors + 1));
+                            AddHorizonBox(acc, pos - inward * 2f + Vector3.up * fy, tangent, inward,
+                                bw * 0.72f, 0.85f, bd * 0.80f, steelDark32, steelMid32, steelMid32, RealLook.PaintedSteel, 18f, shade);
+                        }
+
+                        // Upper cyclone penthouse + twin tall banded industrial chimneys!
+                        AddHorizonBox(acc, pos - inward * 2f + Vector3.up * midH, tangent, inward,
+                            bw * 0.42f, 7.5f * heightMul, bd * 0.48f, steelDark32, steelMid32, roof32, RealLook.Corrugated, 18f, shade);
+                        for (int ch = -1; ch <= 1; ch += 2)
+                        {
+                            float chH = Mathf.Lerp(54f, 82f, ch < 0 ? h2 : h3) * (depth == 2 ? 1.12f : 1.0f);
+                            Vector3 chPos = pos + tangent * (ch * bw * 0.28f) - inward * (bd * 0.34f);
+                            AddHorizonCylinder(acc, chPos, 3.2f, 1.75f, chH, 7, wallBot, steelMid32, steelDark32, RealLook.RedBrick, 18f, shade, true);
+                            AddHorizonCylinder(acc, chPos + Vector3.up * (chH * 0.88f), 2.15f, 2.10f, 2.2f, 7, steelDark32, steelDark32, steelDark32, RealLook.PaintedSteel, 18f, shade, false);
+                            if (glowAcc != null)
+                                AddHorizonBox(glowAcc, chPos + Vector3.up * (chH + 0.5f), tangent, inward, 1.4f, 1.4f, 1.4f, red32, red32, red32, RealLook.None, 18f, 0f, true);
+                        }
+
+                        if (glowAcc != null && (isNight || depth < 2))
+                            AddFactoryWindowBands(glowAcc, pos + inward * (bd * 0.38f - 1.7f), tangent, inward, bw * 0.58f, baseH * 0.6f, midH * 0.92f, isBest ? 7 : 5, lamp32, sKey + 13);
+                    }
+                    else if (archetype == 2)
+                    {
+                        // Multi-lift cylindrical Gas Holder (Gasometer) with external vertical steel guide-frame + twin silos!
+                        float rGas = Mathf.Lerp(12f, 17f, h1);
+                        float hGas = Mathf.Lerp(26f, 40f, h2) * heightMul;
+                        // 3 telescoped cylindrical lifts.
+                        AddHorizonCylinder(acc, pos, rGas, rGas, hGas * 0.40f, 10, wallBot, wallTop, roof32, RealLook.PaintedSteel, 20f, shade, true);
+                        AddHorizonCylinder(acc, pos + Vector3.up * (hGas * 0.40f), rGas * 0.90f, rGas * 0.90f, hGas * 0.34f, 10, steelDark32, steelMid32, roof32, RealLook.Corrugated, 20f, shade, true);
+                        AddHorizonCylinder(acc, pos + Vector3.up * (hGas * 0.74f), rGas * 0.80f, rGas * 0.80f, hGas * 0.26f, 10, wallBot, steelMid32, roof32, RealLook.PaintedSteel, 20f, shade, true);
+
+                        // 6 exterior vertical guide-frame stanchions + upper ring girder around the gas holder!
+                        float frameH = hGas * 1.06f;
+                        int posts = 6;
+                        for (int p = 0; p < posts; p++)
+                        {
+                            float pa = (p / (float)posts) * (Mathf.PI * 2f);
+                            Vector3 pBase = pos + new Vector3(Mathf.Cos(pa) * (rGas + 0.8f), 0f, Mathf.Sin(pa) * (rGas + 0.8f));
+                            AddHorizonBeam(acc, pBase, pBase + Vector3.up * frameH, 0.55f, 0.55f, steelDark32, RealLook.PaintedSteel, 18f, shade);
+                        }
+                        AddHorizonCylinder(acc, pos + Vector3.up * (frameH - 1.2f), rGas + 1.1f, rGas + 1.1f, 1.4f, 10, steelDark32, steelDark32, steelDark32, RealLook.PaintedSteel, 18f, shade, false);
+
+                        // Companion storage silos + overhead steel conveyor bridge beside the gas holder.
+                        for (int s = 0; s < 2; s++)
+                        {
+                            Vector3 sPos = pos + tangent * (rGas + 7.5f + s * 10.5f) - inward * 3f;
+                            float sH = Mathf.Lerp(24f, 34f, s == 0 ? h3 : h1) * heightMul;
+                            AddHorizonCylinder(acc, sPos, 4.6f, 4.5f, sH, 8, wallBot, wallTop, roof32, RealLook.StainedWall, 18f, shade, true);
+                        }
+                        AddHorizonBeam(acc, pos + Vector3.up * (hGas * 0.65f), pos + tangent * (rGas + 18f) + Vector3.up * (hGas * 0.72f),
+                            1.2f, 1.4f, steelDark32, RealLook.PaintedSteel, 18f, shade);
+                    }
+                    else if (archetype == 3)
+                    {
+                        // Heavy Lattice Tower Crane / Shipyard Portal Crane towering over a corrugated warehouse!
+                        float bw = Mathf.Lerp(24f, 36f, h1);
+                        float bd = Mathf.Lerp(15f, 22f, h2);
+                        float bh = Mathf.Lerp(13f, 19f, h3) * heightMul;
+                        AddHorizonBox(acc, pos, tangent, inward, bw, bh, bd, wallBot, wallTop, roof32, RealLook.Corrugated, 18f, shade);
+
+                        // Tall crane tower mast with horizontal truss collars, operator cab, A-frame kingpost & long jib boom!
+                        float mastH = Mathf.Lerp(46f, 68f, h2) * (depth == 2 ? 1.12f : 1.0f);
+                        Vector3 craneBase = pos + tangent * ((h0 > 0.5f ? 1f : -1f) * bw * 0.28f) + inward * (bd * 0.15f);
+                        AddHorizonBox(acc, craneBase, tangent, inward, 3.2f, mastH, 3.2f, steelDark32, steelMid32, steelMid32, RealLook.PaintedSteel, 18f, shade);
+                        for (int c = 1; c <= 5; c++)
+                        {
+                            float cy = (c / 6f) * mastH;
+                            AddHorizonBox(acc, craneBase + Vector3.up * cy, tangent, inward, 4.2f, 0.9f, 4.2f, steelDark32, steelDark32, steelDark32, RealLook.PaintedSteel, 18f, shade);
+                        }
+
+                        // Operator cab + angled jib boom + counterweight jib + A-frame stay cables!
+                        float jibSign = (i & 1) == 0 ? 1f : -1f;
+                        float jibLen = Mathf.Lerp(30f, 46f, h1);
+                        Vector3 jibOrigin = craneBase + Vector3.up * (mastH - 2.5f);
+                        Vector3 jibTip = jibOrigin + tangent * (jibSign * jibLen) + Vector3.up * (jibLen * 0.12f);
+                        Vector3 backTip = jibOrigin - tangent * (jibSign * 14f);
+                        Vector3 kingPeak = craneBase + Vector3.up * (mastH + 8.5f);
+
+                        AddHorizonBox(acc, jibOrigin - Vector3.up * 3.5f + inward * 2.2f, tangent, inward, 4.2f, 3.4f, 3.6f, steelDark32, steelMid32, roof32, RealLook.PaintedSteel, 18f, shade);
+                        AddHorizonBeam(acc, backTip, jibTip, 1.15f, 1.35f, steelMid32, RealLook.PaintedSteel, 18f, shade);
+                        AddHorizonBox(acc, backTip - Vector3.up * 2.5f, tangent, inward, 5.2f, 3.4f, 3.6f, wallBot, wallTop, roof32, RealLook.ConcreteFloor, 18f, shade);
+                        AddHorizonBeam(acc, craneBase + Vector3.up * mastH, kingPeak, 0.7f, 0.7f, steelDark32, RealLook.PaintedSteel, 18f, shade);
+                        AddHorizonBeam(acc, kingPeak, Vector3.Lerp(jibOrigin, jibTip, 0.72f), 0.35f, 0.35f, steelDark32, RealLook.PaintedSteel, 18f, shade);
+                        AddHorizonBeam(acc, kingPeak, backTip, 0.35f, 0.35f, steelDark32, RealLook.PaintedSteel, 18f, shade);
+                        // Hanging hoist cable down from jib.
+                        Vector3 hookTop = Vector3.Lerp(jibOrigin, jibTip, 0.65f);
+                        AddHorizonBeam(acc, hookTop, hookTop - Vector3.up * (mastH * 0.36f), 0.25f, 0.25f, steelDark32, RealLook.PaintedSteel, 18f, shade);
+
+                        if (glowAcc != null)
+                            AddHorizonBox(glowAcc, kingPeak + Vector3.up * 0.4f, tangent, inward, 1.3f, 1.3f, 1.3f, red32, red32, red32, RealLook.None, 18f, 0f, true);
+                    }
+                    else
+                    {
+                        // Twin hyperbolic Cooling Towers + substation hall + tall steel stack!
+                        float ctH = Mathf.Lerp(38f, 58f, h1) * (depth == 2 ? 1.12f : 1.0f);
+                        float ctR = Mathf.Lerp(13f, 18f, h2);
+                        int ctCount = depth == 0 ? 1 : 2;
+                        for (int ct = 0; ct < ctCount; ct++)
+                        {
+                            Vector3 ctPos = pos + tangent * ((ct == 0 ? -1f : 1f) * (ctCount == 2 ? ctR * 1.18f : 0f));
+                            // 4-tier hourglass frustum profile!
+                            AddHorizonCylinder(acc, ctPos, ctR, ctR * 0.76f, ctH * 0.34f, 10, wallBot, wallTop, roof32, RealLook.StainedWall, 22f, shade, false);
+                            AddHorizonCylinder(acc, ctPos + Vector3.up * (ctH * 0.34f), ctR * 0.76f, ctR * 0.62f, ctH * 0.34f, 10, wallBot, wallTop, roof32, RealLook.StainedWall, 22f, shade, false);
+                            AddHorizonCylinder(acc, ctPos + Vector3.up * (ctH * 0.68f), ctR * 0.62f, ctR * 0.72f, ctH * 0.32f, 10, wallTop, roof32, roof32, RealLook.StainedWall, 22f, shade, true);
+                        }
+                        // Substation hall + tall chimney beside cooling towers.
+                        AddHorizonBox(acc, pos + tangent * (ctR * 1.35f) + inward * 6f, tangent, inward, 22f, 16f * heightMul, 16f, wallBot, wallTop, roof32, RealLook.Corrugated, 18f, shade);
+                        float stH = Mathf.Lerp(56f, 84f, h3);
+                        Vector3 stPos = pos - tangent * (ctR * 1.30f) - inward * 4f;
+                        AddHorizonCylinder(acc, stPos, 3.0f, 1.6f, stH, 7, wallBot, steelMid32, steelDark32, RealLook.PaintedSteel, 18f, shade, true);
+                        if (glowAcc != null)
+                            AddHorizonBox(glowAcc, stPos + Vector3.up * (stH + 0.5f), tangent, inward, 1.4f, 1.4f, 1.4f, red32, red32, red32, RealLook.None, 18f, 0f, true);
+                    }
+                }
+            }
+        }
+
+        static void AddFactoryWindowBands(HorizonMeshAccum glowAcc, Vector3 faceBase, Vector3 right, Vector3 normal,
+                                          float spanW, float yMin, float yMax, int rows, Color32 lampCol, int seed)
+        {
+            Vector4 zUv = Vector4.zero;
+            float rowStep = (yMax - yMin) / Mathf.Max(1, rows);
+            float winH = Mathf.Clamp(rowStep * 0.36f, 0.65f, 1.35f);
+            for (int r = 0; r < rows; r++)
+            {
+                if (FastHash2D(r, 7, seed) < 0.32f) continue;
+                float y = yMin + (r + 0.35f) * rowStep;
+                float xOff = (FastHash2D(r, 13, seed) - 0.5f) * (spanW * 0.25f);
+                float hw = spanW * Mathf.Lerp(0.18f, 0.36f, FastHash2D(r, 23, seed));
+                Vector3 c = faceBase + right * xOff + Vector3.up * y;
+                Vector3 bL = c - right * hw;
+                Vector3 bR = c + right * hw;
+                Vector3 tR = bR + Vector3.up * winH;
+                Vector3 tL = bL + Vector3.up * winH;
+                glowAcc.AddSolidQuad(bR, tR, tL, bL, normal, lampCol, lampCol, lampCol, lampCol, zUv, zUv, zUv, zUv);
+            }
+        }
+
+        // =====================================================================================
+        //  NIGHT CITY SKYLINE — TOWERS AT THREE DEPTHS + ALL LIT WINDOW GRIDS AS ONE MESH
+        // =====================================================================================
+
+        static void BuildRealNightCitySkylineV2(HorizonMeshAccum acc, HorizonMeshAccum glowAcc,
+                                                Vector3 mid, float baseY, float halfSpanX, float halfSpanZ,
+                                                bool isBest, Color skyHor, Color hazeCol, int seed)
+        {
+            float r0x = Mathf.Clamp(halfSpanX + 118f, 295f, 355f);
+            float r0z = Mathf.Clamp(halfSpanZ + 122f, 285f, 345f);
+            float[] depthAdd   = { 0f, 52f, 108f };
+            float[] hazeMixes  = { 0.04f, 0.35f, 0.60f };
+            float[] minHeights = { 42f, 68f, 92f };
+            float[] maxHeights = { 102f, 146f, 184f };
+            float[] winBright  = { 1.00f, 0.78f, 0.56f };
+            int[] towerCounts  = isBest ? new[] { 46, 50, 46 } : new[] { 34, 38, 34 };
+
+            Color[] towerTones =
+            {
+                new Color(0.085f, 0.095f, 0.125f),
+                new Color(0.105f, 0.110f, 0.145f),
+                new Color(0.075f, 0.095f, 0.130f),
+                new Color(0.115f, 0.110f, 0.135f)
+            };
+
+            Color warmOffice = new Color(0.98f, 0.79f, 0.46f);
+            Color coolOffice = new Color(0.66f, 0.82f, 1.00f);
+            Color softCream  = new Color(0.92f, 0.89f, 0.78f);
+            Color redBeacon  = new Color(1.00f, 0.16f, 0.12f);
+
+            for (int depth = 0; depth < 3; depth++)
+            {
+                int count = towerCounts[depth];
+                float rx = r0x + depthAdd[depth];
+                float rz = r0z + depthAdd[depth];
+                float hMix = hazeMixes[depth];
+                float shade = depth == 0 ? 0.10f : (depth == 1 ? 0.14f : 0.18f);
+                float angOff = depth * 0.042f;
+                float wb = winBright[depth];
+
+                for (int i = 0; i < count; i++)
+                {
+                    int sKey = seed + depth * 1307 + i * 43;
+                    float h0 = FastHash2D(i, 3, sKey);
+                    float h1 = FastHash2D(i, 11, sKey);
+                    float h2 = FastHash2D(i, 19, sKey);
+                    float h3 = FastHash2D(i, 29, sKey);
+                    float h4 = FastHash2D(i, 41, sKey);
+
+                    // Leave occasional narrow street canyons on depth 0 so depth 1 & 2 towers frame through.
+                    if (depth == 0 && h0 < 0.09f) continue;
+
+                    float a = (i / (float)count) * (Mathf.PI * 2f) + angOff + (h1 - 0.5f) * 0.032f;
+                    float ca = Mathf.Cos(a);
+                    float sa = Mathf.Sin(a);
+                    float rEll = Mathf.Sqrt(rx * rx * ca * ca + rz * rz * sa * sa) + (h2 - 0.5f) * 20f;
+
+                    Vector3 pos = new Vector3(mid.x + ca * rEll, baseY, mid.z + sa * rEll);
+                    Vector3 inward = new Vector3(-ca, 0f, -sa);
+                    Vector3 tangent = new Vector3(-sa, 0f, ca);
+
+                    float bw = Mathf.Lerp(18f, 36f, h1);
+                    float bd = Mathf.Lerp(16f, 28f, h2);
+                    float bh = Mathf.Lerp(minHeights[depth], maxHeights[depth], h3 * h3 * 0.35f + h3 * 0.65f);
+
+                    Color tBase = towerTones[(i + depth) % towerTones.Length];
+                    Color32 bot32  = ToOpaque32(MixArchitectureHaze(tBase * 0.78f, hazeCol, skyHor, hMix));
+                    Color32 top32  = ToOpaque32(MixArchitectureHaze(tBase, hazeCol, skyHor, hMix));
+                    Color32 roof32 = ToOpaque32(MixArchitectureHaze(tBase * 1.22f, hazeCol, skyHor, hMix));
+
+                    int surfId = depth == 2 ? RealLook.None
+                        : ((i + depth) % 3 == 0 ? RealLook.StainedWall
+                           : ((i + depth) % 3 == 1 ? RealLook.ConcreteFloor : RealLook.PaintedSteel));
+
+                    // Tier 1: Main skyscraper shaft.
+                    AddHorizonBox(acc, pos, tangent, inward, bw, bh, bd, bot32, top32, roof32, surfId, 20f, shade);
+
+                    // Tier 2: Upper architectural setback on ~70% of towers.
+                    float topH = bh;
+                    float topW = bw;
+                    float topD = bd;
+                    if (h4 > 0.28f)
+                    {
+                        float h2Tier = Mathf.Lerp(12f, 28f, FastHash2D(i, 53, sKey));
+                        topW = bw * Mathf.Lerp(0.62f, 0.78f, h0);
+                        topD = bd * Mathf.Lerp(0.62f, 0.78f, h2);
+                        AddHorizonBox(acc, pos + Vector3.up * bh, tangent, inward, topW, h2Tier, topD, top32, roof32, roof32, surfId, 20f, shade);
+                        topH += h2Tier;
+
+                        // Tier 3: Mechanical penthouse crown on tall towers.
+                        if (h4 > 0.66f)
+                        {
+                            float h3Tier = Mathf.Lerp(6f, 14f, h1);
+                            AddHorizonBox(acc, pos + Vector3.up * topH, tangent, inward, topW * 0.56f, h3Tier, topD * 0.56f, roof32, roof32, roof32, RealLook.None, 20f, shade);
+                            topH += h3Tier;
+                        }
+                    }
+
+                    // Lit window grid on inward facade (and angled side on near towers) — ALL into one single glowAcc mesh!
+                    int maxFloors = depth == 0 ? (isBest ? 16 : 11) : (depth == 1 ? (isBest ? 14 : 9) : (isBest ? 10 : 7));
+                    int gridCols  = depth == 0 ? (isBest ? 6 : 4) : (depth == 1 ? 4 : 3);
+                    Vector3 faceBase = pos + inward * (bd * 0.5f + 0.22f);
+                    AddNightCityWindowGrid(glowAcc, faceBase, tangent, inward, bw * 0.84f,
+                        bh * 0.14f, bh * 0.92f, maxFloors, gridCols, wb, warmOffice, coolOffice, softCream, sKey);
+
+                    // Upper setback window grid on taller towers.
+                    if (topH > bh + 10f && depth < 2)
+                    {
+                        Vector3 upFace = pos + Vector3.up * bh + inward * (topD * 0.5f + 0.22f);
+                        AddNightCityWindowGrid(glowAcc, upFace, tangent, inward, topW * 0.80f,
+                            2.5f, (topH - bh) * 0.85f, depth == 0 ? 4 : 3, 3, wb * 0.92f, warmOffice, coolOffice, softCream, sKey + 701);
+                    }
+
+                    // Rooftop spire + red aviation warning beacon on select tall towers.
+                    if ((i + depth) % 4 == 0 && topH > 72f)
+                    {
+                        float spireH = Mathf.Lerp(14f, 26f, h0);
+                        Vector3 spBase = pos + Vector3.up * topH;
+                        AddHorizonCylinder(acc, spBase, 0.85f, 0.18f, spireH, 4, roof32, roof32, roof32, RealLook.None, 20f, shade, true);
+                        Color32 rCol = ToOpaque32(redBeacon * (depth == 2 ? 0.82f : 1.0f));
+                        AddHorizonBox(glowAcc, spBase + Vector3.up * spireH, tangent, inward, 1.3f, 1.3f, 1.3f, rCol, rCol, rCol, RealLook.None, 18f, 0f, true);
+                    }
+                }
+            }
+        }
+
+        static void AddNightCityWindowGrid(HorizonMeshAccum glowAcc, Vector3 faceBase, Vector3 right, Vector3 normal,
+                                           float spanW, float yMin, float yMax, int maxFloors, int cols,
+                                           float brightMul, Color warmCol, Color coolCol, Color creamCol, int seed)
+        {
+            if (glowAcc == null || maxFloors <= 0 || cols <= 0 || yMax <= yMin + 2f) return;
+
+            Vector4 zUv = Vector4.zero;
+            float floorStep = (yMax - yMin) / maxFloors;
+            float winH = Mathf.Clamp(floorStep * 0.38f, 0.70f, 1.65f);
+            float colW = spanW / cols;
+            float padX = colW * 0.12f;
+
+            // Give each tower a coherent dominant lighting temperature (warm residential vs cool office).
+            float towerWarmBias = FastHash2D(seed, 5, 911);
+
+            for (int f = 0; f < maxFloors; f++)
+            {
+                // Some floors are completely dark (unoccupied at night) for a believable city pattern.
+                float floorRoll = FastHash2D(f, 3, seed);
+                if (floorRoll < 0.34f) continue;
+
+                float y = yMin + (f + 0.30f) * floorStep;
+                // Merge consecutive lit cells on the same floor into clean spans to save vertices while keeping true grid structure!
+                int c = 0;
+                while (c < cols)
+                {
+                    float cellRoll = FastHash2D(c, f * 17 + 7, seed);
+                    bool lit = cellRoll > (floorRoll > 0.78f ? 0.25f : 0.56f);
+                    if (!lit)
+                    {
+                        c++;
+                        continue;
+                    }
+
+                    int runStart = c;
+                    int runEnd = c;
+                    // Allow short 2-cell office suites, occasionally broken into single windows.
+                    if (runEnd + 1 < cols && FastHash2D(c + 1, f * 17 + 7, seed) > 0.62f && FastHash2D(c, f, seed + 59) > 0.45f)
+                        runEnd++;
+
+                    float x0 = -spanW * 0.5f + runStart * colW + padX;
+                    float x1 = -spanW * 0.5f + (runEnd + 1) * colW - padX;
+                    float toneRoll = FastHash2D(runStart * 13 + f, 29, seed);
+                    Color wc = toneRoll < (0.35f + towerWarmBias * 0.40f)
+                        ? warmCol
+                        : (toneRoll < 0.82f ? coolCol : creamCol);
+                    float dim = Mathf.Lerp(0.62f, 1.05f, FastHash2D(runStart, f + 43, seed)) * brightMul;
+                    Color32 w32 = ToOpaque32(wc * dim);
+
+                    Vector3 bL = faceBase + right * x0 + Vector3.up * y;
+                    Vector3 bR = faceBase + right * x1 + Vector3.up * y;
+                    Vector3 tR = bR + Vector3.up * winH;
+                    Vector3 tL = bL + Vector3.up * winH;
+                    glowAcc.AddSolidQuad(bR, tR, tL, bL, normal, w32, w32, w32, w32, zUv, zUv, zUv, zUv);
+
+                    c = runEnd + 1;
+                }
+            }
         }
     }
 }

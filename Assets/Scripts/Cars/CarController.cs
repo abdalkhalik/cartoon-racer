@@ -837,6 +837,15 @@ namespace CartoonRacer
             float springK = useTyre ? TyreSpringStrength : SpringStrength;
             float damperC = useTyre ? TyreSpringDamper : SpringDamper;
             float maxDist = springRide + SuspensionTravel;
+            // Giant power-up: the springs grow with the vehicle, otherwise the grown body sinks
+            // half a metre and its wheels cut into the road.
+            _springScale = Vehicle != VehicleType.Plane && !Vehicle.IsWater() && transform.localScale.y > 1.001f
+                ? transform.localScale.y : 1f;
+            if (_springScale > 1f)
+            {
+                springRide *= _springScale;
+                maxDist *= _springScale;
+            }
             float weatherGrip = Mathf.Max(0.15f, Weather.GripFor(Surface.Type, Vehicle));
             float upgradeGrip = UpgradeEffects.Grip > 0f ? UpgradeEffects.Grip : 1f;
 
@@ -886,7 +895,7 @@ namespace CartoonRacer
                 float upVel = Vector3.Dot(pointVel, transform.up);
                 float force = (compression * springK) - (upVel * damperC);
                 if (force < 0f) force = 0f;
-                Body.AddForceAtPosition(transform.up * force, world, ForceMode.Acceleration);
+                Body.AddForceAtPosition(transform.up * force, SpringPushPoint(world), ForceMode.Acceleration);
 
                 if (i < 4)
                 {
@@ -919,6 +928,21 @@ namespace CartoonRacer
 
             GroundedWheels = grounded;
             SetGroundContact(grounded > 0, dt);
+        }
+
+        float _springScale = 1f;
+
+        /// <summary>
+        /// Where a spring pushes on the body. ForceMode.Acceleration ignores the body's inertia, so
+        /// the longer levers of a grown vehicle turn it scale-squared times too hard: a giant tank
+        /// shook itself faster on every step until it was thrown up into the sky. Dividing the lever
+        /// by the square of the scale turns it exactly as firmly as at normal size.
+        /// </summary>
+        Vector3 SpringPushPoint(Vector3 world)
+        {
+            if (_springScale <= 1f) return world;
+            Vector3 com = Body.worldCenterOfMass;
+            return com + (world - com) / (_springScale * _springScale);
         }
 
         void UpdateSpringCompressionVisuals(float dt)
@@ -1013,8 +1037,8 @@ namespace CartoonRacer
             Vector3 up = transform.up;
             Vector3 leftWorld = transform.TransformPoint(_springPoints[left]);
             Vector3 rightWorld = transform.TransformPoint(_springPoints[right]);
-            if (gL) Body.AddForceAtPosition(up * antiRoll, leftWorld, ForceMode.Acceleration);
-            if (gR) Body.AddForceAtPosition(-up * antiRoll, rightWorld, ForceMode.Acceleration);
+            if (gL) Body.AddForceAtPosition(up * antiRoll, SpringPushPoint(leftWorld), ForceMode.Acceleration);
+            if (gR) Body.AddForceAtPosition(-up * antiRoll, SpringPushPoint(rightWorld), ForceMode.Acceleration);
         }
 
         void ApplyDrive(float dt)

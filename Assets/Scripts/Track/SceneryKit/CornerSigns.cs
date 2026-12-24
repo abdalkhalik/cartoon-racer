@@ -103,7 +103,16 @@ namespace CartoonRacer
             const int LeadWaypoints = 8;      // ~24 m ahead of corner entry
 
             var placedSignWps = new List<int>(16);
-            Material sceneryMat = MatFactory.Scenery(Color.white, 0f);
+            bool useRealDirect = !isLight && RealLook.ActiveFor(def) && def.Theme != TrackTheme.Riverside;
+            bool useLitPanel = useRealDirect && (def.Theme == TrackTheme.NeonCity || def.Name == "Neon Moto GP");
+            Material sceneryMat = useRealDirect ? RealLook.Surface() : MatFactory.Scenery(Color.white, 0f);
+            Material litGlowMat = useLitPanel ? RealLook.Glow(new Color(1.00f, 0.72f, 0.16f), 2.15f) : null;
+            Transform litGlowRoot = null;
+            if (useLitPanel)
+            {
+                litGlowRoot = new GameObject("CornerSigns_LitPanels").transform;
+                litGlowRoot.SetParent(signsRoot, false);
+            }
             float half = def.Width * 0.5f;
             int placedCount = 0;
 
@@ -184,16 +193,29 @@ namespace CartoonRacer
                 faceDir.Normalize();
 
                 Quaternion rot = Quaternion.LookRotation(faceDir, Vector3.up);
-                Mesh signMesh = turnRight ? RightTurnMesh() : LeftTurnMesh();
+                Mesh signMesh = useRealDirect
+                    ? RealHazardMeshes.CornerSign(def.Theme, turnRight, forceLitBox: useLitPanel)
+                    : (turnRight ? RightTurnMesh() : LeftTurnMesh());
                 BiomePlaceUtil.PlaceSceneryMesh(turnRight ? "CornerSign_R" : "CornerSign_L",
                     signsRoot, signMesh, sceneryMat, pos, rot, Vector3.one, castShadows: !isLight);
+
+                if (useLitPanel && litGlowRoot != null)
+                {
+                    BiomePlaceUtil.PlaceSceneryMesh(turnRight ? "CornerSignGlow_R" : "CornerSignGlow_L",
+                        litGlowRoot, RealHazardMeshes.CornerSignLitPanel(turnRight), litGlowMat,
+                        pos, rot, Vector3.one, castShadows: false);
+                }
 
                 placedSignWps.Add(signWp);
                 placedCount++;
             }
 
             if (placedCount > 0)
+            {
                 StaticBatchingUtility.Combine(signsRoot.gameObject);
+                if (litGlowRoot != null && litGlowRoot.childCount > 0)
+                    StaticBatchingUtility.Combine(litGlowRoot.gameObject);
+            }
         }
 
         // =====================================================================================

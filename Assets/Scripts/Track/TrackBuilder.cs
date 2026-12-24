@@ -394,6 +394,10 @@ namespace CartoonRacer
             if (stylizedTerrain)
                 TrackTerrain.Build(surfaces, def, centers, result.ShortcutPoints, rights);
 
+            // ---- real photographic road, kerbs, markings & puddles (all ready land tracks except Riverside)
+            if (!sky && !water && def.Theme != TrackTheme.Riverside && RealLook.ActiveFor(def))
+                RealRoad.Build(surfaces, def, centers, rights, result.ShortcutPoints);
+
             // ---- scenery ----------------------------------------------------------------------
             TrackDecorator.Decorate(result, centers, rights);
             CornerSigns.Build(result.Root, def, centers, rights);
@@ -420,7 +424,8 @@ namespace CartoonRacer
         static Material BuildRoadMaterial(TrackDefinition def)
         {
             if (def == null || LookSettings.Current == LookTier.Classic
-                || def.Vehicle == VehicleType.Plane || def.Vehicle.IsWater())
+                || def.Vehicle == VehicleType.Plane || def.Vehicle.IsWater()
+                || RealLook.ActiveFor(def))
                 return MatFactory.TrackRoad(def);
 
             MatFactory.TrackSurfaceKind kind = MatFactory.RoadKindFor(def);

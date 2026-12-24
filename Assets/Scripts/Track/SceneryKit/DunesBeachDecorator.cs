@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace CartoonRacer
 {
@@ -13,6 +14,78 @@ namespace CartoonRacer
     /// </summary>
     public static class DunesBeachDecorator
     {
+        static Material _realOasisWaterMat;
+        static Material _realBeachSeaMat;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            _realOasisWaterMat = null;
+            _realBeachSeaMat = null;
+        }
+
+        static Material CreateWaterFromTemplate(string name, Color fallbackColor)
+        {
+            Material template = Resources.Load<Material>("CRMats/CR_Water");
+            if (template != null)
+                return new Material(template) { name = name, enableInstancing = true };
+
+            Shader sh = Shader.Find("CartoonRacer/Water");
+            if (sh != null)
+                return new Material(sh) { name = name, enableInstancing = true };
+
+            return MatFactory.Solid(fallbackColor, 0.88f, 0.06f);
+        }
+
+        static Material GetRealOasisWaterMaterial()
+        {
+            if (_realOasisWaterMat != null) return _realOasisWaterMat;
+            Material m = CreateWaterFromTemplate("CR_Water_DunesOasis", new Color(0.10f, 0.56f, 0.58f));
+            if (m.HasProperty("_ShallowColor")) m.SetColor("_ShallowColor", new Color(0.20f, 0.54f, 0.46f));
+            if (m.HasProperty("_DeepColor")) m.SetColor("_DeepColor", new Color(0.06f, 0.27f, 0.29f));
+            if (m.HasProperty("_SkyTintColor")) m.SetColor("_SkyTintColor", new Color(0.82f, 0.85f, 0.86f));
+            if (m.HasProperty("_FoamColor")) m.SetColor("_FoamColor", new Color(0.86f, 0.83f, 0.74f));
+            if (m.HasProperty("_SunGlintColor")) m.SetColor("_SunGlintColor", new Color(1.00f, 0.91f, 0.68f));
+            if (m.HasProperty("_WaveAmp")) m.SetFloat("_WaveAmp", 0f);
+            if (m.HasProperty("_RippleScale")) m.SetFloat("_RippleScale", 0.068f);
+            if (m.HasProperty("_RippleStrength")) m.SetFloat("_RippleStrength", 0.34f);
+            if (m.HasProperty("_RippleSpeedA")) m.SetVector("_RippleSpeedA", new Vector4(0.018f, 0.010f, 0f, 0f));
+            if (m.HasProperty("_RippleSpeedB")) m.SetVector("_RippleSpeedB", new Vector4(-0.014f, 0.016f, 0f, 0f));
+            if (m.HasProperty("_FresnelPower")) m.SetFloat("_FresnelPower", 3.8f);
+            if (m.HasProperty("_FresnelStrength")) m.SetFloat("_FresnelStrength", 0.56f);
+            if (m.HasProperty("_GlintPower")) m.SetFloat("_GlintPower", 68f);
+            if (m.HasProperty("_GlintIntensity")) m.SetFloat("_GlintIntensity", 0.92f);
+            if (m.HasProperty("_FoamScale")) m.SetFloat("_FoamScale", 0.18f);
+            if (m.HasProperty("_FoamSpeed")) m.SetFloat("_FoamSpeed", 0.18f);
+            if (m.HasProperty("_FoamStrength")) m.SetFloat("_FoamStrength", 0.24f);
+            _realOasisWaterMat = m;
+            return _realOasisWaterMat;
+        }
+
+        static Material GetRealBeachSeaMaterial()
+        {
+            if (_realBeachSeaMat != null) return _realBeachSeaMat;
+            Material m = CreateWaterFromTemplate("CR_Water_PalmCoveSea", new Color(0.06f, 0.54f, 0.72f));
+            if (m.HasProperty("_ShallowColor")) m.SetColor("_ShallowColor", new Color(0.14f, 0.66f, 0.64f));
+            if (m.HasProperty("_DeepColor")) m.SetColor("_DeepColor", new Color(0.04f, 0.22f, 0.42f));
+            if (m.HasProperty("_SkyTintColor")) m.SetColor("_SkyTintColor", new Color(0.72f, 0.82f, 0.90f));
+            if (m.HasProperty("_FoamColor")) m.SetColor("_FoamColor", new Color(0.93f, 0.95f, 0.96f));
+            if (m.HasProperty("_SunGlintColor")) m.SetColor("_SunGlintColor", new Color(1.00f, 0.96f, 0.82f));
+            if (m.HasProperty("_WaveAmp")) m.SetFloat("_WaveAmp", 0f);
+            if (m.HasProperty("_RippleScale")) m.SetFloat("_RippleScale", 0.072f);
+            if (m.HasProperty("_RippleStrength")) m.SetFloat("_RippleStrength", 0.42f);
+            if (m.HasProperty("_RippleSpeedA")) m.SetVector("_RippleSpeedA", new Vector4(0.036f, 0.022f, 0f, 0f));
+            if (m.HasProperty("_RippleSpeedB")) m.SetVector("_RippleSpeedB", new Vector4(-0.028f, 0.032f, 0f, 0f));
+            if (m.HasProperty("_FresnelPower")) m.SetFloat("_FresnelPower", 3.6f);
+            if (m.HasProperty("_FresnelStrength")) m.SetFloat("_FresnelStrength", 0.58f);
+            if (m.HasProperty("_GlintPower")) m.SetFloat("_GlintPower", 92f);
+            if (m.HasProperty("_GlintIntensity")) m.SetFloat("_GlintIntensity", 1.15f);
+            if (m.HasProperty("_FoamScale")) m.SetFloat("_FoamScale", 0.20f);
+            if (m.HasProperty("_FoamSpeed")) m.SetFloat("_FoamSpeed", 0.34f);
+            if (m.HasProperty("_FoamStrength")) m.SetFloat("_FoamStrength", 1.05f);
+            _realBeachSeaMat = m;
+            return _realBeachSeaMat;
+        }
         // =====================================================================================
         //  1. DUNES (Sun Dunes) — Golden Sculpted Erg, Palm Oasis, Caravan Camp, Ancient Ruins
         // =====================================================================================
@@ -29,8 +102,12 @@ namespace CartoonRacer
                 ? TrackTerrain.CurrentDunes
                 : BiomeWorldLayout.ComputeDunesLayout(field, centers, rights, seed);
 
+            bool real = SceneryMeshBuilder.BakeSurfaces;
+            if (real)
+                Shader.SetGlobalVector("_CRWave0", Vector4.zero);
+
             Material sceneryMat = MatFactory.Scenery(Color.white, 0f);
-            Material waterMat   = MatFactory.Solid(new Color(0.10f, 0.56f, 0.58f), 0.88f, 0.06f);
+            Material waterMat   = real ? GetRealOasisWaterMaterial() : MatFactory.Solid(new Color(0.10f, 0.56f, 0.58f), 0.88f, 0.06f);
 
             var shadowRoot = new GameObject("Dunes_Shadow").transform;
             shadowRoot.SetParent(root, false);
@@ -61,6 +138,15 @@ namespace CartoonRacer
             // 6. Dense varied desert verge (0-15 m outside track walls): ochre rocks, dry shrubs, grass, tumbleweeds.
             BuildDunesVerge(shadowRoot, detailRoot, def, field, layout, centers, rights, placed, sceneryMat, seed + 521);
 
+            // 6B. Real-look mud-brick desert village, extra ruin arches & sparse upright dry grey-green grass (no orange rugs).
+            if (real)
+            {
+                BuildDunesRealDetails(shadowRoot, detailRoot, def, field, layout, centers, rights, placed, sceneryMat, seed + 9013);
+                RealPlants.Scatter(root, def, centers, rights, 2.8f, 11.5f,
+                    new[] { RealPlants.CardLongGrass }, 0.11f, new Color(0.62f, 0.70f, 0.56f),
+                    pos => IsInsideDunesExclusion(layout, pos.x, pos.z, 1.0f) ? float.NaN : (TrackTerrain.SampleHeight(pos.x, pos.z) - 0.04f));
+            }
+
             // 7. Background 4x4 chunk-baked sea of golden wind-swept dunes & distant ochre crags for aerial richness.
             BuildDunesBackground(shadowRoot, detailRoot, field, layout, half, sceneryMat, seed + 613);
 
@@ -81,16 +167,17 @@ namespace CartoonRacer
             Vector3[] lineR = BiomePlaceUtil.ExtractWallPolyline(root, "Wall_R", centers, rights,  half);
 
             var b = new SceneryMeshBuilder();
+            bool real = SceneryMeshBuilder.BakeSurfaces;
 
             // Pale golden ochre sandstone masonry (distinct from Mesa's terracotta red!).
-            Color stoneLight  = new Color(0.85f, 0.73f, 0.50f); // #D9BA80 warm sandstone top
-            Color stoneMid    = new Color(0.75f, 0.61f, 0.39f); // #BF9C63 ochre block body
-            Color stoneDark   = new Color(0.56f, 0.43f, 0.26f); // #8F6E42 crevice shadow
-            Color stoneCap    = new Color(0.90f, 0.79f, 0.56f); // #E6C98F sunlit coping
+            Color stoneLight  = real ? new Color(0.80f, 0.69f, 0.49f) : new Color(0.85f, 0.73f, 0.50f);
+            Color stoneMid    = real ? new Color(0.71f, 0.58f, 0.39f) : new Color(0.75f, 0.61f, 0.39f);
+            Color stoneDark   = real ? new Color(0.49f, 0.38f, 0.24f) : new Color(0.56f, 0.43f, 0.26f);
+            Color stoneCap    = real ? new Color(0.86f, 0.76f, 0.56f) : new Color(0.90f, 0.79f, 0.56f);
 
-            Color driftCrest  = new Color(0.98f, 0.88f, 0.58f); // golden wind-blown sand spilling over wall!
-            Color driftSun    = new Color(0.93f, 0.79f, 0.48f);
-            Color driftShadow = new Color(0.74f, 0.56f, 0.30f);
+            Color driftCrest  = real ? new Color(0.90f, 0.80f, 0.56f) : new Color(0.98f, 0.88f, 0.58f);
+            Color driftSun    = real ? new Color(0.84f, 0.72f, 0.48f) : new Color(0.93f, 0.79f, 0.48f);
+            Color driftShadow = real ? new Color(0.68f, 0.54f, 0.34f) : new Color(0.74f, 0.56f, 0.30f);
 
             int n = centers.Count;
             for (int side = 0; side < 2; side++)
@@ -98,7 +185,86 @@ namespace CartoonRacer
                 Vector3[] line = side == 0 ? lineL : lineR;
                 int sideSign = side == 0 ? -1 : 1;
 
-                // Measure total perimeter & step in ~3.0 m low ochre stone block courses.
+                if (real)
+                {
+                    // Seamless mitered overlapping sandstone wall (ends turned to neighbour bisectors,
+                    // outer bend corners extended by halfW * tan(halfBend) + 3 cm, zero top notches;
+                    // only deliberate worn sand-breached low dips where sand spills across).
+                    Vector3[] miterOuts;
+                    BiomePlaceUtil.ComputeWallMiters(line, centers, rights, sideSign, out miterOuts);
+
+                    var wallPts = new Vector3[n];
+                    var topH    = new float[n];
+                    var driftW  = new float[n];
+                    for (int k = 0; k < n; k++)
+                    {
+                        wallPts[k] = line[k] + miterOuts[k] * 0.44f;
+                        float dw = Mathf.Sin(k * 0.31f + side * 2.4f) + 0.45f * Mathf.Cos(k * 0.17f - side * 1.1f);
+                        driftW[k] = dw;
+                        // Smoothly undulating coping height + occasional deliberate sand-buried low breach dip.
+                        float baseWave = 0.94f + 0.07f * Mathf.Sin(k * 0.19f + side * 1.7f) + 0.04f * Mathf.Cos(k * 0.41f - side);
+                        float breachDip = SceneryNoise.SmoothStep(0.95f, 1.38f, dw) * 0.34f;
+                        topH[k] = wallH * Mathf.Max(0.58f, baseWave - breachDip);
+                    }
+
+                    for (int i = 0; i < n; i++)
+                    {
+                        int iNext = (i + 1) % n;
+                        Vector3 p0 = line[i];
+                        Vector3 p1 = line[iNext];
+                        if ((p1 - p0).sqrMagnitude < 0.06f) continue;
+
+                        Color faceCol = (i % 3 == 0) ? stoneLight : stoneMid;
+                        b.Surface = (i % 4 == 0) ? RealLook.StoneBlock : RealLook.Sandstone;
+                        b.SurfaceTint = 0.52f;
+                        b.SurfaceTurn = false;
+                        b.SurfaceShade = 0.12f;
+
+                        // Subtle alternating 4 mm thickness & 2 mm top offset avoid z-fighting on the 3 cm overlap.
+                        float altW = ((i & 1) == 0) ? 0.004f : -0.004f;
+                        float altY = ((i & 1) == 0) ? 0.002f : -0.002f;
+                        float hwBot = 0.42f + altW;
+                        float hwTop = hwBot * 0.91f;
+
+                        BiomePlaceUtil.AddMiteredWallBlock(b,
+                            wallPts[i], wallPts[iNext],
+                            p0.y - 0.24f, p0.y + topH[i] + altY,
+                            p1.y - 0.24f, p1.y + topH[iNext] + altY,
+                            miterOuts[i], miterOuts[iNext],
+                            hwBot, hwTop, extraOverlap: 0.03f,
+                            extendStart: true, extendEnd: true,
+                            faceCol, stoneCap, stoneDark,
+                            capStart: false, capEnd: false);
+
+                        // Sculpted golden sand drifts banking smoothly against mitered wall bends!
+                        float dwMid = 0.5f * (driftW[i] + driftW[iNext]);
+                        if (dwMid > 0.22f)
+                        {
+                            float s0 = Mathf.Clamp01((driftW[i] - 0.16f) / 1.15f);
+                            float s1 = Mathf.Clamp01((driftW[iNext] - 0.16f) / 1.15f);
+                            float spill0 = topH[i] + 0.08f + s0 * 0.22f;
+                            float spill1 = topH[iNext] + 0.08f + s1 * 0.22f;
+                            float out0 = 1.55f + s0 * 2.65f;
+                            float out1 = 1.55f + s1 * 2.65f;
+
+                            Vector3 in0  = p0 + miterOuts[i]     * 0.08f + Vector3.up * (topH[i]     * (0.74f - s0 * 0.28f));
+                            Vector3 in1  = p1 + miterOuts[iNext] * 0.08f + Vector3.up * (topH[iNext] * (0.74f - s1 * 0.28f));
+                            Vector3 top0 = p0 + miterOuts[i]     * 0.48f + Vector3.up * spill0;
+                            Vector3 top1 = p1 + miterOuts[iNext] * 0.48f + Vector3.up * spill1;
+                            Vector3 toe0 = p0 + miterOuts[i]     * out0  - Vector3.up * 0.32f;
+                            Vector3 toe1 = p1 + miterOuts[iNext] * out1  - Vector3.up * 0.32f;
+
+                            b.Surface = RealLook.DuneSand;
+                            b.SurfaceTint = 0.64f;
+                            b.SurfaceShade = 0.06f;
+                            AddUpwardWallQuad(b, in0, in1, top1, top0, driftShadow, driftShadow, driftCrest, driftCrest);
+                            AddUpwardWallQuad(b, top0, top1, toe1, toe0, driftCrest, driftCrest, driftSun, driftSun);
+                        }
+                    }
+                    continue;
+                }
+
+                // Measure total perimeter & step in ~3.0 m low ochre stone block courses (1.3 / Light look).
                 for (int i = 0; i < n; i++)
                 {
                     int iNext = (i + 1) % n;
@@ -161,8 +327,13 @@ namespace CartoonRacer
         {
             // Glossy turquoise desert spring water plane + shallow aqua shore edge.
             Mesh waterMesh = DunesBeachMeshes.BuildBasinWaterMesh(oasis, seed + 210);
-            BiomePlaceUtil.PlaceSceneryMesh("OasisWater", waterRoot, waterMesh, waterMat,
+            var waterGo = BiomePlaceUtil.PlaceSceneryMesh("OasisWater", waterRoot, waterMesh, waterMat,
                 Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                var wmr = waterGo.GetComponent<MeshRenderer>();
+                if (wmr != null) wmr.receiveShadows = true;
+            }
 
             Mesh shoreMesh = DunesBeachMeshes.BuildOasisShoreDetailsMesh(oasis, seed + 210);
             BiomePlaceUtil.PlaceSceneryMesh("OasisShore", detailRoot, shoreMesh, sceneryMat,
@@ -488,11 +659,41 @@ namespace CartoonRacer
 
                         if (pick < 4)
                         {
-                            // Dry desert grass tuft.
-                            float sc = 0.85f + 0.60f * SceneryNoise.Hash(i * 11 + m, seed, 23);
-                            BiomePlaceUtil.PlaceSceneryMesh("DunesGrass", detailRoot,
-                                SceneryMeshes.GrassTuft(pick % 3), mat, pos,
-                                Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, castShadows: false);
+                            if (SceneryMeshBuilder.BakeSurfaces)
+                            {
+                                // Real sand verge: replace low orange-brown rug tufts with sparse upright dry grey-green
+                                // tufts, half-buried desert stones, and sculpted wind-blown sand ripples!
+                                if (pick == 0)
+                                {
+                                    float sc = 0.85f + 0.55f * SceneryNoise.Hash(i * 11 + m, seed, 23);
+                                    BiomePlaceUtil.PlaceSceneryMesh("DunesGrass", detailRoot,
+                                        DunesBeachMeshes.DryUprightGrassTuft((i + m) % 3), mat, pos,
+                                        Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, castShadows: false);
+                                }
+                                else if (pick == 1 || pick == 2)
+                                {
+                                    float sc = 0.80f + 0.65f * SceneryNoise.Hash(i * 11 + m, seed, 23);
+                                    BiomePlaceUtil.PlaceSceneryMesh("DunesHalfStone", detailRoot,
+                                        DunesBeachMeshes.HalfBuriedStone((i + m) % 3, isBeach: false), mat, pos,
+                                        Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, castShadows: false);
+                                }
+                                else
+                                {
+                                    float sc = 0.90f + 0.55f * SceneryNoise.Hash(i * 11 + m, seed, 23);
+                                    float ripYaw = 51f + (SceneryNoise.Hash(i, m, seed + 61) - 0.5f) * 20f;
+                                    BiomePlaceUtil.PlaceSceneryMesh("DunesWindRipple", detailRoot,
+                                        DunesBeachMeshes.SandWindRipples((i + m) % 3, isBeach: false), mat, pos + Vector3.up * 0.04f,
+                                        Quaternion.Euler(0f, ripYaw, 0f), Vector3.one * sc, castShadows: false);
+                                }
+                            }
+                            else
+                            {
+                                // Dry desert grass tuft (1.3 / Light look).
+                                float sc = 0.85f + 0.60f * SceneryNoise.Hash(i * 11 + m, seed, 23);
+                                BiomePlaceUtil.PlaceSceneryMesh("DunesGrass", detailRoot,
+                                    SceneryMeshes.GrassTuft(pick % 3), mat, pos,
+                                    Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, castShadows: false);
+                            }
                         }
                         else if (pick < 7)
                         {
@@ -597,6 +798,126 @@ namespace CartoonRacer
             return false;
         }
 
+        static void BuildDunesRealDetails(Transform shadowRoot, Transform detailRoot, TrackDefinition def,
+                                          TrackField field, BiomeWorldLayout.DunesLayoutData layout,
+                                          List<Vector3> centers, List<Vector3> rights, List<BiomeFootprint> placed,
+                                          Material mat, int seed)
+        {
+            var rng = new System.Random(seed);
+            bool isBest = LookSettings.Current == LookTier.Best;
+            float half = def.Width * 0.5f;
+            int n = centers.Count;
+
+            // 1. Sun-baked mud-brick desert village (WornPlaster/Plaster, PaleBrick base, Planks doors,
+            //    palm-trunk roof beams sticking out, sagging Linen awnings) tucked near the oasis/camp!
+            int targetHouses = isBest ? 5 : 3;
+            int placedHouses = 0;
+
+            Vector3 villageAnchor = layout.HasOasis
+                ? layout.Oasis.Center
+                : (layout.Camp.Valid ? layout.Camp.Center : field.TrackMid);
+            float anchorClearR = layout.HasOasis
+                ? (Mathf.Max(layout.Oasis.RadiusX, layout.Oasis.RadiusZ) + 10.5f)
+                : (layout.Camp.Valid ? (layout.Camp.Radius + 9.0f) : 16.0f);
+
+            // Try cozy village semicircle flanking the oasis or caravan camp first.
+            for (int attempt = 0; attempt < 24 && placedHouses < targetHouses; attempt++)
+            {
+                float ang = (attempt / 24f) * (Mathf.PI * 2f) + SceneryNoise.Range(rng, -0.18f, 0.18f);
+                float dist = anchorClearR + SceneryNoise.Range(rng, 2.0f, 16.0f);
+                Vector3 pos = villageAnchor + new Vector3(Mathf.Cos(ang) * dist, 0f, Mathf.Sin(ang) * dist);
+                if (!field.IsClearOfRoad(pos, half + 15.5f) || !field.IsClearOfShortcut(pos, 14.0f)) continue;
+                if (IsInsideDunesExclusion(layout, pos.x, pos.z, 3.0f)) continue;
+                if (!BiomePlaceUtil.HasSpace(placed, pos.x, pos.z, 6.2f)) continue;
+
+                PlaceRealMudBrickDwelling(shadowRoot, detailRoot, field, placed, mat, pos, villageAnchor, placedHouses, half, rng);
+                placedHouses++;
+            }
+
+            // Fallback scenic roadside pocket along outer dunes if oasis/camp ring was tight.
+            for (int k = 0; k < 10 && placedHouses < targetHouses; k++)
+            {
+                int wp = ((k * n) / 10 + 29) % n;
+                int side = (k & 1) == 0 ? 1 : -1;
+                Vector3 pos = centers[wp] + rights[wp] * (side * (half + 20.5f + SceneryNoise.Range(rng, 0f, 10f)));
+                if (!field.IsClearOfRoad(pos, half + 15.5f) || !field.IsClearOfShortcut(pos, 14.0f)) continue;
+                if (IsInsideDunesExclusion(layout, pos.x, pos.z, 3.5f)) continue;
+                if (!BiomePlaceUtil.HasSpace(placed, pos.x, pos.z, 6.2f)) continue;
+
+                PlaceRealMudBrickDwelling(shadowRoot, detailRoot, field, placed, mat, pos, centers[wp], placedHouses, half, rng);
+                placedHouses++;
+            }
+
+            // 2. Standalone weathered sandstone ruin arches half-buried in open scenic dunes (no colliders).
+            int archCount = isBest ? 2 : 1;
+            int placedArches = 0;
+            for (int k = 0; k < 8 && placedArches < archCount; k++)
+            {
+                int wp = ((k * n) / 8 + 19) % n;
+                int side = (k % 2 == 0) ? -1 : 1;
+                Vector3 pos = centers[wp] + rights[wp] * (side * (half + 22f + SceneryNoise.Range(rng, 0f, 12f)));
+                if (!field.IsClearOfRoad(pos, half + 16.5f) || !field.IsClearOfShortcut(pos, 15.0f)) continue;
+                if (IsInsideDunesExclusion(layout, pos.x, pos.z, 6.0f)) continue;
+                if (!BiomePlaceUtil.HasSpace(placed, pos.x, pos.z, 6.5f)) continue;
+
+                pos.y = TrackTerrain.SampleHeight(pos.x, pos.z) - 0.14f;
+                float yaw = SceneryNoise.Range(rng, 0f, 360f);
+                float sc = SceneryNoise.Range(rng, 1.05f, 1.32f);
+                BiomePlaceUtil.PlaceSceneryMesh("DunesRuinArch", shadowRoot,
+                    DunesBeachMeshes.DunesRuinArch(placedArches % 2), mat, pos,
+                    Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, castShadows: true);
+                placed.Add(new BiomeFootprint(pos.x, pos.z, 5.5f));
+                placedArches++;
+            }
+        }
+
+        static void PlaceRealMudBrickDwelling(Transform shadowRoot, Transform detailRoot, TrackField field,
+                                              List<BiomeFootprint> placed, Material mat,
+                                              Vector3 pos, Vector3 faceTarget, int idx, float half, System.Random rng)
+        {
+            pos.y = TrackTerrain.SampleHeight(pos.x, pos.z) - 0.10f;
+            Vector3 toTarget = faceTarget - pos;
+            toTarget.y = 0f;
+            float yaw = (toTarget.sqrMagnitude > 0.01f
+                ? Mathf.Atan2(toTarget.x, toTarget.z) * Mathf.Rad2Deg
+                : SceneryNoise.Range(rng, 0f, 360f)) + SceneryNoise.Range(rng, -24f, 24f);
+            float sc = SceneryNoise.Range(rng, 0.94f, 1.14f);
+            Quaternion rot = Quaternion.Euler(0f, yaw, 0f);
+
+            // Collider-free scenic adobe dwelling placed strictly far outside track walls.
+            BiomePlaceUtil.PlaceSceneryMesh("MudBrickHouse", shadowRoot,
+                DunesBeachMeshes.MudBrickHouse(idx % 3), mat, pos, rot, Vector3.one * sc, castShadows: true);
+            placed.Add(new BiomeFootprint(pos.x, pos.z, 5.8f * sc));
+
+            // Companion clay amphora cluster tucked beneath the linen awning + woven mat.
+            Vector3 fwd = rot * Vector3.forward;
+            Vector3 sideVec = rot * Vector3.right;
+            Vector3 potPos = pos + fwd * (3.2f * sc) + sideVec * (1.8f * sc);
+            if (field.IsClearOfRoad(potPos, half + 8.5f))
+            {
+                potPos.y = TrackTerrain.SampleHeight(potPos.x, potPos.z) - 0.04f;
+                BiomePlaceUtil.PlaceSceneryMesh("VillagePots", detailRoot,
+                    DunesBeachMeshes.ClayPotCluster(idx % 3), mat, potPos,
+                    Quaternion.Euler(0f, yaw + 35f, 0f), Vector3.one * 1.12f, castShadows: false);
+            }
+
+            // Sheltering date palm rising behind every other mud-brick village dwelling.
+            if ((idx & 1) == 0)
+            {
+                Vector3 palmPos = pos - fwd * (4.1f * sc) + sideVec * ((idx == 0 ? 2.4f : -2.4f) * sc);
+                if (field.IsClearOfRoad(palmPos, half + 9.0f) && BiomePlaceUtil.HasSpace(placed, palmPos.x, palmPos.z, 2.8f))
+                {
+                    palmPos.y = TrackTerrain.SampleHeight(palmPos.x, palmPos.z) - 0.16f;
+                    bool useFar = LookSettings.Current == LookTier.Balanced;
+                    Mesh palmMesh = useFar ? DunesBeachMeshes.OasisPalmFar(idx % 3) : DunesBeachMeshes.OasisPalm(idx % 3);
+                    BiomePlaceUtil.PlaceSceneryMesh("VillagePalm", shadowRoot, palmMesh, mat, palmPos,
+                        Quaternion.Euler(0f, yaw + 180f + SceneryNoise.Range(rng, -30f, 30f), 0f),
+                        Vector3.one * SceneryNoise.Range(rng, 0.92f, 1.18f), castShadows: true);
+                    placed.Add(new BiomeFootprint(palmPos.x, palmPos.z, 2.2f));
+                }
+            }
+        }
+
         // =====================================================================================
         //  2. BEACH (Palm Cove) — Turquoise Sea, Foam Lines, Pier+Lighthouse, Stilt Huts, Palms
         // =====================================================================================
@@ -613,8 +934,13 @@ namespace CartoonRacer
                 ? TrackTerrain.CurrentBeach
                 : BiomeWorldLayout.ComputeBeachLayout(field, centers, rights, seed);
 
+            bool real = SceneryMeshBuilder.BakeSurfaces;
+            if (real)
+                Shader.SetGlobalVector("_CRWave0", Vector4.zero);
+
             Material sceneryMat = MatFactory.Scenery(Color.white, 0f);
-            Material seaMat     = MatFactory.Solid(new Color(0.06f, 0.54f, 0.72f), 0.88f, 0.06f);
+            Material seaMat     = real ? GetRealBeachSeaMaterial() : MatFactory.Solid(new Color(0.06f, 0.54f, 0.72f), 0.88f, 0.06f);
+            Material lampGlowMat = real ? RealLook.Glow(new Color(1.00f, 0.90f, 0.56f), 2.8f) : null;
 
             var shadowRoot = new GameObject("Beach_Shadow").transform;
             shadowRoot.SetParent(root, false);
@@ -622,6 +948,12 @@ namespace CartoonRacer
             detailRoot.SetParent(root, false);
             var seaRoot    = new GameObject("Beach_Sea").transform;
             seaRoot.SetParent(root, false);
+            Transform glowRoot = null;
+            if (real)
+            {
+                glowRoot = new GameObject("Beach_Glow").transform;
+                glowRoot.SetParent(root, false);
+            }
 
             var placed = new List<BiomeFootprint>(1024);
 
@@ -632,7 +964,7 @@ namespace CartoonRacer
             BuildBeachSea(seaRoot, detailRoot, field, layout, centers, rights, seaMat, sceneryMat);
 
             // 3. Wooden pier with red-and-white striped lighthouse + secondary NW fishing jetty.
-            BuildBeachPiersAndLighthouse(shadowRoot, detailRoot, layout, placed, sceneryMat);
+            BuildBeachPiersAndLighthouse(shadowRoot, detailRoot, glowRoot, layout, placed, sceneryMat, lampGlowMat);
 
             // 4. Beach huts on stilts (coastal coves + sheltered lagoon) & lifeguard towers.
             BuildBeachStructures(shadowRoot, detailRoot, def, field, layout, centers, rights, placed, sceneryMat, seed + 107);
@@ -646,6 +978,22 @@ namespace CartoonRacer
 
             // 7. Clustered striped beach umbrellas & loungers, sandcastles, infield bushes & dune-grass verge!
             BuildBeachPropsAndVerge(shadowRoot, detailRoot, def, field, layout, centers, rights, placed, sceneryMat, seed + 409);
+
+            // 7B. Real-look coastal details: beached boats, net racks, surfboards, seaweed lines, footprints,
+            //     tyre tracks, dune grass crest groups, driftwood & sparse dry grey-green crest grass!
+            if (real)
+            {
+                BuildBeachRealDetails(shadowRoot, detailRoot, def, field, layout, centers, rights, placed, sceneryMat, seed + 8821);
+                RealPlants.Scatter(root, def, centers, rights, 2.4f, 10.5f,
+                    new[] { RealPlants.CardLongGrass },
+                    0.16f, new Color(0.62f, 0.72f, 0.58f),
+                    pos =>
+                    {
+                        if (!IsDryBeachLand(layout, field, pos.x, pos.z, -3.5f)) return float.NaN;
+                        float gy = TrackTerrain.SampleHeight(pos.x, pos.z);
+                        return gy > layout.SeaY + 0.55f ? (gy - 0.04f) : float.NaN;
+                    });
+            }
 
             // 8. Offshore tropical rock stacks & palm islets baked into 4x4 chunks for rich aerial coastline.
             BuildBeachOffshoreIslets(detailRoot, field, layout, half, sceneryMat, seed + 521);
@@ -719,18 +1067,27 @@ namespace CartoonRacer
                                   BiomeWorldLayout.BeachLayoutData layout, List<Vector3> centers, List<Vector3> rights,
                                   Material seaMat, Material sceneryMat)
         {
-            Mesh seaPlane = DunesBeachMeshes.BuildBeachSeaPlaneMesh(field, layout.SeaY);
-            BiomePlaceUtil.PlaceSceneryMesh("BeachSeaSurface", seaRoot, seaPlane, seaMat,
+            bool real = SceneryMeshBuilder.BakeSurfaces;
+            Mesh seaPlane = real
+                ? DunesBeachMeshes.BuildRealBeachSeaMesh(field, layout)
+                : DunesBeachMeshes.BuildBeachSeaPlaneMesh(field, layout.SeaY);
+            var seaGo = BiomePlaceUtil.PlaceSceneryMesh("BeachSeaSurface", seaRoot, seaPlane, seaMat,
                 Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
+            if (real)
+            {
+                var smr = seaGo.GetComponent<MeshRenderer>();
+                if (smr != null) smr.receiveShadows = true;
+                return;
+            }
 
             Mesh surfMesh = DunesBeachMeshes.BuildBeachSurfAndShallowsMesh(field, layout, centers, rights);
             BiomePlaceUtil.PlaceSceneryMesh("BeachShallowsAndFoam", detailRoot, surfMesh, sceneryMat,
                 Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
         }
 
-        static void BuildBeachPiersAndLighthouse(Transform shadowRoot, Transform detailRoot,
+        static void BuildBeachPiersAndLighthouse(Transform shadowRoot, Transform detailRoot, Transform glowRoot,
                                                  BiomeWorldLayout.BeachLayoutData layout, List<BiomeFootprint> placed,
-                                                 Material mat)
+                                                 Material mat, Material lampGlowMat)
         {
             if (layout.HeroPier.Valid)
             {
@@ -749,6 +1106,12 @@ namespace CartoonRacer
                 var lhGo = BiomePlaceUtil.PlaceSceneryMesh("MesaButte", shadowRoot,
                     DunesBeachMeshes.StripedLighthouse(), mat, lhPos, pierRot, Vector3.one * 1.28f, castShadows: true);
                 BiomePlaceUtil.AddSimpleCapsuleCollider(lhGo, new Vector3(0f, 9.2f, 0f), 3.0f, 18.8f);
+
+                if (SceneryMeshBuilder.BakeSurfaces && glowRoot != null && lampGlowMat != null)
+                {
+                    BiomePlaceUtil.PlaceSceneryMesh("LighthouseLamp", glowRoot,
+                        DunesBeachMeshes.StripedLighthouseLamp(), lampGlowMat, lhPos, pierRot, Vector3.one * 1.28f, castShadows: false);
+                }
             }
 
             if (layout.SecondJetty.Valid)
@@ -1267,10 +1630,46 @@ namespace CartoonRacer
 
                         if (pick < 6)
                         {
-                            float sc = 0.92f + 0.68f * SceneryNoise.Hash(i * 13 + m, seed, 23);
-                            BiomePlaceUtil.PlaceSceneryMesh("DuneGrass", detailRoot,
-                                DunesBeachMeshes.DuneGrassTuft(pick % 3), mat, pos,
-                                Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, castShadows: false);
+                            if (SceneryMeshBuilder.BakeSurfaces)
+                            {
+                                // Keep open lower sand clean of dropped tufts: upright dry grey-green grass on upper crests,
+                                // half-buried stones, wind ripples & shells on open sandy verge!
+                                if (pick < 2 && pos.y > layout.SeaY + 0.50f)
+                                {
+                                    float sc = 0.88f + 0.62f * SceneryNoise.Hash(i * 13 + m, seed, 23);
+                                    BiomePlaceUtil.PlaceSceneryMesh("DuneGrass", detailRoot,
+                                        DunesBeachMeshes.DuneGrassTuft(pick % 3), mat, pos,
+                                        Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, castShadows: false);
+                                }
+                                else if (pick == 2 || pick == 3)
+                                {
+                                    float sc = 0.78f + 0.55f * SceneryNoise.Hash(i * 13 + m, seed, 23);
+                                    BiomePlaceUtil.PlaceSceneryMesh("BeachHalfStone", detailRoot,
+                                        DunesBeachMeshes.HalfBuriedStone((i + m) % 3, isBeach: true), mat, pos,
+                                        Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, castShadows: false);
+                                }
+                                else if (pick == 4)
+                                {
+                                    float sc = 0.90f + 0.50f * SceneryNoise.Hash(i * 13 + m, seed, 23);
+                                    BiomePlaceUtil.PlaceSceneryMesh("BeachWindRipple", detailRoot,
+                                        DunesBeachMeshes.SandWindRipples((i + m) % 3, isBeach: true), mat, pos + Vector3.up * 0.03f,
+                                        Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, castShadows: false);
+                                }
+                                else
+                                {
+                                    float sc = 0.85f + 0.45f * SceneryNoise.Hash(i * 13 + m, seed, 23);
+                                    BiomePlaceUtil.PlaceSceneryMesh("BeachShells", detailRoot,
+                                        DunesBeachMeshes.BeachShellCluster((i + m) % 3), mat, pos + Vector3.up * 0.03f,
+                                        Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, castShadows: false);
+                                }
+                            }
+                            else
+                            {
+                                float sc = 0.92f + 0.68f * SceneryNoise.Hash(i * 13 + m, seed, 23);
+                                BiomePlaceUtil.PlaceSceneryMesh("DuneGrass", detailRoot,
+                                    DunesBeachMeshes.DuneGrassTuft(pick % 3), mat, pos,
+                                    Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, castShadows: false);
+                            }
                         }
                         else if (pick < 8)
                         {
@@ -1285,8 +1684,11 @@ namespace CartoonRacer
                         else if (pick == 8)
                         {
                             float sc = 0.62f + 0.50f * SceneryNoise.Hash(i * 13 + m, seed, 37);
+                            Mesh beachRockMesh = SceneryMeshBuilder.BakeSurfaces
+                                ? DunesBeachMeshes.BeachBlackRock(i % 4)
+                                : DunesBeachMeshes.DunesOchreRock(i % 4);
                             BiomePlaceUtil.PlaceSceneryMesh("BeachRock", detailRoot,
-                                DunesBeachMeshes.DunesOchreRock(i % 4), mat, pos,
+                                beachRockMesh, mat, pos,
                                 Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, castShadows: false);
                         }
                         else
@@ -1329,7 +1731,8 @@ namespace CartoonRacer
                 // Sandy/rocky offshore islet hump rising cleanly from the turquoise sea.
                 float sc = 2.4f + SceneryNoise.Hash(k, seed, 13) * 2.2f;
                 Vector3 basePos = new Vector3(px, layout.SeaY - 0.35f, pz);
-                baker.Add(DunesBeachMeshes.DunesOchreOutcrop(k % 4), basePos,
+                bool realIslet = SceneryMeshBuilder.BakeSurfaces;
+                baker.Add(realIslet ? DunesBeachMeshes.BeachBlackOutcrop(k % 4) : DunesBeachMeshes.DunesOchreOutcrop(k % 4), basePos,
                     Quaternion.Euler(0f, SceneryNoise.Hash(k, seed, 19) * 360f, 0f),
                     new Vector3(sc * 1.45f, sc * 0.65f, sc * 1.35f), normalUpBias: 0.15f);
 
@@ -1341,7 +1744,7 @@ namespace CartoonRacer
                         float pa = p * 2.094f + k;
                         Vector3 radialOut = new Vector3(Mathf.Cos(pa), 0f, Mathf.Sin(pa));
                         Vector3 pp = new Vector3(px + radialOut.x * (sc * 1.1f), layout.SeaY + sc * 1.15f, pz + radialOut.z * (sc * 1.1f));
-                        baker.Add(DunesBeachMeshes.BeachCoconutPalm((k + p) % 4), pp,
+                        baker.Add(realIslet ? DunesBeachMeshes.BeachCoconutPalmFar((k + p) % 4) : DunesBeachMeshes.BeachCoconutPalm((k + p) % 4), pp,
                             Quaternion.LookRotation(radialOut, Vector3.up),
                             Vector3.one * (1.15f + p * 0.14f), normalUpBias: 0.12f);
                     }
@@ -1349,6 +1752,224 @@ namespace CartoonRacer
             }
 
             baker.Emit("BeachIsletChunk", detailRoot, mat, castShadows: false);
+        }
+
+        static void BuildBeachRealDetails(Transform shadowRoot, Transform detailRoot, TrackDefinition def,
+                                          TrackField field, BiomeWorldLayout.BeachLayoutData layout,
+                                          List<Vector3> centers, List<Vector3> rights, List<BiomeFootprint> placed,
+                                          Material mat, int seed)
+        {
+            var rng = new System.Random(seed);
+            bool isBest = LookSettings.Current == LookTier.Best;
+            int n = centers.Count;
+            float half = def.Width * 0.5f;
+
+            // 1. Old rowing boats with peeling paint & fishing nets pulled up on sandy coves (no colliders).
+            int boatTarget = isBest ? 4 : 2;
+            int boatsPlaced = 0;
+            for (int k = 0; k < 10 && boatsPlaced < boatTarget; k++)
+            {
+                int wp = ((k * n) / 10 + 13) % n;
+                Vector3 c = centers[wp];
+                Vector3 od = layout.OutwardDirs != null ? layout.OutwardDirs[wp] : rights[wp];
+                float ang = Mathf.Atan2(c.z - field.TrackMid.z, c.x - field.TrackMid.x);
+                if (BiomeWorldLayout.BeachHeadlandStrength(ang, layout.Seed) > 0.55f) continue;
+
+                float margin = BiomeWorldLayout.BeachMarginMeters(half, ang, layout.Seed);
+                Vector3 pos = c + od * Mathf.Max(half + 9.0f, margin - 4.8f);
+                if (!field.IsClearOfRoad(pos, half + 8.0f) || !field.IsClearOfShortcut(pos, 8.0f)) continue;
+                if (!IsDryBeachLand(layout, field, pos.x, pos.z, -1.6f)) continue;
+                if (IsNearPier(layout, pos, 14f)) continue;
+                if (!BiomePlaceUtil.HasSpace(placed, pos.x, pos.z, 3.8f)) continue;
+
+                pos.y = TrackTerrain.SampleHeight(pos.x, pos.z) - 0.06f;
+                Quaternion rot = Quaternion.LookRotation(od, Vector3.up) * Quaternion.Euler(0f, SceneryNoise.Range(rng, -35f, 35f), 0f);
+                BiomePlaceUtil.PlaceSceneryMesh("BeachedRowboat", shadowRoot,
+                    DunesBeachMeshes.BeachedRowboat(boatsPlaced % 2), mat, pos, rot,
+                    Vector3.one * SceneryNoise.Range(rng, 0.96f, 1.12f), castShadows: true);
+                placed.Add(new BiomeFootprint(pos.x, pos.z, 3.2f));
+                boatsPlaced++;
+            }
+
+            // 2. Fishing net drying racks tucked near coastal coves & jetty approaches (no colliders).
+            int rackTarget = isBest ? 3 : 2;
+            int racksPlaced = 0;
+            for (int k = 0; k < 9 && racksPlaced < rackTarget; k++)
+            {
+                int wp = ((k * n) / 9 + 6) % n;
+                Vector3 c = centers[wp];
+                Vector3 od = layout.OutwardDirs != null ? layout.OutwardDirs[wp] : rights[wp];
+                float ang = Mathf.Atan2(c.z - field.TrackMid.z, c.x - field.TrackMid.x);
+                float margin = BiomeWorldLayout.BeachMarginMeters(half, ang, layout.Seed);
+                Vector3 pos = c + od * Mathf.Lerp(half + 8.5f, margin - 6.0f, 0.55f);
+                if (!field.IsClearOfRoad(pos, half + 7.0f) || !field.IsClearOfShortcut(pos, 7.0f)) continue;
+                if (!IsDryBeachLand(layout, field, pos.x, pos.z, -2.0f)) continue;
+                if (IsNearPier(layout, pos, 10f)) continue;
+                if (!BiomePlaceUtil.HasSpace(placed, pos.x, pos.z, 3.0f)) continue;
+
+                pos.y = TrackTerrain.SampleHeight(pos.x, pos.z) - 0.05f;
+                Quaternion rot = Quaternion.LookRotation(od, Vector3.up) * Quaternion.Euler(0f, SceneryNoise.Range(rng, -50f, 50f), 0f);
+                BiomePlaceUtil.PlaceSceneryMesh("FishingNetRack", shadowRoot,
+                    DunesBeachMeshes.FishingNetRack(racksPlaced % 2), mat, pos, rot,
+                    Vector3.one * SceneryNoise.Range(rng, 0.96f, 1.10f), castShadows: true);
+                placed.Add(new BiomeFootprint(pos.x, pos.z, 2.4f));
+                racksPlaced++;
+            }
+
+            // 3. Vintage surfboards stuck upright in the sand near coves & beach hangouts (no colliders).
+            int surfTarget = isBest ? 7 : 4;
+            int surfPlaced = 0;
+            for (int k = 0; k < 16 && surfPlaced < surfTarget; k++)
+            {
+                int wp = ((k * n) / 16 + 4) % n;
+                Vector3 c = centers[wp];
+                Vector3 od = layout.OutwardDirs != null ? layout.OutwardDirs[wp] : rights[wp];
+                float ang = Mathf.Atan2(c.z - field.TrackMid.z, c.x - field.TrackMid.x);
+                float margin = BiomeWorldLayout.BeachMarginMeters(half, ang, layout.Seed);
+                Vector3 pos = c + od * Mathf.Lerp(half + 6.5f, margin - 5.5f, SceneryNoise.Range(rng, 0.25f, 0.78f));
+                if (!field.IsClearOfRoad(pos, half + 5.5f) || !field.IsClearOfShortcut(pos, 6.0f)) continue;
+                if (!IsDryBeachLand(layout, field, pos.x, pos.z, -2.2f)) continue;
+                if (!BiomePlaceUtil.HasSpace(placed, pos.x, pos.z, 1.8f)) continue;
+
+                pos.y = TrackTerrain.SampleHeight(pos.x, pos.z) - 0.04f;
+                BiomePlaceUtil.PlaceSceneryMesh("BeachSurfboards", detailRoot,
+                    DunesBeachMeshes.BeachSurfboards(surfPlaced % 2), mat, pos,
+                    Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f),
+                    Vector3.one * SceneryNoise.Range(rng, 0.94f, 1.08f), castShadows: false);
+                placed.Add(new BiomeFootprint(pos.x, pos.z, 1.4f));
+                surfPlaced++;
+            }
+
+            // 4. Sun-bleached coastal driftwood logs scattered along coves & upper sand verges (no colliders).
+            int driftTarget = isBest ? 18 : 10;
+            int driftPlaced = 0;
+            for (int k = 0; k < 34 && driftPlaced < driftTarget; k++)
+            {
+                int wp = ((k * n) / 34 + 2) % n;
+                Vector3 c = centers[wp];
+                Vector3 od = layout.OutwardDirs != null ? layout.OutwardDirs[wp] : rights[wp];
+                float ang = Mathf.Atan2(c.z - field.TrackMid.z, c.x - field.TrackMid.x);
+                float margin = BiomeWorldLayout.BeachMarginMeters(half, ang, layout.Seed);
+                Vector3 pos = c + od * Mathf.Lerp(half + 4.5f, margin - 2.8f, SceneryNoise.Range(rng, 0.22f, 0.94f));
+                if (!field.IsClearOfRoad(pos, half + 4.0f) || !field.IsClearOfShortcut(pos, 5.0f)) continue;
+                if (!IsDryBeachLand(layout, field, pos.x, pos.z, -1.0f)) continue;
+                if (IsNearPier(layout, pos, 9f)) continue;
+                if (!BiomePlaceUtil.HasSpace(placed, pos.x, pos.z, 1.9f)) continue;
+
+                pos.y = TrackTerrain.SampleHeight(pos.x, pos.z) - 0.06f;
+                BiomePlaceUtil.PlaceSceneryMesh("BeachDriftwood", detailRoot,
+                    DunesBeachMeshes.BeachDriftwood(driftPlaced % 3), mat, pos,
+                    Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f),
+                    Vector3.one * SceneryNoise.Range(rng, 0.85f, 1.28f), castShadows: false);
+                placed.Add(new BiomeFootprint(pos.x, pos.z, 1.5f));
+                driftPlaced++;
+            }
+
+            // 5. High-tide seaweed wrack lines & scattered shells following curved sandy cove shorelines!
+            int wrackTarget = isBest ? 14 : 8;
+            int wrackPlaced = 0;
+            for (int k = 0; k < 24 && wrackPlaced < wrackTarget; k++)
+            {
+                int wp = ((k * n) / 24 + 5) % n;
+                Vector3 c = centers[wp];
+                Vector3 od = layout.OutwardDirs != null ? layout.OutwardDirs[wp] : rights[wp];
+                Vector3 shoreTan = Vector3.Cross(Vector3.up, od).normalized;
+                float ang = Mathf.Atan2(c.z - field.TrackMid.z, c.x - field.TrackMid.x);
+                if (BiomeWorldLayout.BeachHeadlandStrength(ang, layout.Seed) > 0.50f) continue;
+
+                float margin = BiomeWorldLayout.BeachMarginMeters(half, ang, layout.Seed);
+                Vector3 pos = c + od * (margin - SceneryNoise.Range(rng, 1.8f, 3.6f));
+                if (!field.IsClearOfRoad(pos, half + 6.5f) || !field.IsClearOfShortcut(pos, 6.0f)) continue;
+                if (!IsDryBeachLand(layout, field, pos.x, pos.z, -0.5f)) continue;
+                if (IsNearPier(layout, pos, 10f)) continue;
+
+                pos.y = TrackTerrain.SampleHeight(pos.x, pos.z) + 0.01f;
+                Quaternion rot = Quaternion.LookRotation(shoreTan, Vector3.up) * Quaternion.Euler(0f, SceneryNoise.Range(rng, -14f, 14f), 0f);
+                BiomePlaceUtil.PlaceSceneryMesh("BeachSeaweedLine", detailRoot,
+                    DunesBeachMeshes.BeachSeaweedLine(wrackPlaced % 3), mat, pos, rot,
+                    Vector3.one * SceneryNoise.Range(rng, 0.90f, 1.25f), castShadows: false);
+                wrackPlaced++;
+            }
+
+            // 6. Walking footprint trails across sandy coves & pier/hut approaches (no colliders).
+            int footTarget = isBest ? 12 : 6;
+            int footPlaced = 0;
+            for (int k = 0; k < 22 && footPlaced < footTarget; k++)
+            {
+                int wp = ((k * n) / 22 + 3) % n;
+                Vector3 c = centers[wp];
+                Vector3 od = layout.OutwardDirs != null ? layout.OutwardDirs[wp] : rights[wp];
+                float ang = Mathf.Atan2(c.z - field.TrackMid.z, c.x - field.TrackMid.x);
+                if (BiomeWorldLayout.BeachHeadlandStrength(ang, layout.Seed) > 0.55f) continue;
+
+                float margin = BiomeWorldLayout.BeachMarginMeters(half, ang, layout.Seed);
+                Vector3 pos = c + od * Mathf.Lerp(half + 6.5f, margin - 4.5f, SceneryNoise.Range(rng, 0.25f, 0.78f));
+                if (!field.IsClearOfRoad(pos, half + 5.5f) || !field.IsClearOfShortcut(pos, 6.0f)) continue;
+                if (!IsDryBeachLand(layout, field, pos.x, pos.z, -2.0f)) continue;
+
+                pos.y = TrackTerrain.SampleHeight(pos.x, pos.z) + 0.01f;
+                Quaternion rot = Quaternion.LookRotation(od, Vector3.up) * Quaternion.Euler(0f, SceneryNoise.Range(rng, -55f, 55f), 0f);
+                BiomePlaceUtil.PlaceSceneryMesh("BeachFootprints", detailRoot,
+                    DunesBeachMeshes.BeachFootprintTrail(footPlaced % 3), mat, pos, rot, Vector3.one, castShadows: false);
+                footPlaced++;
+            }
+
+            // 7. Curving buggy/jeep tyre track strips along open sandy cove aprons (strictly off-road).
+            int trackTarget = isBest ? 8 : 4;
+            int trackPlaced = 0;
+            for (int k = 0; k < 16 && trackPlaced < trackTarget; k++)
+            {
+                int wp = ((k * n) / 16 + 7) % n;
+                Vector3 c = centers[wp];
+                Vector3 od = layout.OutwardDirs != null ? layout.OutwardDirs[wp] : rights[wp];
+                Vector3 along = Vector3.Cross(Vector3.up, od).normalized;
+                float ang = Mathf.Atan2(c.z - field.TrackMid.z, c.x - field.TrackMid.x);
+                if (BiomeWorldLayout.BeachHeadlandStrength(ang, layout.Seed) > 0.45f) continue;
+
+                float margin = BiomeWorldLayout.BeachMarginMeters(half, ang, layout.Seed);
+                Vector3 pos = c + od * Mathf.Lerp(half + 5.8f, margin - 6.5f, SceneryNoise.Range(rng, 0.18f, 0.62f));
+                if (!field.IsClearOfRoad(pos, half + 5.2f) || !field.IsClearOfShortcut(pos, 6.0f)) continue;
+                if (!IsDryBeachLand(layout, field, pos.x, pos.z, -3.5f)) continue;
+                if (IsNearPier(layout, pos, 11f)) continue;
+
+                pos.y = TrackTerrain.SampleHeight(pos.x, pos.z) + 0.01f;
+                Quaternion rot = Quaternion.LookRotation(along, Vector3.up) * Quaternion.Euler(0f, SceneryNoise.Range(rng, -18f, 18f), 0f);
+                BiomePlaceUtil.PlaceSceneryMesh("BeachTyreTracks", detailRoot,
+                    DunesBeachMeshes.BeachTyreTrackStrip(trackPlaced % 2), mat, pos, rot, Vector3.one, castShadows: false);
+                trackPlaced++;
+            }
+
+            // 8. Clustered upright grey-green dune grass groups crowning dry sandy crests/berms!
+            int crestGroups = isBest ? 12 : 7;
+            int groupsPlaced = 0;
+            for (int k = 0; k < 24 && groupsPlaced < crestGroups; k++)
+            {
+                int wp = ((k * n) / 24 + 9) % n;
+                Vector3 c = centers[wp];
+                Vector3 od = layout.OutwardDirs != null ? layout.OutwardDirs[wp] : rights[wp];
+                float ang = Mathf.Atan2(c.z - field.TrackMid.z, c.x - field.TrackMid.x);
+                float margin = BiomeWorldLayout.BeachMarginMeters(half, ang, layout.Seed);
+                Vector3 crestC = c + od * Mathf.Lerp(half + 5.2f, margin - 8.5f, SceneryNoise.Range(rng, 0.15f, 0.55f));
+                if (!field.IsClearOfRoad(crestC, half + 4.2f) || !field.IsClearOfShortcut(crestC, 5.5f)) continue;
+                if (!IsDryBeachLand(layout, field, crestC.x, crestC.z, -4.5f)) continue;
+                float cy = TrackTerrain.SampleHeight(crestC.x, crestC.z);
+                if (cy < layout.SeaY + 0.58f) continue;
+
+                int tufts = isBest ? 5 : 4;
+                for (int t = 0; t < tufts; t++)
+                {
+                    float ta = (t / (float)tufts) * (Mathf.PI * 2f) + SceneryNoise.Range(rng, -0.35f, 0.35f);
+                    float tr = t == 0 ? 0.15f : SceneryNoise.Range(rng, 0.65f, 2.25f);
+                    Vector3 tp = crestC + new Vector3(Mathf.Cos(ta) * tr, 0f, Mathf.Sin(ta) * tr);
+                    if (!field.IsClearOfRoad(tp, half + 3.0f) || !IsDryBeachLand(layout, field, tp.x, tp.z, -3.0f)) continue;
+                    tp.y = TrackTerrain.SampleHeight(tp.x, tp.z) - 0.05f;
+                    BiomePlaceUtil.PlaceSceneryMesh("DuneCrestGrass", detailRoot,
+                        DunesBeachMeshes.DuneGrassTuft((groupsPlaced + t) % 3), mat, tp,
+                        Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f),
+                        Vector3.one * SceneryNoise.Range(rng, 0.95f, 1.48f), castShadows: false);
+                }
+                groupsPlaced++;
+            }
         }
 
         static bool IsDryBeachLand(BiomeWorldLayout.BeachLayoutData layout, TrackField field, float x, float z, float maxSeaDepth)

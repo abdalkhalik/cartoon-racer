@@ -129,16 +129,17 @@ namespace CartoonRacer
             Transform detailTr = detailRoot.transform;
 
             var placedBig = new List<PlacedFootprint>(320);
+            var realCliffFeet = SceneryMeshBuilder.BakeSurfaces ? new List<PlacedFootprint>(32) : null;
             int worldSeed = (def.Name != null ? def.Name.GetHashCode() : 42) ^ 0x5E5A;
 
             // ---- 1. RESTYLED ROADSIDE WALLS & ~40% RANCH FENCE RUNS (visual swap; Wall_L/R colliders intact) ----
             BuildMesaRoadsideWallsAndFences(root, shadowTr, detailTr, mat, half, centers, rights, field, placedBig, worldSeed);
 
             // ---- 2. HERO LANDMARK: Natural Stone Arch with a long sightline from the straight ----
-            PlaceStoneArchLandmark(shadowTr, detailTr, mat, def, centers, rights, field, placedBig);
+            PlaceStoneArchLandmark(shadowTr, detailTr, mat, def, centers, rights, field, placedBig, realCliffFeet);
 
             // ---- 3. CLOSE-LOOMING CANYON WALLS, MIDGROUND CLUSTERS & BACKGROUND RANGES ----
-            PlaceCloseLoomingFormations(shadowTr, detailTr, mat, half, centers, rights, field, placedBig);
+            PlaceCloseLoomingFormations(shadowTr, detailTr, mat, half, centers, rights, field, placedBig, realCliffFeet);
             PlaceBackgroundMesas(shadowTr, mat, half, centers, rights, field, placedBig, worldSeed);
             PlaceMidgroundClusters(shadowTr, detailTr, mat, half, centers, rights, field, placedBig, worldSeed);
             PlaceInfieldDesertClusters(shadowTr, detailTr, mat, half, field, placedBig, worldSeed);
@@ -151,6 +152,17 @@ namespace CartoonRacer
 
             // ---- 5. DENSE 0-15 m ROADSIDE VERGE: rock edging, shrubs, grass tufts, prickly pear, cairns, cart wheels, signs ----
             PlaceRoadsideVerge(shadowTr, detailTr, mat, half, centers, rights, field, placedBig, worldSeed);
+
+            // ---- 5B. REAL-LOOK MESA LANDMARKS & DETAILS (petrol shack, water tower, telegraph poles, cliff rubble, verge grass) ----
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                PlaceMesaRealLandmarksAndDetails(root, shadowTr, detailTr, mat, def, half, centers, rights, field, placedBig, realCliffFeet, worldSeed ^ 0x4E5A12);
+                ApplyRealLeafMaterials(shadowTr, mat);
+                ApplyRealLeafMaterials(detailTr, mat);
+                RealPlants.Scatter(root, def, centers, rights, 2.2f, 12.5f,
+                    new[] { RealPlants.CardDryGrass }, 0.42f, new Color(0.86f, 0.78f, 0.56f),
+                    p => field.SampleVisualY(p.x, p.z) - 0.04f);
+            }
 
             // ---- 6. HORIZON RING (~350-550 m out): two-layer atmospheric distant mesa silhouettes ----
             SceneryHorizon.Build(root, def, field, mat);
@@ -247,6 +259,7 @@ namespace CartoonRacer
 
             var blockBuilder = new SceneryMeshBuilder();
             var edgingBuilder = new SceneryMeshBuilder();
+            bool real = SceneryMeshBuilder.BakeSurfaces;
 
             Color[] lowerTints =
             {
@@ -314,6 +327,13 @@ namespace CartoonRacer
                         Color lowTop = Color.Lerp(lowCol, capTints[0], 0.25f);
                         Color lowAO = Palette.Darker(lowCol, 0.42f);
 
+                        if (real)
+                        {
+                            blockBuilder.Surface = (ModHash(bSeed, 3) == 0) ? RealLook.RedRock : RealLook.Sandstone;
+                            blockBuilder.SurfaceTint = 0.50f;
+                            blockBuilder.SurfaceTurn = false;
+                            blockBuilder.SurfaceShade = 0.16f;
+                        }
                         blockBuilder.AddStoneBlock(
                             new Vector3(basePos.x, groundY, basePos.z), fwd,
                             halfWidth: 0.36f + wNoise * 0.5f,
@@ -338,6 +358,12 @@ namespace CartoonRacer
                             Color capTop = Color.Lerp(capCol, new Color(0.96f, 0.90f, 0.77f), 0.35f);
                             Color capAO = Palette.Darker(capCol, 0.34f);
 
+                            if (real)
+                            {
+                                blockBuilder.Surface = RealLook.Sandstone;
+                                blockBuilder.SurfaceTint = 0.48f;
+                                blockBuilder.SurfaceShade = 0.06f;
+                            }
                             blockBuilder.AddStoneBlock(
                                 new Vector3(capPos.x, capBaseY, capPos.z), capFwd,
                                 halfWidth: 0.39f + wNoise * 0.4f,
@@ -353,6 +379,12 @@ namespace CartoonRacer
                             Vector3 toePos = mid + outDir * (1.08f + SceneryNoise.Hash(bSeed, 13, 31) * 0.45f);
                             float toeY = field.SampleVisualY(toePos.x, toePos.z) - 0.14f;
                             Color rc = edgeRockTints[ModHash(bSeed + 19, edgeRockTints.Length)];
+                            if (real)
+                            {
+                                edgingBuilder.Surface = (ModHash(bSeed + 19, 2) == 0) ? RealLook.RedRock : RealLook.Rubble;
+                                edgingBuilder.SurfaceTint = 0.52f;
+                                edgingBuilder.SurfaceShade = 0.16f;
+                            }
                             edgingBuilder.AddEdgingStone(
                                 new Vector3(toePos.x, toeY, toePos.z), fwd,
                                 rx: 0.42f + SceneryNoise.Hash(bSeed, 17, 7) * 0.30f,
@@ -381,6 +413,13 @@ namespace CartoonRacer
                             Color rTop = Color.Lerp(rc, capTints[0], 0.30f);
                             Color rAO = Palette.Darker(rc, 0.46f);
 
+                            if (real)
+                            {
+                                int pickSurf = ModHash(sSeed, 3);
+                                edgingBuilder.Surface = pickSurf == 0 ? RealLook.RedRock : (pickSurf == 1 ? RealLook.Cliff : RealLook.Rubble);
+                                edgingBuilder.SurfaceTint = 0.52f;
+                                edgingBuilder.SurfaceShade = 0.14f;
+                            }
                             edgingBuilder.AddEdgingStone(
                                 new Vector3(sp.x, groundY, sp.z), fwd,
                                 rx: rx, height: stoneH, rz: rz,
@@ -559,7 +598,8 @@ namespace CartoonRacer
 
         static void PlaceStoneArchLandmark(Transform shadowTr, Transform detailTr, Material mat,
                                            TrackDefinition def, List<Vector3> centers, List<Vector3> rights,
-                                           TrackField field, List<PlacedFootprint> placedBig)
+                                           TrackField field, List<PlacedFootprint> placedBig,
+                                           List<PlacedFootprint> realCliffFeet = null)
         {
             int n = centers.Count;
             float half = def.Width * 0.5f;
@@ -653,6 +693,8 @@ namespace CartoonRacer
             for (int leg = -1; leg <= 1; leg += 2)
             {
                 Vector3 foot = archPos + archRight * (leg * 16.5f);
+                if (realCliffFeet != null)
+                    realCliffFeet.Add(new PlacedFootprint(foot.x, foot.z, 6.5f));
                 for (int b = 0; b < 2; b++)
                 {
                     Vector3 bp = foot + new Vector3(Random.Range(-6f, 6f), 0f, Random.Range(-6f, 6f));
@@ -673,7 +715,8 @@ namespace CartoonRacer
 
         static void PlaceCloseLoomingFormations(Transform shadowTr, Transform detailTr, Material mat, float half,
                                                 List<Vector3> centers, List<Vector3> rights,
-                                                TrackField field, List<PlacedFootprint> placedBig)
+                                                TrackField field, List<PlacedFootprint> placedBig,
+                                                List<PlacedFootprint> realCliffFeet = null)
         {
             int n = centers.Count;
 
@@ -711,6 +754,8 @@ namespace CartoonRacer
                 toRoad.y = 0f;
                 if (toRoad.sqrMagnitude > 0.01f) toRoad.Normalize();
                 Vector3 toe = p + toRoad * (footprintR * 0.85f);
+                if (realCliffFeet != null)
+                    realCliffFeet.Add(new PlacedFootprint(toe.x, toe.z, footprintR * 0.45f));
                 ScatterGroundDetailAround(shadowTr, detailTr, mat, field, half, toe, 1.5f, 8.5f, 2, 4);
             }
 
@@ -1439,6 +1484,713 @@ namespace CartoonRacer
                     p, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f),
                     new Vector3(sc, sc * Random.Range(0.85f, 1.25f), sc), castShadows: false);
             }
+        }
+
+        // -----------------------------------------------------------------------------
+        //  7. REAL-LOOK MESA LANDMARKS & DETAILS (active ONLY when BakeSurfaces is true;
+        //     uses its own System.Random, zero colliders, strictly clear of the road)
+        // -----------------------------------------------------------------------------
+
+        static readonly Dictionary<string, Mesh> MesaRealMeshCache = new Dictionary<string, Mesh>();
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetMesaRealCache()
+        {
+            MesaRealMeshCache.Clear();
+        }
+
+        static Mesh GetMesaRealMesh(string key, System.Func<Mesh> builder)
+        {
+            string cacheKey = key + "|R";
+            Mesh mesh;
+            if (MesaRealMeshCache.TryGetValue(cacheKey, out mesh) && mesh != null)
+                return mesh;
+            mesh = builder();
+            if (mesh != null)
+            {
+                mesh.name = "MesaReal_" + cacheKey;
+                MesaRealMeshCache[cacheKey] = mesh;
+            }
+            return mesh;
+        }
+
+        static void SetMesaSurf(SceneryMeshBuilder b, int surface, float tint = 0.50f, bool turn = false, float shade = 0f)
+        {
+            b.Surface = surface;
+            b.SurfaceTint = tint;
+            b.SurfaceTurn = turn;
+            b.SurfaceShade = shade;
+        }
+
+        static void ApplyRealLeafMaterials(Transform root, Material solidMat)
+        {
+            if (root == null) return;
+            int count = root.childCount;
+            for (int i = 0; i < count; i++)
+            {
+                Transform child = root.GetChild(i);
+                var mf = child.GetComponent<MeshFilter>();
+                if (mf == null || !RealMesh.HasLeaves(mf.sharedMesh)) continue;
+                var mr = child.GetComponent<MeshRenderer>();
+                if (mr != null) RealMesh.SetMaterials(mr, mf.sharedMesh, solidMat);
+            }
+        }
+
+        static void PlaceMesaRealLandmarksAndDetails(Transform sceneryRoot, Transform shadowTr, Transform detailTr,
+                                                     Material mat, TrackDefinition def, float half,
+                                                     List<Vector3> centers, List<Vector3> rights,
+                                                     TrackField field, List<PlacedFootprint> placedBig,
+                                                     List<PlacedFootprint> cliffFeet, int seed)
+        {
+            var rng = new System.Random(seed);
+            bool isBest = LookSettings.Current == LookTier.Best;
+            int n = centers.Count;
+            var localPlaced = new List<PlacedFootprint>(64);
+
+            // 1. Tin Petrol Shack (Corrugated, RustMetal, old pumps — zero text!) along a prominent straight!
+            Vector3 shackPos = Vector3.zero;
+            bool placedShack = false;
+            int[] shackWps = { 22 % n, 30 % n, 66 % n, 92 % n, 118 % n, (n * 42) / 100, (n * 74) / 100 };
+            for (int k = 0; k < shackWps.Length && !placedShack; k++)
+            {
+                int wp = shackWps[k];
+                for (int sIdx = 0; sIdx < 2 && !placedShack; sIdx++)
+                {
+                    int side = ((k + sIdx) & 1) == 0 ? 1 : -1;
+                    for (float off = 11.5f; off <= 17.5f && !placedShack; off += 3.0f)
+                    {
+                        Vector3 cand = centers[wp] + rights[wp] * (side * (half + off));
+                        if (!field.IsClearOfRoad(cand, half + 9.5f) || !field.IsClearOfShortcut(cand, 12.0f)) continue;
+                        if (!HasSpace(placedBig, cand.x, cand.z, 7.0f)) continue;
+
+                        cand.y = field.SampleVisualY(cand.x, cand.z) - 0.08f;
+                        Vector3 toRoad = centers[wp] - cand;
+                        toRoad.y = 0f;
+                        Quaternion rot = toRoad.sqrMagnitude > 0.01f
+                            ? Quaternion.LookRotation(toRoad.normalized, Vector3.up)
+                            : Quaternion.identity;
+
+                        PlaceSceneryMesh("MesaPetrolShack", shadowTr,
+                            GetMesaRealMesh("MesaPetrolShack", BuildMesaPetrolShack), mat,
+                            cand, rot, Vector3.one * 1.08f, castShadows: true);
+                        localPlaced.Add(new PlacedFootprint(cand.x, cand.z, 7.5f));
+                        shackPos = cand;
+                        placedShack = true;
+                    }
+                }
+            }
+
+            // 2. Wooden Water Tower standing proudly near the petrol shack or on a visible desert rise!
+            bool placedTower = false;
+            if (placedShack)
+            {
+                for (int a = 0; a < 10 && !placedTower; a++)
+                {
+                    float ang = (a / 10f) * (Mathf.PI * 2f) + 0.5f;
+                    Vector3 cand = shackPos + new Vector3(Mathf.Cos(ang) * 14.5f, 0f, Mathf.Sin(ang) * 14.5f);
+                    if (!field.IsClearOfRoad(cand, half + 11.5f) || !field.IsClearOfShortcut(cand, 12.0f)) continue;
+                    if (!HasSpace(placedBig, cand.x, cand.z, 5.2f) || !HasSpace(localPlaced, cand.x, cand.z, 9.5f)) continue;
+
+                    cand.y = field.SampleVisualY(cand.x, cand.z) - 0.12f;
+                    PlaceSceneryMesh("MesaWaterTower", shadowTr,
+                        GetMesaRealMesh("MesaWaterTower", BuildMesaWaterTower), mat,
+                        cand, Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f),
+                        Vector3.one * 1.12f, castShadows: true);
+                    localPlaced.Add(new PlacedFootprint(cand.x, cand.z, 5.2f));
+                    placedTower = true;
+                }
+            }
+            if (!placedTower)
+            {
+                int[] towerWps = { 34 % n, 74 % n, 112 % n, (n * 55) / 100 };
+                for (int k = 0; k < towerWps.Length && !placedTower; k++)
+                {
+                    int wp = towerWps[k];
+                    int side = (k & 1) == 0 ? -1 : 1;
+                    Vector3 cand = centers[wp] + rights[wp] * (side * (half + 18.0f));
+                    if (!field.IsClearOfRoad(cand, half + 12.0f) || !field.IsClearOfShortcut(cand, 12.0f)) continue;
+                    if (!HasSpace(placedBig, cand.x, cand.z, 5.2f) || !HasSpace(localPlaced, cand.x, cand.z, 6.0f)) continue;
+
+                    cand.y = field.SampleVisualY(cand.x, cand.z) - 0.12f;
+                    PlaceSceneryMesh("MesaWaterTower", shadowTr,
+                        GetMesaRealMesh("MesaWaterTower", BuildMesaWaterTower), mat,
+                        cand, Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f),
+                        Vector3.one * 1.12f, castShadows: true);
+                    localPlaced.Add(new PlacedFootprint(cand.x, cand.z, 5.2f));
+                    placedTower = true;
+                }
+            }
+
+            // 3. Leaning wooden telegraph poles with crossarms, insulators & sagging wires along roadside!
+            Mesh telegraphMesh = BuildMesaTelegraphLineMesh(centers, rights, field, half, placedBig, localPlaced, seed + 211);
+            if (telegraphMesh != null)
+            {
+                PlaceSceneryMesh("MesaTelegraphLine", shadowTr, telegraphMesh, mat,
+                    Vector3.zero, Quaternion.identity, Vector3.one, castShadows: true);
+            }
+
+            // 4. Fallen fractured RedRock blocks & Rubble talus aprons at cliff feet and Stone Arch legs!
+            if (cliffFeet != null)
+            {
+                int rubblePerFoot = isBest ? 2 : 1;
+                for (int f = 0; f < cliffFeet.Count; f++)
+                {
+                    Vector3 footC = new Vector3(cliffFeet[f].X, 0f, cliffFeet[f].Z);
+                    float footR = cliffFeet[f].Radius;
+                    for (int r = 0; r < rubblePerFoot; r++)
+                    {
+                        float ang = SceneryNoise.Range(rng, 0f, Mathf.PI * 2f);
+                        float dist = SceneryNoise.Range(rng, footR * 0.25f, footR * 0.95f);
+                        Vector3 rp = footC + new Vector3(Mathf.Cos(ang) * dist, 0f, Mathf.Sin(ang) * dist);
+                        if (!field.IsClearOfRoad(rp, half + 4.4f) || !field.IsClearOfShortcut(rp, 5.5f)) continue;
+
+                        rp.y = field.SampleVisualY(rp.x, rp.z) - 0.08f;
+                        int rv = (f + r) % 3;
+                        float sc = SceneryNoise.Range(rng, 0.92f, 1.38f);
+                        PlaceSceneryMesh("MesaCliffRubble", detailTr,
+                            GetMesaRealMesh("MesaCliffRubble_" + rv, () => BuildMesaCliffRubble(rv)), mat,
+                            rp, Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f),
+                            new Vector3(sc, sc * SceneryNoise.Range(rng, 0.78f, 1.15f), sc), castShadows: false);
+                    }
+                }
+            }
+
+            // 5. Sun-bleached dead desert wood logs & split gnarled snags along the verge (no colliders).
+            int woodTarget = isBest ? 12 : 6;
+            int woodPlaced = 0;
+            for (int k = 0; k < 24 && woodPlaced < woodTarget; k++)
+            {
+                int wp = ((k * n) / 24 + 8) % n;
+                int side = (k & 1) == 0 ? -1 : 1;
+                Vector3 wpPos = centers[wp] + rights[wp] * (side * (half + SceneryNoise.Range(rng, 4.4f, 13.5f)));
+                if (!field.IsClearOfRoad(wpPos, half + 3.6f) || !field.IsClearOfShortcut(wpPos, 5.5f)) continue;
+                if (!HasSpace(placedBig, wpPos.x, wpPos.z, 1.8f) || !HasSpace(localPlaced, wpPos.x, wpPos.z, 2.5f)) continue;
+
+                wpPos.y = field.SampleVisualY(wpPos.x, wpPos.z) - 0.05f;
+                int wv = woodPlaced % 3;
+                PlaceSceneryMesh("MesaBleachedWood", detailTr,
+                    GetMesaRealMesh("MesaBleachedWood_" + wv, () => BuildMesaBleachedWood(wv)), mat,
+                    wpPos, Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f),
+                    Vector3.one * SceneryNoise.Range(rng, 0.88f, 1.26f), castShadows: false);
+                localPlaced.Add(new PlacedFootprint(wpPos.x, wpPos.z, 1.8f));
+                woodPlaced++;
+            }
+        }
+
+        static void AddMesaCyl(SceneryMeshBuilder b, Vector3 botCenter, Vector3 topCenter,
+                               float rBot, float rTop, int segs,
+                               Color colBot, Color colTop, bool capTop, bool capBot,
+                               bool smooth = true, float wobble = 0f, int seed = 0)
+        {
+            Vector3 axis = topCenter - botCenter;
+            float len = axis.magnitude;
+            if (len < 1e-6f || segs < 3) return;
+            Vector3 up = axis / len;
+            Vector3 refAxis = Mathf.Abs(up.y) < 0.92f ? Vector3.up : Vector3.forward;
+            Vector3 right = Vector3.Cross(refAxis, up).normalized;
+            Vector3 fwd = Vector3.Cross(right, up).normalized;
+
+            var bot = new Vector3[segs];
+            var top = new Vector3[segs];
+            var dirs = new Vector3[segs];
+            for (int j = 0; j < segs; j++)
+            {
+                float a = (j / (float)segs) * (Mathf.PI * 2f);
+                Vector3 dir = right * Mathf.Cos(a) + fwd * Mathf.Sin(a);
+                dirs[j] = dir;
+                float wb0 = wobble > 0f ? (1f + (SceneryNoise.Hash(j, seed, 5) - 0.5f) * 2f * wobble) : 1f;
+                float wb1 = wobble > 0f ? (1f + (SceneryNoise.Hash(j, seed, 17) - 0.5f) * 2f * wobble) : 1f;
+                bot[j] = botCenter + dir * (rBot * wb0);
+                top[j] = topCenter + dir * (rTop * wb1);
+            }
+
+            float circ = Mathf.PI * 2f * Mathf.Max(0.04f, 0.5f * (rBot + rTop));
+            for (int j = 0; j < segs; j++)
+            {
+                int jNext = (j + 1) % segs;
+                float u0 = (j / (float)segs) * circ;
+                float u1 = ((j + 1) / (float)segs) * circ;
+                if (smooth)
+                {
+                    b.AddSmoothQuadWithUV(bot[j], top[j], top[jNext], bot[jNext],
+                        dirs[j], dirs[j], dirs[jNext], dirs[jNext],
+                        colBot, colTop, colTop, colBot,
+                        new Vector2(u0, 0f), new Vector2(u0, len), new Vector2(u1, len), new Vector2(u1, 0f));
+                }
+                else
+                {
+                    b.AddQuadWithUV(bot[j], top[j], top[jNext], bot[jNext],
+                        colBot, colTop, colTop, colBot,
+                        new Vector2(u0, 0f), new Vector2(u0, len), new Vector2(u1, len), new Vector2(u1, 0f));
+                }
+            }
+            if (capTop)
+            {
+                for (int j = 0; j < segs; j++)
+                {
+                    int jNext = (j + 1) % segs;
+                    b.AddFlatTriangle(topCenter, top[jNext], top[j], colTop, colTop, colTop);
+                }
+            }
+            if (capBot)
+            {
+                for (int j = 0; j < segs; j++)
+                {
+                    int jNext = (j + 1) % segs;
+                    b.AddFlatTriangle(botCenter, bot[j], bot[jNext], colBot, colBot, colBot);
+                }
+            }
+        }
+
+        static Mesh BuildMesaPetrolShack()
+        {
+            // Dusty roadside corrugated tin petrol shack (Corrugated, RustMetal, Planks, StoneBlock, Leather)
+            // with overhanging porch canopy, 2 vintage rusty pumps, rubber hoses, oil drums & spare tyre. ZERO text!
+            var b = new SceneryMeshBuilder();
+            Color slabMid   = new Color(0.58f, 0.53f, 0.45f);
+            Color slabDark  = new Color(0.32f, 0.28f, 0.23f);
+            Color tinMain   = new Color(0.54f, 0.57f, 0.52f); // weathered dusty galvanized/seafoam tin
+            Color tinShd    = new Color(0.36f, 0.37f, 0.34f);
+            Color rustMain  = new Color(0.49f, 0.27f, 0.17f);
+            Color rustDark  = new Color(0.28f, 0.16f, 0.11f);
+            Color pumpRed   = new Color(0.62f, 0.22f, 0.17f); // sun-faded dusty vintage pump red
+            Color pumpCream = new Color(0.80f, 0.75f, 0.63f);
+            Color woodDark  = new Color(0.27f, 0.20f, 0.14f);
+            Color woodMid   = new Color(0.52f, 0.42f, 0.30f);
+            Color rubberDk  = new Color(0.14f, 0.13f, 0.13f);
+            Color recess    = new Color(0.09f, 0.08f, 0.07f);
+
+            const float hw = 3.15f;
+            const float hd = 2.15f;
+            const float backH = 2.85f;
+            const float frontH = 3.35f;
+            const float canopyZ = 4.65f;
+
+            // 1. Cracked stone/concrete foundation pad + raised pump island out front (+Z).
+            SetMesaSurf(b, RealLook.StoneBlock, tint: 0.55f, turn: false, shade: 0.20f);
+            GreenWorldMeshes.AddAxisBox(b, -hw - 0.45f, hw + 0.45f, -0.45f, 0.18f, -hd - 0.35f, canopyZ + 0.65f, slabDark, slabMid, slabMid);
+            GreenWorldMeshes.AddAxisBox(b, -2.05f, 2.05f, 0.16f, 0.34f, hd + 1.45f, hd + 2.35f, slabDark, slabMid, Palette.Lighter(slabMid, 0.08f));
+
+            // 2. Corrugated tin shack walls + rusty iron corner angle trims & bolt plates!
+            SetMesaSurf(b, RealLook.Corrugated, tint: 0.44f, turn: false, shade: 0.12f);
+            // Back (-Z), Front (+Z), Left (-X), Right (+X) sloped shed walls
+            b.AddFlatQuad(new Vector3(-hw, 0.16f, -hd), new Vector3(-hw, backH, -hd), new Vector3(hw, backH, -hd), new Vector3(hw, 0.16f, -hd), tinShd, tinMain, tinMain, tinShd);
+            b.AddFlatQuad(new Vector3(hw, 0.16f, hd), new Vector3(hw, frontH, hd), new Vector3(-hw, frontH, hd), new Vector3(-hw, 0.16f, hd), tinShd, tinMain, tinMain, tinShd);
+            b.AddFlatQuad(new Vector3(hw, 0.16f, -hd), new Vector3(hw, backH, -hd), new Vector3(hw, frontH, hd), new Vector3(hw, 0.16f, hd), tinShd, tinMain, tinMain, tinShd);
+            b.AddFlatQuad(new Vector3(-hw, 0.16f, hd), new Vector3(-hw, frontH, hd), new Vector3(-hw, backH, -hd), new Vector3(-hw, 0.16f, -hd), tinShd, tinMain, tinMain, tinShd);
+
+            // Rusted iron corner angle trims & bolted bottom skirting strip
+            SetMesaSurf(b, RealLook.RustMetal, tint: 0.62f, turn: false, shade: 0.22f);
+            for (int sx = -1; sx <= 1; sx += 2)
+                for (int sz = -1; sz <= 1; sz += 2)
+                    GreenWorldMeshes.AddAxisBox(b, sx * hw - 0.09f, sx * hw + 0.09f, 0.16f, sz > 0 ? frontH : backH,
+                        sz * hd - 0.09f, sz * hd + 0.09f, rustDark, rustMain, rustMain);
+
+            // 3. Framed wooden plank door with rusted iron strap hinges & framed shuttered window (ZERO text!).
+            SetMesaSurf(b, RealLook.Planks, tint: 0.42f, turn: true, shade: 0.18f);
+            GreenWorldMeshes.AddAxisBox(b, -1.65f, -0.55f, 0.18f, 2.22f, hd - 0.04f, hd + 0.12f, woodDark, woodMid, woodMid);
+            SetMesaSurf(b, RealLook.RustMetal, tint: 0.60f, turn: false, shade: 0.22f);
+            GreenWorldMeshes.AddAxisBox(b, -1.58f, -0.82f, 0.62f, 0.71f, hd + 0.11f, hd + 0.15f, rustDark, rustMain, rustMain);
+            GreenWorldMeshes.AddAxisBox(b, -1.58f, -0.82f, 1.72f, 1.81f, hd + 0.11f, hd + 0.15f, rustDark, rustMain, rustMain);
+            // Dusty shuttered service window
+            SetMesaSurf(b, RealLook.Planks, tint: 0.40f, turn: false, shade: 0.16f);
+            GreenWorldMeshes.AddAxisBox(b, 0.45f, 2.25f, 1.10f, 1.24f, hd - 0.02f, hd + 0.22f, woodDark, woodMid, woodMid);
+            GreenWorldMeshes.AddAxisBox(b, 0.45f, 2.25f, 2.18f, 2.30f, hd - 0.02f, hd + 0.16f, woodDark, woodMid, woodMid);
+            SetMesaSurf(b, 0, 0f, false, 0.60f);
+            b.AddFlatQuad(new Vector3(2.14f, 1.24f, hd + 0.04f), new Vector3(2.14f, 2.18f, hd + 0.04f),
+                new Vector3(0.56f, 2.18f, hd + 0.04f), new Vector3(0.56f, 1.24f, hd + 0.04f), recess, recess, recess, recess);
+
+            // 4. Overhanging corrugated tin roof + front forecourt canopy on twin rusted steel pipe posts!
+            Vector3 rB0 = new Vector3(-hw - 0.55f, backH - 0.10f, -hd - 0.45f);
+            Vector3 rB1 = new Vector3( hw + 0.55f, backH - 0.10f, -hd - 0.45f);
+            Vector3 rF0 = new Vector3(-hw - 0.55f, frontH + 0.36f, canopyZ + 0.45f);
+            Vector3 rF1 = new Vector3( hw + 0.55f, frontH + 0.36f, canopyZ + 0.45f);
+            SetMesaSurf(b, RealLook.Corrugated, tint: 0.46f, turn: false, shade: 0.08f);
+            b.AddFlatQuad(rB0, rF0, rF1, rB1, rustMain, tinMain, rustMain, tinMain);
+            // Shadowed roof soffit underside + rusty fascia edge trim
+            SetMesaSurf(b, RealLook.RustMetal, tint: 0.55f, turn: false, shade: 0.44f);
+            b.AddFlatQuad(rB1 - Vector3.up * 0.14f, rF1 - Vector3.up * 0.14f, rF0 - Vector3.up * 0.14f, rB0 - Vector3.up * 0.14f, rustDark, rustDark, rustDark, rustDark);
+            GreenWorldMeshes.AddOrientedBeam(b, rF0 - Vector3.up * 0.07f, rF1 - Vector3.up * 0.07f, 0.06f, 0.11f, rustDark, rustMain, Vector3.up);
+            GreenWorldMeshes.AddOrientedBeam(b, rB0 - Vector3.up * 0.07f, rF0 - Vector3.up * 0.07f, 0.06f, 0.10f, rustDark, rustMain, Vector3.up);
+            GreenWorldMeshes.AddOrientedBeam(b, rB1 - Vector3.up * 0.07f, rF1 - Vector3.up * 0.07f, 0.06f, 0.10f, rustDark, rustMain, Vector3.up);
+
+            // Twin rusted iron canopy posts + diagonal knee braces + bumper bollards!
+            for (int sx = -1; sx <= 1; sx += 2)
+            {
+                float px = sx * (hw - 0.25f);
+                float pz = canopyZ - 0.15f;
+                SetMesaSurf(b, RealLook.RustMetal, tint: 0.62f, turn: false, shade: 0.20f);
+                AddMesaCyl(b, new Vector3(px, 0.16f, pz), new Vector3(px, frontH + 0.24f, pz), 0.11f, 0.095f, 6, rustDark, rustMain, false, false, true);
+                GreenWorldMeshes.AddOrientedBeam(b, new Vector3(px, frontH - 0.55f, pz), new Vector3(px, frontH + 0.18f, pz - 0.85f), 0.045f, 0.05f, rustDark, rustMain, Vector3.right);
+                SetMesaSurf(b, RealLook.StoneBlock, tint: 0.52f, turn: false, shade: 0.24f);
+                AddMesaCyl(b, new Vector3(px, 0.14f, pz), new Vector3(px, 0.68f, pz), 0.20f, 0.18f, 6, slabDark, slabMid, true, false, false);
+            }
+
+            // 5. Two vintage rusty petrol pumps on the raised forecourt island (ZERO text/numbers!).
+            for (int pIdx = 0; pIdx < 2; pIdx++)
+            {
+                float px = pIdx == 0 ? -1.05f : 1.05f;
+                float pz = hd + 1.90f;
+                Color bodyC = pIdx == 0 ? pumpRed : pumpCream;
+                Color bodyDk = Palette.Darker(bodyC, 0.34f);
+
+                // Lower rusty sheet-metal pedestal & upper body
+                SetMesaSurf(b, RealLook.RustMetal, tint: 0.42f, turn: false, shade: 0.18f);
+                GreenWorldMeshes.AddAxisBox(b, px - 0.36f, px + 0.36f, 0.34f, 0.52f, pz - 0.28f, pz + 0.28f, rustDark, rustMain, rustMain);
+                GreenWorldMeshes.AddAxisBox(b, px - 0.31f, px + 0.31f, 0.50f, 1.88f, pz - 0.23f, pz + 0.23f, bodyDk, bodyC, bodyC);
+                // Rounded vintage glass globe/cap on top of the pump (blank faded cream — no logo!)
+                SetMesaSurf(b, RealLook.WornPlaster, tint: 0.24f, turn: false, shade: 0.10f);
+                AddMesaCyl(b, new Vector3(px, 1.88f, pz), new Vector3(px, 2.24f, pz), 0.24f, 0.18f, 8, rustMain, pumpCream, true, false, true);
+                // Blank dark meter bezel window on front (+Z) & back (-Z)
+                SetMesaSurf(b, 0, 0f, false, 0.58f);
+                b.AddFlatQuad(new Vector3(px + 0.21f, 1.32f, pz + 0.245f), new Vector3(px + 0.21f, 1.72f, pz + 0.245f),
+                    new Vector3(px - 0.21f, 1.72f, pz + 0.245f), new Vector3(px - 0.21f, 1.32f, pz + 0.245f), recess, recess, recess, recess);
+                // Sagging black rubber fuel hose hanging down the side of each pump!
+                SetMesaSurf(b, RealLook.Leather, tint: 0.22f, turn: false, shade: 0.34f);
+                Vector3 hTop = new Vector3(px + 0.32f, 1.48f, pz + 0.04f);
+                Vector3 hLow = new Vector3(px + 0.48f, 0.64f, pz + 0.10f);
+                Vector3 hNoz = new Vector3(px + 0.32f, 1.24f, pz - 0.06f);
+                GreenWorldMeshes.AddOrientedBeam(b, hTop, hLow, 0.028f, 0.028f, rubberDk, rubberDk, Vector3.forward);
+                GreenWorldMeshes.AddOrientedBeam(b, hLow, hNoz, 0.028f, 0.028f, rubberDk, rubberDk, Vector3.forward);
+            }
+
+            // 6. Rusted 55-gallon oil drums, wooden crate & leaning rubber spare tyre beside the shack!
+            SetMesaSurf(b, RealLook.RustMetal, tint: 0.58f, turn: false, shade: 0.22f);
+            AddMesaCyl(b, new Vector3(hw + 0.58f, 0.14f, -0.55f), new Vector3(hw + 0.58f, 1.12f, -0.55f), 0.34f, 0.34f, 8, rustDark, rustMain, true, false, true);
+            AddMesaCyl(b, new Vector3(hw + 0.68f, 0.14f,  0.22f), new Vector3(hw + 0.68f, 1.12f,  0.22f), 0.34f, 0.34f, 8, rustDark, pumpRed, true, false, true);
+            SetMesaSurf(b, RealLook.Planks, tint: 0.42f, turn: false, shade: 0.18f);
+            GreenWorldMeshes.AddAxisBox(b, -hw - 0.92f, -hw - 0.12f, 0.14f, 0.78f, 0.35f, 1.15f, woodDark, woodMid, woodMid);
+            // Leaning rubber tyre against left shack wall
+            SetMesaSurf(b, RealLook.Leather, tint: 0.20f, turn: false, shade: 0.36f);
+            AddMesaCyl(b, new Vector3(-hw - 0.28f, 0.52f, -0.82f), new Vector3(-hw - 0.04f, 0.58f, -0.82f), 0.42f, 0.42f, 8, rubberDk, rubberDk, true, true, true);
+
+            SetMesaSurf(b, 0);
+            return b.ToMesh("MesaPetrolShack|R");
+        }
+
+        static Mesh BuildMesaWaterTower()
+        {
+            // Authentic Western wooden desert water tower (Bark/Planks trestle, StoneBlock pier footings,
+            // stave-built Planks tank with 5 bolted RustMetal tension hoops, Corrugated cap roof, spout & ladder).
+            var b = new SceneryMeshBuilder();
+            Color stoneDk  = new Color(0.36f, 0.24f, 0.17f);
+            Color stoneMid = new Color(0.62f, 0.44f, 0.30f);
+            Color woodDark = new Color(0.26f, 0.19f, 0.13f);
+            Color woodMid  = new Color(0.50f, 0.39f, 0.27f);
+            Color woodSun  = new Color(0.64f, 0.53f, 0.38f);
+            Color staveWet = new Color(0.32f, 0.24f, 0.17f);
+            Color ironDark = new Color(0.20f, 0.14f, 0.11f);
+            Color ironRust = new Color(0.44f, 0.25f, 0.16f);
+            Color roofTin  = new Color(0.48f, 0.45f, 0.40f);
+
+            const float deckY = 5.45f;
+            const float tankH = 4.15f;
+            const float tankR = 2.15f;
+
+            // 1. Stone pier footings + 4 splayed heavy timber trestle legs + 2 tiers of girts & X-bracing!
+            Vector2[] botPts = { new Vector2(-2.25f, -2.25f), new Vector2(2.25f, -2.25f), new Vector2(2.25f, 2.25f), new Vector2(-2.25f, 2.25f) };
+            Vector2[] topPts = { new Vector2(-1.55f, -1.55f), new Vector2(1.55f, -1.55f), new Vector2(1.55f, 1.55f), new Vector2(-1.55f, 1.55f) };
+
+            for (int c = 0; c < 4; c++)
+            {
+                SetMesaSurf(b, RealLook.StoneBlock, tint: 0.52f, turn: false, shade: 0.22f);
+                GreenWorldMeshes.AddAxisBox(b, botPts[c].x - 0.38f, botPts[c].x + 0.38f, -0.45f, 0.46f,
+                    botPts[c].y - 0.38f, botPts[c].y + 0.38f, stoneDk, stoneMid, stoneMid);
+
+                SetMesaSurf(b, RealLook.Bark, tint: 0.46f, turn: false, shade: 0.16f);
+                GreenWorldMeshes.AddOrientedBeam(b,
+                    new Vector3(botPts[c].x, 0.38f, botPts[c].y),
+                    new Vector3(topPts[c].x, deckY, topPts[c].y),
+                    0.16f, 0.16f, woodDark, woodMid, Vector3.right);
+            }
+
+            // Horizontal trestle girts & X-bracing on all 4 sides (2 tiers) + rusted iron bolt gussets!
+            float[] tierU = { 0.38f, 0.74f };
+            for (int t = 0; t < tierU.Length; t++)
+            {
+                float u = tierU[t];
+                float ty = Mathf.Lerp(0.40f, deckY, u);
+                for (int c = 0; c < 4; c++)
+                {
+                    int cNext = (c + 1) % 4;
+                    Vector3 pA = Vector3.Lerp(new Vector3(botPts[c].x, 0.40f, botPts[c].y), new Vector3(topPts[c].x, deckY, topPts[c].y), u);
+                    Vector3 pB = Vector3.Lerp(new Vector3(botPts[cNext].x, 0.40f, botPts[cNext].y), new Vector3(topPts[cNext].x, deckY, topPts[cNext].y), u);
+                    SetMesaSurf(b, RealLook.Planks, tint: 0.42f, turn: false, shade: 0.18f);
+                    GreenWorldMeshes.AddOrientedBeam(b, pA, pB, 0.085f, 0.11f, woodDark, woodMid, Vector3.up);
+
+                    // Diagonal X-brace below each girt
+                    float uPrev = t == 0 ? 0.04f : tierU[t - 1];
+                    Vector3 loA = Vector3.Lerp(new Vector3(botPts[c].x, 0.40f, botPts[c].y), new Vector3(topPts[c].x, deckY, topPts[c].y), uPrev);
+                    Vector3 loB = Vector3.Lerp(new Vector3(botPts[cNext].x, 0.40f, botPts[cNext].y), new Vector3(topPts[cNext].x, deckY, topPts[cNext].y), uPrev);
+                    GreenWorldMeshes.AddOrientedBeam(b, loA, pB, 0.06f, 0.07f, woodDark, woodMid, Vector3.up);
+                    GreenWorldMeshes.AddOrientedBeam(b, loB, pA, 0.06f, 0.07f, woodDark, woodMid, Vector3.up);
+
+                    // Iron bolt gusset plate at leg joint
+                    SetMesaSurf(b, RealLook.RustMetal, tint: 0.62f, turn: false, shade: 0.22f);
+                    GreenWorldMeshes.AddAxisBox(b, pA.x - 0.19f, pA.x + 0.19f, ty - 0.14f, ty + 0.14f, pA.z - 0.19f, pA.z + 0.19f, ironDark, ironRust, ironRust);
+                }
+            }
+
+            // 2. Heavy cantilevered support joists & octagonal plank platform deck!
+            SetMesaSurf(b, RealLook.Planks, tint: 0.44f, turn: false, shade: 0.24f);
+            for (int j = -2; j <= 2; j++)
+            {
+                float jx = j * 0.92f;
+                GreenWorldMeshes.AddAxisBox(b, jx - 0.10f, jx + 0.10f, deckY - 0.26f, deckY, -2.55f, 2.55f, woodDark, woodMid, woodSun, true);
+            }
+            AddMesaCyl(b, new Vector3(0f, deckY - 0.02f, 0f), new Vector3(0f, deckY + 0.18f, 0f),
+                tankR + 0.52f, tankR + 0.52f, 10, woodDark, woodSun, true, true, false);
+
+            // 3. Stave-built cylindrical wooden water tank (14 individual vertical Planks staves + damp lower stain!).
+            const int staves = 14;
+            float tankBot = deckY + 0.16f;
+            float tankTop = tankBot + tankH;
+            for (int s = 0; s < staves; s++)
+            {
+                float a0 = (s / (float)staves) * (Mathf.PI * 2f);
+                float a1 = ((s + 1) / (float)staves) * (Mathf.PI * 2f);
+                Vector3 p00 = new Vector3(Mathf.Cos(a0) * tankR, tankBot, Mathf.Sin(a0) * tankR);
+                Vector3 p01 = new Vector3(Mathf.Cos(a0) * tankR, tankTop, Mathf.Sin(a0) * tankR);
+                Vector3 p11 = new Vector3(Mathf.Cos(a1) * tankR, tankTop, Mathf.Sin(a1) * tankR);
+                Vector3 p10 = new Vector3(Mathf.Cos(a1) * tankR, tankBot, Mathf.Sin(a1) * tankR);
+
+                Color topC = (s % 3 == 0) ? woodSun : woodMid;
+                Color botC = (s % 4 == 0) ? staveWet : Color.Lerp(staveWet, woodMid, 0.45f);
+                SetMesaSurf(b, RealLook.Planks, tint: 0.44f, turn: true, shade: (s % 4 == 0) ? 0.28f : 0.12f);
+                // Outward winding around +Y: Cross(p01-p00, p11-p00) points radially outward when a increases CCW?
+                // Check at a0=0 (+X), a1=+da (+X,+Z): p01-p00 = +Y, p11-p00 = +Y+Z -> Cross(+Y, +Y+Z) = +X = OUTWARD!
+                b.AddFlatQuad(p00, p01, p11, p10, botC, topC, topC, botC);
+            }
+
+            // 5 heavy rusty iron tension hoops (tighter spacing near high-pressure bottom!) + bolted lugs!
+            float[] hoopFracs = { 0.08f, 0.22f, 0.40f, 0.64f, 0.88f };
+            SetMesaSurf(b, RealLook.RustMetal, tint: 0.64f, turn: false, shade: 0.18f);
+            for (int hIdx = 0; hIdx < hoopFracs.Length; hIdx++)
+            {
+                float hy = Mathf.Lerp(tankBot, tankTop, hoopFracs[hIdx]);
+                AddMesaCyl(b, new Vector3(0f, hy - 0.045f, 0f), new Vector3(0f, hy + 0.045f, 0f),
+                    tankR + 0.055f, tankR + 0.055f, 14, ironDark, ironRust, false, false, false);
+                // Tension bolt lug on +X face
+                GreenWorldMeshes.AddAxisBox(b, tankR - 0.02f, tankR + 0.20f, hy - 0.07f, hy + 0.07f, -0.10f, 0.10f, ironDark, ironRust, ironRust);
+            }
+
+            // 4. Overhanging conical weathered corrugated roof + dark underside soffit + iron finial!
+            SetMesaSurf(b, RealLook.Corrugated, tint: 0.45f, turn: false, shade: 0.10f);
+            AddMesaCyl(b, new Vector3(0f, tankTop - 0.12f, 0f), new Vector3(0f, tankTop + 1.85f, 0f),
+                tankR + 0.62f, 0.14f, 12, ironRust, roofTin, true, true, false);
+            SetMesaSurf(b, RealLook.RustMetal, tint: 0.62f, turn: false, shade: 0.12f);
+            AddMesaCyl(b, new Vector3(0f, tankTop + 1.80f, 0f), new Vector3(0f, tankTop + 2.48f, 0f),
+                0.08f, 0.025f, 6, ironDark, ironRust, true, false, false);
+
+            // 5. Wooden access ladder climbing up front-left leg & hinged rusted iron water drop-spout!
+            SetMesaSurf(b, RealLook.Planks, tint: 0.42f, turn: false, shade: 0.16f);
+            Vector3 ladBot = new Vector3(-0.32f, 0.0f, 2.28f);
+            Vector3 ladTop = new Vector3(-0.32f, tankTop - 0.2f, 1.82f);
+            GreenWorldMeshes.AddOrientedBeam(b, ladBot, ladTop, 0.045f, 0.045f, woodDark, woodSun, Vector3.right);
+            GreenWorldMeshes.AddOrientedBeam(b, ladBot + Vector3.right * 0.64f, ladTop + Vector3.right * 0.64f, 0.045f, 0.045f, woodDark, woodSun, Vector3.right);
+            for (int r = 0; r < 14; r++)
+            {
+                float u = (r + 0.5f) / 14f;
+                Vector3 rungL = Vector3.Lerp(ladBot, ladTop, u);
+                GreenWorldMeshes.AddOrientedBeam(b, rungL, rungL + Vector3.right * 0.64f, 0.028f, 0.028f, woodDark, woodMid, Vector3.up);
+            }
+            // Central vertical supply riser pipe + angled rusted iron drop-spout (+Z)
+            SetMesaSurf(b, RealLook.RustMetal, tint: 0.62f, turn: false, shade: 0.26f);
+            AddMesaCyl(b, new Vector3(0f, -0.30f, 0f), new Vector3(0f, deckY + 0.25f, 0f), 0.26f, 0.24f, 6, ironDark, ironRust, false, false, true);
+            GreenWorldMeshes.AddOrientedBeam(b, new Vector3(0f, tankBot + 0.55f, tankR - 0.1f),
+                new Vector3(0f, tankBot + 1.85f, tankR + 1.85f), 0.14f, 0.14f, ironDark, ironRust, Vector3.up);
+
+            SetMesaSurf(b, 0);
+            return b.ToMesh("MesaWaterTower|R");
+        }
+
+        static Mesh BuildMesaTelegraphLineMesh(List<Vector3> centers, List<Vector3> rights, TrackField field,
+                                               float half, List<PlacedFootprint> placedBig,
+                                               List<PlacedFootprint> localPlaced, int seed)
+        {
+            // Leaning desert wooden telegraph poles (Bark + Planks crossarm + RustMetal braces + WornPlaster insulators)
+            // connected by two 5-segment sagging catenary RustMetal wires running outside the track wall!
+            var b = new SceneryMeshBuilder();
+            var rng = new System.Random(seed);
+            int n = centers.Count;
+            int stepWp = Mathf.Max(9, n / 24);
+
+            Color poleDark = new Color(0.28f, 0.22f, 0.16f);
+            Color poleSun  = new Color(0.56f, 0.48f, 0.37f);
+            Color armSun   = new Color(0.62f, 0.53f, 0.40f);
+            Color ironDark = new Color(0.16f, 0.14f, 0.13f);
+            Color ironRust = new Color(0.36f, 0.22f, 0.15f);
+            Color insulCol = new Color(0.76f, 0.80f, 0.78f);
+
+            bool hasPrev = false;
+            Vector3 prevWireL = Vector3.zero;
+            Vector3 prevWireR = Vector3.zero;
+            Vector3 prevBase = Vector3.zero;
+
+            for (int i = 6; i < n - 6; i += stepWp)
+            {
+                Vector3 fwd = centers[(i + 1) % n] - centers[i];
+                fwd.y = 0f;
+                if (fwd.sqrMagnitude < 1e-4f) fwd = Vector3.forward;
+                else fwd.Normalize();
+
+                Vector3 pos = centers[i] + rights[i] * (half + 6.9f + SceneryNoise.Range(rng, -0.45f, 0.85f));
+                if (!field.IsClearOfRoad(pos, half + 5.6f) || !field.IsClearOfShortcut(pos, 7.5f))
+                {
+                    hasPrev = false;
+                    continue;
+                }
+                if (!HasSpace(placedBig, pos.x, pos.z, 2.0f) || !HasSpace(localPlaced, pos.x, pos.z, 2.5f))
+                {
+                    hasPrev = false;
+                    continue;
+                }
+
+                float gy = field.SampleVisualY(pos.x, pos.z);
+                float poleH = SceneryNoise.Range(rng, 7.4f, 8.6f);
+                // Authentic crooked desert wind-lean!
+                Vector3 lean = new Vector3(SceneryNoise.Range(rng, -0.58f, 0.58f), 0f, SceneryNoise.Range(rng, -0.58f, 0.58f));
+                Vector3 bot = new Vector3(pos.x, gy - 0.55f, pos.z);
+                Vector3 top = new Vector3(pos.x + lean.x, gy + poleH, pos.z + lean.z);
+
+                SetMesaSurf(b, RealLook.Bark, tint: 0.46f, turn: false, shade: 0.16f);
+                AddMesaCyl(b, bot, top, 0.16f, 0.105f, 6, poleDark, poleSun, true, false, true, 0.08f, seed + i * 17);
+
+                // Crossarm aligned roughly perpendicular to road direction + iron braces + ceramic insulators
+                Vector3 armDir = rights[i];
+                armDir.y = 0f;
+                if (armDir.sqrMagnitude < 1e-4f) armDir = Vector3.right;
+                else armDir.Normalize();
+                // Arms sit at the very top, two of them: one arm below the tip would look like a cross.
+                Vector3 armCenter = Vector3.Lerp(bot, top, 0.992f);
+                Vector3 armL = armCenter - armDir * 1.05f;
+                Vector3 armR = armCenter + armDir * 1.05f;
+
+                SetMesaSurf(b, RealLook.Planks, tint: 0.42f, turn: false, shade: 0.12f);
+                GreenWorldMeshes.AddOrientedBeam(b, armL, armR, 0.06f, 0.075f, poleDark, armSun, Vector3.up);
+                Vector3 lowArm = Vector3.Lerp(bot, top, 0.900f);
+                GreenWorldMeshes.AddOrientedBeam(b, lowArm - armDir * 1.05f, lowArm + armDir * 1.05f, 0.06f, 0.075f, poleDark, armSun, Vector3.up);
+
+                // Twin diagonal rusted iron V-braces under crossarm
+                SetMesaSurf(b, RealLook.RustMetal, tint: 0.58f, turn: false, shade: 0.20f);
+                Vector3 braceBase = armCenter - Vector3.up * 0.58f;
+                GreenWorldMeshes.AddOrientedBeam(b, braceBase, armCenter - armDir * 0.55f, 0.024f, 0.024f, ironDark, ironRust, Vector3.up);
+                GreenWorldMeshes.AddOrientedBeam(b, braceBase, armCenter + armDir * 0.55f, 0.024f, 0.024f, ironDark, ironRust, Vector3.up);
+
+                // Ceramic insulator pins at both crossarm tips
+                Vector3 pinL = armCenter - armDir * 0.84f + Vector3.up * 0.14f;
+                Vector3 pinR = armCenter + armDir * 0.84f + Vector3.up * 0.14f;
+                SetMesaSurf(b, RealLook.WornPlaster, tint: 0.20f, turn: false, shade: 0.08f);
+                AddMesaCyl(b, pinL - Vector3.up * 0.08f, pinL + Vector3.up * 0.09f, 0.048f, 0.036f, 5, poleDark, insulCol, true, false, false);
+                AddMesaCyl(b, pinR - Vector3.up * 0.08f, pinR + Vector3.up * 0.09f, 0.048f, 0.036f, 5, poleDark, insulCol, true, false, false);
+
+                // Two 5-segment sagging catenary telegraph wires linking consecutive poles!
+                if (hasPrev)
+                {
+                    float span = Vector3.Distance(prevBase, pos);
+                    Vector3 midPt = (prevBase + pos) * 0.5f;
+                    if (span >= 12f && span <= 48f && field.IsClearOfRoad(midPt, half + 2.5f))
+                    {
+                        float sag = Mathf.Clamp(span * 0.038f, 0.55f, 1.55f);
+                        SetMesaSurf(b, RealLook.RustMetal, tint: 0.35f, turn: false, shade: 0.30f);
+                        AddMesaWireSpan(b, prevWireL, pinL + Vector3.up * 0.04f, sag, ironDark, ironRust);
+                        AddMesaWireSpan(b, prevWireR, pinR + Vector3.up * 0.04f, sag * 1.06f, ironDark, ironRust);
+                    }
+                }
+
+                prevWireL = pinL + Vector3.up * 0.04f;
+                prevWireR = pinR + Vector3.up * 0.04f;
+                prevBase = pos;
+                hasPrev = true;
+            }
+
+            SetMesaSurf(b, 0);
+            return b.TriangleCount > 0 ? b.ToMesh("MesaTelegraphLine|R") : null;
+        }
+
+        static void AddMesaWireSpan(SceneryMeshBuilder b, Vector3 a, Vector3 end, float sag, Color darkCol, Color midCol)
+        {
+            const int segs = 5;
+            Vector3 prev = a;
+            for (int k = 1; k <= segs; k++)
+            {
+                float u = k / (float)segs;
+                Vector3 cur = Vector3.Lerp(a, end, u);
+                cur.y -= Mathf.Sin(u * Mathf.PI) * sag;
+                GreenWorldMeshes.AddOrientedBeam(b, prev, cur, 0.022f, 0.022f, darkCol, midCol, Vector3.up);
+                prev = cur;
+            }
+        }
+
+        static Mesh BuildMesaCliffRubble(int variant)
+        {
+            // Fallen fractured RedRock slabs + Rubble talus mound for cliff & Stone Arch feet (NO smooth blobs!).
+            var b = new SceneryMeshBuilder();
+            int seed = 15200 + variant * 233;
+            var rng = new System.Random(seed);
+
+            Color rubbleDark = new Color(0.44f, 0.23f, 0.15f);
+            Color rubbleMid  = new Color(0.66f, 0.38f, 0.24f);
+            Color rubbleSun  = new Color(0.76f, 0.54f, 0.36f);
+            Color redShd     = new Color(0.38f, 0.16f, 0.11f);
+            Color redMid     = new Color(0.62f, 0.27f, 0.17f);
+            Color redTop     = new Color(0.78f, 0.45f, 0.27f);
+
+            // Low irregular Rubble scree bed grounding the fallen blocks
+            SetMesaSurf(b, RealLook.Rubble, tint: 0.58f, turn: false, shade: 0.18f);
+            b.AddEdgingStone(new Vector3(0f, -0.14f, 0f), Vector3.forward, 2.65f, 0.52f, 2.35f, rubbleMid, rubbleSun, rubbleDark, seed + 1);
+
+            // 4 angular fallen fractured sandstone blocks wedged into the rubble scree
+            int blocks = 4;
+            for (int k = 0; k < blocks; k++)
+            {
+                float a = (k / (float)blocks) * (Mathf.PI * 2f) + SceneryNoise.Range(rng, -0.35f, 0.35f);
+                float dist = k == 0 ? 0.25f : SceneryNoise.Range(rng, 0.85f, 1.85f);
+                float bw = k == 0 ? SceneryNoise.Range(rng, 0.82f, 1.18f) : SceneryNoise.Range(rng, 0.42f, 0.76f);
+                float bh = k == 0 ? SceneryNoise.Range(rng, 0.64f, 0.98f) : SceneryNoise.Range(rng, 0.34f, 0.62f);
+                float bl = k == 0 ? SceneryNoise.Range(rng, 0.78f, 1.15f) : SceneryNoise.Range(rng, 0.45f, 0.82f);
+
+                Vector3 bp = new Vector3(Mathf.Cos(a) * dist, 0.05f, Mathf.Sin(a) * dist);
+                Vector3 fwd = new Vector3(Mathf.Cos(a + 0.7f), 0f, Mathf.Sin(a + 0.7f));
+                SetMesaSurf(b, (k & 1) == 0 ? RealLook.RedRock : RealLook.Cliff, tint: 0.52f, turn: false, shade: 0.22f);
+                b.AddStoneBlock(bp, fwd, bw * 0.5f, bh, bl * 0.5f, 0.84f, redMid, redTop, redShd);
+            }
+
+            SetMesaSurf(b, 0);
+            return b.ToMesh("MesaCliffRubble_" + variant + "|R");
+        }
+
+        static Mesh BuildMesaBleachedWood(int variant)
+        {
+            // Sun-bleached split bone-grey desert deadwood log & broken branch snags (Bark + Planks).
+            var b = new SceneryMeshBuilder();
+            int seed = 15800 + variant * 191;
+            var rng = new System.Random(seed);
+
+            Color woodDark = new Color(0.32f, 0.27f, 0.22f);
+            Color woodMid  = new Color(0.62f, 0.57f, 0.49f);
+            Color woodSun  = new Color(0.75f, 0.71f, 0.63f);
+
+            float len = SceneryNoise.Range(rng, 2.2f, 3.6f);
+            float rad = SceneryNoise.Range(rng, 0.14f, 0.22f);
+            Vector3 p0 = new Vector3(-len * 0.5f, 0.08f, 0.06f);
+            Vector3 p1 = new Vector3(-len * 0.08f, 0.20f, -0.14f);
+            Vector3 p2 = new Vector3( len * 0.32f, 0.15f,  0.10f);
+            Vector3 p3 = new Vector3( len * 0.54f, 0.28f, -0.04f);
+
+            SetMesaSurf(b, RealLook.Bark, tint: 0.36f, turn: false, shade: 0.16f);
+            AddMesaCyl(b, p0, p1, rad * 1.18f, rad, 6, woodDark, woodMid, false, true, true, 0.15f, seed + 1);
+            AddMesaCyl(b, p1, p2, rad, rad * 0.82f, 6, woodMid, woodSun, false, false, true, 0.15f, seed + 11);
+            AddMesaCyl(b, p2, p3, rad * 0.82f, rad * 0.42f, 5, woodMid, woodSun, true, false, true, 0.18f, seed + 23);
+
+            // Split sun-bleached prong branching upward from the fallen trunk
+            SetMesaSurf(b, RealLook.Planks, tint: 0.32f, turn: false, shade: 0.12f);
+            AddMesaCyl(b, p1, p1 + new Vector3(0.45f, 0.52f, -0.78f), rad * 0.58f, rad * 0.18f, 5, woodDark, woodSun, true, false, true, 0.14f, seed + 37);
+            if (variant != 1)
+                AddMesaCyl(b, p2, p2 + new Vector3(0.55f, 0.34f, 0.62f), rad * 0.48f, rad * 0.16f, 5, woodDark, woodSun, true, false, true, 0.14f, seed + 53);
+
+            SetMesaSurf(b, 0);
+            return b.ToMesh("MesaBleachedWood_" + variant + "|R");
         }
 
         // =============================================================================

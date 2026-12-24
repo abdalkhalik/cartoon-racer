@@ -92,6 +92,7 @@ namespace CartoonRacer
         static Shader _particle;
         static Shader _crafted;
         static Shader _trackSurface;
+        static Shader _groundReal;
 
         static Shader Lit
         {
@@ -154,6 +155,16 @@ namespace CartoonRacer
                 if (_trackSurface == null) _trackSurface = Shader.Find("CartoonRacer/TrackSurface");
                 if (_trackSurface == null) _trackSurface = Lit;
                 return _trackSurface;
+            }
+        }
+
+        static Shader GroundRealShader
+        {
+            get
+            {
+                if (_groundReal == null) _groundReal = Shader.Find("CartoonRacer/GroundReal");
+                if (_groundReal == null) _groundReal = TrackSurfaceShader;
+                return _groundReal;
             }
         }
 
@@ -456,12 +467,32 @@ namespace CartoonRacer
             return m;
         }
 
-        /// <summary>Opaque vertex-coloured scenery material (wrap diffuse, shadows, SSAO, instancing).</summary>
+        /// <summary>
+        /// Opaque vertex-coloured scenery material (wrap diffuse, shadows, SSAO, instancing).
+        /// Returns <see cref="RealLook.Surface"/> for white tint while <see cref="SceneryMeshBuilder.BakeSurfaces"/>
+        /// is active, keeping real and classic cache entries strictly separate.
+        /// </summary>
         public static Material Scenery(Color tint, float noise = 0f)
         {
-            string key = string.Format("SC|{0:F3}|{1:F3}|{2:F3}|{3:F3}", tint.r, tint.g, tint.b, noise);
+            bool realBake = SceneryMeshBuilder.BakeSurfaces && RealLook.Enabled && LookSettings.Current != LookTier.Classic;
+            if (realBake && tint.r >= 0.99f && tint.g >= 0.99f && tint.b >= 0.99f)
+                return RealLook.Surface();
+
+            string key = string.Format("SC|{0}|{1:F3}|{2:F3}|{3:F3}|{4:F3}",
+                realBake ? "R" : "C", tint.r, tint.g, tint.b, noise);
             Material cached;
             if (Cache.TryGetValue(key, out cached) && cached != null) return cached;
+
+            if (realBake)
+            {
+                Material baseReal = RealLook.Surface();
+                var rm = baseReal != null ? new Material(baseReal) : FromTemplate("CR_SceneryReal", SceneryShader);
+                rm.name = "CR_SceneryReal_Tint";
+                rm.enableInstancing = true;
+                SetColor(rm, tint);
+                Cache[key] = rm;
+                return rm;
+            }
 
             var m = FromTemplate("CR_Scenery", SceneryShader);
             m.name = "CR_Scenery";
@@ -696,13 +727,31 @@ namespace CartoonRacer
         }
 
         /// <summary>
-        /// Builds the road material for a track definition using <c>CartoonRacer/TrackSurface</c>
-        /// (which runs the cheap texture-free <c>_CR_LIGHT</c> variant on Light tier).
+        /// Builds the road material for a track definition: <c>CartoonRacer/GroundReal</c> (or
+        /// <see cref="RealLook.Road"/> for Riverside) on ready land worlds, and
+        /// <c>CartoonRacer/TrackSurface</c> otherwise.
         /// </summary>
         public static Material TrackRoad(TrackDefinition def)
         {
             if (def == null) return Solid(Palette.Road, 0.18f);
             bool sky = def.Vehicle == VehicleType.Plane;
+
+            if (!sky && !def.Vehicle.IsWater() && RealLook.ActiveFor(def))
+            {
+                if (def.Theme == TrackTheme.Riverside)
+                    return RealLook.Road();
+
+                string key = string.Format("TRD|R|{0}|{1}|{2}", (int)def.Theme, (int)def.Surface, def.Name ?? string.Empty);
+                Material cached;
+                if (Cache.TryGetValue(key, out cached) && cached != null) return cached;
+
+                var m = FromTemplate("CR_GroundReal", GroundRealShader);
+                m.name = "CR_GroundReal_Road_" + def.Theme;
+                m.enableInstancing = true;
+                RealRoad.ApplyRoadMaterialProps(m, def);
+                Cache[key] = m;
+                return m;
+            }
 
             TrackSurfaceKind kind = RoadKindFor(def);
             Color baseCol = sky ? new Color(0.96f, 0.97f, 1f) : def.Road;
@@ -720,8 +769,8 @@ namespace CartoonRacer
         }
 
         /// <summary>
-        /// Builds the ground/shoulder surface material for a track definition using
-        /// <c>CartoonRacer/TrackSurface</c> (texture-free <c>_CR_LIGHT</c> variant on Light tier).
+        /// Builds the ground/shoulder surface material for a track definition: real terrain material
+        /// for ready land worlds, and <c>CartoonRacer/TrackSurface</c> otherwise.
         /// </summary>
         public static Material TrackGround(TrackDefinition def)
         {
@@ -730,6 +779,9 @@ namespace CartoonRacer
             bool water = def.Vehicle.IsWater();
             if (water)
                 return Solid(Palette.Darker(def.Road, 0.15f), 0.65f);
+
+            if (!sky && RealLook.ActiveFor(def))
+                return TrackTerrainSurface(def);
 
             TrackSurfaceKind kind = GroundKindFor(def);
             Color baseCol = sky ? new Color(0.94f, 0.96f, 1f) : def.Ground;
@@ -743,7 +795,7 @@ namespace CartoonRacer
 
         /// <summary>
         /// Painted road markings (edge lines, centre dashes) and curbs via <c>CartoonRacer/TrackSurface</c>
-        /// (clean solid white/curb paint under <c>_CR_LIGHT</c> on Light tier).
+        /// (clean solid white/curb paint under <c>_CR_LIGHT</c> on Light tier, weathered chipped paint in real look).
         /// </summary>
         public static Material TrackPaint(TrackDefinition def, Color paintColor, bool isCurb = false)
         {
@@ -751,23 +803,45 @@ namespace CartoonRacer
             if (def == null || def.Vehicle == VehicleType.Plane || def.Vehicle.IsWater())
                 return Solid(paintColor, classicSmooth);
 
+            bool real = RealLook.ActiveFor(def);
+            Color col = paintColor;
             Color underCol = isCurb ? Palette.Darker(def.Road, 0.12f) : def.Road;
             float wetResp = def.Theme == TrackTheme.Mine ? 0.25f : 1f;
             float snowResp = (def.Theme == TrackTheme.Mine || def.Theme == TrackTheme.Volcano) ? 0f : 1f;
             float wear = isCurb ? 0.95f : 0.62f;
             float sm = isCurb ? 0.22f : 0.28f;
+            float detailScale = 1.15f;
+            float detailStr = 0.95f;
 
-            string key = string.Format("TPT|{0:F3},{1:F3},{2:F3}|{3:F3},{4:F3},{5:F3}|{6}|{7:F2}|{8:F2}",
-                paintColor.r, paintColor.g, paintColor.b,
+            if (real)
+            {
+                // Worn, sun-faded, chipped road markings over weathered asphalt/concrete.
+                float luma = 0.299f * col.r + 0.587f * col.g + 0.114f * col.b;
+                col = new Color(
+                    Mathf.Clamp01(Mathf.Lerp(col.r, luma, 0.14f) * 0.88f),
+                    Mathf.Clamp01(Mathf.Lerp(col.g, luma, 0.14f) * 0.88f),
+                    Mathf.Clamp01(Mathf.Lerp(col.b, luma, 0.14f) * 0.86f), 1f);
+                underCol = Palette.Darker(def.Road, isCurb ? 0.22f : 0.14f);
+                wear = isCurb ? 1.18f : 0.94f;
+                sm = isCurb ? 0.16f : 0.18f;
+                detailScale = 1.48f;
+                detailStr = 1.15f;
+            }
+
+            string key = string.Format("TPT|{0}|{1:F3},{2:F3},{3:F3}|{4:F3},{5:F3},{6:F3}|{7}|{8:F2}|{9:F2}",
+                real ? "R" : "C",
+                col.r, col.g, col.b,
                 underCol.r, underCol.g, underCol.b,
                 isCurb ? 1 : 0, wetResp, snowResp);
             Material cached;
             if (Cache.TryGetValue(key, out cached) && cached != null) return cached;
 
             var m = FromTemplate("CR_TrackSurface", TrackSurfaceShader);
-            m.name = isCurb ? "CR_TrackCurb" : "CR_TrackLine";
+            m.name = real
+                ? (isCurb ? "CR_TrackCurb_Real" : "CR_TrackLine_Real")
+                : (isCurb ? "CR_TrackCurb" : "CR_TrackLine");
             m.enableInstancing = true;
-            SetColor(m, paintColor);
+            SetColor(m, col);
             if (m.HasProperty("_SecondaryColor")) m.SetColor("_SecondaryColor", underCol);
             if (m.HasProperty("_AccentColor")) m.SetColor("_AccentColor", def.Ground);
             if (m.HasProperty("_SurfaceKind")) m.SetFloat("_SurfaceKind", (float)TrackSurfaceKind.Paint);
@@ -775,8 +849,8 @@ namespace CartoonRacer
             if (m.HasProperty("_UseVertexColor")) m.SetFloat("_UseVertexColor", 0f);
             if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", sm);
             if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0f);
-            if (m.HasProperty("_DetailScale")) m.SetFloat("_DetailScale", 1.15f);
-            if (m.HasProperty("_DetailStrength")) m.SetFloat("_DetailStrength", 0.95f);
+            if (m.HasProperty("_DetailScale")) m.SetFloat("_DetailScale", detailScale);
+            if (m.HasProperty("_DetailStrength")) m.SetFloat("_DetailStrength", detailStr);
             if (m.HasProperty("_WearStrength")) m.SetFloat("_WearStrength", wear);
             if (m.HasProperty("_WetResponse")) m.SetFloat("_WetResponse", wetResp);
             if (m.HasProperty("_SnowResponse")) m.SetFloat("_SnowResponse", snowResp);
@@ -785,13 +859,30 @@ namespace CartoonRacer
         }
 
         /// <summary>
-        /// Vertex-coloured procedural ground material for <see cref="TrackTerrain"/> chunks.
-        /// Keeps TrackTerrain's painted vertex colours faithful far away while adding crisp
-        /// near-camera grass blades/clumps/flowers, sand ripples, snow sparkle and rock grain.
+        /// Ground material for <see cref="TrackTerrain"/> chunks: returns <c>CartoonRacer/GroundReal</c>
+        /// terrain material (or <see cref="RealLook.Surface"/> SandyGround for Riverside) on ready land
+        /// worlds, and the procedural <c>CartoonRacer/TrackSurface</c> terrain material otherwise.
         /// </summary>
         public static Material TrackTerrainSurface(TrackDefinition def)
         {
             if (def == null) return Scenery(Color.white, 0.072f);
+
+            if (def.Vehicle != VehicleType.Plane && !def.Vehicle.IsWater() && RealLook.ActiveFor(def))
+            {
+                if (def.Theme == TrackTheme.Riverside)
+                    return RealLook.Surface(RealLook.SandyGround);
+
+                string realKey = string.Format("TTR|R|{0}|{1}", (int)def.Theme, def.Name ?? string.Empty);
+                Material cachedReal;
+                if (Cache.TryGetValue(realKey, out cachedReal) && cachedReal != null) return cachedReal;
+
+                var rm = FromTemplate("CR_GroundReal", GroundRealShader);
+                rm.name = "CR_GroundReal_Terrain_" + def.Theme;
+                rm.enableInstancing = true;
+                RealRoad.ApplyTerrainMaterialProps(rm, def);
+                Cache[realKey] = rm;
+                return rm;
+            }
 
             TrackSurfaceKind kind = GroundKindFor(def);
             Color secTint = new Color(0.84f, 0.88f, 0.80f, 1f);
@@ -855,7 +946,7 @@ namespace CartoonRacer
                     break;
             }
 
-            string key = string.Format("TTR|{0}|{1}", (int)def.Theme, (int)kind);
+            string key = string.Format("TTR|C|{0}|{1}", (int)def.Theme, (int)kind);
             Material cached;
             if (Cache.TryGetValue(key, out cached) && cached != null) return cached;
 

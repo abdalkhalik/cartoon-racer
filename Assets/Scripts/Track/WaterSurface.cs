@@ -60,6 +60,7 @@ namespace CartoonRacer
         static int _wave2Id;
         static int _wave3Id;
         static int _waveTimeId;
+        static int _waterWindId;
 
         static int _lastPushedFrame = -1;
         static float _lastPushedTime = float.NaN;
@@ -400,6 +401,7 @@ namespace CartoonRacer
             _wave2Id = Shader.PropertyToID("_CRWave2");
             _wave3Id = Shader.PropertyToID("_CRWave3");
             _waveTimeId = Shader.PropertyToID("_CRWaveTime");
+            _waterWindId = Shader.PropertyToID("_CRWaterWind");
         }
 
         /// <summary>
@@ -422,6 +424,13 @@ namespace CartoonRacer
             Shader.SetGlobalVector(_wave2Id, _w2.Packed);
             Shader.SetGlobalVector(_wave3Id, _w3.Packed);
             Shader.SetGlobalFloat(_waveTimeId, time);
+
+            // Purely visual wind/storm vector for CRWater.shader (never alters physics or wave height).
+            float windSpeed = Weather.Active ? Weather.WindVector.magnitude : 3.2f;
+            float storm01 = (Weather.Active && Weather.Kind == WeatherKind.Storm)
+                ? Mathf.Clamp01(Weather.Intensity)
+                : 0f;
+            Shader.SetGlobalVector(_waterWindId, new Vector4(_w0.DirX, _w0.DirZ, windSpeed, storm01));
         }
     }
 

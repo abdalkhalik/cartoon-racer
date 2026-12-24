@@ -17,6 +17,126 @@ namespace CartoonRacer
     /// </summary>
     public static class GreenWorldDecorator
     {
+        static readonly Dictionary<int, Material> RealWaterMaterials = new Dictionary<int, Material>();
+        static readonly List<Pose> _realLanternPoses = new List<Pose>(16);
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            RealWaterMaterials.Clear();
+            _realLanternPoses.Clear();
+        }
+
+        static Material GetRealWaterMaterial(int waterKind)
+        {
+            // Keep calm flat inland ponds, brooks and bayou pools free of ocean wave bounce.
+            Shader.SetGlobalVector("_CRWave0", Vector4.zero);
+            Shader.SetGlobalVector("_CRWave1", Vector4.zero);
+            Shader.SetGlobalVector("_CRWave2", Vector4.zero);
+            Shader.SetGlobalVector("_CRWave3", Vector4.zero);
+
+            Material cached;
+            if (RealWaterMaterials.TryGetValue(waterKind, out cached) && cached != null)
+                return cached;
+
+            Material template = Resources.Load<Material>("CRMats/CR_Water");
+            Material m;
+            if (template != null)
+            {
+                m = new Material(template);
+            }
+            else
+            {
+                Shader sh = Shader.Find("CartoonRacer/Water");
+                if (sh == null)
+                {
+                    Color fb = waterKind == 2 ? new Color(0.14f, 0.12f, 0.08f)
+                        : (waterKind == 1 ? new Color(0.14f, 0.30f, 0.30f) : new Color(0.16f, 0.34f, 0.28f));
+                    return MatFactory.Solid(fb, smoothness: 0.86f, metallic: 0.08f);
+                }
+                m = new Material(sh);
+            }
+
+            m.enableInstancing = true;
+            if (m.HasProperty("_RealWater"))
+                m.SetFloat("_RealWater", 0.0f);
+            if (m.HasProperty("_RippleNormalMap"))
+                m.SetTexture("_RippleNormalMap", FXTextures.WaterRippleNormal);
+
+            if (waterKind == 0)
+            {
+                // Sunny Meadow duck pond: mossy green-slate pond water mirroring May sky.
+                m.name = "CR_Water_RealMeadowPond";
+                m.SetColor("_ShallowColor", new Color(0.25f, 0.33f, 0.21f));
+                m.SetColor("_DeepColor", new Color(0.08f, 0.16f, 0.13f));
+                m.SetColor("_AccentColor", new Color(0.14f, 0.21f, 0.13f));
+                m.SetColor("_SkyTintColor", new Color(0.66f, 0.77f, 0.84f));
+                m.SetColor("_FoamColor", new Color(0.76f, 0.78f, 0.70f));
+                m.SetColor("_SunGlintColor", new Color(1.00f, 0.94f, 0.78f));
+                m.SetFloat("_WaveAmp", 0f);
+                m.SetFloat("_RippleScale", 0.095f);
+                m.SetFloat("_RippleStrength", 0.34f);
+                m.SetVector("_RippleSpeedA", new Vector4(0.014f, 0.008f, 0f, 0f));
+                m.SetVector("_RippleSpeedB", new Vector4(-0.010f, 0.012f, 0f, 0f));
+                m.SetFloat("_FresnelPower", 3.8f);
+                m.SetFloat("_FresnelStrength", 0.68f);
+                m.SetFloat("_GlintPower", 70f);
+                m.SetFloat("_GlintIntensity", 0.82f);
+                m.SetFloat("_FoamScale", 0.16f);
+                m.SetFloat("_FoamSpeed", 0.14f);
+                m.SetFloat("_FoamStrength", 0.12f);
+            }
+            else if (waterKind == 1)
+            {
+                // Pine Hollow forest stream: cool tannin woodland brook with brisk ripples.
+                m.name = "CR_Water_RealForestStream";
+                m.SetColor("_ShallowColor", new Color(0.24f, 0.29f, 0.22f));
+                m.SetColor("_DeepColor", new Color(0.07f, 0.14f, 0.15f));
+                m.SetColor("_AccentColor", new Color(0.15f, 0.18f, 0.12f));
+                m.SetColor("_SkyTintColor", new Color(0.65f, 0.72f, 0.70f));
+                m.SetColor("_FoamColor", new Color(0.84f, 0.87f, 0.83f));
+                m.SetColor("_SunGlintColor", new Color(0.95f, 0.93f, 0.80f));
+                m.SetFloat("_WaveAmp", 0f);
+                m.SetFloat("_RippleScale", 0.135f);
+                m.SetFloat("_RippleStrength", 0.44f);
+                m.SetVector("_RippleSpeedA", new Vector4(0.032f, 0.018f, 0f, 0f));
+                m.SetVector("_RippleSpeedB", new Vector4(-0.018f, 0.036f, 0f, 0f));
+                m.SetFloat("_FresnelPower", 3.6f);
+                m.SetFloat("_FresnelStrength", 0.62f);
+                m.SetFloat("_GlintPower", 64f);
+                m.SetFloat("_GlintIntensity", 0.70f);
+                m.SetFloat("_FoamScale", 0.20f);
+                m.SetFloat("_FoamSpeed", 0.26f);
+                m.SetFloat("_FoamStrength", 0.28f);
+            }
+            else
+            {
+                // Croc Creek swamp water: dark murky peat-brown bayou mirroring humid mist.
+                m.name = "CR_Water_RealSwamp";
+                m.SetColor("_ShallowColor", new Color(0.25f, 0.21f, 0.13f));
+                m.SetColor("_DeepColor", new Color(0.11f, 0.09f, 0.05f));
+                m.SetColor("_AccentColor", new Color(0.18f, 0.15f, 0.09f));
+                m.SetColor("_SkyTintColor", new Color(0.62f, 0.67f, 0.61f));
+                m.SetColor("_FoamColor", new Color(0.46f, 0.49f, 0.34f));
+                m.SetColor("_SunGlintColor", new Color(0.88f, 0.85f, 0.70f));
+                m.SetFloat("_WaveAmp", 0f);
+                m.SetFloat("_RippleScale", 0.068f);
+                m.SetFloat("_RippleStrength", 0.28f);
+                m.SetVector("_RippleSpeedA", new Vector4(0.008f, 0.005f, 0f, 0f));
+                m.SetVector("_RippleSpeedB", new Vector4(-0.006f, 0.009f, 0f, 0f));
+                m.SetFloat("_FresnelPower", 3.5f);
+                m.SetFloat("_FresnelStrength", 0.78f);
+                m.SetFloat("_GlintPower", 48f);
+                m.SetFloat("_GlintIntensity", 0.52f);
+                m.SetFloat("_FoamScale", 0.14f);
+                m.SetFloat("_FoamSpeed", 0.08f);
+                m.SetFloat("_FoamStrength", 0.16f);
+            }
+
+            RealWaterMaterials[waterKind] = m;
+            return m;
+        }
+
         struct PlacedFootprint
         {
             public float X;
@@ -91,6 +211,10 @@ namespace CartoonRacer
             // ---- 9. Background rolling-hill treeline copses (68-195 m out, low-poly chunked) ----
             PlaceMeadowBackgroundLayer(chunkTr, mat, half, centers, rights, field, placed, worldSeed);
 
+            // ---- 9B. Real-look English country lane details & verge scatter (no colliders, own RNG) ----
+            if (SceneryMeshBuilder.BakeSurfaces)
+                PlaceMeadowRealDetails(root, shadowTr, detailTr, mat, def, half, centers, rights, field, ponds, lane, placed, layoutSeed);
+
             // ---- 10. Horizon ring & static batching ----
             SceneryHorizon.Build(root, def, field, mat);
             if (shadowTr.childCount > 0) StaticBatchingUtility.Combine(shadowRoot);
@@ -101,6 +225,12 @@ namespace CartoonRacer
                                      Material mat, float half, List<Vector3> centers, List<Vector3> rights,
                                      TrackField field, int worldSeed)
         {
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                BuildMeadowWallsReal(sceneryRoot, shadowTr, mat, half, centers, rights, field, worldSeed);
+                return;
+            }
+
             int n = centers.Count;
             Vector3[] leftLine = ExtractWallPolyline(sceneryRoot, "Wall_L", centers, rights, -(half + 2.0f));
             Vector3[] rightLine = ExtractWallPolyline(sceneryRoot, "Wall_R", centers, rights, half + 2.0f);
@@ -213,7 +343,10 @@ namespace CartoonRacer
         {
             if (ponds == null || ponds.Count == 0) return;
 
-            Material waterMat = MatFactory.Solid(new Color(0.18f, 0.47f, 0.56f), smoothness: 0.86f, metallic: 0.08f);
+            bool real = SceneryMeshBuilder.BakeSurfaces;
+            Material waterMat = real
+                ? GetRealWaterMaterial(0)
+                : MatFactory.Solid(new Color(0.18f, 0.47f, 0.56f), smoothness: 0.86f, metallic: 0.08f);
 
             for (int pIdx = 0; pIdx < ponds.Count; pIdx++)
             {
@@ -222,7 +355,11 @@ namespace CartoonRacer
                 var wGo = Build.MeshObject("DuckPond_" + pIdx, root, waterMesh, waterMat, addCollider: false);
                 wGo.isStatic = true;
                 var wMr = wGo.GetComponent<MeshRenderer>();
-                if (wMr != null) wMr.shadowCastingMode = ShadowCastingMode.Off;
+                if (wMr != null)
+                {
+                    wMr.shadowCastingMode = ShadowCastingMode.Off;
+                    if (real) wMr.receiveShadows = true;
+                }
 
                 float maxR = Mathf.Max(pond.RadiusX, pond.RadiusZ);
                 placed.Add(new PlacedFootprint(pond.Center.x, pond.Center.z, maxR * 0.92f));
@@ -671,8 +808,10 @@ namespace CartoonRacer
 
             if (dist < 78f)
                 nearBaker.Add(segMesh, p, rot, new Vector3(1.0f, yScale, 1.0f), normalUpBias: 0.35f);
-            else
+            else if (!SceneryMeshBuilder.BakeSurfaces)
                 farBaker.Add(segMesh, p, rot, new Vector3(1.08f, yScale * 1.05f, 1.0f), normalUpBias: 0.35f);
+            else if (dist <= 104f && (hashKey & 1) == 0)
+                farBaker.Add(segMesh, p, rot, new Vector3(1.08f, yScale * 1.05f, 1.85f), normalUpBias: 0.35f);
 
             // Punctuate meadow hedgerows with occasional hedgerow oak/blossom trees so they read lushly from the air!
             if ((hashKey % 5) == 0 && HasSpace(placed, pMid.x, pMid.z, 4.6f))
@@ -684,15 +823,24 @@ namespace CartoonRacer
                     if (!LightWorldHelper.KeepTreeOnLight()) return;
                     BroadleafSpecies sp = (hashKey % 15 == 0) ? BroadleafSpecies.Blossom : BroadleafSpecies.Oak;
                     float sc = Random.Range(0.92f, 1.24f);
-                    var tGo = PlaceSceneryMesh("Trunk", shadowTr, FoliageMeshes.BroadleafTree(sp, hashKey % 3),
-                        mat, tp, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f), Vector3.one * sc, castShadows: true);
+                    float yaw = Random.Range(0f, 360f);
+                    Mesh hTree = (SceneryMeshBuilder.BakeSurfaces && dist > 78f)
+                        ? FoliageMeshes.MeadowFarBroadleaf(hashKey % 3)
+                        : FoliageMeshes.BroadleafTree(sp, hashKey % 3);
+                    var tGo = PlaceSceneryMesh("Trunk", shadowTr, hTree,
+                        mat, tp, Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, castShadows: true);
                     AddSimpleCapsuleCollider(tGo, new Vector3(0f, 2.2f, 0f), 0.48f, 4.4f);
                     placed.Add(new PlacedFootprint(tp.x, tp.z, 3.8f * sc));
                 }
                 else
                 {
-                    farBaker.Add(FoliageMeshes.MeadowFarBroadleaf(hashKey % 3), tp,
-                        Quaternion.Euler(0f, Random.Range(0f, 360f), 0f), Vector3.one * Random.Range(1.05f, 1.38f), normalUpBias: 0.35f);
+                    float yaw = Random.Range(0f, 360f);
+                    float sc = Random.Range(1.05f, 1.38f);
+                    if (!SceneryMeshBuilder.BakeSurfaces || (dist <= 104f && (hashKey & 1) == 0))
+                    {
+                        farBaker.Add(FoliageMeshes.MeadowFarBroadleaf(hashKey % 3), tp,
+                            Quaternion.Euler(0f, yaw, 0f), Vector3.one * (SceneryMeshBuilder.BakeSurfaces ? sc * 1.15f : sc), normalUpBias: 0.35f);
+                    }
                     placed.Add(new PlacedFootprint(tp.x, tp.z, 4.5f));
                 }
             }
@@ -786,8 +934,24 @@ namespace CartoonRacer
 
                 p.y = field.SampleVisualY(p.x, p.z);
                 float sc = k == 0 ? Random.Range(1.04f, 1.28f) : Random.Range(0.80f, 1.16f);
-                var go = PlaceSceneryMesh("Trunk", shadowTr, FoliageMeshes.BroadleafTree(sp, Random.Range(0, 3)),
-                    mat, p, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f), Vector3.one * sc, castShadows: true);
+                int tVar = Random.Range(0, 3);
+                float tYaw = Random.Range(0f, 360f);
+                Mesh treeMesh;
+                if (SceneryMeshBuilder.BakeSurfaces)
+                {
+                    float gDist, gBaseY;
+                    int gWp;
+                    field.QueryTrack(p.x, p.z, out gDist, out gBaseY, out gWp);
+                    treeMesh = gDist > 78f
+                        ? FoliageMeshes.MeadowFarBroadleaf(tVar)
+                        : FoliageMeshes.BroadleafTree(sp, tVar);
+                }
+                else
+                {
+                    treeMesh = FoliageMeshes.BroadleafTree(sp, tVar);
+                }
+                var go = PlaceSceneryMesh("Trunk", shadowTr, treeMesh,
+                    mat, p, Quaternion.Euler(0f, tYaw, 0f), Vector3.one * sc, castShadows: true);
                 AddSimpleCapsuleCollider(go, new Vector3(0f, 2.2f, 0f), 0.48f, 4.4f);
                 placed.Add(new PlacedFootprint(p.x, p.z, 3.5f * sc));
                 spawned++;
@@ -803,9 +967,19 @@ namespace CartoonRacer
                     Vector3 bp = anchor + new Vector3(off.x, 0f, off.y);
                     if (!field.IsClearOfRoad(bp, half + 4.0f) || IsInsideAnyPond(ponds, bp.x, bp.z, 2.5f) || IsNearLane(lane, bp.x, bp.z, 4.0f)) continue;
                     bp.y = field.SampleVisualY(bp.x, bp.z);
-                    Mesh bush = (b == 0) ? FoliageMeshes.FloweringBush(Random.Range(0, 3)) : FoliageMeshes.GreenBush(Random.Range(0, 4));
+                    int bVar = (b == 0) ? Random.Range(0, 3) : Random.Range(0, 4);
+                    float bYaw = Random.Range(0f, 360f);
+                    float bSc = Random.Range(0.95f, 1.45f);
+                    if (SceneryMeshBuilder.BakeSurfaces)
+                    {
+                        float bDist, bBaseY;
+                        int bWp;
+                        field.QueryTrack(bp.x, bp.z, out bDist, out bBaseY, out bWp);
+                        if (bDist > 78f) continue;
+                    }
+                    Mesh bush = (b == 0) ? FoliageMeshes.FloweringBush(bVar) : FoliageMeshes.GreenBush(bVar);
                     PlaceSceneryMesh("Bush", shadowTr, bush, mat, bp,
-                        Quaternion.Euler(0f, Random.Range(0f, 360f), 0f), Vector3.one * Random.Range(0.95f, 1.45f), true);
+                        Quaternion.Euler(0f, bYaw, 0f), Vector3.one * bSc, true);
                 }
             }
         }
@@ -814,6 +988,9 @@ namespace CartoonRacer
                                              List<GreenWorldLayout.PondSite> ponds, GreenWorldLayout.MeadowLanePath lane,
                                              List<PlacedFootprint> placed, int layoutSeed)
         {
+            // In real-look mode, natural 3-8 m grouped patches in PlaceMeadowRealDetails replace single evenly spread flowers.
+            if (SceneryMeshBuilder.BakeSurfaces) return;
+
             const float pad = 76f;
             float minX = field.TrackMin.x - pad;
             float maxX = field.TrackMax.x + pad;
@@ -892,8 +1069,14 @@ namespace CartoonRacer
                         Vector3 fp = anchor + new Vector3(Random.Range(-2.5f, 2.5f), 0f, Random.Range(-2.5f, 2.5f));
                         if (!field.IsClearOfRoad(fp, half + 3.0f) || IsInsideAnyPond(ponds, fp.x, fp.z, 1.5f)) continue;
                         fp.y = field.SampleVisualY(fp.x, fp.z);
-                        PlaceSceneryMesh("Wildflower", detailTr, FoliageMeshes.WildflowerClump(Random.Range(0, 4)), mat,
-                            fp, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f), Vector3.one * Random.Range(0.95f, 1.48f), false);
+                        int flVar = Random.Range(0, 4);
+                        float flYaw = Random.Range(0f, 360f);
+                        float flSc = Random.Range(0.95f, 1.48f);
+                        if (!SceneryMeshBuilder.BakeSurfaces)
+                        {
+                            PlaceSceneryMesh("Wildflower", detailTr, FoliageMeshes.WildflowerClump(flVar), mat,
+                                fp, Quaternion.Euler(0f, flYaw, 0f), Vector3.one * flSc, false);
+                        }
                     }
                     int grasses = LightWorldHelper.IsLight ? 1 : Random.Range(1, 4);
                     for (int g = 0; g < grasses; g++)
@@ -967,8 +1150,18 @@ namespace CartoonRacer
 
                     int variant = (k == 0 && (i % 3 == 0)) ? 2 : ((i + k) & 1);
                     float sc = Random.Range(1.10f, 1.62f);
-                    farBaker.Add(FoliageMeshes.MeadowFarBroadleaf(variant), p,
-                        Quaternion.Euler(0f, Random.Range(0f, 360f), 0f), Vector3.one * sc, normalUpBias: 0.35f);
+                    float yaw = Random.Range(0f, 360f);
+                    bool emit = true;
+                    if (SceneryMeshBuilder.BakeSurfaces && dist > 80f)
+                    {
+                        emit = dist <= 125f ? (((i + k) & 1) == 0) : (((i + k) % 3) == 0);
+                        sc *= 1.22f;
+                    }
+                    if (emit)
+                    {
+                        farBaker.Add(FoliageMeshes.MeadowFarBroadleaf(variant), p,
+                            Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, normalUpBias: 0.35f);
+                    }
                     placed.Add(new PlacedFootprint(p.x, p.z, 5.2f));
                 }
             }
@@ -1002,6 +1195,7 @@ namespace CartoonRacer
             var placed = new List<PlacedFootprint>(920);
             var cabinCenters = new List<Vector3>(8);
             var outcropCenters = new List<Vector3>(8);
+            _realLanternPoses.Clear();
             int worldSeed = (def.Name != null ? def.Name.GetHashCode() : 37) ^ 0xF02E;
             int layoutSeed = GreenWorldLayout.LayoutSeed(def);
 
@@ -1030,6 +1224,10 @@ namespace CartoonRacer
             // ---- 7. Lower-poly distant woodland (> 120 m out to the serrated evergreen horizon ring) ----
             PlaceForestFarCanopy(chunkTr, mat, half, field, layoutSeed);
 
+            // ---- 7B. Real-look Pine Hollow log piles, porch lanterns & woodland verge scatter ----
+            if (SceneryMeshBuilder.BakeSurfaces)
+                PlaceForestRealDetails(root, shadowTr, mat, def, half, centers, rights, field, stream, cabinCenters, placed, layoutSeed);
+
             // ---- 8. Serrated evergreen horizon ring & static batching ----
             SceneryHorizon.Build(root, def, field, mat);
             if (shadowTr.childCount > 0) StaticBatchingUtility.Combine(shadowRoot);
@@ -1040,6 +1238,12 @@ namespace CartoonRacer
                                         float half, List<Vector3> centers, List<Vector3> rights,
                                         TrackField field, int worldSeed)
         {
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                BuildForestLogWallsReal(sceneryRoot, shadowTr, mat, half, centers, rights, field, worldSeed);
+                return;
+            }
+
             int n = centers.Count;
             Vector3[] leftLine = ExtractWallPolyline(sceneryRoot, "Wall_L", centers, rights, -(half + 2.0f));
             Vector3[] rightLine = ExtractWallPolyline(sceneryRoot, "Wall_R", centers, rights, half + 2.0f);
@@ -1122,11 +1326,18 @@ namespace CartoonRacer
             Mesh streamMesh = GreenWorldMeshes.BuildStreamWaterMesh(stream);
             if (streamMesh != null)
             {
-                Material waterMat = MatFactory.Solid(new Color(0.14f, 0.38f, 0.44f), smoothness: 0.88f, metallic: 0.10f);
+                bool real = SceneryMeshBuilder.BakeSurfaces;
+                Material waterMat = real
+                    ? GetRealWaterMaterial(1)
+                    : MatFactory.Solid(new Color(0.14f, 0.38f, 0.44f), smoothness: 0.88f, metallic: 0.10f);
                 var sGo = Build.MeshObject("ForestStream", root, streamMesh, waterMat, addCollider: false);
                 sGo.isStatic = true;
                 var mr = sGo.GetComponent<MeshRenderer>();
-                if (mr != null) mr.shadowCastingMode = ShadowCastingMode.Off;
+                if (mr != null)
+                {
+                    mr.shadowCastingMode = ShadowCastingMode.Off;
+                    if (real) mr.receiveShadows = true;
+                }
             }
 
             // Place 1-2 charming arched wooden footbridges spanning right across the forest stream!
@@ -1229,11 +1440,17 @@ namespace CartoonRacer
                 Vector3 cRight = rot * Vector3.right;
                 Vector3 cFwd = rot * Vector3.forward;
 
+                float cabScale = Random.Range(0.95f, 1.10f);
                 var cabGo = PlaceSceneryMesh("ChocolateRock", shadowTr, GreenWorldMeshes.LogCabin(k & 1), mat,
-                    pos, rot, Vector3.one * Random.Range(0.95f, 1.10f), true);
+                    pos, rot, Vector3.one * cabScale, true);
                 AddSimpleBoxCollider(cabGo, new Vector3(0f, 3.0f, 0f), new Vector3(9.0f, 6.0f, 7.8f));
                 placed.Add(new PlacedFootprint(pos.x, pos.z, 8.5f));
                 cabinCenters.Add(pos);
+                if (SceneryMeshBuilder.BakeSurfaces)
+                {
+                    float zDoor = ((k & 1) == 0 ? 4.15f : 5.35f);
+                    _realLanternPoses.Add(new Pose(pos + (cFwd * zDoor + cRight * 1.18f + Vector3.up * 2.55f) * cabScale, rot));
+                }
 
                 // Chopped firewood stump, fallen log & ferns in the cabin clearing!
                 Vector3 stumpPos = pos + cRight * 5.2f + cFwd * 3.8f;
@@ -1489,8 +1706,15 @@ namespace CartoonRacer
                         if (field.IsClearOfRoad(mp, half + 3.2f))
                         {
                             mp.y = field.SampleVisualY(mp.x, mp.z);
-                            PlaceSceneryMesh("Mushrooms", detailTr, FoliageMeshes.MushroomCluster(Random.Range(0, 3)), mat,
-                                mp, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f), Vector3.one * Random.Range(1.0f, 1.50f), false);
+                            int mVar = Random.Range(0, 3);
+                            float mYaw = Random.Range(0f, 360f);
+                            float mSc = Random.Range(1.0f, 1.50f);
+                            Mesh mMesh = SceneryMeshBuilder.BakeSurfaces
+                                ? GreenWorldMeshes.ForestMushroomCluster(mVar)
+                                : FoliageMeshes.MushroomCluster(mVar);
+                            float effSc = SceneryMeshBuilder.BakeSurfaces ? (mSc * 0.80f) : mSc;
+                            PlaceSceneryMesh("Mushrooms", detailTr, mMesh, mat,
+                                mp, Quaternion.Euler(0f, mYaw, 0f), Vector3.one * effSc, false);
                         }
                     }
                 }
@@ -1641,13 +1865,14 @@ namespace CartoonRacer
                     if (dist < 118f || dist > 268f) continue;
 
                     if (GreenWorldLayout.SampleForestClearing(jx, jz, layoutSeed) > 0.62f) continue;
+                    if (SceneryMeshBuilder.BakeSurfaces && dist > 135f && ((hx + hz) % 3 == 0)) continue;
 
                     Vector3 p = new Vector3(jx, field.SampleVisualY(jx, jz), jz);
                     float rKind = SceneryNoise.Hash(hx, hz, layoutSeed + 307);
                     float rScale = SceneryNoise.Hash(hx, hz, layoutSeed + 349);
                     bool conifer = rKind < 0.74f;
                     Mesh farMesh = FoliageMeshes.ForestFarTree(conifer, ModHash(hx * 7 + hz * 17, 3));
-                    float sc = 1.32f + rScale * 0.56f;
+                    float sc = (1.32f + rScale * 0.56f) * (SceneryMeshBuilder.BakeSurfaces && dist > 135f ? 1.14f : 1.0f);
                     float yaw = SceneryNoise.Hash(hx, hz, layoutSeed + 383) * 360f;
 
                     farBaker.Add(farMesh, p, Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, normalUpBias: 0.35f);
@@ -1698,6 +1923,10 @@ namespace CartoonRacer
 
             // ---- 6. Background rolling pasture hills with distant copses & red barn silhouettes ----
             PlaceFarmBackgroundLayer(shadowTr, mat, half, centers, rights, field, placed, worldSeed);
+
+            // ---- 6B. Real-look ripe grain rows up to fence, ploughed Soil furrows, sacks & verge scatter ----
+            if (SceneryMeshBuilder.BakeSurfaces)
+                PlaceFarmRealDetails(root, shadowTr, mat, def, half, centers, rights, field, placed, GreenWorldLayout.LayoutSeed(def));
 
             // ---- 7. Rolling harvest-hill horizon ring & static batching ----
             SceneryHorizon.Build(root, def, field, mat);
@@ -2136,8 +2365,12 @@ namespace CartoonRacer
                     p.y = field.SampleVisualY(p.x, p.z);
                     BroadleafSpecies sp = (k & 1) == 0 ? BroadleafSpecies.Poplar : BroadleafSpecies.Oak;
                     float sc = Random.Range(1.22f, 1.65f);
-                    var go = PlaceSceneryMesh("Trunk", shadowTr, FoliageMeshes.BroadleafTree(sp, (i + k) % 3),
-                        mat, p, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f), Vector3.one * sc, castShadows: false);
+                    float yaw = Random.Range(0f, 360f);
+                    Mesh bgTree = SceneryMeshBuilder.BakeSurfaces
+                        ? FoliageMeshes.MeadowFarBroadleaf((i + k) % 3)
+                        : FoliageMeshes.BroadleafTree(sp, (i + k) % 3);
+                    var go = PlaceSceneryMesh("Trunk", shadowTr, bgTree,
+                        mat, p, Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, castShadows: false);
                     AddSimpleCapsuleCollider(go, new Vector3(0f, 2.5f, 0f), 0.55f, 5.0f);
                     placed.Add(new PlacedFootprint(p.x, p.z, 5.5f));
                 }
@@ -2168,6 +2401,7 @@ namespace CartoonRacer
             Transform chunkTr = chunkRoot.transform;
 
             var placed = new List<PlacedFootprint>(920);
+            _realLanternPoses.Clear();
             int worldSeed = (def.Name != null ? def.Name.GetHashCode() : 71) ^ 0x5A09;
             int layoutSeed = GreenWorldLayout.LayoutSeed(def);
 
@@ -2180,11 +2414,18 @@ namespace CartoonRacer
             Mesh waterNet = GreenWorldMeshes.BuildSwampWaterNetworkMesh(field, ponds, layoutSeed);
             if (waterNet != null)
             {
-                Material swampWaterMat = MatFactory.Solid(new Color(0.08f, 0.17f, 0.13f), smoothness: 0.86f, metallic: 0.08f);
+                bool real = SceneryMeshBuilder.BakeSurfaces;
+                Material swampWaterMat = real
+                    ? GetRealWaterMaterial(2)
+                    : MatFactory.Solid(new Color(0.08f, 0.17f, 0.13f), smoothness: 0.86f, metallic: 0.08f);
                 var wGo = Build.MeshObject("SwampWaterNetwork", root, waterNet, swampWaterMat, addCollider: false);
                 wGo.isStatic = true;
                 var wMr = wGo.GetComponent<MeshRenderer>();
-                if (wMr != null) wMr.shadowCastingMode = ShadowCastingMode.Off;
+                if (wMr != null)
+                {
+                    wMr.shadowCastingMode = ShadowCastingMode.Off;
+                    if (real) wMr.receiveShadows = true;
+                }
             }
 
             // ---- 3. Hero lily-pad ponds dressed with lily pads, logs, reeds, mangroves & stilt shacks ----
@@ -2202,6 +2443,10 @@ namespace CartoonRacer
             // ---- 7. Dense 0-15 m marsh verge: thick reeds & cattails, ferns, sedge, logs & snags ----
             PlaceSwampVerge(shadowTr, detailTr, mat, half, centers, rights, field, ponds, placed, worldSeed);
 
+            // ---- 7B. Real-look swamp wooden boats, mud banks, croc signs/statues, lanterns & reed scatter ----
+            if (SceneryMeshBuilder.BakeSurfaces)
+                PlaceSwampRealDetails(root, shadowTr, detailTr, mat, def, half, centers, rights, field, ponds, placed, layoutSeed);
+
             // ---- 8. Misty cypress-bayou horizon ring & static batching ----
             SceneryHorizon.Build(root, def, field, mat);
             if (shadowTr.childCount > 0) StaticBatchingUtility.Combine(shadowRoot);
@@ -2212,6 +2457,12 @@ namespace CartoonRacer
                                              Material mat, float half, List<Vector3> centers, List<Vector3> rights,
                                              TrackField field, int worldSeed)
         {
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                BuildSwampBoardwalkWallsReal(sceneryRoot, shadowTr, detailTr, mat, half, centers, rights, field, worldSeed);
+                return;
+            }
+
             int n = centers.Count;
             Vector3[] leftLine = ExtractWallPolyline(sceneryRoot, "Wall_L", centers, rights, -(half + 2.0f));
             Vector3[] rightLine = ExtractWallPolyline(sceneryRoot, "Wall_R", centers, rights, half + 2.0f);
@@ -2371,6 +2622,13 @@ namespace CartoonRacer
                             shackPos, sRot, Vector3.one, castShadows: true);
                         AddSimpleBoxCollider(shGo, new Vector3(0f, 2.8f, 0f), new Vector3(7.0f, 5.8f, 8.2f));
                         placed.Add(new PlacedFootprint(shackPos.x, shackPos.z, 7.2f));
+                        if (SceneryMeshBuilder.BakeSurfaces)
+                        {
+                            Vector3 shFwd = sRot * Vector3.forward;
+                            Vector3 shRight = sRot * Vector3.right;
+                            float zLantern = (shacksPlaced & 1) == 0 ? 4.45f : 4.05f;
+                            _realLanternPoses.Add(new Pose(shackPos + shFwd * zLantern - shRight * 1.10f + Vector3.up * 4.10f, sRot));
+                        }
 
                         // Raised wooden boardwalk jetty leading from the shack out across the marsh!
                         Vector3 backDir = -facePond.normalized;
@@ -2768,11 +3026,12 @@ namespace CartoonRacer
 
                     float wet = GreenWorldLayout.SampleSwampWetness(jx, jz, layoutSeed);
                     if (wet > 0.58f) continue;
+                    if (SceneryMeshBuilder.BakeSurfaces && dist > 125f && ((hx + hz) % 3 == 0)) continue;
 
                     Vector3 p = new Vector3(jx, field.SampleVisualY(jx, jz), jz);
                     float rPick = SceneryNoise.Hash(hx, hz, layoutSeed + 863);
                     float yaw = SceneryNoise.Hash(hx, hz, layoutSeed + 887) * 360f;
-                    float sc = 1.24f + 0.54f * rPick;
+                    float sc = (1.24f + 0.54f * rPick) * (SceneryMeshBuilder.BakeSurfaces && dist > 125f ? 1.14f : 1.0f);
                     Mesh m = rPick < 0.20f
                         ? GreenWorldMeshes.DeadSnag(ModHash(hx + hz, 3))
                         : GreenWorldMeshes.MangroveTreeFar(ModHash(hx * 5 + hz * 11, 3));
@@ -2946,12 +3205,93 @@ namespace CartoonRacer
             public Vector3[] Verts;
             public Vector3[] Norms;
             public Color32[] Colors;
+            public Vector4[] Uvs;
             public int[] Tris;
+
+            public Vector3[] LeafVerts;
+            public Vector3[] LeafNorms;
+            public Color32[] LeafColors;
+            public Vector4[] LeafUvs;
+            public int[] LeafTris;
+        }
+
+        sealed class LeafChunkAccum
+        {
+            public readonly List<Vector3> Verts = new List<Vector3>(256);
+            public readonly List<Vector3> Norms = new List<Vector3>(256);
+            public readonly List<Color32> Colors = new List<Color32>(256);
+            public readonly List<Vector4> Uvs = new List<Vector4>(256);
+            public readonly List<int> Tris = new List<int>(512);
+
+            public void AddTransformed(Vector3[] srcVerts, Vector3[] srcNorms, Color32[] srcColors,
+                                       Vector4[] srcUvs, int[] srcTris,
+                                       Vector3 pos, Quaternion rot, Vector3 scale)
+            {
+                if (srcVerts == null || srcTris == null || srcTris.Length == 0) return;
+                int vCount = srcVerts.Length;
+                bool hasNorms = srcNorms != null && srcNorms.Length == vCount;
+                bool hasCols = srcColors != null && srcColors.Length == vCount;
+                bool hasUvs = srcUvs != null && srcUvs.Length == vCount;
+
+                float invSx = Mathf.Abs(scale.x) > 1e-5f ? (1f / scale.x) : 1f;
+                float invSy = Mathf.Abs(scale.y) > 1e-5f ? (1f / scale.y) : 1f;
+                float invSz = Mathf.Abs(scale.z) > 1e-5f ? (1f / scale.z) : 1f;
+                Vector3 invScale = new Vector3(invSx, invSy, invSz);
+                bool flip = (scale.x * scale.y * scale.z) < 0f;
+
+                int baseIdx = Verts.Count;
+                Color32 white32 = new Color32(255, 255, 255, 255);
+                for (int i = 0; i < vCount; i++)
+                {
+                    Verts.Add(pos + rot * Vector3.Scale(srcVerts[i], scale));
+                    if (hasNorms)
+                    {
+                        Vector3 n = rot * Vector3.Scale(srcNorms[i], invScale);
+                        Norms.Add(n.sqrMagnitude > 1e-10f ? n.normalized : Vector3.up);
+                    }
+                    else
+                    {
+                        Norms.Add(Vector3.up);
+                    }
+                    Colors.Add(hasCols ? srcColors[i] : white32);
+                    Uvs.Add(hasUvs ? srcUvs[i] : Vector4.zero);
+                }
+
+                if (!flip)
+                {
+                    for (int t = 0; t < srcTris.Length; t++)
+                        Tris.Add(baseIdx + srcTris[t]);
+                }
+                else
+                {
+                    for (int t = 0; t < srcTris.Length; t += 3)
+                    {
+                        Tris.Add(baseIdx + srcTris[t]);
+                        Tris.Add(baseIdx + srcTris[t + 2]);
+                        Tris.Add(baseIdx + srcTris[t + 1]);
+                    }
+                }
+            }
+
+            public Mesh ToMesh(string name)
+            {
+                var mesh = new Mesh { name = name };
+                mesh.indexFormat = Verts.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+                mesh.SetVertices(Verts);
+                mesh.SetNormals(Norms);
+                mesh.SetColors(Colors);
+                mesh.SetUVs(0, Uvs);
+                mesh.SetTriangles(Tris, 0);
+                mesh.RecalculateBounds();
+                return mesh;
+            }
         }
 
         /// <summary>
         /// Accumulates transformed copies of cached foliage/hedgerow meshes into a 4x4 spatial grid
-        /// of static SceneryLit chunk meshes for fast load times, minimal draw calls and clean frustum culling.
+        /// of static chunk meshes for fast load times, minimal draw calls and clean frustum culling.
+        /// When <see cref="SceneryMeshBuilder.BakeSurfaces"/> is active, preserves full Vector4 UV0
+        /// and splits submesh 1 leaf cards into their own chunk renderers using <see cref="RealLook.Leaves"/>.
         /// </summary>
         sealed class SpatialChunkBaker
         {
@@ -2960,8 +3300,11 @@ namespace CartoonRacer
             readonly float _invSpanX;
             readonly float _invSpanZ;
             readonly int _grid;
+            readonly bool _real;
             readonly SceneryMeshBuilder[] _cells;
+            readonly LeafChunkAccum[] _leafCells;
             readonly Dictionary<Mesh, UnpackedMeshData> _cache = new Dictionary<Mesh, UnpackedMeshData>();
+            readonly List<Vector4> _uvScratch = new List<Vector4>(256);
 
             public SpatialChunkBaker(float minX, float maxX, float minZ, float maxZ, int grid = 4)
             {
@@ -2970,7 +3313,52 @@ namespace CartoonRacer
                 _invSpanX = 1f / Mathf.Max(1f, maxX - minX);
                 _invSpanZ = 1f / Mathf.Max(1f, maxZ - minZ);
                 _grid = Mathf.Max(1, grid);
+                _real = SceneryMeshBuilder.BakeSurfaces;
                 _cells = new SceneryMeshBuilder[_grid * _grid];
+                _leafCells = _real ? new LeafChunkAccum[_grid * _grid] : null;
+            }
+
+            static void CompactSubmesh(Vector3[] srcV, Vector3[] srcN, Color32[] srcC, Vector4[] srcU, int[] srcT,
+                                       out Vector3[] outV, out Vector3[] outN, out Color32[] outC, out Vector4[] outU, out int[] outT)
+            {
+                if (srcV == null || srcT == null || srcT.Length == 0)
+                {
+                    outV = null; outN = null; outC = null; outU = null; outT = null;
+                    return;
+                }
+                int vCount = srcV.Length;
+                bool hasN = srcN != null && srcN.Length == vCount;
+                bool hasC = srcC != null && srcC.Length == vCount;
+                bool hasU = srcU != null && srcU.Length == vCount;
+
+                var remap = new int[vCount];
+                for (int i = 0; i < vCount; i++) remap[i] = -1;
+
+                int used = 0;
+                for (int i = 0; i < srcT.Length; i++)
+                {
+                    int idx = srcT[i];
+                    if (idx >= 0 && idx < vCount && remap[idx] < 0)
+                        remap[idx] = used++;
+                }
+
+                outV = new Vector3[used];
+                outN = hasN ? new Vector3[used] : null;
+                outC = hasC ? new Color32[used] : null;
+                outU = hasU ? new Vector4[used] : null;
+                outT = new int[srcT.Length];
+
+                for (int i = 0; i < vCount; i++)
+                {
+                    int dst = remap[i];
+                    if (dst < 0) continue;
+                    outV[dst] = srcV[i];
+                    if (hasN) outN[dst] = srcN[i];
+                    if (hasC) outC[dst] = srcC[i];
+                    if (hasU) outU[dst] = srcU[i];
+                }
+                for (int i = 0; i < srcT.Length; i++)
+                    outT[i] = remap[srcT[i]];
             }
 
             public void Add(Mesh mesh, Vector3 pos, Quaternion rot, Vector3 scale, float normalUpBias = 0.28f)
@@ -2984,41 +3372,106 @@ namespace CartoonRacer
                 UnpackedMeshData data;
                 if (!_cache.TryGetValue(mesh, out data))
                 {
-                    data = new UnpackedMeshData
+                    Vector3[] allV = mesh.vertices;
+                    Vector3[] allN = mesh.normals;
+                    Color32[] allC = mesh.colors32;
+
+                    if (!_real)
                     {
-                        Verts = mesh.vertices,
-                        Norms = mesh.normals,
-                        Colors = mesh.colors32,
-                        Tris = mesh.triangles
-                    };
+                        data = new UnpackedMeshData
+                        {
+                            Verts = allV,
+                            Norms = allN,
+                            Colors = allC,
+                            Tris = mesh.triangles
+                        };
+                    }
+                    else
+                    {
+                        _uvScratch.Clear();
+                        mesh.GetUVs(0, _uvScratch);
+                        Vector4[] allU = (_uvScratch.Count == allV.Length) ? _uvScratch.ToArray() : null;
+
+                        int[] t0 = mesh.GetTriangles(0);
+                        int[] t1 = mesh.subMeshCount > 1 ? mesh.GetTriangles(1) : null;
+
+                        data = new UnpackedMeshData();
+                        if (t1 == null || t1.Length == 0)
+                        {
+                            data.Verts = allV;
+                            data.Norms = allN;
+                            data.Colors = allC;
+                            data.Uvs = allU;
+                            data.Tris = t0;
+                        }
+                        else
+                        {
+                            CompactSubmesh(allV, allN, allC, allU, t0,
+                                out data.Verts, out data.Norms, out data.Colors, out data.Uvs, out data.Tris);
+                            CompactSubmesh(allV, allN, allC, allU, t1,
+                                out data.LeafVerts, out data.LeafNorms, out data.LeafColors, out data.LeafUvs, out data.LeafTris);
+                        }
+                    }
                     _cache[mesh] = data;
                 }
-                if (data.Verts == null || data.Tris == null || data.Tris.Length == 0) return;
+
+                bool hasSolid = data.Verts != null && data.Tris != null && data.Tris.Length > 0;
+                bool hasLeaf = _real && data.LeafVerts != null && data.LeafTris != null && data.LeafTris.Length > 0;
+                if (!hasSolid && !hasLeaf) return;
 
                 int cx = Mathf.Clamp(Mathf.FloorToInt((pos.x - _minX) * _invSpanX * _grid), 0, _grid - 1);
                 int cz = Mathf.Clamp(Mathf.FloorToInt((pos.z - _minZ) * _invSpanZ * _grid), 0, _grid - 1);
                 int cellIdx = cz * _grid + cx;
-                SceneryMeshBuilder b = _cells[cellIdx];
-                if (b == null)
+
+                if (hasSolid)
                 {
-                    b = new SceneryMeshBuilder();
-                    _cells[cellIdx] = b;
+                    SceneryMeshBuilder b = _cells[cellIdx];
+                    if (b == null)
+                    {
+                        b = new SceneryMeshBuilder();
+                        _cells[cellIdx] = b;
+                    }
+                    b.AddTransformedMesh(data.Verts, data.Norms, data.Colors, data.Tris, pos, rot, scale, normalUpBias, data.Uvs);
                 }
 
-                b.AddTransformedMesh(data.Verts, data.Norms, data.Colors, data.Tris, pos, rot, scale, normalUpBias);
+                if (hasLeaf)
+                {
+                    LeafChunkAccum la = _leafCells[cellIdx];
+                    if (la == null)
+                    {
+                        la = new LeafChunkAccum();
+                        _leafCells[cellIdx] = la;
+                    }
+                    la.AddTransformed(data.LeafVerts, data.LeafNorms, data.LeafColors, data.LeafUvs, data.LeafTris, pos, rot, scale);
+                }
             }
 
             public void Emit(string prefix, Transform parent, Material mat, bool castShadows)
             {
+                Material leafMat = _real ? RealLook.Leaves() : null;
                 for (int cz = 0; cz < _grid; cz++)
                 {
                     for (int cx = 0; cx < _grid; cx++)
                     {
-                        SceneryMeshBuilder b = _cells[cz * _grid + cx];
-                        if (b == null || b.TriangleCount == 0) continue;
-                        string chunkName = prefix + "_" + cx + "_" + cz;
-                        PlaceSceneryMesh(chunkName, parent, b.ToMesh(chunkName), mat,
-                            Vector3.zero, Quaternion.identity, Vector3.one, castShadows);
+                        int idx = cz * _grid + cx;
+                        SceneryMeshBuilder b = _cells[idx];
+                        if (b != null && b.TriangleCount > 0)
+                        {
+                            string chunkName = prefix + "_" + cx + "_" + cz;
+                            PlaceSceneryMesh(chunkName, parent, b.ToMesh(chunkName), mat,
+                                Vector3.zero, Quaternion.identity, Vector3.one, castShadows);
+                        }
+
+                        if (_leafCells != null)
+                        {
+                            LeafChunkAccum la = _leafCells[idx];
+                            if (la != null && la.Tris.Count >= 3)
+                            {
+                                string leafName = prefix + "_Leaves_" + cx + "_" + cz;
+                                PlaceSceneryMesh(leafName, parent, la.ToMesh(leafName), leafMat,
+                                    Vector3.zero, Quaternion.identity, Vector3.one, castShadows);
+                            }
+                        }
                     }
                 }
             }
@@ -3045,7 +3498,10 @@ namespace CartoonRacer
             var mf = go.AddComponent<MeshFilter>();
             mf.sharedMesh = mesh;
             var mr = go.AddComponent<MeshRenderer>();
-            mr.sharedMaterial = mat;
+            if (SceneryMeshBuilder.BakeSurfaces && RealMesh.HasLeaves(mesh))
+                RealMesh.SetMaterials(mr, mesh, mat);
+            else
+                mr.sharedMaterial = mat;
             bool isLight = LightWorldHelper.IsLight;
             mr.shadowCastingMode = (!isLight && castShadows) ? ShadowCastingMode.On : ShadowCastingMode.Off;
             if (isLight) mr.receiveShadows = false;
@@ -3156,6 +3612,1949 @@ namespace CartoonRacer
             uint h = (uint)(seed * 374761393);
             h = (h ^ (h >> 13)) * 1274126177u;
             return (int)((h ^ (h >> 16)) % (uint)mod);
+        }
+
+        // =====================================================================================
+        //  REAL-LOOK ROADSIDE WALL BUILDERS (BakeSurfaces = true only)
+        // =====================================================================================
+
+        static void SetWallSurf(SceneryMeshBuilder b, int surface, float tint = 0.55f, bool turn = false, float shade = 0f)
+        {
+            b.Surface = surface;
+            b.SurfaceTint = tint;
+            b.SurfaceTurn = turn;
+            b.SurfaceShade = shade;
+        }
+
+        /// <summary>
+        /// Real-look English country lane walls: dry-stone walls built of individual broken fieldstones
+        /// (StoneBlock &amp; StonyDirt) topped with mossy coping stones (MossyRock), alternating with
+        /// rustic oak post-and-wire fences along open meadow stretches.
+        /// </summary>
+        static void BuildMeadowWallsReal(Transform sceneryRoot, Transform shadowTr, Material mat,
+                                         float half, List<Vector3> centers, List<Vector3> rights,
+                                         TrackField field, int worldSeed)
+        {
+            int n = centers.Count;
+            Vector3[] leftLine = ExtractWallPolyline(sceneryRoot, "Wall_L", centers, rights, -(half + 2.0f));
+            Vector3[] rightLine = ExtractWallPolyline(sceneryRoot, "Wall_R", centers, rights, half + 2.0f);
+
+            var wallBuilder = new SceneryMeshBuilder();
+            Color[] stoneCols =
+            {
+                new Color(0.65f, 0.62f, 0.54f),
+                new Color(0.57f, 0.55f, 0.49f),
+                new Color(0.70f, 0.66f, 0.56f),
+                new Color(0.51f, 0.50f, 0.44f)
+            };
+            Color[] mossCaps =
+            {
+                new Color(0.45f, 0.51f, 0.34f),
+                new Color(0.56f, 0.58f, 0.46f),
+                new Color(0.39f, 0.47f, 0.29f)
+            };
+            Color mossAO   = new Color(0.22f, 0.26f, 0.17f);
+            Color barkMid  = new Color(0.42f, 0.34f, 0.23f);
+            Color barkDark = new Color(0.20f, 0.16f, 0.11f);
+            Color woodMid  = new Color(0.48f, 0.38f, 0.25f);
+            Color wireDark = new Color(0.22f, 0.21f, 0.19f);
+
+            for (int sideIdx = 0; sideIdx < 2; sideIdx++)
+            {
+                int sideSign = sideIdx == 0 ? -1 : 1;
+                Vector3[] line = sideIdx == 0 ? leftLine : rightLine;
+                bool[] openMask = ComputeZoneMask(centers, sideSign, openSlotsOutOfFive: 2, phaseA: 10, phaseB: 22);
+
+                for (int i = 6; i <= 34 && i < n; i++)
+                    openMask[i] = sideSign > 0;
+
+                for (int i = 0; i < n; i++)
+                {
+                    int iNext = (i + 1) % n;
+                    Vector3 p0 = line[i];
+                    Vector3 p1 = line[iNext];
+                    Vector3 seg = p1 - p0;
+                    float segLen = new Vector2(seg.x, seg.z).magnitude;
+                    if (segLen < 0.75f) continue;
+
+                    Vector3 fwd = new Vector3(seg.x, 0f, seg.z) / segLen;
+                    Vector3 mid = (p0 + p1) * 0.5f;
+                    Vector3 outDir = OutwardDir(mid, centers[i], rights[i], sideSign);
+                    int bSeed = worldSeed + sideIdx * 10007 + i * 83;
+
+                    if (!openMask[i])
+                    {
+                        // Dry-stone wall: 2 staggered courses of individual rough fieldstones + mossy coping stones!
+                        Vector3 baseCenter = mid + outDir * 0.40f;
+                        float groundY = Mathf.Min(mid.y, field.SampleVisualY(baseCenter.x, baseCenter.z)) - 0.28f;
+                        float midJoinY = mid.y + 0.24f;
+                        float upperTopY = mid.y + 0.58f;
+
+                        // Lower course: 2 individual chipped stones along the segment
+                        for (int k = 0; k < 2; k++)
+                        {
+                            float t = k == 0 ? 0.25f : 0.75f;
+                            Vector3 sp = Vector3.Lerp(p0, p1, t) + outDir * (0.40f + (SceneryNoise.Hash(bSeed, k, 3) - 0.5f) * 0.04f);
+                            int sSurf = ((i + k) % 3 == 0) ? RealLook.StonyDirt : RealLook.StoneBlock;
+                            SetWallSurf(wallBuilder, sSurf, 0.58f, false, 0.26f);
+                            Color sc = stoneCols[ModHash(bSeed + k * 29, stoneCols.Length)];
+                            GreenWorldMeshes.AddChippedStoneBlock(wallBuilder,
+                                new Vector3(sp.x, groundY, sp.z), fwd,
+                                halfWidth: 0.38f, height: Mathf.Max(0.42f, midJoinY - groundY + 0.04f),
+                                halfLength: segLen * 0.255f, topTaper: 0.91f,
+                                sideCol: sc, topCol: Palette.Lighter(sc, 0.06f), baseAOCol: mossAO, seed: bSeed + k * 17);
+                        }
+
+                        // Upper course: 2 staggered chipped stones
+                        for (int k = 0; k < 2; k++)
+                        {
+                            float t = k == 0 ? 0.42f : 0.92f;
+                            Vector3 sp = Vector3.Lerp(p0, p1, t) + outDir * (0.40f + (SceneryNoise.Hash(bSeed, k + 5, 11) - 0.5f) * 0.04f);
+                            float hVar = (SceneryNoise.Hash(bSeed, k + 9, 19) - 0.5f) * 0.06f;
+                            SetWallSurf(wallBuilder, RealLook.StoneBlock, 0.58f, false, 0.14f);
+                            Color sc = stoneCols[ModHash(bSeed + 53 + k * 37, stoneCols.Length)];
+                            GreenWorldMeshes.AddChippedStoneBlock(wallBuilder,
+                                new Vector3(sp.x, midJoinY, sp.z), fwd,
+                                halfWidth: 0.35f, height: Mathf.Max(0.24f, upperTopY - midJoinY + hVar),
+                                halfLength: segLen * 0.25f, topTaper: 0.88f,
+                                sideCol: sc, topCol: Palette.Lighter(sc, 0.08f), baseAOCol: Palette.Darker(sc, 0.30f), seed: bSeed + 41 + k * 23);
+                        }
+
+                        // Upright mossy coping stones along the ridge (MossyRock)!
+                        SetWallSurf(wallBuilder, RealLook.MossyRock, 0.60f, false, 0.08f);
+                        for (int k = 0; k < 2; k++)
+                        {
+                            float t = k == 0 ? 0.24f : 0.74f;
+                            Vector3 cp = Vector3.Lerp(p0, p1, t) + outDir * 0.40f;
+                            float ch = 0.26f + (SceneryNoise.Hash(bSeed, k + 15, 31) - 0.5f) * 0.07f;
+                            Color cc = mossCaps[ModHash(bSeed + 71 + k * 19, mossCaps.Length)];
+                            GreenWorldMeshes.AddChippedStoneBlock(wallBuilder,
+                                new Vector3(cp.x, upperTopY - 0.03f, cp.z), fwd,
+                                halfWidth: 0.32f, height: ch, halfLength: segLen * 0.23f, topTaper: 0.74f,
+                                sideCol: cc, topCol: Palette.Lighter(cc, 0.10f), baseAOCol: Palette.Darker(cc, 0.30f), seed: bSeed + 89 + k * 31);
+                        }
+                    }
+                    else
+                    {
+                        // Open meadow stretch: low mossy stone kerb + rustic oak posts & post-and-wire / timber top rail!
+                        Vector3 curbPos = mid + outDir * 0.36f;
+                        float groundY = Mathf.Min(mid.y, field.SampleVisualY(curbPos.x, curbPos.z)) - 0.24f;
+                        SetWallSurf(wallBuilder, RealLook.MossyRock, 0.58f, false, 0.24f);
+                        Color sc = stoneCols[ModHash(bSeed, stoneCols.Length)];
+                        GreenWorldMeshes.AddChippedStoneBlock(wallBuilder,
+                            new Vector3(curbPos.x, groundY, curbPos.z), fwd,
+                            halfWidth: 0.28f, height: Mathf.Max(0.32f, mid.y + 0.26f - groundY),
+                            halfLength: segLen * 0.49f, topTaper: 0.80f,
+                            sideCol: sc, topCol: mossCaps[0], baseAOCol: mossAO, seed: bSeed + 7);
+
+                        // Top timber rail + 2 taut sagging steel wire strands (post-and-wire English fence)!
+                        Vector3 w0 = p0 + outDir * 0.44f;
+                        Vector3 w1 = p1 + outDir * 0.44f;
+                        Vector3 wMid = (w0 + w1) * 0.5f;
+                        SetWallSurf(wallBuilder, RealLook.Planks, 0.50f, false, 0.12f);
+                        GreenWorldMeshes.AddOrientedBeam(wallBuilder,
+                            new Vector3(w0.x, p0.y + 0.88f, w0.z),
+                            new Vector3(w1.x, p1.y + 0.88f, w1.z),
+                            0.044f, 0.058f, barkDark, woodMid, Vector3.up);
+
+                        SetWallSurf(wallBuilder, RealLook.RustMetal, 0.55f, false, 0.18f);
+                        float[] wireYs = { 0.44f, 0.66f };
+                        for (int wr = 0; wr < 2; wr++)
+                        {
+                            float wy0 = p0.y + wireYs[wr];
+                            float wy1 = p1.y + wireYs[wr];
+                            float wyM = (wy0 + wy1) * 0.5f - 0.032f;
+                            GreenWorldMeshes.AddOrientedBeam(wallBuilder, new Vector3(w0.x, wy0, w0.z), new Vector3(wMid.x, wyM, wMid.z), 0.014f, 0.014f, wireDark, wireDark, Vector3.up);
+                            GreenWorldMeshes.AddOrientedBeam(wallBuilder, new Vector3(wMid.x, wyM, wMid.z), new Vector3(w1.x, wy1, w1.z), 0.014f, 0.014f, wireDark, wireDark, Vector3.up);
+                        }
+
+                        if ((i & 1) == 0)
+                        {
+                            Vector3 postPos = p0 + outDir * 0.44f;
+                            float lean = (SceneryNoise.Hash(bSeed, 4, 23) - 0.5f) * 0.06f;
+                            float postTopY = p0.y + 1.06f + (SceneryNoise.Hash(bSeed, 8, 29) - 0.5f) * 0.07f;
+                            SetWallSurf(wallBuilder, RealLook.Bark, 0.54f, false, 0.22f);
+                            GreenWorldMeshes.AddOrientedBeam(wallBuilder,
+                                new Vector3(postPos.x, groundY, postPos.z),
+                                new Vector3(postPos.x + outDir.x * lean, postTopY, postPos.z + outDir.z * lean),
+                                0.095f, 0.095f, barkDark, barkMid, Vector3.up);
+                        }
+                    }
+                }
+            }
+
+            SetWallSurf(wallBuilder, 0);
+            if (wallBuilder.TriangleCount > 0)
+            {
+                PlaceSceneryMesh("MeadowStoneWall", shadowTr, wallBuilder.ToMesh("MeadowStoneWall"), mat,
+                    Vector3.zero, Quaternion.identity, Vector3.one, castShadows: true);
+            }
+        }
+
+        /// <summary>Real-look Pine Hollow log-rail roadside barrier with PineBark guard logs, Bark posts &amp; MossyRock edging stones.</summary>
+        static void BuildForestLogWallsReal(Transform sceneryRoot, Transform shadowTr, Material mat,
+                                            float half, List<Vector3> centers, List<Vector3> rights,
+                                            TrackField field, int worldSeed)
+        {
+            int n = centers.Count;
+            Vector3[] leftLine = ExtractWallPolyline(sceneryRoot, "Wall_L", centers, rights, -(half + 2.0f));
+            Vector3[] rightLine = ExtractWallPolyline(sceneryRoot, "Wall_R", centers, rights, half + 2.0f);
+
+            var builder = new SceneryMeshBuilder();
+            Color barkDark  = new Color(0.18f, 0.13f, 0.09f);
+            Color barkMid   = new Color(0.36f, 0.27f, 0.18f);
+            Color barkSun   = new Color(0.47f, 0.36f, 0.24f);
+            Color sawnTop   = new Color(0.68f, 0.55f, 0.36f);
+            Color mossStone = new Color(0.30f, 0.40f, 0.22f);
+            Color rockGrey  = new Color(0.41f, 0.42f, 0.39f);
+
+            for (int sideIdx = 0; sideIdx < 2; sideIdx++)
+            {
+                int sideSign = sideIdx == 0 ? -1 : 1;
+                Vector3[] line = sideIdx == 0 ? leftLine : rightLine;
+
+                for (int i = 0; i < n; i++)
+                {
+                    int iNext = (i + 1) % n;
+                    Vector3 p0 = line[i];
+                    Vector3 p1 = line[iNext];
+                    Vector3 seg = p1 - p0;
+                    float segLen = new Vector2(seg.x, seg.z).magnitude;
+                    if (segLen < 0.75f) continue;
+
+                    Vector3 fwd = new Vector3(seg.x, 0f, seg.z) / segLen;
+                    Vector3 mid = (p0 + p1) * 0.5f;
+                    Vector3 outDir = OutwardDir(mid, centers[i], rights[i], sideSign);
+                    int bSeed = worldSeed + sideIdx * 10007 + i * 73;
+
+                    Vector3 aPos = p0 + outDir * 0.42f;
+                    Vector3 bPos = p1 + outDir * 0.42f;
+
+                    // Lower damp bumper log + upper pine guard log (PineBark)
+                    SetWallSurf(builder, RealLook.PineBark, 0.56f, false, 0.28f);
+                    GreenWorldMeshes.AddOrientedBeam(builder,
+                        new Vector3(aPos.x, p0.y + 0.28f, aPos.z),
+                        new Vector3(bPos.x, p1.y + 0.28f, bPos.z),
+                        0.155f, 0.145f, barkDark, barkMid, Vector3.up);
+                    SetWallSurf(builder, RealLook.PineBark, 0.56f, false, 0.12f);
+                    GreenWorldMeshes.AddOrientedBeam(builder,
+                        new Vector3(aPos.x, p0.y + 0.84f, aPos.z),
+                        new Vector3(bPos.x, p1.y + 0.84f, bPos.z),
+                        0.140f, 0.135f, barkDark, barkSun, Vector3.up);
+
+                    // Vertical bark-clad timber post every 2 waypoints with pale sawn top cap!
+                    if ((i & 1) == 0)
+                    {
+                        float pGroundY = Mathf.Min(p0.y, field.SampleVisualY(aPos.x, aPos.z)) - 0.35f;
+                        float hVar = (SceneryNoise.Hash(bSeed, 7, 13) - 0.5f) * 0.10f;
+                        float topY = p0.y + 1.18f + hVar;
+                        SetWallSurf(builder, RealLook.Bark, 0.55f, false, 0.22f);
+                        builder.AddStoneBlock(
+                            new Vector3(aPos.x, pGroundY, aPos.z), fwd,
+                            halfWidth: 0.20f, height: Mathf.Max(1.0f, topY - pGroundY - 0.04f),
+                            halfLength: 0.20f, topTaper: 0.90f,
+                            sideCol: barkMid, topCol: sawnTop, baseAOCol: barkDark);
+                        SetWallSurf(builder, RealLook.Planks, 0.42f, false, 0.06f);
+                        builder.AddStoneBlock(
+                            new Vector3(aPos.x, topY - 0.05f, aPos.z), fwd,
+                            halfWidth: 0.18f, height: 0.05f, halfLength: 0.18f, topTaper: 0.96f,
+                            sideCol: barkMid, topCol: sawnTop, baseAOCol: barkMid);
+                    }
+
+                    // Mossy woodland edging boulders tucked behind the log rail.
+                    if ((i % 5 == 0) && SceneryNoise.Hash(bSeed, 3, 17) > 0.35f)
+                    {
+                        Vector3 sp = mid + outDir * 0.98f;
+                        float sy = field.SampleVisualY(sp.x, sp.z) - 0.12f;
+                        SetWallSurf(builder, RealLook.MossyRock, 0.60f, false, 0.18f);
+                        builder.AddEdgingStone(new Vector3(sp.x, sy, sp.z), fwd,
+                            rx: 0.46f, height: 0.44f, rz: 0.66f,
+                            baseCol: rockGrey, topCol: mossStone, shadowCol: barkDark, seed: bSeed);
+                    }
+                }
+            }
+
+            SetWallSurf(builder, 0);
+            if (builder.TriangleCount > 0)
+            {
+                PlaceSceneryMesh("ForestLogRail", shadowTr, builder.ToMesh("ForestLogRail"), mat,
+                    Vector3.zero, Quaternion.identity, Vector3.one, castShadows: true);
+            }
+        }
+
+        /// <summary>
+        /// Real-look Croc Creek bayou boardwalk wall: individual weathered deck planks (Planks),
+        /// sagging timber rails, waterlogged Bark pilings with dark wet lower bases, iron bolts
+        /// (RustMetal), and identical hanging moss Random sequence to classic.
+        /// </summary>
+        static void BuildSwampBoardwalkWallsReal(Transform sceneryRoot, Transform shadowTr, Transform detailTr,
+                                                 Material mat, float half, List<Vector3> centers, List<Vector3> rights,
+                                                 TrackField field, int worldSeed)
+        {
+            int n = centers.Count;
+            Vector3[] leftLine = ExtractWallPolyline(sceneryRoot, "Wall_L", centers, rights, -(half + 2.0f));
+            Vector3[] rightLine = ExtractWallPolyline(sceneryRoot, "Wall_R", centers, rights, half + 2.0f);
+
+            var builder = new SceneryMeshBuilder();
+            Color wetPost   = new Color(0.13f, 0.11f, 0.08f);
+            Color plankMid  = new Color(0.35f, 0.30f, 0.22f);
+            Color plankSun  = new Color(0.47f, 0.41f, 0.31f);
+            Color mossPlank = new Color(0.28f, 0.36f, 0.19f);
+            Color ironDark  = new Color(0.19f, 0.16f, 0.13f);
+
+            for (int sideIdx = 0; sideIdx < 2; sideIdx++)
+            {
+                int sideSign = sideIdx == 0 ? -1 : 1;
+                Vector3[] line = sideIdx == 0 ? leftLine : rightLine;
+
+                for (int i = 0; i < n; i++)
+                {
+                    int iNext = (i + 1) % n;
+                    Vector3 p0 = line[i];
+                    Vector3 p1 = line[iNext];
+                    Vector3 seg = p1 - p0;
+                    float segLen = new Vector2(seg.x, seg.z).magnitude;
+                    if (segLen < 0.75f) continue;
+
+                    Vector3 fwd = new Vector3(seg.x, 0f, seg.z) / segLen;
+                    Vector3 mid = (p0 + p1) * 0.5f;
+                    Vector3 outDir = OutwardDir(mid, centers[i], rights[i], sideSign);
+                    int bSeed = worldSeed + sideIdx * 10007 + i * 67;
+
+                    // Individual weathered boardwalk deck planks outside the guardrail (2 separate boards per segment).
+                    for (int k = 0; k < 2; k++)
+                    {
+                        float t = k == 0 ? 0.25f : 0.75f;
+                        Vector3 dp = Vector3.Lerp(p0, p1, t) + outDir * (0.62f + (SceneryNoise.Hash(bSeed, k, 5) - 0.5f) * 0.06f);
+                        float jy = (SceneryNoise.Hash(bSeed, k + 3, 13) - 0.5f) * 0.025f;
+                        bool mossy = ((i + k) % 4 == 0);
+                        Color topC = mossy ? Color.Lerp(plankSun, mossPlank, 0.38f) : plankSun;
+                        SetWallSurf(builder, RealLook.Planks, 0.50f, false, mossy ? 0.20f : 0.12f);
+                        builder.AddStoneBlock(
+                            new Vector3(dp.x, mid.y + 0.06f + jy, dp.z), fwd,
+                            halfWidth: 0.45f, height: 0.14f, halfLength: segLen * 0.24f, topTaper: 1.0f,
+                            sideCol: plankMid, topCol: topC, baseAOCol: wetPost);
+                    }
+
+                    // Twin slightly sagging weathered timber guardrails
+                    Vector3 rA = p0 + outDir * 0.36f;
+                    Vector3 rB = p1 + outDir * 0.36f;
+                    Vector3 rM = (rA + rB) * 0.5f;
+                    SetWallSurf(builder, RealLook.Planks, 0.50f, false, 0.14f);
+                    GreenWorldMeshes.AddOrientedBeam(builder, new Vector3(rA.x, p0.y + 0.94f, rA.z), new Vector3(rM.x, mid.y + 0.90f, rM.z), 0.072f, 0.068f, wetPost, plankSun, Vector3.up);
+                    GreenWorldMeshes.AddOrientedBeam(builder, new Vector3(rM.x, mid.y + 0.90f, rM.z), new Vector3(rB.x, p1.y + 0.94f, rB.z), 0.072f, 0.068f, wetPost, plankSun, Vector3.up);
+                    GreenWorldMeshes.AddOrientedBeam(builder, new Vector3(rA.x, p0.y + 0.50f, rA.z), new Vector3(rB.x, p1.y + 0.50f, rB.z), 0.064f, 0.056f, wetPost, plankMid, Vector3.up);
+
+                    // Waterlogged dark-base bark pilings every 2 waypoints + iron bracket + hanging moss!
+                    if ((i & 1) == 0)
+                    {
+                        Vector3 postPos = p0 + outDir * 0.36f;
+                        float pGroundY = Mathf.Min(p0.y, field.SampleVisualY(postPos.x, postPos.z)) - 0.65f;
+                        float hVar = (SceneryNoise.Hash(bSeed, 3, 11) - 0.5f) * 0.16f;
+                        float postTopY = p0.y + 1.24f + hVar;
+                        Color topC = (i % 4 == 0) ? Color.Lerp(plankSun, mossPlank, 0.35f) : plankSun;
+
+                        SetWallSurf(builder, RealLook.Bark, 0.54f, false, 0.42f);
+                        builder.AddStoneBlock(
+                            new Vector3(postPos.x, pGroundY, postPos.z), fwd,
+                            halfWidth: 0.15f, height: Mathf.Max(0.4f, p0.y + 0.35f - pGroundY),
+                            halfLength: 0.15f, topTaper: 0.94f,
+                            sideCol: wetPost, topCol: plankMid, baseAOCol: wetPost);
+                        SetWallSurf(builder, RealLook.Bark, 0.54f, false, 0.16f);
+                        builder.AddStoneBlock(
+                            new Vector3(postPos.x, p0.y + 0.32f, postPos.z), fwd,
+                            halfWidth: 0.14f, height: Mathf.Max(0.5f, postTopY - (p0.y + 0.32f)),
+                            halfLength: 0.14f, topTaper: 0.88f,
+                            sideCol: plankMid, topCol: topC, baseAOCol: wetPost);
+
+                        // Rusted iron rail clamp plate
+                        SetWallSurf(builder, RealLook.RustMetal, 0.55f, false, 0.24f);
+                        builder.AddStoneBlock(
+                            new Vector3(postPos.x, p0.y + 0.88f, postPos.z), fwd,
+                            halfWidth: 0.165f, height: 0.10f, halfLength: 0.165f, topTaper: 1.0f,
+                            sideCol: ironDark, topCol: ironDark, baseAOCol: ironDark);
+
+                        // Exact same condition & Random call as classic so UnityEngine.Random sequence never drifts!
+                        if ((i % 8 == 0) && SceneryNoise.Hash(bSeed, 11, 29) > 0.28f)
+                        {
+                            Vector3 mossPos = postPos + outDir * 0.18f;
+                            mossPos.y = postTopY - 0.10f;
+                            PlaceSceneryMesh("HangingMoss", detailTr, GreenWorldMeshes.HangingMossCurtain((i / 8) & 1),
+                                mat, mossPos, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f),
+                                Vector3.one * 0.56f, castShadows: false);
+                        }
+                    }
+                }
+            }
+
+            SetWallSurf(builder, 0);
+            if (builder.TriangleCount > 0)
+            {
+                PlaceSceneryMesh("SwampBoardwalkRail", shadowTr, builder.ToMesh("SwampBoardwalkRail"), mat,
+                    Vector3.zero, Quaternion.identity, Vector3.one, castShadows: true);
+            }
+        }
+
+        // =====================================================================================
+        //  REAL-LOOK WORLD STORYTELLING DETAILS & VERGE SCATTER
+        //  All use their own System.Random, add ZERO colliders, and stay strictly clear of road!
+        // =====================================================================================
+
+        static void AddOrganicGroundMat(SceneryMeshBuilder b, Vector3 center, float rx, float rz, float yawRad,
+                                        float liftY, float dropEdgeY, int surf, float surfTint, float shade,
+                                        Color centerCol, Color edgeCol, TrackField field, int seed)
+        {
+            const int segs = 9;
+            float cosY = Mathf.Cos(yawRad);
+            float sinY = Mathf.Sin(yawRad);
+            var mid = new Vector3[segs];
+            var rim = new Vector3[segs];
+
+            Vector3 cPt = new Vector3(center.x, field.SampleVisualY(center.x, center.z) + liftY, center.z);
+            for (int j = 0; j < segs; j++)
+            {
+                float a = (j / (float)segs) * (Mathf.PI * 2f);
+                float wob = 0.80f + 0.38f * SceneryNoise.Hash(j, seed, 13);
+                float lxM = Mathf.Cos(a) * rx * 0.58f * wob;
+                float lzM = Mathf.Sin(a) * rz * 0.58f * wob;
+                float lxR = Mathf.Cos(a) * rx * wob;
+                float lzR = Mathf.Sin(a) * rz * wob;
+
+                float mx = center.x + lxM * cosY - lzM * sinY;
+                float mz = center.z + lxM * sinY + lzM * cosY;
+                float ox = center.x + lxR * cosY - lzR * sinY;
+                float oz = center.z + lxR * sinY + lzR * cosY;
+
+                mid[j] = new Vector3(mx, field.SampleVisualY(mx, mz) + liftY * 0.82f, mz);
+                rim[j] = new Vector3(ox, field.SampleVisualY(ox, oz) + dropEdgeY, oz);
+            }
+
+            SetWallSurf(b, surf, surfTint, false, shade);
+            for (int j = 0; j < segs; j++)
+            {
+                int jn = (j + 1) % segs;
+                b.AddFlatTriangle(cPt, mid[jn], mid[j], centerCol, centerCol, centerCol, normalUpBias: 0.75f);
+                b.AddFlatQuad(mid[j], mid[jn], rim[jn], rim[j], centerCol, centerCol, edgeCol, edgeCol, normalUpBias: 0.65f);
+            }
+        }
+
+        static void PlaceMeadowRealDetails(Transform root, Transform shadowTr, Transform detailTr, Material mat,
+                                           TrackDefinition def, float half, List<Vector3> centers, List<Vector3> rights,
+                                           TrackField field, List<GreenWorldLayout.PondSite> ponds,
+                                           GreenWorldLayout.MeadowLanePath lane, List<PlacedFootprint> placed,
+                                           int layoutSeed)
+        {
+            int n = centers.Count;
+            bool isBest = LookSettings.Current == LookTier.Best;
+            bool isDirtTrack = def != null && (def.Surface == SurfaceType.Dirt
+                || string.Equals(def.Name, "Dirt Rally", System.StringComparison.OrdinalIgnoreCase)
+                || string.Equals(def.Name, "Iron Valley", System.StringComparison.OrdinalIgnoreCase));
+
+            var rng = new System.Random(layoutSeed ^ 0x2A71);
+
+            // 1. Single natural roadside verge scatter right behind the kerb/wall (mostly grass & weeds, minimal pink!).
+            if (isDirtTrack)
+            {
+                RealPlants.Scatter(root, def, centers, rights,
+                    from: 1.1f, to: 5.2f,
+                    kinds: new[] { RealPlants.CardDryGrass, RealPlants.CardGrass, RealPlants.CardLongGrass, RealPlants.CardBroadWeed },
+                    perMetre: isBest ? 1.65f : 0.90f,
+                    tint: new Color(0.90f, 0.89f, 0.72f),
+                    groundY: p => (IsInsideAnyPond(ponds, p.x, p.z, 1.5f) || IsNearLane(lane, p.x, p.z, 1.8f))
+                        ? float.NaN : field.SampleVisualY(p.x, p.z));
+            }
+            else
+            {
+                RealPlants.Scatter(root, def, centers, rights,
+                    from: 0.9f, to: 4.4f,
+                    kinds: new[] { RealPlants.CardGrass, RealPlants.CardLongGrass, RealPlants.CardGrass, RealPlants.CardBroadWeed, RealPlants.CardFlowers },
+                    perMetre: isBest ? 1.75f : 0.95f,
+                    tint: new Color(0.90f, 0.96f, 0.79f),
+                    groundY: p => (IsInsideAnyPond(ponds, p.x, p.z, 1.5f) || IsNearLane(lane, p.x, p.z, 1.8f))
+                        ? float.NaN : field.SampleVisualY(p.x, p.z));
+            }
+
+            const float slopePad = 78f;
+            float minX = field.TrackMin.x - slopePad;
+            float maxX = field.TrackMax.x + slopePad;
+            float minZ = field.TrackMin.z - slopePad;
+            float maxZ = field.TrackMax.z + slopePad;
+            const int grid = 4;
+            float invSpanX = 1f / Mathf.Max(1f, maxX - minX);
+            float invSpanZ = 1f / Mathf.Max(1f, maxZ - minZ);
+
+            var patchLeafCells = new SceneryMeshBuilder[grid * grid];
+            var groundMatCells = new SceneryMeshBuilder[grid * grid];
+            var microBaker = new SpatialChunkBaker(minX, maxX, minZ, maxZ, grid: grid);
+            var hedgeJoinBaker = new SpatialChunkBaker(minX, maxX, minZ, maxZ, grid: grid);
+
+            // 1B. Extend paddock hedgerow lines right down to JOIN roadside fences, walls & trees!
+            {
+                float cosA = GreenWorldLayout.MeadowPaddockCos;
+                float sinA = GreenWorldLayout.MeadowPaddockSin;
+                float cellW = GreenWorldLayout.MeadowPaddockW;
+                float cellH = GreenWorldLayout.MeadowPaddockH;
+                float rMinX = float.MaxValue, rMaxX = float.MinValue;
+                float rMinZ = float.MaxValue, rMaxZ = float.MinValue;
+                Vector2[] bC = { new Vector2(minX, minZ), new Vector2(maxX, minZ), new Vector2(maxX, maxZ), new Vector2(minX, maxZ) };
+                for (int c = 0; c < 4; c++)
+                {
+                    float rx = bC[c].x * cosA - bC[c].y * sinA;
+                    float rz = bC[c].x * sinA + bC[c].y * cosA;
+                    if (rx < rMinX) rMinX = rx; if (rx > rMaxX) rMaxX = rx;
+                    if (rz < rMinZ) rMinZ = rz; if (rz > rMaxZ) rMaxZ = rz;
+                }
+                int ixMin = Mathf.FloorToInt(rMinX / cellW);
+                int ixMax = Mathf.CeilToInt(rMaxX / cellW);
+                int izMin = Mathf.FloorToInt(rMinZ / cellH);
+                int izMax = Mathf.CeilToInt(rMaxZ / cellH);
+                Vector3 dirAlongZ = new Vector3(sinA, 0f, cosA).normalized;
+                Vector3 dirAlongX = new Vector3(cosA, 0f, -sinA).normalized;
+                Quaternion rotZ = Quaternion.LookRotation(dirAlongZ, Vector3.up);
+                Quaternion rotX = Quaternion.LookRotation(dirAlongX, Vector3.up);
+                float bay = FoliageMeshes.MeadowHedgeBayLength;
+
+                for (int axis = 0; axis < 2; axis++)
+                {
+                    int iStart = axis == 0 ? ixMin : izMin;
+                    int iEnd   = axis == 0 ? ixMax : izMax;
+                    float rStart = axis == 0 ? rMinZ : rMinX;
+                    float rEnd   = axis == 0 ? rMaxZ : rMaxX;
+                    Vector3 dir = axis == 0 ? dirAlongZ : dirAlongX;
+                    Quaternion rot = axis == 0 ? rotZ : rotX;
+
+                    for (int lineIdx = iStart; lineIdx <= iEnd; lineIdx++)
+                    {
+                        float fixedCoord = lineIdx * (axis == 0 ? cellW : cellH);
+                        int segIdx = 0;
+                        for (float along = rStart; along < rEnd; along += bay)
+                        {
+                            segIdx++;
+                            float rx = axis == 0 ? fixedCoord : along;
+                            float rz = axis == 0 ? along : fixedCoord;
+                            float wx = rx * cosA + rz * sinA;
+                            float wz = -rx * sinA + rz * cosA;
+                            Vector3 p = new Vector3(wx, 0f, wz);
+                            Vector3 pMid = p + dir * (bay * 0.5f);
+
+                            float dist, baseY;
+                            int nearWp;
+                            field.QueryTrack(pMid.x, pMid.z, out dist, out baseY, out nearWp);
+                            if (dist < half + 3.4f || dist > half + 12.6f) continue;
+                            if (!field.IsClearOfRoad(p, half + 3.2f) || !field.IsClearOfRoad(pMid, half + 3.2f)) continue;
+                            if (!field.IsClearOfShortcut(pMid, 7.5f)) continue;
+                            if (IsInsideAnyPond(ponds, pMid.x, pMid.z, 4.5f) || IsNearLane(lane, pMid.x, pMid.z, 5.0f)) continue;
+                            if (!HasSpace(placed, pMid.x, pMid.z, 2.0f)) continue;
+
+                            p.y = field.SampleVisualY(p.x, p.z);
+                            float yScale = 0.88f + 0.22f * SceneryNoise.Hash(lineIdx * 31 + segIdx, 13, layoutSeed);
+                            hedgeJoinBaker.Add(FoliageMeshes.MeadowHedgerowBay((segIdx + lineIdx) % 3),
+                                p, rot, new Vector3(0.96f, yScale, 1.0f), normalUpBias: 0.35f);
+                            if (dist < half + 7.2f)
+                            {
+                                Vector3 bp = pMid;
+                                bp.y = field.SampleVisualY(bp.x, bp.z);
+                                hedgeJoinBaker.Add(FoliageMeshes.GreenBush((lineIdx + segIdx) & 3),
+                                    bp, Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f),
+                                    Vector3.one * SceneryNoise.Range(rng, 0.95f, 1.32f), normalUpBias: 0.35f);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 1C. Grouped hedgerow & bramble bushes nestled right along the roadside stone walls & fences!
+            int thicketStep = isBest ? Mathf.Max(14, n / 20) : Mathf.Max(20, n / 13);
+            for (int i = 7; i < n; i += thicketStep)
+            {
+                int side = ((i / thicketStep) & 1) == 0 ? -1 : 1;
+                int clusterSize = rng.Next(2, 4);
+                Vector3 fwd = centers[(i + 1) % n] - centers[i];
+                fwd.y = 0f;
+                if (fwd.sqrMagnitude < 0.01f) fwd = Vector3.forward;
+                fwd.Normalize();
+
+                for (int b = 0; b < clusterSize; b++)
+                {
+                    Vector3 bp = centers[i] + fwd * ((b - 1f) * SceneryNoise.Range(rng, 1.6f, 2.7f))
+                               + rights[i] * (side * (half + SceneryNoise.Range(rng, 3.2f, 5.2f)));
+                    if (!field.IsClearOfRoad(bp, half + 3.1f) || !field.IsClearOfShortcut(bp, 5.5f)) continue;
+                    if (IsInsideAnyPond(ponds, bp.x, bp.z, 2.5f) || IsNearLane(lane, bp.x, bp.z, 3.5f)) continue;
+                    bp.y = field.SampleVisualY(bp.x, bp.z);
+                    bool hawthorn = !isDirtTrack && (b == 1) && (rng.Next(3) == 0);
+                    Mesh bMesh = hawthorn ? FoliageMeshes.FloweringBush(2) : FoliageMeshes.GreenBush(rng.Next(4));
+                    hedgeJoinBaker.Add(bMesh, bp, Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f),
+                        Vector3.one * SceneryNoise.Range(rng, 0.85f, 1.30f), normalUpBias: 0.35f);
+                }
+            }
+            hedgeJoinBaker.Emit("MeadowWallBushesAndJoins", root, mat, castShadows: false);
+
+            // 1D. Natural grouped slope ecology (3-8 m wide patches): tall grass & flower drifts, clover mats,
+            //     sheep-grazed short grass clearings, molehills, half-buried field stones & worn sheep paths!
+            Color[] driftFlowerTints =
+            {
+                new Color(0.95f, 0.89f, 0.56f),
+                new Color(0.94f, 0.95f, 0.85f),
+                new Color(0.89f, 0.85f, 0.86f)
+            };
+            Color tallGrassTint = isDirtTrack ? new Color(0.88f, 0.87f, 0.68f) : new Color(0.88f, 0.95f, 0.76f);
+            Color cloverCenter  = new Color(0.28f, 0.43f, 0.19f);
+            Color cloverEdge    = new Color(0.36f, 0.47f, 0.23f);
+            Color grazedCenter  = isDirtTrack ? new Color(0.54f, 0.53f, 0.35f) : new Color(0.49f, 0.56f, 0.33f);
+            Color grazedEdge    = new Color(0.40f, 0.49f, 0.27f);
+
+            int patchCount = isBest ? 62 : 36;
+            int patchWpStep = Mathf.Max(4, n / Mathf.Max(1, patchCount / 2));
+            int patchIdx = 0;
+
+            for (int i = 4; i < n; i += patchWpStep)
+            {
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    patchIdx++;
+                    float lat = rng.NextDouble() < 0.65
+                        ? SceneryNoise.Range(rng, 5.2f, 28.0f)
+                        : SceneryNoise.Range(rng, 28.0f, 66.0f);
+                    Vector3 anchor = centers[i] + rights[i] * (side * (half + lat));
+                    if (!field.IsClearOfRoad(anchor, half + 4.8f) || !field.IsClearOfShortcut(anchor, 7.0f)) continue;
+                    if (IsInsideAnyPond(ponds, anchor.x, anchor.z, 4.5f) || IsNearLane(lane, anchor.x, anchor.z, 5.0f)) continue;
+                    if (!HasFarmCropClearance(placed, anchor.x, anchor.z)) continue;
+
+                    int cx = Mathf.Clamp(Mathf.FloorToInt((anchor.x - minX) * invSpanX * grid), 0, grid - 1);
+                    int cz = Mathf.Clamp(Mathf.FloorToInt((anchor.z - minZ) * invSpanZ * grid), 0, grid - 1);
+                    int cellIdx = cz * grid + cx;
+
+                    float patchW = SceneryNoise.Range(rng, 3.2f, 7.8f);
+                    float patchR = patchW * 0.5f;
+                    float aspect = SceneryNoise.Range(rng, 0.65f, 1.35f);
+                    float yaw = SceneryNoise.Range(rng, 0f, Mathf.PI * 2f);
+                    float cosY = Mathf.Cos(yaw);
+                    float sinY = Mathf.Sin(yaw);
+
+                    int ecoType = patchIdx % 4;
+                    if (ecoType <= 1)
+                    {
+                        SceneryMeshBuilder lb = patchLeafCells[cellIdx];
+                        if (lb == null) { lb = new SceneryMeshBuilder(); patchLeafCells[cellIdx] = lb; }
+
+                        int cards = isBest ? rng.Next(11, 18) : rng.Next(7, 12);
+                        Color driftFlower = driftFlowerTints[patchIdx % driftFlowerTints.Length];
+                        bool flowerDrift = !isDirtTrack && (ecoType == 0);
+
+                        for (int c = 0; c < cards; c++)
+                        {
+                            float a = SceneryNoise.Range(rng, 0f, Mathf.PI * 2f);
+                            float rFrac = Mathf.Sqrt((float)rng.NextDouble());
+                            float lx = Mathf.Cos(a) * patchR * rFrac;
+                            float lz = Mathf.Sin(a) * patchR * aspect * rFrac;
+                            float wx = anchor.x + lx * cosY - lz * sinY;
+                            float wz = anchor.z + lx * sinY + lz * cosY;
+                            Vector3 probe = new Vector3(wx, 0f, wz);
+                            if (!field.IsClearOfRoad(probe, half + 3.4f) || IsInsideAnyPond(ponds, wx, wz, 2.0f)) continue;
+
+                            float gy = field.SampleVisualY(wx, wz);
+                            Vector3 foot = new Vector3(wx, gy - 0.04f, wz);
+                            float coreBoost = Mathf.Lerp(1.12f, 0.72f, rFrac);
+                            float az = SceneryNoise.Range(rng, 0f, Mathf.PI * 2f);
+                            Vector3 sideDir = new Vector3(Mathf.Cos(az), 0f, Mathf.Sin(az));
+
+                            int cardKind;
+                            Color cardTint;
+                            float cardH;
+                            if (flowerDrift && (c % 3 == 0))
+                            {
+                                cardKind = RealPlants.CardFlowers;
+                                cardTint = SceneryNoise.JitterColor(driftFlower, 0.04f, rng);
+                                cardH = SceneryNoise.Range(rng, 0.48f, 0.78f) * coreBoost;
+                            }
+                            else if (c % 4 == 1)
+                            {
+                                cardKind = RealPlants.CardBroadWeed;
+                                cardTint = SceneryNoise.JitterColor(tallGrassTint, 0.05f, rng);
+                                cardH = SceneryNoise.Range(rng, 0.40f, 0.64f) * coreBoost;
+                            }
+                            else
+                            {
+                                cardKind = isDirtTrack && (c % 2 == 0) ? RealPlants.CardDryGrass : RealPlants.CardLongGrass;
+                                cardTint = SceneryNoise.JitterColor(tallGrassTint, 0.05f, rng);
+                                cardH = SceneryNoise.Range(rng, 0.56f, 0.94f) * coreBoost;
+                            }
+                            float cardW = SceneryNoise.Range(rng, 0.75f, 1.18f) * coreBoost;
+                            Vector3 up = Vector3.up * cardH + new Vector3(-sideDir.z, 0f, sideDir.x) * SceneryNoise.Range(rng, -0.10f, 0.10f);
+                            lb.AddLeafCard(foot, up, sideDir * cardW, cardKind, cardTint,
+                                foot - Vector3.up * 8.0f, swayFoot: 0f, swayTop: 0.52f, shade: 0.10f, bend: 0);
+                        }
+                    }
+                    else if (ecoType == 2)
+                    {
+                        SceneryMeshBuilder gm = groundMatCells[cellIdx];
+                        if (gm == null) { gm = new SceneryMeshBuilder(); groundMatCells[cellIdx] = gm; }
+                        AddOrganicGroundMat(gm, anchor, patchR * 0.92f, patchR * 0.92f * aspect, yaw,
+                            liftY: 0.035f, dropEdgeY: -0.04f, surf: RealLook.Grass, surfTint: 0.45f, shade: 0.12f,
+                            centerCol: cloverCenter, edgeCol: cloverEdge, field: field, seed: layoutSeed + patchIdx * 37);
+
+                        SceneryMeshBuilder lb = patchLeafCells[cellIdx];
+                        if (lb == null) { lb = new SceneryMeshBuilder(); patchLeafCells[cellIdx] = lb; }
+                        int cloverTufts = isBest ? 6 : 4;
+                        for (int c = 0; c < cloverTufts; c++)
+                        {
+                            float a = SceneryNoise.Range(rng, 0f, Mathf.PI * 2f);
+                            float rF = SceneryNoise.Range(rng, 0.08f, 0.68f);
+                            float wx = anchor.x + Mathf.Cos(a) * patchR * rF;
+                            float wz = anchor.z + Mathf.Sin(a) * patchR * aspect * rF;
+                            float gy = field.SampleVisualY(wx, wz);
+                            Vector3 foot = new Vector3(wx, gy - 0.02f, wz);
+                            float az = SceneryNoise.Range(rng, 0f, Mathf.PI * 2f);
+                            Vector3 sDir = new Vector3(Mathf.Cos(az), 0f, Mathf.Sin(az));
+                            bool whiteClover = !isDirtTrack && (c & 1) == 0;
+                            lb.AddLeafCard(foot, Vector3.up * SceneryNoise.Range(rng, 0.24f, 0.38f), sDir * SceneryNoise.Range(rng, 0.60f, 0.88f),
+                                whiteClover ? RealPlants.CardFlowers : RealPlants.CardBroadWeed,
+                                whiteClover ? new Color(0.92f, 0.95f, 0.86f) : new Color(0.74f, 0.88f, 0.64f),
+                                foot - Vector3.up * 8.0f, swayFoot: 0f, swayTop: 0.28f, shade: 0.14f, bend: 0);
+                        }
+                    }
+                    else
+                    {
+                        SceneryMeshBuilder gm = groundMatCells[cellIdx];
+                        if (gm == null) { gm = new SceneryMeshBuilder(); groundMatCells[cellIdx] = gm; }
+                        AddOrganicGroundMat(gm, anchor, patchR * 1.10f, patchR * 1.10f * aspect, yaw,
+                            liftY: 0.028f, dropEdgeY: -0.04f, surf: RealLook.DryGrass, surfTint: 0.44f, shade: 0.10f,
+                            centerCol: grazedCenter, edgeCol: grazedEdge, field: field, seed: layoutSeed + patchIdx * 53);
+
+                        Vector3 mPos = anchor + new Vector3(SceneryNoise.Range(rng, -1.2f, 1.2f), 0f, SceneryNoise.Range(rng, -1.2f, 1.2f));
+                        mPos.y = field.SampleVisualY(mPos.x, mPos.z);
+                        microBaker.Add(GreenWorldMeshes.MeadowMolehillCluster(patchIdx & 1), mPos,
+                            Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f),
+                            Vector3.one * SceneryNoise.Range(rng, 0.85f, 1.22f), normalUpBias: 0.25f);
+
+                        if ((patchIdx & 1) == 0)
+                        {
+                            Vector3 stPos = anchor + new Vector3(SceneryNoise.Range(rng, -2.2f, 2.2f), 0f, SceneryNoise.Range(rng, -2.2f, 2.2f));
+                            if (field.IsClearOfRoad(stPos, half + 4.2f))
+                            {
+                                stPos.y = field.SampleVisualY(stPos.x, stPos.z);
+                                microBaker.Add(GreenWorldMeshes.MeadowFieldStoneCluster((patchIdx >> 1) & 1), stPos,
+                                    Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f),
+                                    Vector3.one * SceneryNoise.Range(rng, 0.85f, 1.25f), normalUpBias: 0.20f);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 1E. Worn narrow sheep paths snaking across the slopes behind the fence (0.7..0.95 m trodden dirt trails)!
+            Color sheepPathCol = new Color(0.54f, 0.45f, 0.33f);
+            Color sheepPathEdge = new Color(0.38f, 0.44f, 0.26f);
+            int pathCount = isBest ? 8 : 5;
+            int pathStep = Mathf.Max(18, n / pathCount);
+            for (int i = 10; i < n; i += pathStep)
+            {
+                int side = ((i / pathStep) & 1) == 0 ? 1 : -1;
+                Vector3 fwd = centers[(i + 1) % n] - centers[i];
+                fwd.y = 0f;
+                if (fwd.sqrMagnitude < 0.01f) fwd = Vector3.forward;
+                fwd.Normalize();
+                Vector3 outDir = rights[i] * side;
+
+                Vector3 start = centers[i] + outDir * (half + SceneryNoise.Range(rng, 6.5f, 15.0f));
+                if (!field.IsClearOfRoad(start, half + 5.5f) || IsInsideAnyPond(ponds, start.x, start.z, 5.0f)) continue;
+
+                int cx = Mathf.Clamp(Mathf.FloorToInt((start.x - minX) * invSpanX * grid), 0, grid - 1);
+                int cz = Mathf.Clamp(Mathf.FloorToInt((start.z - minZ) * invSpanZ * grid), 0, grid - 1);
+                int cellIdx = cz * grid + cx;
+                SceneryMeshBuilder gm = groundMatCells[cellIdx];
+                if (gm == null) { gm = new SceneryMeshBuilder(); groundMatCells[cellIdx] = gm; }
+
+                const int segs = 10;
+                float segLen = SceneryNoise.Range(rng, 2.4f, 3.6f);
+                Vector3 curDir = (fwd * SceneryNoise.Range(rng, 0.55f, 0.90f) + outDir * SceneryNoise.Range(rng, 0.35f, 0.85f)).normalized;
+                float phase = SceneryNoise.Range(rng, 0f, 6.28f);
+                Vector3 cur = start;
+                Vector3 prevL = Vector3.zero, prevR = Vector3.zero;
+                bool hasPrev = false;
+
+                SetWallSurf(gm, RealLook.DirtRoad, tint: 0.52f, turn: false, shade: 0.14f);
+                for (int s = 0; s <= segs; s++)
+                {
+                    if (!field.IsClearOfRoad(cur, half + 4.5f) || !field.IsClearOfShortcut(cur, 6.5f)
+                        || IsInsideAnyPond(ponds, cur.x, cur.z, 3.0f) || IsNearLane(lane, cur.x, cur.z, 3.5f))
+                        break;
+
+                    Vector3 perp = Vector3.Cross(Vector3.up, curDir).normalized;
+                    float hw = 0.42f * (0.85f + 0.30f * Mathf.Sin(s * 1.1f + phase));
+                    Vector3 pL = cur - perp * hw;
+                    Vector3 pR = cur + perp * hw;
+                    pL.y = field.SampleVisualY(pL.x, pL.z) + 0.036f;
+                    pR.y = field.SampleVisualY(pR.x, pR.z) + 0.036f;
+
+                    if (hasPrev)
+                    {
+                        Color cStart = s == 1 ? sheepPathEdge : sheepPathCol;
+                        Color cEnd   = s == segs ? sheepPathEdge : sheepPathCol;
+                        AddFarmFieldQuad(gm, prevL, pL, pR, prevR, cStart, cEnd, cEnd, cStart, uvScale: 1.0f);
+                    }
+                    prevL = pL; prevR = pR; hasPrev = true;
+
+                    float turn = Mathf.Sin(s * 0.72f + phase) * 18f;
+                    curDir = (Quaternion.Euler(0f, turn, 0f) * curDir).normalized;
+                    cur += curDir * segLen;
+                }
+
+                Vector3 stoneP = start + outDir * 1.4f;
+                if (field.IsClearOfRoad(stoneP, half + 4.8f))
+                {
+                    stoneP.y = field.SampleVisualY(stoneP.x, stoneP.z);
+                    microBaker.Add(GreenWorldMeshes.MeadowFieldStoneCluster(i & 1), stoneP,
+                        Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f), Vector3.one, normalUpBias: 0.20f);
+                }
+            }
+
+            // Emit LODGroup-culled tall-grass/flower patch chunks & slope ground/micro chunks!
+            var patchRoot = Build.Empty("MeadowReal_Patches", root).transform;
+            Material leafMat = RealLook.Leaves();
+            float patchCullDist = isBest ? 78f : 46f;
+            for (int cz = 0; cz < grid; cz++)
+            {
+                for (int cx = 0; cx < grid; cx++)
+                {
+                    int idx = cz * grid + cx;
+                    SceneryMeshBuilder lb = patchLeafCells[idx];
+                    if (lb != null && lb.TriangleCount > 0)
+                    {
+                        Mesh lm = lb.ToMesh("MeadowPatch_" + cx + "_" + cz);
+                        Mesh leafOnly = ExtractSingleSubmeshLeaves(lm, "MeadowPatchLeaf_" + cx + "_" + cz);
+                        Build.SafeDestroy(lm);
+                        if (leafOnly != null)
+                        {
+                            var go = new GameObject("MeadowPatch_" + cx + "_" + cz);
+                            go.transform.SetParent(patchRoot, false);
+                            var mf = go.AddComponent<MeshFilter>();
+                            mf.sharedMesh = leafOnly;
+                            var mr = go.AddComponent<MeshRenderer>();
+                            mr.sharedMaterial = leafMat;
+                            mr.shadowCastingMode = ShadowCastingMode.Off;
+                            mr.receiveShadows = true;
+
+                            var lodGroup = go.AddComponent<LODGroup>();
+                            lodGroup.SetLODs(new[] { new LOD(0.01f, new Renderer[] { mr }) });
+                            lodGroup.RecalculateBounds();
+                            float size = Mathf.Max(1.0f, lodGroup.size);
+                            float bias = Mathf.Max(0.25f, QualitySettings.lodBias);
+                            float relH = Mathf.Clamp((size * bias) / (patchCullDist * 1.1547f), 0.01f, 0.95f);
+                            lodGroup.SetLODs(new[] { new LOD(relH, new Renderer[] { mr }) });
+                        }
+                    }
+
+                    SceneryMeshBuilder gm = groundMatCells[idx];
+                    if (gm != null && gm.TriangleCount > 0)
+                    {
+                        SetWallSurf(gm, 0);
+                        PlaceSceneryMesh("MeadowSlopeGround_" + cx + "_" + cz, detailTr,
+                            gm.ToMesh("MeadowSlopeGround_" + cx + "_" + cz), mat,
+                            Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
+                    }
+                }
+            }
+            microBaker.Emit("MeadowSlopeMicro", detailTr, mat, castShadows: false);
+
+            // 2. Weathered English plank barns tucked in open outer meadows (no colliders, well clear of road!).
+            int[] barnWps = { 44 % n, (n * 33) / 100, (n * 76) / 100 };
+            int[] barnSides = { -1, 1, -1 };
+            for (int k = 0; k < barnWps.Length; k++)
+            {
+                int wp = barnWps[k];
+                Vector3 outDir = rights[wp] * barnSides[k];
+                for (float off = 22f; off <= 46f; off += 6f)
+                {
+                    Vector3 cand = centers[wp] + outDir * (half + off);
+                    if (!field.IsClearOfRoad(cand, half + 16f) || !field.IsClearOfShortcut(cand, 15f)) continue;
+                    if (IsInsideAnyPond(ponds, cand.x, cand.z, 9f) || IsNearLane(lane, cand.x, cand.z, 9f)) continue;
+                    if (!HasSpace(placed, cand.x, cand.z, 9.5f)) continue;
+
+                    cand.y = field.SampleVisualY(cand.x, cand.z);
+                    Quaternion rot = Quaternion.LookRotation(-outDir, Vector3.up) * Quaternion.Euler(0f, SceneryNoise.Range(rng, -22f, 22f), 0f);
+                    PlaceSceneryMesh("MeadowPlankBarn", shadowTr, GreenWorldMeshes.MeadowPlankBarn(k & 1), mat, cand, rot, Vector3.one, true);
+                    placed.Add(new PlacedFootprint(cand.x, cand.z, 7.5f));
+
+                    // Park a wooden country cart beside the plank barn!
+                    Vector3 cartPos = cand + (rot * Vector3.right) * 6.4f + (rot * Vector3.forward) * 2.5f;
+                    if (field.IsClearOfRoad(cartPos, half + 8.5f) && !IsInsideAnyPond(ponds, cartPos.x, cartPos.z, 3.5f) && HasSpace(placed, cartPos.x, cartPos.z, 2.5f))
+                    {
+                        cartPos.y = field.SampleVisualY(cartPos.x, cartPos.z);
+                        PlaceSceneryMesh("MeadowWoodenCart", shadowTr, GreenWorldMeshes.WoodenFarmCart(k & 1), mat,
+                            cartPos, rot * Quaternion.Euler(0f, SceneryNoise.Range(rng, 25f, 65f), 0f), Vector3.one, true);
+                        placed.Add(new PlacedFootprint(cartPos.x, cartPos.z, 2.4f));
+                    }
+                    break;
+                }
+            }
+
+            // 3. Classic English five-bar oak farm gates standing at field entrances along the country lane (no colliders).
+            int gateStep = Mathf.Max(26, n / 7);
+            for (int i = 15; i < n; i += gateStep)
+            {
+                int side = ((i / gateStep) & 1) == 0 ? -1 : 1;
+                Vector3 p = centers[i] + rights[i] * (side * (half + SceneryNoise.Range(rng, 7.5f, 13.5f)));
+                if (!field.IsClearOfRoad(p, half + 6.8f) || !field.IsClearOfShortcut(p, 8.5f)) continue;
+                if (IsInsideAnyPond(ponds, p.x, p.z, 4.5f) || !HasSpace(placed, p.x, p.z, 3.2f)) continue;
+
+                p.y = field.SampleVisualY(p.x, p.z);
+                Vector3 fwd = centers[(i + 1) % n] - centers[i];
+                fwd.y = 0f;
+                if (fwd.sqrMagnitude < 0.01f) fwd = Vector3.forward;
+                Quaternion rot = Quaternion.LookRotation(rights[i] * -side, Vector3.up) * Quaternion.Euler(0f, SceneryNoise.Range(rng, -15f, 15f), 0f);
+                PlaceSceneryMesh("MeadowFiveBarGate", shadowTr, GreenWorldMeshes.MeadowFiveBarGate((i / gateStep) & 1), mat, p, rot, Vector3.one, true);
+                placed.Add(new PlacedFootprint(p.x, p.z, 2.8f));
+            }
+
+            // 4. Galvanized milk churns on low roadside wooden stands near lane corners (no colliders).
+            int churnStep = Mathf.Max(30, n / 6);
+            for (int i = 20; i < n; i += churnStep)
+            {
+                int side = ((i / churnStep) & 1) == 0 ? 1 : -1;
+                Vector3 p = centers[i] + rights[i] * (side * (half + SceneryNoise.Range(rng, 4.6f, 6.8f)));
+                if (!field.IsClearOfRoad(p, half + 4.2f) || !field.IsClearOfShortcut(p, 6.0f)) continue;
+                if (IsInsideAnyPond(ponds, p.x, p.z, 3.0f) || !HasSpace(placed, p.x, p.z, 1.8f)) continue;
+
+                p.y = field.SampleVisualY(p.x, p.z);
+                Quaternion rot = Quaternion.LookRotation(-rights[i] * side, Vector3.up) * Quaternion.Euler(0f, SceneryNoise.Range(rng, -20f, 20f), 0f);
+                PlaceSceneryMesh("MilkChurns", shadowTr, GreenWorldMeshes.MilkChurnCluster((i / churnStep) & 1), mat, p, rot, Vector3.one, true);
+                placed.Add(new PlacedFootprint(p.x, p.z, 1.6f));
+            }
+
+            // 5. Round straw bales & wooden country carts dotted in sunlit meadow paddocks (no colliders).
+            int baleStep = Mathf.Max(28, n / 6);
+            for (int i = 28; i < n; i += baleStep)
+            {
+                int side = ((i / baleStep) & 1) == 0 ? 1 : -1;
+                Vector3 p = centers[i] + rights[i] * (side * (half + SceneryNoise.Range(rng, 14f, 32f)));
+                if (!field.IsClearOfRoad(p, half + 11.5f) || !field.IsClearOfShortcut(p, 11f)) continue;
+                if (IsInsideAnyPond(ponds, p.x, p.z, 5.0f) || IsNearLane(lane, p.x, p.z, 5.5f) || !HasSpace(placed, p.x, p.z, 3.8f)) continue;
+
+                p.y = field.SampleVisualY(p.x, p.z);
+                int bv = ((i / baleStep) % 3 == 0) ? 1 : 0;
+                PlaceSceneryMesh("MeadowStrawBale", shadowTr, GreenWorldMeshes.HayBaleRound(bv), mat,
+                    p, Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f), Vector3.one * SceneryNoise.Range(rng, 0.95f, 1.12f), true);
+                placed.Add(new PlacedFootprint(p.x, p.z, 2.8f));
+            }
+        }
+
+        static bool HasFarmCropClearance(List<PlacedFootprint> placed, float x, float z)
+        {
+            for (int i = 0; i < placed.Count; i++)
+            {
+                float r = placed[i].Radius;
+                if (r < 2.6f) continue; // let crops grow up around small fence posts & bales; clear barns, silos, trees & tractors
+                float dx = x - placed[i].X;
+                float dz = z - placed[i].Z;
+                float minD = r + 0.65f;
+                if (dx * dx + dz * dz < minD * minD) return false;
+            }
+            return true;
+        }
+
+        static void AddFarmFieldQuad(SceneryMeshBuilder b,
+                                     Vector3 p00, Vector3 p01, Vector3 p11, Vector3 p10,
+                                     Color c00, Color c01, Color c11, Color c10,
+                                     float uvScale)
+        {
+            Vector3 nA = Vector3.Cross(p01 - p00, p11 - p00);
+            Vector3 nB = Vector3.Cross(p11 - p00, p10 - p00);
+            Vector3 n = (nA + nB);
+            n = n.sqrMagnitude > 1e-8f ? n.normalized : Vector3.up;
+            if (n.y < 0f)
+            {
+                n = -n;
+                b.AddSmoothQuadWithUV(p00, p10, p11, p01, n, n, n, n, c00, c10, c11, c01,
+                    new Vector2(p00.x * uvScale, p00.z * uvScale),
+                    new Vector2(p10.x * uvScale, p10.z * uvScale),
+                    new Vector2(p11.x * uvScale, p11.z * uvScale),
+                    new Vector2(p01.x * uvScale, p01.z * uvScale));
+            }
+            else
+            {
+                b.AddSmoothQuadWithUV(p00, p01, p11, p10, n, n, n, n, c00, c01, c11, c10,
+                    new Vector2(p00.x * uvScale, p00.z * uvScale),
+                    new Vector2(p01.x * uvScale, p01.z * uvScale),
+                    new Vector2(p11.x * uvScale, p11.z * uvScale),
+                    new Vector2(p10.x * uvScale, p10.z * uvScale));
+            }
+        }
+
+        static void PlaceFarmRealDetails(Transform root, Transform shadowTr, Material mat, TrackDefinition def,
+                                         float half, List<Vector3> centers, List<Vector3> rights,
+                                         TrackField field, List<PlacedFootprint> placed, int layoutSeed)
+        {
+            int n = centers.Count;
+            bool isBest = LookSettings.Current == LookTier.Best;
+            var rng = new System.Random(layoutSeed ^ 0xFA91);
+
+            // 1. Natural muted roadside verge grass & weeds along farm fences (no stray orange grain tufts on lawn!).
+            RealPlants.Scatter(root, def, centers, rights,
+                from: 1.3f, to: 5.2f,
+                kinds: new[] { RealPlants.CardGrass, RealPlants.CardDryGrass, RealPlants.CardBroadWeed, RealPlants.CardFlowers },
+                perMetre: isBest ? 1.85f : 1.0f,
+                tint: new Color(0.86f, 0.85f, 0.72f),
+                groundY: p => field.SampleVisualY(p.x, p.z));
+
+            // 2. Closed Harvest Fields parcels within 90 m (62 m Balanced):
+            //    - cropKind 0 (ripe wheat): slightly uneven closed raised slab (0.55..0.70 m, Thatch small tile,
+            //      desaturated ripe wheat 0.72 0.60 0.36) + tractor tramline gaps + standing CardGrain ear rows
+            //      along edges and every 2.5 m inside.
+            //    - cropKind 2 (ploughed): continuous brown Soil furrow ridges.
+            //    - cropKind 3 (stubble): closed pale DryGrass cut-stubble sheet with swath streaks.
+            const float cosA = 0.9455f;
+            const float sinA = 0.3256f;
+            const float cellW = 62f;
+            const float cellH = 52f;
+            Vector3 dirRx = new Vector3(cosA, 0f, -sinA);
+            Vector3 dirRz = new Vector3(sinA, 0f,  cosA);
+
+            float maxSlabDist = isBest ? 90f : 62f;
+            float maxCardDist = isBest ? 66f : 42f;
+            float maxFurrowDist = isBest ? 74f : 48f;
+            float maxStubbleDist = isBest ? 82f : 54f;
+
+            float pad = maxSlabDist + 4f;
+            float minX = field.TrackMin.x - pad;
+            float maxX = field.TrackMax.x + pad;
+            float minZ = field.TrackMin.z - pad;
+            float maxZ = field.TrackMax.z + pad;
+
+            float rMinX = float.MaxValue, rMaxX = float.MinValue;
+            float rMinZ = float.MaxValue, rMaxZ = float.MinValue;
+            Vector2[] bCorners = { new Vector2(minX, minZ), new Vector2(maxX, minZ), new Vector2(maxX, maxZ), new Vector2(minX, maxZ) };
+            for (int c = 0; c < 4; c++)
+            {
+                float rx = bCorners[c].x * cosA - bCorners[c].y * sinA;
+                float rz = bCorners[c].x * sinA + bCorners[c].y * cosA;
+                if (rx < rMinX) rMinX = rx; if (rx > rMaxX) rMaxX = rx;
+                if (rz < rMinZ) rMinZ = rz; if (rz > rMaxZ) rMaxZ = rz;
+            }
+
+            const float step = 2.5f;
+            int nrx = Mathf.Max(2, Mathf.CeilToInt((rMaxX - rMinX) / step));
+            int nrz = Mathf.Max(2, Mathf.CeilToInt((rMaxZ - rMinZ) / step));
+            // Cap grid size safely for oversized custom tracks so memory & build time stay bounded.
+            float stepActual = step;
+            if (nrx > 220 || nrz > 220)
+            {
+                float scale = Mathf.Max(nrx / 220f, nrz / 220f);
+                stepActual = step * scale;
+                nrx = Mathf.Max(2, Mathf.CeilToInt((rMaxX - rMinX) / stepActual));
+                nrz = Mathf.Max(2, Mathf.CeilToInt((rMaxZ - rMinZ) / stepActual));
+            }
+
+            // Cell classification: 0 = empty, 1 = wheat slab, 2 = wheat tractor tramline gap, 3 = ploughed soil, 4 = pale stubble
+            var cellKind = new byte[nrx * nrz];
+            var cellDist = new float[nrx * nrz];
+            var cellAlongX = new byte[nrx * nrz];
+
+            for (int iz = 0; iz < nrz; iz++)
+            {
+                float rz = rMinZ + (iz + 0.5f) * stepActual;
+                int rowOff = iz * nrx;
+                for (int ix = 0; ix < nrx; ix++)
+                {
+                    float rx = rMinX + (ix + 0.5f) * stepActual;
+                    float wx = rx * cosA + rz * sinA;
+                    float wz = -rx * sinA + rz * cosA;
+
+                    float dist, baseY;
+                    int nearWp;
+                    field.QueryTrack(wx, wz, out dist, out baseY, out nearWp);
+                    cellDist[rowOff + ix] = dist;
+                    if (dist < half + 3.7f || dist > maxSlabDist) continue;
+
+                    int cropKind;
+                    float stripe, fieldMask;
+                    GreenWorldLayout.SampleFarmField(wx, wz, layoutSeed, out cropKind, out stripe, out fieldMask);
+                    if (cropKind == 1 || fieldMask < 0.14f) continue;
+
+                    Vector3 probe = new Vector3(wx, 0f, wz);
+                    if (!field.IsClearOfRoad(probe, half + 3.5f) || !field.IsClearOfShortcut(probe, 6.0f)) continue;
+                    if (!HasFarmCropClearance(placed, wx, wz)) continue;
+
+                    int pIx = Mathf.FloorToInt(rx / cellW);
+                    int pIz = Mathf.FloorToInt(rz / cellH);
+                    bool alongX = ((pIx + pIz) & 1) == 0;
+                    cellAlongX[rowOff + ix] = alongX ? (byte)1 : (byte)0;
+
+                    if (cropKind == 0)
+                    {
+                        float across = alongX ? (rz - pIz * cellH) : (rx - pIx * cellW);
+                        float tramMod = ((across % 15.0f) + 15.0f) % 15.0f;
+                        // Leave twin-wheel tractor tramlines (~2.4 m wide) every 15 m across the wheat field!
+                        bool isTram = tramMod >= 6.4f && tramMod < 8.8f && fieldMask > 0.35f;
+                        cellKind[rowOff + ix] = isTram ? (byte)2 : (byte)1;
+                    }
+                    else if (cropKind == 2 && dist <= maxFurrowDist)
+                    {
+                        cellKind[rowOff + ix] = 3;
+                    }
+                    else if (cropKind == 3 && dist <= maxStubbleDist)
+                    {
+                        cellKind[rowOff + ix] = 4;
+                    }
+                }
+            }
+
+            const int grid = 4;
+            float invSpanX = 1f / Mathf.Max(1f, maxX - minX);
+            float invSpanZ = 1f / Mathf.Max(1f, maxZ - minZ);
+            var solidCells = new SceneryMeshBuilder[grid * grid];
+            var grainCells = new SceneryMeshBuilder[grid * grid];
+
+            // Ripe wheat palette: desaturated golden wheat (0.72, 0.60, 0.36) — never bright orange!
+            Color wheatMain  = new Color(0.72f, 0.60f, 0.36f);
+            Color wheatCrest = new Color(0.77f, 0.65f, 0.41f);
+            Color wheatEdge  = new Color(0.56f, 0.46f, 0.27f);
+            Color tramCol    = new Color(0.45f, 0.38f, 0.24f);
+            Color grainCardA = new Color(0.83f, 0.77f, 0.60f);
+            Color grainCardB = new Color(0.74f, 0.67f, 0.49f);
+            Color soilDark   = new Color(0.24f, 0.17f, 0.11f);
+            Color soilTop    = new Color(0.42f, 0.31f, 0.21f);
+            Color stubbleA   = new Color(0.76f, 0.71f, 0.56f);
+            Color stubbleB   = new Color(0.68f, 0.63f, 0.48f);
+            Color stubbleRim = new Color(0.58f, 0.54f, 0.41f);
+
+            // Cache corner terrain heights lazily for shared slab vertices.
+            int vxCount = nrx + 1;
+            int vzCount = nrz + 1;
+            var groundCache = new float[vxCount * vzCount];
+            var groundValid = new byte[vxCount * vzCount];
+
+            System.Func<int, int, float> sampleCornerY = (gx, gz) =>
+            {
+                int vIdx = gz * vxCount + gx;
+                if (groundValid[vIdx] != 0) return groundCache[vIdx];
+                float rx = rMinX + gx * stepActual;
+                float rz = rMinZ + gz * stepActual;
+                float wx = rx * cosA + rz * sinA;
+                float wz = -rx * sinA + rz * cosA;
+                float gy = field.SampleVisualY(wx, wz);
+                groundCache[vIdx] = gy;
+                groundValid[vIdx] = 1;
+                return gy;
+            };
+
+            System.Func<int, int, byte, bool> isInteriorCorner = (gx, gz, targetKind) =>
+            {
+                for (int dz = -1; dz <= 0; dz++)
+                {
+                    int cz = gz + dz;
+                    if (cz < 0 || cz >= nrz) return false;
+                    for (int dx = -1; dx <= 0; dx++)
+                    {
+                        int cx = gx + dx;
+                        if (cx < 0 || cx >= nrx) return false;
+                        if (cellKind[cz * nrx + cx] != targetKind) return false;
+                    }
+                }
+                return true;
+            };
+
+            for (int iz = 0; iz < nrz; iz++)
+            {
+                float rz0 = rMinZ + iz * stepActual;
+                float rz1 = rz0 + stepActual;
+                float rzMid = 0.5f * (rz0 + rz1);
+                int rowOff = iz * nrx;
+
+                for (int ix = 0; ix < nrx; ix++)
+                {
+                    byte kind = cellKind[rowOff + ix];
+                    if (kind == 0) continue;
+
+                    float rx0 = rMinX + ix * stepActual;
+                    float rx1 = rx0 + stepActual;
+                    float rxMid = 0.5f * (rx0 + rx1);
+                    float wxMid = rxMid * cosA + rzMid * sinA;
+                    float wzMid = -rxMid * sinA + rzMid * cosA;
+                    float dist = cellDist[rowOff + ix];
+
+                    int chunkX = Mathf.Clamp(Mathf.FloorToInt((wxMid - minX) * invSpanX * grid), 0, grid - 1);
+                    int chunkZ = Mathf.Clamp(Mathf.FloorToInt((wzMid - minZ) * invSpanZ * grid), 0, grid - 1);
+                    int cellIdx = chunkZ * grid + chunkX;
+
+                    SceneryMeshBuilder sb = solidCells[cellIdx];
+                    if (sb == null) { sb = new SceneryMeshBuilder(); solidCells[cellIdx] = sb; }
+
+                    float wx00 = rx0 * cosA + rz0 * sinA, wz00 = -rx0 * sinA + rz0 * cosA;
+                    float wx10 = rx1 * cosA + rz0 * sinA, wz10 = -rx1 * sinA + rz0 * cosA;
+                    float wx11 = rx1 * cosA + rz1 * sinA, wz11 = -rx1 * sinA + rz1 * cosA;
+                    float wx01 = rx0 * cosA + rz1 * sinA, wz01 = -rx0 * sinA + rz1 * cosA;
+
+                    float g00 = sampleCornerY(ix,     iz);
+                    float g10 = sampleCornerY(ix + 1, iz);
+                    float g11 = sampleCornerY(ix + 1, iz + 1);
+                    float g01 = sampleCornerY(ix,     iz + 1);
+
+                    bool alongX = cellAlongX[rowOff + ix] != 0;
+                    Vector3 rowDir = alongX ? dirRx : dirRz;
+                    Vector3 perpDir = alongX ? dirRz : dirRx;
+
+                    if (kind == 1)
+                    {
+                        // Closed slightly uneven raised ripe wheat slab (0.55..0.70 m high, Thatch at small tile ~1.4 m!).
+                        bool in00 = isInteriorCorner(ix,     iz,     1);
+                        bool in10 = isInteriorCorner(ix + 1, iz,     1);
+                        bool in11 = isInteriorCorner(ix + 1, iz + 1, 1);
+                        bool in01 = isInteriorCorner(ix,     iz + 1, 1);
+
+                        float h00 = in00 ? (0.55f + 0.15f * SceneryNoise.Fbm2D(wx00 * 0.09f, wz00 * 0.09f, 2, layoutSeed + 911)) : -0.05f;
+                        float h10 = in10 ? (0.55f + 0.15f * SceneryNoise.Fbm2D(wx10 * 0.09f, wz10 * 0.09f, 2, layoutSeed + 911)) : -0.05f;
+                        float h11 = in11 ? (0.55f + 0.15f * SceneryNoise.Fbm2D(wx11 * 0.09f, wz11 * 0.09f, 2, layoutSeed + 911)) : -0.05f;
+                        float h01 = in01 ? (0.55f + 0.15f * SceneryNoise.Fbm2D(wx01 * 0.09f, wz01 * 0.09f, 2, layoutSeed + 911)) : -0.05f;
+
+                        Color c00 = in00 ? Color.Lerp(wheatMain, wheatCrest, (h00 - 0.55f) * 6.5f) : wheatEdge;
+                        Color c10 = in10 ? Color.Lerp(wheatMain, wheatCrest, (h10 - 0.55f) * 6.5f) : wheatEdge;
+                        Color c11 = in11 ? Color.Lerp(wheatMain, wheatCrest, (h11 - 0.55f) * 6.5f) : wheatEdge;
+                        Color c01 = in01 ? Color.Lerp(wheatMain, wheatCrest, (h01 - 0.55f) * 6.5f) : wheatEdge;
+
+                        bool anyEdge = !(in00 && in10 && in11 && in01);
+                        SetWallSurf(sb, RealLook.Thatch, tint: 0.36f, turn: false, shade: anyEdge ? 0.18f : 0.05f);
+                        AddFarmFieldQuad(sb,
+                            new Vector3(wx00, g00 + h00, wz00),
+                            new Vector3(wx01, g01 + h01, wz01),
+                            new Vector3(wx11, g11 + h11, wz11),
+                            new Vector3(wx10, g10 + h10, wz10),
+                            c00, c01, c11, c10, uvScale: 1.45f);
+
+                        // Standing grain ear cards along parcel edges/tramlines AND every 2.5 m inside!
+                        if (dist <= maxCardDist)
+                        {
+                            SceneryMeshBuilder gb = grainCells[cellIdx];
+                            if (gb == null) { gb = new SceneryMeshBuilder(); grainCells[cellIdx] = gb; }
+
+                            float gyMid = 0.25f * (g00 + g10 + g11 + g01);
+                            bool edgeL = (ix == 0) || cellKind[rowOff + ix - 1] != 1;
+                            bool edgeR = (ix == nrx - 1) || cellKind[rowOff + ix + 1] != 1;
+                            bool edgeD = (iz == 0) || cellKind[(iz - 1) * nrx + ix] != 1;
+                            bool edgeU = (iz == nrz - 1) || cellKind[(iz + 1) * nrx + ix] != 1;
+                            bool onBoundary = edgeL || edgeR || edgeD || edgeU;
+
+                            if (onBoundary)
+                            {
+                                // Standing wheat ear fringe right along the outer slab border & tramline walls!
+                                Vector3 edgeTan = (edgeL || edgeR) ? dirRz : dirRx;
+                                Vector3 edgeOut = Vector3.zero;
+                                if (edgeL) edgeOut -= dirRx;
+                                if (edgeR) edgeOut += dirRx;
+                                if (edgeD) edgeOut -= dirRz;
+                                if (edgeU) edgeOut += dirRz;
+                                if (edgeOut.sqrMagnitude > 1e-4f) edgeOut.Normalize();
+
+                                Vector3 foot = new Vector3(wxMid, gyMid - 0.04f, wzMid) + edgeOut * (stepActual * 0.26f);
+                                float cardH = SceneryNoise.Range(rng, 0.94f, 1.18f);
+                                Vector3 up = Vector3.up * cardH + edgeOut * SceneryNoise.Range(rng, 0.04f, 0.14f);
+                                Color tint = Color.Lerp(grainCardA, grainCardB, (float)rng.NextDouble());
+                                gb.AddLeafCard(foot, up, edgeTan * (stepActual * 1.18f), RealPlants.CardGrain, tint,
+                                    foot - Vector3.up * 8.0f, swayFoot: 0f, swayTop: 0.56f, shade: 0.10f, bend: 0);
+                            }
+                            else
+                            {
+                                // Interior grain rows spaced every 2.5 m across; thin slightly along rows beyond 38 m for budget.
+                                int alongIdx = alongX ? ix : iz;
+                                bool emitInterior = (dist < 38f) || ((alongIdx & 1) == 0);
+                                if (emitInterior)
+                                {
+                                    float jx = SceneryNoise.Range(rng, -0.35f, 0.35f);
+                                    float jz = SceneryNoise.Range(rng, -0.35f, 0.35f);
+                                    Vector3 foot = new Vector3(wxMid + jx, gyMid + 0.24f, wzMid + jz);
+                                    float cardH = SceneryNoise.Range(rng, 0.68f, 0.88f);
+                                    Vector3 up = Vector3.up * cardH + perpDir * SceneryNoise.Range(rng, -0.10f, 0.10f);
+                                    Color tint = Color.Lerp(grainCardA, grainCardB, (float)rng.NextDouble());
+                                    gb.AddLeafCard(foot, up, rowDir * (stepActual * 1.16f), RealPlants.CardGrain, tint,
+                                        foot - Vector3.up * 8.0f, swayFoot: 0.08f, swayTop: 0.58f, shade: 0.08f, bend: 0);
+                                }
+                            }
+                        }
+                    }
+                    else if (kind == 2)
+                    {
+                        // Tractor wheel-track tramline gap: pressed earth/straw floor sitting low between raised wheat blocks!
+                        SetWallSurf(sb, RealLook.DryGrass, tint: 0.48f, turn: false, shade: 0.28f);
+                        AddFarmFieldQuad(sb,
+                            new Vector3(wx00, g00 + 0.04f, wz00),
+                            new Vector3(wx01, g01 + 0.04f, wz01),
+                            new Vector3(wx11, g11 + 0.04f, wz11),
+                            new Vector3(wx10, g10 + 0.04f, wz10),
+                            tramCol, tramCol, tramCol, tramCol, uvScale: 1.0f);
+                    }
+                    else if (kind == 3)
+                    {
+                        // Continuous ploughed brown Soil furrow ridges (2 parallel ridges per 2.5 m strip!).
+                        float gyMid = 0.25f * (g00 + g10 + g11 + g01);
+                        float halfLen = stepActual * 0.52f;
+                        float halfW = stepActual * 0.25f;
+                        const float ridgeH = 0.21f;
+
+                        SetWallSurf(sb, RealLook.Soil, tint: 0.54f, turn: false, shade: 0.16f);
+                        for (int r = -1; r <= 1; r += 2)
+                        {
+                            Vector3 rc = new Vector3(wxMid, gyMid - 0.04f, wzMid) + perpDir * (r * halfW);
+                            Vector3 cA = rc - rowDir * halfLen;
+                            Vector3 cB = rc + rowDir * halfLen;
+                            Vector3 lA = cA - perpDir * halfW;
+                            Vector3 rA = cA + perpDir * halfW;
+                            Vector3 tA = cA + Vector3.up * ridgeH;
+                            Vector3 lB = cB - perpDir * halfW;
+                            Vector3 rB = cB + perpDir * halfW;
+                            Vector3 tB = cB + Vector3.up * ridgeH;
+
+                            if (Vector3.Cross(tA - lA, tB - lA).y >= 0f)
+                            {
+                                sb.AddFlatQuad(lA, tA, tB, lB, soilDark, soilTop, soilTop, soilDark);
+                                sb.AddFlatQuad(tA, rA, rB, tB, soilTop, soilDark, soilDark, soilTop);
+                            }
+                            else
+                            {
+                                sb.AddFlatQuad(lA, lB, tB, tA, soilDark, soilDark, soilTop, soilTop);
+                                sb.AddFlatQuad(tA, tB, rB, rA, soilTop, soilTop, soilDark, soilDark);
+                            }
+                        }
+                    }
+                    else if (kind == 4)
+                    {
+                        // Harvested pale stubble parcel: closed pale DryGrass sheet with cut-swath stripes!
+                        bool in00 = isInteriorCorner(ix,     iz,     4);
+                        bool in10 = isInteriorCorner(ix + 1, iz,     4);
+                        bool in11 = isInteriorCorner(ix + 1, iz + 1, 4);
+                        bool in01 = isInteriorCorner(ix,     iz + 1, 4);
+
+                        float h00 = in00 ? 0.11f : -0.04f;
+                        float h10 = in10 ? 0.11f : -0.04f;
+                        float h11 = in11 ? 0.11f : -0.04f;
+                        float h01 = in01 ? 0.11f : -0.04f;
+
+                        int swathIdx = alongX ? iz : ix;
+                        Color swCol = (swathIdx & 1) == 0 ? stubbleA : stubbleB;
+                        Color c00 = in00 ? swCol : stubbleRim;
+                        Color c10 = in10 ? swCol : stubbleRim;
+                        Color c11 = in11 ? swCol : stubbleRim;
+                        Color c01 = in01 ? swCol : stubbleRim;
+
+                        SetWallSurf(sb, RealLook.DryGrass, tint: 0.34f, turn: false, shade: 0.08f);
+                        AddFarmFieldQuad(sb,
+                            new Vector3(wx00, g00 + h00, wz00),
+                            new Vector3(wx01, g01 + h01, wz01),
+                            new Vector3(wx11, g11 + h11, wz11),
+                            new Vector3(wx10, g10 + h10, wz10),
+                            c00, c01, c11, c10, uvScale: 1.35f);
+
+                        // Sparse pale stubble wisps near the road edge of harvested fields.
+                        if (dist < 40f && ((ix + iz) % 3 == 0))
+                        {
+                            SceneryMeshBuilder gb = grainCells[cellIdx];
+                            if (gb == null) { gb = new SceneryMeshBuilder(); grainCells[cellIdx] = gb; }
+                            float gyMid = 0.25f * (g00 + g10 + g11 + g01);
+                            Vector3 foot = new Vector3(wxMid + SceneryNoise.Range(rng, -0.5f, 0.5f), gyMid + 0.06f, wzMid + SceneryNoise.Range(rng, -0.5f, 0.5f));
+                            gb.AddLeafCard(foot, Vector3.up * SceneryNoise.Range(rng, 0.28f, 0.42f), rowDir * 1.15f,
+                                RealPlants.CardDryGrass, new Color(0.84f, 0.80f, 0.66f),
+                                foot - Vector3.up * 8.0f, swayFoot: 0f, swayTop: 0.30f, shade: 0.12f, bend: 0);
+                        }
+                    }
+                }
+            }
+
+            // Emit spatial LODGroup-culled grain-ear chunks & solid wheat/soil/stubble parcel slabs!
+            var grainRoot = Build.Empty("FarmReal_GrainRows", root).transform;
+            Material leafMat = RealLook.Leaves();
+            float grainCullDist = isBest ? 84f : 50f;
+            for (int cz = 0; cz < grid; cz++)
+            {
+                for (int cx = 0; cx < grid; cx++)
+                {
+                    int idx = cz * grid + cx;
+                    SceneryMeshBuilder gb = grainCells[idx];
+                    if (gb != null && gb.TriangleCount > 0)
+                    {
+                        Mesh gm = gb.ToMesh("FarmGrain_" + cx + "_" + cz);
+                        Mesh leafOnly = ExtractSingleSubmeshLeaves(gm, "FarmGrainLeaf_" + cx + "_" + cz);
+                        Build.SafeDestroy(gm);
+                        if (leafOnly != null)
+                        {
+                            var go = new GameObject("FarmGrain_" + cx + "_" + cz);
+                            go.transform.SetParent(grainRoot, false);
+                            var mf = go.AddComponent<MeshFilter>();
+                            mf.sharedMesh = leafOnly;
+                            var mr = go.AddComponent<MeshRenderer>();
+                            mr.sharedMaterial = leafMat;
+                            mr.shadowCastingMode = ShadowCastingMode.Off;
+                            mr.receiveShadows = true;
+
+                            var lodGroup = go.AddComponent<LODGroup>();
+                            lodGroup.SetLODs(new[] { new LOD(0.01f, new Renderer[] { mr }) });
+                            lodGroup.RecalculateBounds();
+                            float size = Mathf.Max(1.0f, lodGroup.size);
+                            float bias = Mathf.Max(0.25f, QualitySettings.lodBias);
+                            float relH = Mathf.Clamp((size * bias) / (grainCullDist * 1.1547f), 0.01f, 0.95f);
+                            lodGroup.SetLODs(new[] { new LOD(relH, new Renderer[] { mr }) });
+                        }
+                    }
+
+                    SceneryMeshBuilder sb = solidCells[idx];
+                    if (sb != null && sb.TriangleCount > 0)
+                    {
+                        SetWallSurf(sb, 0);
+                        PlaceSceneryMesh("FarmFieldParcels_" + cx + "_" + cz, shadowTr,
+                            sb.ToMesh("FarmFieldParcels_" + cx + "_" + cz), mat,
+                            Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
+                    }
+                }
+            }
+
+            // 3. Weathered burlap grain sack stacks beside farm lanes & barn approaches (no colliders).
+            int sackStep = Mathf.Max(26, n / 8);
+            for (int i = 18; i < n; i += sackStep)
+            {
+                int side = ((i / sackStep) & 1) == 0 ? -1 : 1;
+                Vector3 p = centers[i] + rights[i] * (side * (half + SceneryNoise.Range(rng, 5.2f, 9.2f)));
+                if (!field.IsClearOfRoad(p, half + 4.8f) || !field.IsClearOfShortcut(p, 6.5f)) continue;
+                if (!HasSpace(placed, p.x, p.z, 2.0f)) continue;
+
+                p.y = field.SampleVisualY(p.x, p.z);
+                PlaceSceneryMesh("GrainSacks", shadowTr, GreenWorldMeshes.GrainSackStack((i / sackStep) & 1), mat,
+                    p, Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f), Vector3.one, true);
+                placed.Add(new PlacedFootprint(p.x, p.z, 1.8f));
+            }
+        }
+
+        static Mesh ExtractSingleSubmeshLeaves(Mesh src, string name)
+        {
+            if (src == null) return null;
+            int subIdx = src.subMeshCount > 1 ? 1 : 0;
+            int[] tris = src.GetTriangles(subIdx);
+            if (tris == null || tris.Length < 3) return null;
+
+            var uvList = new List<Vector4>(src.vertexCount);
+            src.GetUVs(0, uvList);
+            var mesh = new Mesh { name = name };
+            mesh.indexFormat = src.vertexCount > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+            mesh.SetVertices(src.vertices);
+            mesh.SetNormals(src.normals);
+            mesh.SetColors(src.colors32);
+            if (uvList.Count == src.vertexCount)
+                mesh.SetUVs(0, uvList);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        static void PlaceForestRealDetails(Transform root, Transform shadowTr, Material mat, TrackDefinition def,
+                                           float half, List<Vector3> centers, List<Vector3> rights,
+                                           TrackField field, GreenWorldLayout.StreamPath stream,
+                                           List<Vector3> cabinCenters, List<PlacedFootprint> placed, int layoutSeed)
+        {
+            int n = centers.Count;
+            bool isBest = LookSettings.Current == LookTier.Best;
+            var rng = new System.Random(layoutSeed ^ 0xF05E);
+
+            // 1. Woodland ferns, moss grass & forest weeds along the road verge via RealPlants.Scatter!
+            RealPlants.Scatter(root, def, centers, rights,
+                from: 1.3f, to: 8.6f,
+                kinds: new[] { RealPlants.CardFern, RealPlants.CardGrass, RealPlants.CardLongGrass, RealPlants.CardBroadWeed },
+                perMetre: isBest ? 2.2f : 1.15f,
+                tint: new Color(0.82f, 0.92f, 0.76f),
+                groundY: p => IsNearStream(stream, p.x, p.z, 1.4f) ? float.NaN : field.SampleVisualY(p.x, p.z));
+
+            // 2. Rich roadside woodland floor details within 12 m of the road:
+            //    exposed gnarled pine roots, grouped fern thickets, mossy floor stones,
+            //    fallen branches, fallen pine cones & small natural brown mushrooms!
+            const float pad = 28f;
+            float minX = field.TrackMin.x - pad;
+            float maxX = field.TrackMax.x + pad;
+            float minZ = field.TrackMin.z - pad;
+            float maxZ = field.TrackMax.z + pad;
+            const int grid = 4;
+            float invSpanX = 1f / Mathf.Max(1f, maxX - minX);
+            float invSpanZ = 1f / Mathf.Max(1f, maxZ - minZ);
+
+            var microBaker = new SpatialChunkBaker(minX, maxX, minZ, maxZ, grid: grid);
+            var fernGroupCells = new SceneryMeshBuilder[grid * grid];
+
+            int microStep = isBest ? Mathf.Max(3, n / 64) : Mathf.Max(5, n / 38);
+            Color fernTintA = new Color(0.80f, 0.92f, 0.72f);
+            Color fernTintB = new Color(0.74f, 0.86f, 0.66f);
+
+            for (int i = 2; i < n; i += microStep)
+            {
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    // Concentrate all micro-props strictly within 2.8..12.0 m outside the road edge!
+                    float off = SceneryNoise.Range(rng, 2.8f, 11.8f);
+                    Vector3 anchor = centers[i] + rights[i] * (side * (half + off));
+                    if (!field.IsClearOfRoad(anchor, half + 2.7f) || !field.IsClearOfShortcut(anchor, 4.8f)) continue;
+                    if (IsNearStream(stream, anchor.x, anchor.z, 2.0f)) continue;
+                    if (IsNearAnyPoint(cabinCenters, anchor.x, anchor.z, 7.2f)) continue;
+
+                    anchor.y = field.SampleVisualY(anchor.x, anchor.z);
+                    int cx = Mathf.Clamp(Mathf.FloorToInt((anchor.x - minX) * invSpanX * grid), 0, grid - 1);
+                    int cz = Mathf.Clamp(Mathf.FloorToInt((anchor.z - minZ) * invSpanZ * grid), 0, grid - 1);
+                    int cellIdx = cz * grid + cx;
+
+                    int roll = (i + (side > 0 ? 3 : 0)) % 6;
+
+                    if (roll == 0 || roll == 3)
+                    {
+                        // Grouped fern thicket (5-8 overlapping fronds in a 1.6-3.0 m shady cluster) + mossy stone!
+                        SceneryMeshBuilder fb = fernGroupCells[cellIdx];
+                        if (fb == null) { fb = new SceneryMeshBuilder(); fernGroupCells[cellIdx] = fb; }
+
+                        int fronds = isBest ? rng.Next(6, 9) : rng.Next(4, 6);
+                        for (int f = 0; f < fronds; f++)
+                        {
+                            float a = SceneryNoise.Range(rng, 0f, Mathf.PI * 2f);
+                            float rD = SceneryNoise.Range(rng, 0.15f, 1.45f);
+                            Vector3 fp = anchor + new Vector3(Mathf.Cos(a) * rD, 0f, Mathf.Sin(a) * rD);
+                            if (!field.IsClearOfRoad(fp, half + 2.6f)) continue;
+                            fp.y = field.SampleVisualY(fp.x, fp.z) - 0.04f;
+                            float az = SceneryNoise.Range(rng, 0f, Mathf.PI * 2f);
+                            Vector3 sideDir = new Vector3(Mathf.Cos(az), 0f, Mathf.Sin(az));
+                            Vector3 leanDir = new Vector3(-sideDir.z, 0f, sideDir.x);
+                            float fh = SceneryNoise.Range(rng, 0.56f, 0.94f);
+                            float fw = SceneryNoise.Range(rng, 0.72f, 1.12f);
+                            Color fc = SceneryNoise.JitterColor((f & 1) == 0 ? fernTintA : fernTintB, 0.04f, rng);
+                            fb.AddLeafCard(fp, Vector3.up * fh + leanDir * SceneryNoise.Range(rng, -0.18f, 0.18f),
+                                sideDir * fw, (f == fronds - 1) ? RealPlants.CardBroadWeed : RealPlants.CardFern,
+                                fc, fp - Vector3.up * 6.0f, swayFoot: 0f, swayTop: 0.45f, shade: 0.14f, bend: 0);
+                        }
+
+                        if (rng.Next(2) == 0)
+                        {
+                            microBaker.Add(GreenWorldMeshes.ForestMossyStoneCluster(rng.Next(3)), anchor,
+                                Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f),
+                                Vector3.one * SceneryNoise.Range(rng, 0.85f, 1.25f), normalUpBias: 0.22f);
+                        }
+                    }
+                    else if (roll == 1)
+                    {
+                        // Exposed gnarled surface pine roots + fallen pine cones & small brown woodland mushrooms!
+                        microBaker.Add(GreenWorldMeshes.ForestRootClaw(rng.Next(2)), anchor,
+                            Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f),
+                            Vector3.one * SceneryNoise.Range(rng, 0.85f, 1.22f), normalUpBias: 0.18f);
+
+                        Vector3 coneP = anchor + new Vector3(SceneryNoise.Range(rng, -0.9f, 0.9f), 0f, SceneryNoise.Range(rng, -0.9f, 0.9f));
+                        coneP.y = field.SampleVisualY(coneP.x, coneP.z);
+                        microBaker.Add(GreenWorldMeshes.ForestPineConeCluster(rng.Next(2)), coneP,
+                            Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f),
+                            Vector3.one * SceneryNoise.Range(rng, 0.95f, 1.25f), normalUpBias: 0.15f);
+
+                        if (rng.Next(3) != 0)
+                        {
+                            Vector3 mushP = anchor + new Vector3(SceneryNoise.Range(rng, -0.8f, 0.8f), 0f, SceneryNoise.Range(rng, -0.8f, 0.8f));
+                            mushP.y = field.SampleVisualY(mushP.x, mushP.z);
+                            microBaker.Add(GreenWorldMeshes.ForestMushroomCluster(rng.Next(3)), mushP,
+                                Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f),
+                                Vector3.one * SceneryNoise.Range(rng, 0.78f, 1.12f), normalUpBias: 0.22f);
+                        }
+                    }
+                    else if (roll == 2)
+                    {
+                        // Snapped fallen dead pine branch + small pine cone scatter!
+                        microBaker.Add(GreenWorldMeshes.ForestFallenBranch(rng.Next(3)), anchor,
+                            Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f),
+                            Vector3.one * SceneryNoise.Range(rng, 0.88f, 1.26f), normalUpBias: 0.18f);
+
+                        if (rng.Next(2) == 0)
+                        {
+                            Vector3 coneP = anchor + new Vector3(SceneryNoise.Range(rng, -0.8f, 0.8f), 0f, SceneryNoise.Range(rng, -0.8f, 0.8f));
+                            coneP.y = field.SampleVisualY(coneP.x, coneP.z);
+                            microBaker.Add(GreenWorldMeshes.ForestPineConeCluster(rng.Next(2)), coneP,
+                                Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f),
+                                Vector3.one * SceneryNoise.Range(rng, 0.90f, 1.20f), normalUpBias: 0.15f);
+                        }
+                    }
+                    else if (roll == 4)
+                    {
+                        // Mossy woodland stones + tiny brown mushroom cluster tucked in their shade!
+                        microBaker.Add(GreenWorldMeshes.ForestMossyStoneCluster(rng.Next(3)), anchor,
+                            Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f),
+                            Vector3.one * SceneryNoise.Range(rng, 0.90f, 1.32f), normalUpBias: 0.22f);
+
+                        Vector3 mushP = anchor + new Vector3(SceneryNoise.Range(rng, -0.65f, 0.65f), 0f, SceneryNoise.Range(rng, -0.65f, 0.65f));
+                        mushP.y = field.SampleVisualY(mushP.x, mushP.z);
+                        microBaker.Add(GreenWorldMeshes.ForestMushroomCluster(rng.Next(3)), mushP,
+                            Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f),
+                            Vector3.one * SceneryNoise.Range(rng, 0.72f, 1.05f), normalUpBias: 0.22f);
+                    }
+                    else
+                    {
+                        // Fallen pine branch + small mossy stone & roots closer to the log rail (2.8..6.8 m)!
+                        float nearOff = SceneryNoise.Range(rng, 2.8f, 6.8f);
+                        Vector3 np = centers[i] + rights[i] * (side * (half + nearOff));
+                        if (field.IsClearOfRoad(np, half + 2.6f) && !IsNearStream(stream, np.x, np.z, 1.8f))
+                        {
+                            np.y = field.SampleVisualY(np.x, np.z);
+                            microBaker.Add(GreenWorldMeshes.ForestFallenBranch(rng.Next(3)), np,
+                                Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f),
+                                Vector3.one * SceneryNoise.Range(rng, 0.80f, 1.15f), normalUpBias: 0.18f);
+                            microBaker.Add(GreenWorldMeshes.ForestPineConeCluster(rng.Next(2)), np + new Vector3(0.45f, 0f, -0.35f),
+                                Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f), Vector3.one, normalUpBias: 0.15f);
+                        }
+                    }
+                }
+            }
+
+            microBaker.Emit("ForestRoadsideMicro", root, mat, castShadows: false);
+
+            var fernRoot = Build.Empty("ForestReal_FernGroups", root).transform;
+            Material leafMat = RealLook.Leaves();
+            float fernCullDist = isBest ? 68f : 40f;
+            for (int cz = 0; cz < grid; cz++)
+            {
+                for (int cx = 0; cx < grid; cx++)
+                {
+                    int idx = cz * grid + cx;
+                    SceneryMeshBuilder fb = fernGroupCells[idx];
+                    if (fb == null || fb.TriangleCount == 0) continue;
+                    Mesh fm = fb.ToMesh("ForestFerns_" + cx + "_" + cz);
+                    Mesh leafOnly = ExtractSingleSubmeshLeaves(fm, "ForestFernsLeaf_" + cx + "_" + cz);
+                    Build.SafeDestroy(fm);
+                    if (leafOnly == null) continue;
+
+                    var go = new GameObject("ForestFerns_" + cx + "_" + cz);
+                    go.transform.SetParent(fernRoot, false);
+                    var mf = go.AddComponent<MeshFilter>();
+                    mf.sharedMesh = leafOnly;
+                    var mr = go.AddComponent<MeshRenderer>();
+                    mr.sharedMaterial = leafMat;
+                    mr.shadowCastingMode = ShadowCastingMode.Off;
+                    mr.receiveShadows = true;
+
+                    var lodGroup = go.AddComponent<LODGroup>();
+                    lodGroup.SetLODs(new[] { new LOD(0.01f, new Renderer[] { mr }) });
+                    lodGroup.RecalculateBounds();
+                    float size = Mathf.Max(1.0f, lodGroup.size);
+                    float bias = Mathf.Max(0.25f, QualitySettings.lodBias);
+                    float relH = Mathf.Clamp((size * bias) / (fernCullDist * 1.1547f), 0.01f, 0.95f);
+                    lodGroup.SetLODs(new[] { new LOD(relH, new Renderer[] { mr }) });
+                }
+            }
+
+            // 3. Stacked timber log piles with rough PineBark & pale concentric-ringed cut ends (no colliders)!
+            int pileStep = Mathf.Max(28, n / 7);
+            for (int i = 16; i < n; i += pileStep)
+            {
+                int side = ((i / pileStep) & 1) == 0 ? 1 : -1;
+                Vector3 p = centers[i] + rights[i] * (side * (half + SceneryNoise.Range(rng, 7.2f, 13.5f)));
+                if (!field.IsClearOfRoad(p, half + 6.4f) || !field.IsClearOfShortcut(p, 8.5f)) continue;
+                if (IsNearStream(stream, p.x, p.z, 4.5f) || !HasSpace(placed, p.x, p.z, 3.6f)) continue;
+
+                p.y = field.SampleVisualY(p.x, p.z);
+                Vector3 fwd = centers[(i + 1) % n] - centers[i];
+                fwd.y = 0f;
+                Quaternion rot = (fwd.sqrMagnitude > 0.01f ? Quaternion.LookRotation(fwd.normalized, Vector3.up) : Quaternion.identity)
+                               * Quaternion.Euler(0f, SceneryNoise.Range(rng, -24f, 24f), 0f);
+                PlaceSceneryMesh("ForestLogPile", shadowTr, GreenWorldMeshes.ForestLogPile((i / pileStep) & 1), mat,
+                    p, rot, Vector3.one * SceneryNoise.Range(rng, 0.92f, 1.10f), true);
+                placed.Add(new PlacedFootprint(p.x, p.z, 3.2f));
+            }
+
+            // 4. Soft warm cabin porch oil lanterns glowing in the forest mist (RealLook.Glow, 1 batched draw call)!
+            EmitPorchLanterns(root, new Color(1.00f, 0.74f, 0.34f), 1.45f);
+        }
+
+        static void AddSwampPuddlePool(List<Vector3> verts, List<Vector3> norms, List<Vector2> uvs, List<Color> cols, List<int> tris,
+                                       Vector3 center, float rx, float rz, float yawRad, float waterY, int seed)
+        {
+            const int segs = 10;
+            float cosY = Mathf.Cos(yawRad);
+            float sinY = Mathf.Sin(yawRad);
+            int baseIdx = verts.Count;
+
+            verts.Add(new Vector3(center.x, waterY, center.z));
+            norms.Add(Vector3.up);
+            uvs.Add(new Vector2(center.x * 0.05f, center.z * 0.05f));
+            cols.Add(new Color(0.68f, 0.04f, 0.80f, 0f));
+
+            for (int j = 0; j < segs; j++)
+            {
+                float a = (j / (float)segs) * (Mathf.PI * 2f);
+                float wob = 0.78f + 0.42f * SceneryNoise.Hash(j, seed, 17);
+                float lx = Mathf.Cos(a) * rx * wob;
+                float lz = Mathf.Sin(a) * rz * wob;
+                float wx = center.x + lx * cosY - lz * sinY;
+                float wz = center.z + lx * sinY + lz * cosY;
+                verts.Add(new Vector3(wx, waterY, wz));
+                norms.Add(Vector3.up);
+                uvs.Add(new Vector2(wx * 0.05f, wz * 0.05f));
+                cols.Add(new Color(0.24f, 0.22f, 0.76f, 0f));
+            }
+
+            for (int j = 0; j < segs; j++)
+            {
+                int jn = (j + 1) % segs;
+                // Verified upward (+Y) winding matching BuildPondWaterMesh: (0, jn+1, j+1).
+                tris.Add(baseIdx);
+                tris.Add(baseIdx + 1 + jn);
+                tris.Add(baseIdx + 1 + j);
+            }
+        }
+
+        static void PlaceSwampRealDetails(Transform root, Transform shadowTr, Transform detailTr, Material mat,
+                                          TrackDefinition def, float half, List<Vector3> centers, List<Vector3> rights,
+                                          TrackField field, List<GreenWorldLayout.PondSite> ponds,
+                                          List<PlacedFootprint> placed, int layoutSeed)
+        {
+            int n = centers.Count;
+            bool isBest = LookSettings.Current == LookTier.Best;
+            var rng = new System.Random(layoutSeed ^ 0x5A77);
+
+            // 1. Thick bayou reeds, marsh sedge & ferns beside the muddy road verges via RealPlants.Scatter!
+            RealPlants.Scatter(root, def, centers, rights,
+                from: 1.4f, to: 8.2f,
+                kinds: new[] { RealPlants.CardReeds, RealPlants.CardLongGrass, RealPlants.CardFern },
+                perMetre: isBest ? 2.2f : 1.15f,
+                tint: new Color(0.84f, 0.88f, 0.68f),
+                groundY: p => GreenWorldLayout.SampleSwampWetness(p.x, p.z, layoutSeed) > 0.72f
+                    ? float.NaN : field.SampleVisualY(p.x, p.z));
+
+            // 2. Break up flat green ground between swamp trees with wet Mud flats, shallow standing brown water pools,
+            //    tree roots standing in water, dead branches & stagnant olive-green algae patches!
+            const float floorPad = 70f;
+            float minX = field.TrackMin.x - floorPad;
+            float maxX = field.TrackMax.x + floorPad;
+            float minZ = field.TrackMin.z - floorPad;
+            float maxZ = field.TrackMax.z + floorPad;
+            const int grid = 4;
+            float invSpanX = 1f / Mathf.Max(1f, maxX - minX);
+            float invSpanZ = 1f / Mathf.Max(1f, maxZ - minZ);
+
+            var mudCells = new SceneryMeshBuilder[grid * grid];
+            var interTreeBaker = new SpatialChunkBaker(minX, maxX, minZ, maxZ, grid: grid);
+            var poolVerts = new List<Vector3>(1024);
+            var poolNorms = new List<Vector3>(1024);
+            var poolUvs   = new List<Vector2>(1024);
+            var poolCols  = new List<Color>(1024);
+            var poolTris  = new List<int>(2048);
+
+            Color mudCenter   = new Color(0.16f, 0.13f, 0.09f);
+            Color mudEdge     = new Color(0.25f, 0.22f, 0.16f);
+            Color algaeCenter = new Color(0.24f, 0.34f, 0.13f);
+            Color algaeEdge   = new Color(0.32f, 0.39f, 0.15f);
+
+            int marshPatchCount = isBest ? 64 : 38;
+            int marshStep = Mathf.Max(3, n / Mathf.Max(1, marshPatchCount / 2));
+            int mIdx = 0;
+
+            for (int i = 3; i < n; i += marshStep)
+            {
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    mIdx++;
+                    float lat = rng.NextDouble() < 0.68
+                        ? SceneryNoise.Range(rng, 4.8f, 26.0f)
+                        : SceneryNoise.Range(rng, 26.0f, 62.0f);
+                    Vector3 anchor = centers[i] + rights[i] * (side * (half + lat));
+                    if (!field.IsClearOfRoad(anchor, half + 4.4f) || !field.IsClearOfShortcut(anchor, 6.8f)) continue;
+                    if (IsInsideAnyPond(ponds, anchor.x, anchor.z, 3.5f)) continue;
+
+                    float wet = GreenWorldLayout.SampleSwampWetness(anchor.x, anchor.z, layoutSeed);
+                    if (wet > 0.62f) continue; // open channels already have water; dress the flat green areas between trees!
+
+                    int cx = Mathf.Clamp(Mathf.FloorToInt((anchor.x - minX) * invSpanX * grid), 0, grid - 1);
+                    int cz = Mathf.Clamp(Mathf.FloorToInt((anchor.z - minZ) * invSpanZ * grid), 0, grid - 1);
+                    int cellIdx = cz * grid + cx;
+                    SceneryMeshBuilder mb = mudCells[cellIdx];
+                    if (mb == null) { mb = new SceneryMeshBuilder(); mudCells[cellIdx] = mb; }
+
+                    float rx = SceneryNoise.Range(rng, 2.6f, 5.4f);
+                    float rz = SceneryNoise.Range(rng, 2.2f, 4.6f);
+                    float yaw = SceneryNoise.Range(rng, 0f, Mathf.PI * 2f);
+
+                    // Broad wet dark Mud flat breaking up the green island turf between trunks & tufts!
+                    AddOrganicGroundMat(mb, anchor, rx, rz, yaw,
+                        liftY: 0.028f, dropEdgeY: -0.045f, surf: RealLook.Mud, surfTint: 0.58f, shade: 0.36f,
+                        centerCol: mudCenter, edgeCol: mudEdge, field: field, seed: layoutSeed + mIdx * 41);
+
+                    float gy = field.SampleVisualY(anchor.x, anchor.z);
+                    bool addPool = (mIdx % 3 != 2);
+                    if (addPool)
+                    {
+                        // Shallow reflective brown standing-water pool in the centre of the mud flat!
+                        float prx = rx * SceneryNoise.Range(rng, 0.58f, 0.78f);
+                        float prz = rz * SceneryNoise.Range(rng, 0.56f, 0.76f);
+                        float poolY = gy + 0.045f;
+                        AddSwampPuddlePool(poolVerts, poolNorms, poolUvs, poolCols, poolTris,
+                            anchor, prx, prz, yaw, poolY, layoutSeed + mIdx * 67);
+
+                        // Floating olive-green stagnant algae / duckweed patch on half of the pools!
+                        if ((mIdx & 1) == 0)
+                        {
+                            Vector3 algPos = anchor + new Vector3(SceneryNoise.Range(rng, -prx * 0.35f, prx * 0.35f), 0f, SceneryNoise.Range(rng, -prz * 0.35f, prz * 0.35f));
+                            AddOrganicGroundMat(mb, algPos, prx * 0.48f, prz * 0.44f, yaw + 0.8f,
+                                liftY: 0.060f, dropEdgeY: 0.030f, surf: RealLook.Grass, surfTint: 0.30f, shade: 0.16f,
+                                centerCol: algaeCenter, edgeCol: algaeEdge, field: field, seed: layoutSeed + mIdx * 89);
+                        }
+
+                        // Arched wet tree roots & cypress knees standing directly in the brown water!
+                        if (rng.Next(3) != 0)
+                        {
+                            Vector3 rootPos = anchor + new Vector3(SceneryNoise.Range(rng, -prx * 0.4f, prx * 0.4f), 0f, SceneryNoise.Range(rng, -prz * 0.4f, prz * 0.4f));
+                            rootPos.y = poolY;
+                            interTreeBaker.Add(GreenWorldMeshes.SwampWaterRoots(mIdx % 3), rootPos,
+                                Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f),
+                                Vector3.one * SceneryNoise.Range(rng, 0.88f, 1.24f), normalUpBias: 0.16f);
+                        }
+                    }
+
+                    // Waterlogged forked dead branch half-submerged across mud flat / puddle edge!
+                    if ((mIdx % 2 == 0) || !addPool)
+                    {
+                        Vector3 brPos = anchor + new Vector3(SceneryNoise.Range(rng, -rx * 0.45f, rx * 0.45f), 0f, SceneryNoise.Range(rng, -rz * 0.45f, rz * 0.45f));
+                        brPos.y = field.SampleVisualY(brPos.x, brPos.z) + 0.03f;
+                        interTreeBaker.Add(GreenWorldMeshes.SwampDeadBranch(mIdx & 1), brPos,
+                            Quaternion.Euler(SceneryNoise.Range(rng, -6f, 6f), SceneryNoise.Range(rng, 0f, 360f), SceneryNoise.Range(rng, -6f, 6f)),
+                            Vector3.one * SceneryNoise.Range(rng, 0.90f, 1.32f), normalUpBias: 0.16f);
+                    }
+                }
+            }
+
+            if (poolTris.Count >= 3)
+            {
+                var poolMesh = new Mesh { name = "SwampInterTreePuddles" };
+                poolMesh.indexFormat = poolVerts.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+                poolMesh.SetVertices(poolVerts);
+                poolMesh.SetNormals(poolNorms);
+                poolMesh.SetUVs(0, poolUvs);
+                poolMesh.SetColors(poolCols);
+                poolMesh.SetTriangles(poolTris, 0);
+                poolMesh.RecalculateBounds();
+                var pGo = Build.MeshObject("SwampInterTreePuddles", root, poolMesh, GetRealWaterMaterial(2), addCollider: false);
+                pGo.isStatic = true;
+                var pMr = pGo.GetComponent<MeshRenderer>();
+                if (pMr != null)
+                {
+                    pMr.shadowCastingMode = ShadowCastingMode.Off;
+                    pMr.receiveShadows = true;
+                }
+            }
+
+            for (int cz = 0; cz < grid; cz++)
+            {
+                for (int cx = 0; cx < grid; cx++)
+                {
+                    int idx = cz * grid + cx;
+                    SceneryMeshBuilder mb = mudCells[idx];
+                    if (mb != null && mb.TriangleCount > 0)
+                    {
+                        SetWallSurf(mb, 0);
+                        PlaceSceneryMesh("SwampMudAndAlgae_" + cx + "_" + cz, detailTr,
+                            mb.ToMesh("SwampMudAndAlgae_" + cx + "_" + cz), mat,
+                            Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
+                    }
+                }
+            }
+            interTreeBaker.Emit("SwampWaterRootsAndBranches", detailTr, mat, castShadows: false);
+
+            // 3. Old weathered wooden boats of Planks moored along pond banks, plus standing roots & algae on hero ponds!
+            if (ponds != null)
+            {
+                for (int pIdx = 0; pIdx < ponds.Count && pIdx < 7; pIdx++)
+                {
+                    var pond = ponds[pIdx];
+                    float aBoat = (pIdx * 2.25f + 1.4f) % (Mathf.PI * 2f);
+                    Vector3 bp = PondWorldPoint(pond, Mathf.Cos(aBoat) * (pond.RadiusX * 0.88f), Mathf.Sin(aBoat) * (pond.RadiusZ * 0.88f), pond.WaterY + 0.04f);
+                    if (field.IsClearOfRoad(bp, half + 6.5f) && field.IsClearOfShortcut(bp, 8.0f) && HasSpace(placed, bp.x, bp.z, 3.0f))
+                    {
+                        Quaternion bRot = Quaternion.Euler(SceneryNoise.Range(rng, -5f, 5f), aBoat * Mathf.Rad2Deg + SceneryNoise.Range(rng, 25f, 75f), SceneryNoise.Range(rng, -7f, 7f));
+                        PlaceSceneryMesh("SwampWoodenBoat", shadowTr, GreenWorldMeshes.SwampWoodenBoat(pIdx & 1), mat, bp, bRot, Vector3.one, true);
+                        placed.Add(new PlacedFootprint(bp.x, bp.z, 2.8f));
+                    }
+
+                    // Sculpted wet Mud banks with emerging cypress knee roots along opposite pond margins!
+                    for (int mb = 0; mb < 2; mb++)
+                    {
+                        float aMud = aBoat + 2.1f + mb * 1.9f;
+                        Vector3 mp = PondWorldPoint(pond, Mathf.Cos(aMud) * (pond.RadiusX * 0.82f), Mathf.Sin(aMud) * (pond.RadiusZ * 0.82f), pond.WaterY + 0.02f);
+                        if (!field.IsClearOfRoad(mp, half + 5.5f) || !HasSpace(placed, mp.x, mp.z, 2.4f)) continue;
+                        PlaceSceneryMesh("SwampMudBank", shadowTr, GreenWorldMeshes.SwampMudBank((pIdx + mb) % 3), mat,
+                            mp, Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f), Vector3.one * SceneryNoise.Range(rng, 0.90f, 1.30f), true);
+                        placed.Add(new PlacedFootprint(mp.x, mp.z, 2.2f));
+                    }
+
+                    // Standing water-roots wading directly inside hero pond shallows!
+                    float aRoot = aBoat + 1.15f;
+                    Vector3 wrp = PondWorldPoint(pond, Mathf.Cos(aRoot) * (pond.RadiusX * 0.68f), Mathf.Sin(aRoot) * (pond.RadiusZ * 0.68f), pond.WaterY + 0.02f);
+                    if (field.IsClearOfRoad(wrp, half + 5.5f))
+                    {
+                        PlaceSceneryMesh("SwampPondRoots", shadowTr, GreenWorldMeshes.SwampWaterRoots(pIdx % 3), mat,
+                            wrp, Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f), Vector3.one * SceneryNoise.Range(rng, 0.95f, 1.25f), true);
+                    }
+
+                    // Carved mossy-stone / driftwood crocodile statue resting low on a hero pond bank (no text, no collider)!
+                    if (pIdx < 5)
+                    {
+                        float aCroc = aBoat + 3.1f;
+                        Vector3 cp = PondWorldPoint(pond, Mathf.Cos(aCroc) * (pond.RadiusX * 0.96f), Mathf.Sin(aCroc) * (pond.RadiusZ * 0.96f), pond.WaterY + 0.14f);
+                        if (field.IsClearOfRoad(cp, half + 7.2f) && field.IsClearOfShortcut(cp, 8.5f) && HasSpace(placed, cp.x, cp.z, 2.6f))
+                        {
+                            Vector3 faceWater = pond.Center - cp;
+                            faceWater.y = 0f;
+                            Quaternion cRot = faceWater.sqrMagnitude > 0.01f ? Quaternion.LookRotation(faceWater.normalized, Vector3.up) : Quaternion.identity;
+                            PlaceSceneryMesh("SwampCrocStatue", shadowTr, GreenWorldMeshes.SwampCrocSculpture(pIdx & 1), mat,
+                                cp, cRot * Quaternion.Euler(0f, SceneryNoise.Range(rng, -25f, 25f), 0f), Vector3.one * SceneryNoise.Range(rng, 0.95f, 1.18f), true);
+                            placed.Add(new PlacedFootprint(cp.x, cp.z, 2.4f));
+                        }
+                    }
+                }
+            }
+
+            // 4. Weathered roadside bayou crocodile silhouette signs (strictly ZERO letters, no colliders)!
+            int signStep = Mathf.Max(28, n / 7);
+            for (int i = 12; i < n; i += signStep)
+            {
+                int side = ((i / signStep) & 1) == 0 ? 1 : -1;
+                Vector3 p = centers[i] + rights[i] * (side * (half + SceneryNoise.Range(rng, 4.4f, 6.8f)));
+                if (!field.IsClearOfRoad(p, half + 4.0f) || !field.IsClearOfShortcut(p, 6.0f)) continue;
+                if (!HasSpace(placed, p.x, p.z, 1.6f)) continue;
+
+                p.y = field.SampleVisualY(p.x, p.z);
+                Vector3 fwd = centers[(i + 1) % n] - centers[i];
+                fwd.y = 0f;
+                Vector3 faceCar = (fwd.sqrMagnitude > 0.01f ? -fwd.normalized : Vector3.back);
+                Quaternion rot = Quaternion.LookRotation((faceCar * 0.72f - rights[i] * (side * 0.69f)).normalized, Vector3.up);
+                PlaceSceneryMesh("SwampCrocSign", shadowTr, GreenWorldMeshes.SwampCrocSign((i / signStep) & 1), mat,
+                    p, rot, Vector3.one, true);
+                placed.Add(new PlacedFootprint(p.x, p.z, 1.5f));
+            }
+
+            // 5. Extra roadside wet mud banks with cypress knees along damp ditches (no colliders).
+            int mudStep = Mathf.Max(32, n / 6);
+            for (int i = 22; i < n; i += mudStep)
+            {
+                int side = ((i / mudStep) & 1) == 0 ? -1 : 1;
+                Vector3 p = centers[i] + rights[i] * (side * (half + SceneryNoise.Range(rng, 6.5f, 12.0f)));
+                if (!field.IsClearOfRoad(p, half + 5.8f) || !field.IsClearOfShortcut(p, 7.5f)) continue;
+                if (!HasSpace(placed, p.x, p.z, 2.4f)) continue;
+                p.y = field.SampleVisualY(p.x, p.z);
+                PlaceSceneryMesh("SwampMudBank", detailTr, GreenWorldMeshes.SwampMudBank((i / mudStep) % 3), mat,
+                    p, Quaternion.Euler(0f, SceneryNoise.Range(rng, 0f, 360f), 0f), Vector3.one * SceneryNoise.Range(rng, 0.85f, 1.20f), false);
+                placed.Add(new PlacedFootprint(p.x, p.z, 2.2f));
+            }
+
+            // 6. Warm bayou stilt-shack porch lanterns glowing softly through the mist (RealLook.Glow)!
+            EmitPorchLanterns(root, new Color(1.00f, 0.72f, 0.30f), 1.50f);
+        }
+
+        static void EmitPorchLanterns(Transform root, Color glowCol, float strength)
+        {
+            if (_realLanternPoses.Count == 0) return;
+
+            var glowRoot = Build.Empty("RealPorchLanterns", root);
+            Material glowMat = RealLook.Glow(glowCol, strength);
+            Mesh bulb = GreenWorldMeshes.PorchLanternBulb();
+            for (int i = 0; i < _realLanternPoses.Count; i++)
+            {
+                Pose pose = _realLanternPoses[i];
+                PlaceSceneryMesh("PorchLantern", glowRoot.transform, bulb, glowMat,
+                    pose.position, pose.rotation, Vector3.one, castShadows: false);
+            }
+            if (glowRoot.transform.childCount > 0)
+                StaticBatchingUtility.Combine(glowRoot);
+            _realLanternPoses.Clear();
         }
     }
 }

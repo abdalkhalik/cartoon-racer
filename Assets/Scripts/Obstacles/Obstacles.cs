@@ -1344,7 +1344,10 @@ namespace CartoonRacer
             if (car == null) return;
 
             car.AddBoost(BoostSeconds);
-            FX.Burst(transform.position + Vector3.up * 0.4f, Palette.Boost, 26, 7f, 0.6f, 0.4f);
+            Color burstCol = RealLook.Active
+                ? RealHazardMeshes.BoostGlowColor(WorldLook.CurrentTheme)
+                : Palette.Boost;
+            FX.Burst(transform.position + Vector3.up * 0.4f, burstCol, 26, 7f, 0.6f, 0.4f);
             AudioManager.Play(SfxId.Boost, transform.position, 0.6f);
         }
     }
@@ -1407,8 +1410,8 @@ namespace CartoonRacer
 
             if (UseCraftedFX && LookSettings.Current != LookTier.Classic)
             {
-                Color dustCol = Color.Lerp(ChunkColor, new Color(0.84f, 0.79f, 0.70f), 0.55f);
-                dustCol.a = 0.72f;
+                Color dustCol = Color.Lerp(ChunkColor, new Color(0.84f, 0.79f, 0.70f), RealLook.Active ? 0.42f : 0.55f);
+                dustCol.a = RealLook.Active ? 0.54f : 0.72f;
                 FX.Burst(point + Vector3.up * 0.25f, dustCol, 14, 4.6f, 0.62f, 0.64f, 0.35f);
                 HazardDebrisPool.SpawnBarrierDebris(
                     transform.position, transform.rotation, BarrierWidth,
@@ -1446,10 +1449,22 @@ namespace CartoonRacer
         public float FallSpeed = 22f;
         public Color WoodColor = new Color(0.75f, 0.55f, 0.30f);
         public bool UseCraftedFX;
+        /// <summary>Balloon or drone that holds the crate (real look). It stays up while the crate drops.</summary>
+        public Transform Lifter;
 
         Vector3 _top;
         float _timer;
+        float _lift;
         bool _falling;
+
+        void LateUpdate()
+        {
+            if (Lifter == null) return;
+            _lift = Mathf.MoveTowards(_lift, _falling ? 2.6f : 0f, Time.deltaTime * (_falling ? 3.4f : 2.2f));
+            Vector3 rest = _falling ? _top : transform.position;
+            Lifter.position = rest + Vector3.up * _lift;
+            Lifter.rotation = Quaternion.Euler(Mathf.Sin(Time.time * 1.1f + _top.x) * 2.2f, 0f, Mathf.Cos(Time.time * 0.9f + _top.z) * 2.2f);
+        }
 
         void Start()
         {
@@ -1477,7 +1492,10 @@ namespace CartoonRacer
                 if (UseCraftedFX && LookSettings.Current != LookTier.Classic)
                 {
                     Vector3 groundPos = new Vector3(transform.position.x, _top.y - DropHeight - 1.38f, transform.position.z);
-                    FX.LandingRing(groundPos, Vector3.up, new Color(0.84f, 0.78f, 0.68f, 0.82f));
+                    Color ringCol = RealLook.Active
+                        ? RealHazardMeshes.ConePuffColor(WorldLook.CurrentTheme)
+                        : new Color(0.84f, 0.78f, 0.68f, 0.82f);
+                    FX.LandingRing(groundPos, Vector3.up, ringCol);
                     HazardDebrisPool.SpawnCrateSplinters(groundPos, WoodColor);
                 }
                 else

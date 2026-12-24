@@ -122,6 +122,8 @@ namespace CartoonRacer
         Mesh _backdropMesh;
         Mesh _stageBlobMesh;
         Mesh _machineBlobMesh;
+        readonly List<Mesh> _realOwnedMeshes = new List<Mesh>(8);
+        bool _builtReal;
         ParticleSystem _confetti;
         Color _confettiColorA;
         Color _confettiColorB;
@@ -200,6 +202,7 @@ namespace CartoonRacer
         public void Hide()
         {
             IsVisible = false;
+            _builtReal = false;
             _slotCount = 0;
             for (int i = 0; i < _slots.Length; i++)
                 _slots[i] = default(RiderSlot);
@@ -235,6 +238,13 @@ namespace CartoonRacer
                 Build.SafeDestroy(_machineBlobMesh);
                 _machineBlobMesh = null;
             }
+
+            for (int i = 0; i < _realOwnedMeshes.Count; i++)
+            {
+                if (_realOwnedMeshes[i] != null)
+                    Build.SafeDestroy(_realOwnedMeshes[i]);
+            }
+            _realOwnedMeshes.Clear();
         }
 
         // ================================================================================
@@ -249,6 +259,8 @@ namespace CartoonRacer
             TrackDefinition def = ResolveLevelDefinition(levelDef);
             bool isLight = LookSettings.Current == LookTier.Classic;
             bool richLook = LookSettings.Current >= LookTier.Best;
+            bool useReal = !isLight && RealLook.Active;
+            _builtReal = useReal;
 
             _stageRoot = new GameObject("PodiumStage");
             _stageRoot.transform.SetParent(transform, false);
@@ -256,8 +268,15 @@ namespace CartoonRacer
             _stageRoot.transform.rotation = Quaternion.identity;
             Transform root = _stageRoot.transform;
 
-            BuildBackdropAndFloor(root, def);
-            BuildSteps(root, def);
+            if (useReal)
+            {
+                RealStage.BuildPodium(root, def, LookSettings.Current, _realOwnedMeshes);
+            }
+            else
+            {
+                BuildBackdropAndFloor(root, def);
+                BuildSteps(root, def);
+            }
             BuildLighting(root, def);
             BuildParkedMachine(root, vehicleType, paint, paintIndex, richLook, isLight);
             BuildRiders(root, riderIds, playerId, richLook, isLight);
@@ -503,14 +522,21 @@ namespace CartoonRacer
             var machineRoot = Build.Empty("ParkedMachine", root, parkPos);
             machineRoot.transform.localRotation = Quaternion.Euler(parkEuler);
 
-            // Boats sit cleanly on low dark cradle chocks so the V-hull never floats in mid-air.
+            // Boats sit cleanly on low cradle chocks so the V-hull never floats in mid-air.
             if (vehicleType.IsWater())
             {
-                Material chockMat = MatFactory.Solid(PlaqueBgColor, 0.25f, 0.1f);
-                Build.Part("Cradle_F", PrimitiveType.Cube, machineRoot.transform,
-                    new Vector3(0f, 0.18f, 0.95f), new Vector3(1.25f, 0.34f, 0.22f), chockMat);
-                Build.Part("Cradle_R", PrimitiveType.Cube, machineRoot.transform,
-                    new Vector3(0f, 0.18f, -1.05f), new Vector3(1.35f, 0.34f, 0.22f), chockMat);
+                if (_builtReal)
+                {
+                    RealStage.BuildPodiumBoatChocks(machineRoot.transform, _realOwnedMeshes);
+                }
+                else
+                {
+                    Material chockMat = MatFactory.Solid(PlaqueBgColor, 0.25f, 0.1f);
+                    Build.Part("Cradle_F", PrimitiveType.Cube, machineRoot.transform,
+                        new Vector3(0f, 0.18f, 0.95f), new Vector3(1.25f, 0.34f, 0.22f), chockMat);
+                    Build.Part("Cradle_R", PrimitiveType.Cube, machineRoot.transform,
+                        new Vector3(0f, 0.18f, -1.05f), new Vector3(1.35f, 0.34f, 0.22f), chockMat);
+                }
             }
 
             string prevRiderId = DriverVisualBuilder.NextRiderId;
@@ -571,7 +597,7 @@ namespace CartoonRacer
             var audio = machineRoot.GetComponentsInChildren<AudioSource>(true);
             for (int i = 0; i < audio.Length; i++) Build.SafeDestroy(audio[i]);
 
-            if (!richLook)
+            if (!richLook && !_builtReal)
                 Build.NoShadowRecursive(machineRoot);
 
             if (isLight)
@@ -671,7 +697,9 @@ namespace CartoonRacer
 
         static RiderRig TryCreateStandingRig(Transform parent, string riderId, bool hi, bool isLight)
         {
-            CraftedAsset asset = CraftedAsset.Load(RiderCatalog.AssetName(riderId, hi));
+            CraftedAsset asset = isLight
+                ? CraftedAsset.Load(RiderCatalog.AssetName(riderId, hi))
+                : RiderCatalog.LoadAsset(riderId, hi);
             if (asset == null) return null;
 
             var go = Build.Empty("PodiumRider_" + riderId, parent, Vector3.zero);

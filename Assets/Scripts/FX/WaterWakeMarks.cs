@@ -21,6 +21,9 @@ namespace CartoonRacer
         public Color32 LastColor;
         public float LastTime;
         public float VCoord;
+        internal sbyte ArmSign;
+        internal float LastSpeed;
+        internal float LastDriftRate;
 
         public void Reset()
         {
@@ -29,6 +32,9 @@ namespace CartoonRacer
             SegmentCount = 0;
             LastTime = 0f;
             VCoord = 0f;
+            ArmSign = 0;
+            LastSpeed = 0f;
+            LastDriftRate = 0f;
         }
     }
 
@@ -115,6 +121,8 @@ namespace CartoonRacer
         static int _generation = 1;
         static int _activeWaterCarCount;
         static bool _sceneHookRegistered;
+        static Texture2D _realWakeFoamTex;
+        static Texture2D _realChocoWakeTex;
 
         Mesh _mesh;
         MeshRenderer _renderer;
@@ -132,8 +140,16 @@ namespace CartoonRacer
         float[] _spawnTime;
         float[] _lifetime;
         float[] _expandRate;
+        sbyte[] _segKind;
+        float[] _segSpeedPrev;
+        float[] _segSpeed;
+        float[] _segDriftPrev;
+        float[] _segDrift;
         bool[] _segAlive;
         int[] _triangles;
+
+        static int _lastSideFrame = -1;
+        static Vector3 _lastSidePos;
 
         static readonly int[] EmptyTriangles = new int[3];
 
@@ -142,6 +158,10 @@ namespace CartoonRacer
         int _aliveCount;
         bool _trianglesDirty;
         object _lastTrackRef;
+        bool _appearanceSynced;
+        bool _realWakeActive;
+        bool _chocoWakeActive;
+        float _stormWakeFactor;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics()
@@ -149,6 +169,10 @@ namespace CartoonRacer
             _instance = null;
             _generation = 1;
             _activeWaterCarCount = 0;
+            _realWakeFoamTex = null;
+            _realChocoWakeTex = null;
+            _lastSideFrame = -1;
+            _lastSidePos = Vector3.zero;
             ClearWakeField();
             if (_sceneHookRegistered)
             {
@@ -489,9 +513,293 @@ namespace CartoonRacer
 
         internal static void ReleaseForQuit()
         {
-            if (_instance == null || _instance._mesh == null) return;
-            Object.DestroyImmediate(_instance._mesh);
-            _instance._mesh = null;
+            if (_instance != null && _instance._mesh != null)
+            {
+                Object.DestroyImmediate(_instance._mesh);
+                _instance._mesh = null;
+            }
+            if (_realWakeFoamTex != null)
+            {
+                Object.DestroyImmediate(_realWakeFoamTex);
+                _realWakeFoamTex = null;
+            }
+            if (_realChocoWakeTex != null)
+            {
+                Object.DestroyImmediate(_realChocoWakeTex);
+                _realChocoWakeTex = null;
+            }
+        }
+
+        // ---- Procedural real-look wake textures (broken lacy sea foam & silky chocolate swirls) ----
+
+        static float WakeHash2(int ix, int iy, int seed)
+        {
+            int n = ix * 374761393 + iy * 668265263 + seed * 1442695041;
+            n = (n ^ (n >> 13)) * 1274126177;
+            return ((n ^ (n >> 16)) & 0x7fffffff) / 2147483647f;
+        }
+
+        static float WakeNoiseTileV(float u, float v, float freqU, int periodV, int seed)
+        {
+            float x = u * freqU;
+            float y = v * periodV;
+            int ix = Mathf.FloorToInt(x);
+            int iy = Mathf.FloorToInt(y);
+            float fx = x - ix;
+            float fy = y - iy;
+            float sx = fx * fx * (3f - 2f * fx);
+            float sy = fy * fy * (3f - 2f * fy);
+
+            int iy0 = ((iy % periodV) + periodV) % periodV;
+            int iy1 = (iy0 + 1) % periodV;
+
+            float a = WakeHash2(ix, iy0, seed);
+            float b = WakeHash2(ix + 1, iy0, seed);
+            float c = WakeHash2(ix, iy1, seed);
+            float d = WakeHash2(ix + 1, iy1, seed);
+            return Mathf.Lerp(Mathf.Lerp(a, b, sx), Mathf.Lerp(c, d, sx), sy);
+        }
+
+        static Texture2D GetRealWakeFoamTex()
+        {
+            if (_realWakeFoamTex != null) return _realWakeFoamTex;
+
+            // 2-column seamless atlas (256x512):
+            //   Left  half (u 0.00..0.50): churned white-green central prop-wash strip with torn noisy edges.
+            //   Right half (u 0.50..1.00): thin 19-deg Kelvin foam arm breaking up into lacy organic patches.
+            const int w = 256;
+            const int halfW = 128;
+            const int h = 512;
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, true)
+            {
+                name = "CR_RealWakeFoam",
+                wrapModeU = TextureWrapMode.Clamp,
+                wrapModeV = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Bilinear
+            };
+
+            var pixels = new Color32[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                float v = y / (float)h;
+                for (int x = 0; x < w; x++)
+                {
+                    bool isArmHalf = x >= halfW;
+                    float uLocal = isArmHalf
+                        ? (x - halfW) / (float)(halfW - 1)
+                        : x / (float)(halfW - 1);
+
+                    // Strictly transparent outer margin on both halves so quad borders and corners are invisible.
+                    float edgeDist = Mathf.Abs(uLocal - 0.5f) * 2f;
+                    float hardGuard = 1f - SceneryNoise.SmoothStep(isArmHalf ? 0.72f : 0.80f, isArmHalf ? 0.92f : 0.95f, edgeDist);
+                    if (hardGuard <= 0.001f)
+                    {
+                        pixels[y * w + x] = new Color32(230, 244, 240, 0);
+                        continue;
+                    }
+
+                    if (!isArmHalf)
+                    {
+                        // ---- Left half: churned white-green central strip behind the hull with torn noisy edges ----
+                        float nLow  = WakeNoiseTileV(uLocal, v, 4.5f, 8, 17);
+                        float nMid  = WakeNoiseTileV(uLocal, v, 10.5f, 18, 43);
+                        float nFine = WakeNoiseTileV(uLocal, v, 24.0f, 44, 89);
+
+                        // Jagged torn margin driven by multi-scale noise (zero straight borders).
+                        float tearWarp = (nLow - 0.5f) * 0.52f + (nMid - 0.5f) * 0.24f;
+                        float bodyMask = 1f - SceneryNoise.SmoothStep(0.18f, 0.86f, edgeDist + tearWarp);
+
+                        // Turbulent eddies, lacy foam webs and open dark-water pockets inside the churn.
+                        float web = 1f - Mathf.Abs(nMid * 2f - 1f);
+                        web = web * web;
+                        float pockets = SceneryNoise.SmoothStep(0.24f, 0.70f, nLow * 0.56f + nFine * 0.44f);
+                        float propWash = Mathf.Exp(-edgeDist * edgeDist * 2.3f) * 0.54f;
+                        float foamLace = SceneryNoise.SmoothStep(0.30f, 0.82f, web * 0.62f + nFine * 0.46f);
+                        float beads = SceneryNoise.SmoothStep(0.76f, 0.96f, nFine) * bodyMask * 0.34f;
+
+                        float alpha = hardGuard * bodyMask * Mathf.Clamp01(
+                            propWash * Mathf.Lerp(0.30f, 1.0f, pockets)
+                            + foamLace * 0.74f * Mathf.Lerp(0.15f, 1.0f, pockets)
+                            + beads);
+                        alpha = SceneryNoise.SmoothStep(0.06f, 0.84f, alpha) * 0.88f;
+
+                        // Aerated white-green turbulent wash tint transitioning to bright white foam crests.
+                        float foamWhiteness = SceneryNoise.SmoothStep(0.22f, 0.78f, foamLace * 0.75f + beads);
+                        float r = Mathf.Lerp(0.74f, 0.97f, foamWhiteness);
+                        float g = Mathf.Lerp(0.90f, 0.99f, foamWhiteness);
+                        float b = Mathf.Lerp(0.85f, 0.97f, foamWhiteness);
+                        pixels[y * w + x] = new Color32(
+                            (byte)Mathf.RoundToInt(r * 255f),
+                            (byte)Mathf.RoundToInt(g * 255f),
+                            (byte)Mathf.RoundToInt(b * 255f),
+                            (byte)Mathf.RoundToInt(alpha * 255f));
+                    }
+                    else
+                    {
+                        // ---- Right half: thin undulating 19-deg foam arm broken into frothy patches ----
+                        float nDrift = WakeNoiseTileV(0.5f, v, 1.0f, 6, 211);
+                        float nPatch = WakeNoiseTileV(uLocal, v, 3.0f, 10, 257);
+                        float nMed   = WakeNoiseTileV(uLocal, v, 11.0f, 22, 307);
+                        float nFine  = WakeNoiseTileV(uLocal, v, 26.0f, 48, 353);
+
+                        // Organic sinusoidal meander along V breaks ruler-straight ray feel.
+                        float armCenter = 0.50f + (nDrift - 0.5f) * 0.24f + (nMed - 0.5f) * 0.08f;
+                        float dArm = Mathf.Abs(uLocal - armCenter) * 2f;
+                        float armProfile = 1f - SceneryNoise.SmoothStep(0.06f, 0.54f, dArm + (nFine - 0.5f) * 0.26f);
+
+                        // Break along length into disconnected lacy patches with genuine transparent water gaps.
+                        float patchBreak = SceneryNoise.SmoothStep(0.30f, 0.72f, nPatch * 0.68f + nMed * 0.32f);
+                        float web = 1f - Mathf.Abs(nMed * 2f - 1f);
+                        float lace = SceneryNoise.SmoothStep(0.28f, 0.80f, web * 0.56f + nFine * 0.50f);
+
+                        float alpha = hardGuard * armProfile * patchBreak * Mathf.Lerp(0.24f, 1.0f, lace);
+                        alpha = SceneryNoise.SmoothStep(0.08f, 0.78f, alpha) * 0.86f;
+
+                        float crest = SceneryNoise.SmoothStep(0.20f, 0.80f, lace);
+                        float r = Mathf.Lerp(0.84f, 0.99f, crest);
+                        float g = Mathf.Lerp(0.93f, 1.00f, crest);
+                        float b = Mathf.Lerp(0.91f, 0.99f, crest);
+                        pixels[y * w + x] = new Color32(
+                            (byte)Mathf.RoundToInt(r * 255f),
+                            (byte)Mathf.RoundToInt(g * 255f),
+                            (byte)Mathf.RoundToInt(b * 255f),
+                            (byte)Mathf.RoundToInt(alpha * 255f));
+                    }
+                }
+            }
+
+            tex.SetPixels32(pixels);
+            tex.Apply(true, true);
+            _realWakeFoamTex = tex;
+            return _realWakeFoamTex;
+        }
+
+        static Texture2D GetRealChocoWakeTex()
+        {
+            if (_realChocoWakeTex != null) return _realChocoWakeTex;
+
+            // Matching 2-column layout for Choco Rapids: glossy marbled caramel-cream central swirl + thin cream arms.
+            const int w = 256;
+            const int halfW = 128;
+            const int h = 512;
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, true)
+            {
+                name = "CR_RealChocoWake",
+                wrapModeU = TextureWrapMode.Clamp,
+                wrapModeV = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Bilinear
+            };
+
+            var pixels = new Color32[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                float v = y / (float)h;
+                for (int x = 0; x < w; x++)
+                {
+                    bool isArmHalf = x >= halfW;
+                    float uLocal = isArmHalf
+                        ? (x - halfW) / (float)(halfW - 1)
+                        : x / (float)(halfW - 1);
+
+                    float edgeDist = Mathf.Abs(uLocal - 0.5f) * 2f;
+                    float hardGuard = 1f - SceneryNoise.SmoothStep(isArmHalf ? 0.68f : 0.76f, isArmHalf ? 0.92f : 0.94f, edgeDist);
+                    if (hardGuard <= 0.001f)
+                    {
+                        pixels[y * w + x] = new Color32(190, 152, 110, 0);
+                        continue;
+                    }
+
+                    float warp = (WakeNoiseTileV(uLocal, v, 3.5f, 8, 101) - 0.5f) * 0.34f;
+                    float uW = Mathf.Clamp01(uLocal + warp);
+                    float swirl = 0.5f + 0.5f * Mathf.Sin((uW * 4.8f + v * 2.0f) * Mathf.PI * 2f
+                        + WakeNoiseTileV(uW, v, 5f, 10, 137) * 3.1f);
+                    float fold = SceneryNoise.SmoothStep(0.28f, 0.82f, swirl);
+
+                    float profile = isArmHalf
+                        ? (1f - SceneryNoise.SmoothStep(0.08f, 0.58f, Mathf.Abs(uLocal - 0.5f + warp * 0.45f) * 2f))
+                        : (1f - SceneryNoise.SmoothStep(0.18f, 0.88f, edgeDist + warp * 0.65f));
+                    float patchBreak = isArmHalf
+                        ? SceneryNoise.SmoothStep(0.26f, 0.70f, WakeNoiseTileV(uLocal, v, 3f, 8, 191))
+                        : 1f;
+
+                    float alpha = hardGuard * profile * patchBreak * Mathf.Lerp(0.26f, 0.88f, fold);
+                    alpha = SceneryNoise.SmoothStep(0.06f, 0.82f, alpha) * 0.82f;
+
+                    float r = Mathf.Lerp(0.72f, 0.98f, fold);
+                    float g = Mathf.Lerp(0.56f, 0.90f, fold);
+                    float b = Mathf.Lerp(0.40f, 0.74f, fold);
+                    pixels[y * w + x] = new Color32(
+                        (byte)Mathf.RoundToInt(r * 255f),
+                        (byte)Mathf.RoundToInt(g * 255f),
+                        (byte)Mathf.RoundToInt(b * 255f),
+                        (byte)Mathf.RoundToInt(alpha * 255f));
+                }
+            }
+
+            tex.SetPixels32(pixels);
+            tex.Apply(true, true);
+            _realChocoWakeTex = tex;
+            return _realChocoWakeTex;
+        }
+
+        void SyncWakeAppearance(BuiltTrack currentTrack)
+        {
+            if (_renderer == null) return;
+
+            bool real = RealLook.Active;
+            TrackDefinition def = currentTrack != null ? currentTrack.Definition : null;
+            bool choco = real && def != null && def.Name == "Choco Rapids";
+            float storm = 0f;
+            if (real && !choco)
+            {
+                if (Weather.Kind == WeatherKind.Storm)
+                    storm = Mathf.Clamp01(Weather.Intensity);
+                else if (def != null && def.Name == "Thunder Bay")
+                    storm = 0.55f;
+            }
+
+            if (_appearanceSynced && real == _realWakeActive && choco == _chocoWakeActive)
+            {
+                _stormWakeFactor = storm;
+                return;
+            }
+
+            _appearanceSynced = true;
+            _realWakeActive = real;
+            _chocoWakeActive = choco;
+            _stormWakeFactor = storm;
+
+            if (!real)
+                _renderer.sharedMaterial = MatFactory.SkidMark(FXTextures.WakeFoam);
+            else if (choco)
+                _renderer.sharedMaterial = MatFactory.SkidMark(GetRealChocoWakeTex());
+            else
+                _renderer.sharedMaterial = MatFactory.SkidMark(GetRealWakeFoamTex());
+        }
+
+        Color32 StyleWakeColor(Color32 raw)
+        {
+            if (!_realWakeActive) return raw;
+
+            if (_chocoWakeActive)
+            {
+                // Thick marbled cream swirl over molten dark chocolate.
+                return new Color32(
+                    (byte)Mathf.RoundToInt(Mathf.Lerp(raw.r, 218f, 0.78f)),
+                    (byte)Mathf.RoundToInt(Mathf.Lerp(raw.g, 182f, 0.78f)),
+                    (byte)Mathf.RoundToInt(Mathf.Lerp(raw.b, 138f, 0.78f)),
+                    (byte)Mathf.RoundToInt(raw.a * 0.86f));
+            }
+
+            // Sea foam adopts ambient storm dimming so wakes look physically lit in Thunder Bay.
+            float dim = Mathf.Lerp(0.98f, 0.76f, _stormWakeFactor);
+            float coolR = Mathf.Lerp(1.00f, 0.92f, _stormWakeFactor);
+            float coolG = Mathf.Lerp(1.00f, 0.96f, _stormWakeFactor);
+            return new Color32(
+                (byte)Mathf.Clamp(Mathf.RoundToInt(raw.r * dim * coolR), 0, 255),
+                (byte)Mathf.Clamp(Mathf.RoundToInt(raw.g * dim * coolG), 0, 255),
+                (byte)Mathf.Clamp(Mathf.RoundToInt(raw.b * dim), 0, 255),
+                raw.a);
         }
 
         void OnDestroy()
@@ -524,6 +832,11 @@ namespace CartoonRacer
             _spawnTime = new float[MaxSegments];
             _lifetime = new float[MaxSegments];
             _expandRate = new float[MaxSegments];
+            _segKind = new sbyte[MaxSegments];
+            _segSpeedPrev = new float[MaxSegments];
+            _segSpeed = new float[MaxSegments];
+            _segDriftPrev = new float[MaxSegments];
+            _segDrift = new float[MaxSegments];
             _segAlive = new bool[MaxSegments];
             _triangles = new int[idxCount];
 
@@ -564,6 +877,9 @@ namespace CartoonRacer
             _renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
             _renderer.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
             _renderer.enabled = false;
+            _appearanceSynced = false;
+            var initMgr = RaceManager.Instance;
+            SyncWakeAppearance(initMgr != null ? initMgr.Track : null);
         }
 
         void ClearInternal()
@@ -638,8 +954,21 @@ namespace CartoonRacer
 
             Vector3 side = new Vector3(tangent.z, 0f, -tangent.x); // Cross(up, tangent)
             float dist = Mathf.Sqrt(distSq);
-            Vector3 currLeft = basePos - side * halfWidth;
-            Vector3 currRight = basePos + side * halfWidth;
+
+            bool realMode = RealLook.Active;
+            float effHalfW = halfWidth;
+            if (realMode)
+            {
+                if (!state.HasStarted)
+                {
+                    bool isCenter = expandRate < halfWidth * 0.75f;
+                    state.ArmSign = isCenter ? (sbyte)0 : InferSideArmSign(basePos, side);
+                }
+                effHalfW = state.ArmSign == 0 ? halfWidth * 1.48f : halfWidth * 1.65f;
+            }
+
+            Vector3 currLeft = basePos - side * effHalfW;
+            Vector3 currRight = basePos + side * effHalfW;
 
             if (state.HasStarted && Vector3.Dot(currRight - currLeft, state.LastRight - state.LastLeft) < 0f)
             {
@@ -648,11 +977,15 @@ namespace CartoonRacer
                 state.LastPos = basePos;
                 state.LastColor = new Color32(color.r, color.g, color.b, 0);
                 state.VCoord = 0f;
+                state.ArmSign = 0;
+                state.LastSpeed = 0f;
+                state.LastDriftRate = 0f;
                 return;
             }
 
             int nextSeg = state.SegmentCount + 1;
-            float fadeIn = nextSeg >= FadeInSegments ? 1f : (nextSeg / (float)FadeInSegments);
+            int rampSegs = realMode ? 4 : FadeInSegments;
+            float fadeIn = nextSeg >= rampSegs ? 1f : (nextSeg / (float)rampSegs);
             byte outAlpha = (byte)Mathf.RoundToInt(color.a * fadeIn);
             Color32 currColor = new Color32(color.r, color.g, color.b, outAlpha);
 
@@ -665,8 +998,8 @@ namespace CartoonRacer
 
             if (!state.HasStarted)
             {
-                prevLeft = state.LastPos - side * halfWidth;
-                prevRight = state.LastPos + side * halfWidth;
+                prevLeft = state.LastPos - side * effHalfW;
+                prevRight = state.LastPos + side * effHalfW;
                 prevSide = side;
                 prevColor = new Color32(color.r, color.g, color.b, 0);
                 prevTime = nowTime;
@@ -681,10 +1014,24 @@ namespace CartoonRacer
                 prevTime = state.LastTime;
             }
 
-            float nextV = state.VCoord + dist * UVTileScale;
+            float dtSeg = Mathf.Max(0.016f, nowTime - prevTime);
+            float rawSpeed = Mathf.Clamp(dist / dtSeg, 4f, 45f);
+            float currSpeed = state.LastSpeed > 0.01f ? Mathf.Lerp(state.LastSpeed, rawSpeed, 0.35f) : rawSpeed;
+            float prevSpeed = state.LastSpeed > 0.01f ? state.LastSpeed : currSpeed;
+
+            // Two thin Kelvin foam arms fan outward at ~19 deg (tan(19 deg) ~= 0.3443).
+            float currDrift = (realMode && state.ArmSign != 0)
+                ? state.ArmSign * Mathf.Clamp(currSpeed * 0.3443f, 2.2f, 9.2f)
+                : 0f;
+            float prevDrift = (realMode && state.ArmSign != 0 && Mathf.Abs(state.LastDriftRate) > 0.001f)
+                ? state.LastDriftRate
+                : currDrift;
+
+            float nextV = state.VCoord + dist * (realMode ? UVTileScale * 0.72f : UVTileScale);
             WaterWakeMarks mgr = EnsureInstance();
             mgr.PushQuad(prevLeft, prevRight, currLeft, currRight, prevSide, side,
-                         state.VCoord, nextV, prevColor, currColor, prevTime, nowTime, lifetime, expandRate);
+                         state.VCoord, nextV, prevColor, currColor, prevTime, nowTime, lifetime, expandRate,
+                         realMode ? state.ArmSign : (sbyte)0, prevSpeed, currSpeed, prevDrift, currDrift);
 
             state.SegmentCount = nextSeg;
             state.LastPos = basePos;
@@ -694,6 +1041,45 @@ namespace CartoonRacer
             state.LastColor = currColor;
             state.LastTime = nowTime;
             state.VCoord = nextV;
+            state.LastSpeed = currSpeed;
+            state.LastDriftRate = currDrift;
+        }
+
+        static sbyte InferSideArmSign(Vector3 samplePos, Vector3 sideDir)
+        {
+            // First check live physics trails which record exact hull center stern positions per boat.
+            float bestSq = 49f; // 7 m max search
+            sbyte inferred = 0;
+            for (int i = 0; i < _wakeTrails.Length; i++)
+            {
+                RacerWakeTrail tr = _wakeTrails[i];
+                if (tr.Owner == null || tr.Count <= 0) continue;
+                float dx = samplePos.x - tr.LastX;
+                float dz = samplePos.z - tr.LastZ;
+                float sq = dx * dx + dz * dz;
+                if (sq < bestSq)
+                {
+                    bestSq = sq;
+                    float lat = dx * sideDir.x + dz * sideDir.z;
+                    inferred = lat >= 0f ? (sbyte)1 : (sbyte)-1;
+                }
+            }
+            if (inferred != 0) return inferred;
+
+            // Fallback on very first frame before physics trail records: WheelFX submits port then starboard.
+            int frame = Time.frameCount;
+            if (_lastSideFrame == frame)
+            {
+                Vector3 d = samplePos - _lastSidePos;
+                if (d.sqrMagnitude < 20f)
+                {
+                    float lat = d.x * sideDir.x + d.z * sideDir.z;
+                    return lat >= 0f ? (sbyte)1 : (sbyte)-1;
+                }
+            }
+            _lastSideFrame = frame;
+            _lastSidePos = samplePos;
+            return -1;
         }
 
         /// <summary>Tapers off an active wake strip cleanly when a boat slows down or launches off a jump.</summary>
@@ -723,15 +1109,22 @@ namespace CartoonRacer
                 {
                     tang.Normalize();
                     Vector3 side = new Vector3(tang.z, 0f, -tang.x);
-                    Vector3 endLeft = basePos - side * halfWidth;
-                    Vector3 endRight = basePos + side * halfWidth;
+                    bool realMode = RealLook.Active;
+                    float effHalfW = realMode
+                        ? (state.ArmSign == 0 ? halfWidth * 1.48f : halfWidth * 1.65f)
+                        : halfWidth;
+                    Vector3 endLeft = basePos - side * effHalfW;
+                    Vector3 endRight = basePos + side * effHalfW;
                     if (Vector3.Dot(endRight - endLeft, state.LastRight - state.LastLeft) >= 0f)
                     {
                         float dist = Mathf.Sqrt(distSq);
                         Color32 zeroCol = new Color32(state.LastColor.r, state.LastColor.g, state.LastColor.b, 0);
+                        float vStep = dist * (realMode ? UVTileScale * 0.72f : UVTileScale);
                         _instance.PushQuad(state.LastLeft, state.LastRight, endLeft, endRight, state.LastSide, side,
-                            state.VCoord, state.VCoord + dist * UVTileScale, state.LastColor, zeroCol,
-                            state.LastTime, Time.time, lifetime, expandRate);
+                            state.VCoord, state.VCoord + vStep, state.LastColor, zeroCol,
+                            state.LastTime, Time.time, lifetime, expandRate,
+                            realMode ? state.ArmSign : (sbyte)0, state.LastSpeed, state.LastSpeed,
+                            state.LastDriftRate, state.LastDriftRate);
                     }
                 }
             }
@@ -741,8 +1134,18 @@ namespace CartoonRacer
 
         void PushQuad(Vector3 pLeft, Vector3 pRight, Vector3 cLeft, Vector3 cRight,
                       Vector3 prevSideDir, Vector3 sideDir, float vStart, float vEnd,
-                      Color32 pColor, Color32 cColor, float prevTime, float currTime, float lifetime, float expandRate)
+                      Color32 pColor, Color32 cColor, float prevTime, float currTime, float lifetime, float expandRate,
+                      sbyte segKind = 0, float prevSpeed = 16f, float currSpeed = 16f,
+                      float prevDrift = 0f, float currDrift = 0f)
         {
+            var pushMgr = RaceManager.Instance;
+            BuiltTrack pushTrack = pushMgr != null ? pushMgr.Track : null;
+            if (!_appearanceSynced || RealLook.Active != _realWakeActive || !ReferenceEquals(pushTrack, _lastTrackRef))
+                SyncWakeAppearance(pushTrack);
+
+            pColor = StyleWakeColor(pColor);
+            cColor = StyleWakeColor(cColor);
+
             int seg = _head;
             int v = seg * 4;
 
@@ -765,10 +1168,25 @@ namespace CartoonRacer
             _prevSideDir[seg] = prevSideDir;
             _segSideDir[seg] = sideDir;
 
-            _uvs[v + 0] = new Vector2(0f, vStart);
-            _uvs[v + 1] = new Vector2(1f, vStart);
-            _uvs[v + 2] = new Vector2(0f, vEnd);
-            _uvs[v + 3] = new Vector2(1f, vEnd);
+            float uMin = 0f;
+            float uMax = 1f;
+            if (_realWakeActive)
+            {
+                if (segKind == 0)
+                {
+                    uMin = 0.015f;
+                    uMax = 0.485f;
+                }
+                else
+                {
+                    uMin = 0.515f;
+                    uMax = 0.985f;
+                }
+            }
+            _uvs[v + 0] = new Vector2(uMin, vStart);
+            _uvs[v + 1] = new Vector2(uMax, vStart);
+            _uvs[v + 2] = new Vector2(uMin, vEnd);
+            _uvs[v + 3] = new Vector2(uMax, vEnd);
 
             _colors[v + 0] = pColor;
             _colors[v + 1] = pColor;
@@ -784,6 +1202,11 @@ namespace CartoonRacer
             _spawnTime[seg] = currTime;
             _lifetime[seg] = Mathf.Max(0.5f, lifetime);
             _expandRate[seg] = expandRate;
+            _segKind[seg] = segKind;
+            _segSpeedPrev[seg] = prevSpeed;
+            _segSpeed[seg] = currSpeed;
+            _segDriftPrev[seg] = prevDrift;
+            _segDrift[seg] = currDrift;
             if (!_segAlive[seg])
             {
                 _segAlive[seg] = true;
@@ -796,6 +1219,45 @@ namespace CartoonRacer
                 _count++;
                 _trianglesDirty = true;
             }
+        }
+
+        static float EvalRealWakeFade(float vCoord, float age, float life, float speed, sbyte kind)
+        {
+            float tLife = Mathf.Clamp01(age / life);
+            float travel = Mathf.Max(speed, 8f) * age;
+            float nPatch = SceneryNoise.Value2D(vCoord * 0.85f, kind * 13.7f + 4.1f, 73);
+            float nBreak = SceneryNoise.Value2D(vCoord * 2.10f, kind * 29.3f + 9.7f, 131);
+
+            if (kind == 0)
+            {
+                // Churned central prop-wash fades smoothly over 25 to 40 m with ragged uneven dissolution.
+                float fadeDist = Mathf.Lerp(26f, 39f, nPatch);
+                float tDist = Mathf.Clamp01(travel / fadeDist);
+                float t = Mathf.Max(tLife, tDist);
+                float baseFade = (1f - t) * (1f - t);
+                float tailBreak = SceneryNoise.SmoothStep(t * 0.85f - 0.18f, t * 0.85f + 0.18f, nBreak * 0.65f + nPatch * 0.35f);
+                return Mathf.Clamp01(baseFade * Mathf.Lerp(1f, tailBreak, SceneryNoise.SmoothStep(0.28f, 0.78f, t)));
+            }
+            else
+            {
+                // Two 19-deg foam arms break up into floating patches as they spread outward.
+                float fadeDist = Mathf.Lerp(24f, 38f, nPatch);
+                float tDist = Mathf.Clamp01(travel / fadeDist);
+                float t = Mathf.Max(tLife, tDist);
+                float baseFade = Mathf.Pow(1f - t, 1.65f);
+                float patchMask = SceneryNoise.SmoothStep(t * 0.90f - 0.10f, t * 0.90f + 0.22f, nBreak * 0.60f + nPatch * 0.40f);
+                return Mathf.Clamp01(baseFade * Mathf.Lerp(1f, patchMask, SceneryNoise.SmoothStep(0.12f, 0.64f, t)));
+            }
+        }
+
+        static float EvalArmDrift(float driftRate, float age)
+        {
+            float raw = driftRate * age;
+            float absRaw = Mathf.Abs(raw);
+            if (absRaw < 0.001f) return 0f;
+            const float maxDrift = 11.5f;
+            float damped = maxDrift * (1f - Mathf.Exp(-absRaw / maxDrift));
+            return raw >= 0f ? damped : -damped;
         }
 
         static Vector3 LiftOnWave(Vector3 basePt, float baseY, float waveTime)
@@ -812,13 +1274,14 @@ namespace CartoonRacer
             }
 
             var manager = RaceManager.Instance;
-            object currentTrack = manager != null ? (object)manager.Track : null;
+            BuiltTrack currentTrack = manager != null ? manager.Track : null;
             if (currentTrack != null)
             {
                 if (_lastTrackRef != null && !ReferenceEquals(currentTrack, _lastTrackRef))
                     Clear();
                 _lastTrackRef = currentTrack;
             }
+            SyncWakeAppearance(currentTrack);
 
             if (_mesh == null || _count <= 0) return;
 
@@ -853,10 +1316,21 @@ namespace CartoonRacer
                 }
 
                 remainingAlive++;
-                float tPrev = Mathf.Clamp01(agePrev / life);
-                float tCurr = Mathf.Clamp01(ageCurr / life);
-                float fadePrev = (1f - tPrev) * (1f - tPrev);
-                float fadeCurr = (1f - tCurr) * (1f - tCurr);
+                float fadePrev;
+                float fadeCurr;
+                if (_realWakeActive)
+                {
+                    sbyte kind = _segKind[s];
+                    fadePrev = EvalRealWakeFade(_uvs[v + 0].y, agePrev, life, _segSpeedPrev[s], kind);
+                    fadeCurr = EvalRealWakeFade(_uvs[v + 2].y, ageCurr, life, _segSpeed[s], kind);
+                }
+                else
+                {
+                    float tPrev = Mathf.Clamp01(agePrev / life);
+                    float tCurr = Mathf.Clamp01(ageCurr / life);
+                    fadePrev = (1f - tPrev) * (1f - tPrev);
+                    fadeCurr = (1f - tCurr) * (1f - tCurr);
+                }
 
                 _colors[v + 0].a = (byte)(_baseAlpha[v + 0] * fadePrev);
                 _colors[v + 1].a = (byte)(_baseAlpha[v + 1] * fadePrev);
@@ -869,7 +1343,30 @@ namespace CartoonRacer
                 Vector3 v2 = _baseVertices[v + 2];
                 Vector3 v3 = _baseVertices[v + 3];
 
-                if (expRate > 0.001f)
+                if (_realWakeActive)
+                {
+                    sbyte kind = _segKind[s];
+                    float realExp = kind == 0 ? expRate * 0.62f : expRate * 0.42f;
+                    Vector3 offPrev = _prevSideDir[s] * (realExp * agePrev);
+                    Vector3 offCurr = _segSideDir[s] * (realExp * ageCurr);
+                    if (kind != 0)
+                    {
+                        Vector3 driftPrev = _prevSideDir[s] * EvalArmDrift(_segDriftPrev[s], agePrev);
+                        Vector3 driftCurr = _segSideDir[s] * EvalArmDrift(_segDrift[s], ageCurr);
+                        v0 += driftPrev - offPrev;
+                        v1 += driftPrev + offPrev;
+                        v2 += driftCurr - offCurr;
+                        v3 += driftCurr + offCurr;
+                    }
+                    else
+                    {
+                        v0 -= offPrev;
+                        v1 += offPrev;
+                        v2 -= offCurr;
+                        v3 += offCurr;
+                    }
+                }
+                else if (expRate > 0.001f)
                 {
                     Vector3 offPrev = _prevSideDir[s] * (expRate * agePrev);
                     Vector3 offCurr = _segSideDir[s] * (expRate * ageCurr);

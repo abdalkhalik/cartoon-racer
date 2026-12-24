@@ -586,8 +586,10 @@ namespace CartoonRacer
                     float s = Mathf.Lerp(0.68f, 1.55f, u);
                     _magnetArcs[k].localPosition = new Vector3(0f, -0.06f - u * 0.26f, 0f);
                     _magnetArcs[k].localScale = new Vector3(s, s, 1f);
-                    float a = Mathf.Sin(u * Mathf.PI) * 0.68f * camFade;
-                    Color arcCol = (k & 1) == 0 ? new Color(1.00f, 0.50f, 0.68f, a) : new Color(0.55f, 0.92f, 1.00f, a);
+                    bool real = RealLook.Active;
+                    float a = Mathf.Sin(u * Mathf.PI) * (real ? 0.16f : 0.68f) * camFade;
+                    Color arcCol = real ? new Color(0.80f, 0.88f, 1.00f, a)
+                        : (k & 1) == 0 ? new Color(1.00f, 0.50f, 0.68f, a) : new Color(0.55f, 0.92f, 1.00f, a);
                     PowerUpVFX.SetRendererColor(_magnetArcRends[k], arcCol);
                 }
             }

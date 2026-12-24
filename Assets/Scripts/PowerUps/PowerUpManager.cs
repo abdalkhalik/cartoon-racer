@@ -135,10 +135,20 @@ namespace CartoonRacer
             go.transform.position = position;
 
             var visual = Build.Empty("Visual", go.transform);
-            Build.Part("Disc", PrimitiveType.Cylinder, visual.transform, Vector3.zero,
-                new Vector3(0.70f, 0.06f, 0.70f), MatFactory.Glow(Palette.Gold, 1.4f));
-            Build.Part("Rim", PrimitiveType.Cylinder, visual.transform, Vector3.zero,
-                new Vector3(0.78f, 0.04f, 0.78f), MatFactory.Solid(new Color(0.9f, 0.65f, 0.1f), 0.8f, 0.6f));
+            if (RealLook.Active && LookSettings.Current != LookTier.Classic)
+            {
+                // Stamped brass coin with rim and star: one mesh and one material for all coins.
+                var real = Build.MeshObject("RealBrassCoin", visual.transform,
+                    RealHazardMeshes.BrassCoin(WorldLook.CurrentTheme), RealHazardMeshes.RealCraftedMat(), false);
+                real.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+            else
+            {
+                Build.Part("Disc", PrimitiveType.Cylinder, visual.transform, Vector3.zero,
+                    new Vector3(0.70f, 0.06f, 0.70f), MatFactory.Glow(Palette.Gold, 1.4f));
+                Build.Part("Rim", PrimitiveType.Cylinder, visual.transform, Vector3.zero,
+                    new Vector3(0.78f, 0.04f, 0.78f), MatFactory.Solid(new Color(0.9f, 0.65f, 0.1f), 0.8f, 0.6f));
+            }
 
             var col = go.AddComponent<SphereCollider>();
             col.radius = 1.0f;

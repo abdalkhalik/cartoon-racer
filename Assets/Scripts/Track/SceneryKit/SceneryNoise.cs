@@ -191,9 +191,10 @@ namespace CartoonRacer
         readonly List<Color32> _colors = new List<Color32>(256);
         readonly List<Vector4> _uvs = BakeSurfaces ? new List<Vector4>(256) : null;
         readonly List<int> _tris = new List<int>(512);
+        List<int> _leafTris;
 
         public int VertexCount => _verts.Count;
-        public int TriangleCount => _tris.Count / 3;
+        public int TriangleCount => (_tris.Count + (_leafTris != null ? _leafTris.Count : 0)) / 3;
 
         Color BakeColor(Color c)
         {
@@ -300,6 +301,85 @@ namespace CartoonRacer
         {
             AddFlatTriangle(a, b, c, ca, cb, cc, normalUpBias);
             AddFlatTriangle(a, c, d, ca, cc, cd, normalUpBias);
+        }
+
+        /// <summary>
+        /// Appends an alpha-cut leaf or grass card into submesh 1 (UV0.z = 100 + card).
+        /// Does nothing when <see cref="BakeSurfaces"/> is off so Classic/non-real meshes stay identical.
+        /// </summary>
+        public void AddLeafCard(Vector3 foot, Vector3 up, Vector3 side, int card, Color tint,
+                                Vector3 normalCentre, float swayFoot, float swayTop, float shade = 0f, int bend = 0)
+        {
+            if (!BakeSurfaces || _uvs == null) return;
+
+            if (_leafTris == null)
+                _leafTris = new List<int>(256);
+
+            int rows = Mathf.Max(1, bend + 1);
+            float cardZ = 100f + Mathf.Clamp(card, 0, 15);
+            float w = Mathf.Clamp01(shade + SurfaceShade);
+
+            Vector3 halfSide = side * 0.5f;
+            Vector3 bendDir = Vector3.Cross(side, up);
+            if (bendDir.sqrMagnitude > 1e-10f)
+            {
+                bendDir.Normalize();
+                Vector3 away = (foot + up * 0.5f) - normalCentre;
+                if (away.sqrMagnitude > 1e-8f && Vector3.Dot(bendDir, away) < 0f)
+                    bendDir = -bendDir;
+            }
+            else
+            {
+                bendDir = Vector3.zero;
+            }
+            float bendAmp = bend > 0 ? up.magnitude * 0.20f : 0f;
+
+            // The photos of long and dry grass are bleached: greener and darker at the foot, straw only at the tips.
+            Color footTint = tint;
+            if (card == RealPlants.CardLongGrass || card == RealPlants.CardDryGrass)
+            {
+                bool dry = card == RealPlants.CardDryGrass;
+                footTint = new Color(tint.r * (dry ? 0.52f : 0.40f), tint.g * (dry ? 0.52f : 0.56f), tint.b * (dry ? 0.36f : 0.30f));
+                tint = new Color(tint.r * (dry ? 0.82f : 0.68f), tint.g * (dry ? 0.78f : 0.80f), tint.b * (dry ? 0.66f : 0.54f));
+            }
+            int baseIdx = _verts.Count;
+            for (int r = 0; r <= rows; r++)
+            {
+                float v = r / (float)rows;
+                float sway = Mathf.Lerp(swayFoot, swayTop, v);
+                float alpha = 0.90f - Mathf.Clamp01(sway) * 0.85f;
+                Color rowTint = Color.Lerp(footTint, tint, v);
+                Color32 c32 = new Color(rowTint.r, rowTint.g, rowTint.b, alpha);
+
+                float arch = v * v * bendAmp;
+                Vector3 rowCenter = foot + up * v + bendDir * arch - Vector3.up * (arch * 0.25f);
+                Vector3 pL = rowCenter - halfSide;
+                Vector3 pR = rowCenter + halfSide;
+
+                Vector3 nL = pL - normalCentre;
+                nL = nL.sqrMagnitude > 1e-8f ? nL.normalized : Vector3.up;
+                Vector3 nR = pR - normalCentre;
+                nR = nR.sqrMagnitude > 1e-8f ? nR.normalized : Vector3.up;
+
+                _verts.Add(pL);
+                _verts.Add(pR);
+                _norms.Add(nL);
+                _norms.Add(nR);
+                _colors.Add(c32);
+                _colors.Add(c32);
+                _uvs.Add(new Vector4(0f, v, cardZ, w));
+                _uvs.Add(new Vector4(1f, v, cardZ, w));
+            }
+
+            for (int r = 0; r < rows; r++)
+            {
+                int i00 = baseIdx + r * 2;
+                int i01 = i00 + 1;
+                int i10 = i00 + 2;
+                int i11 = i00 + 3;
+                _leafTris.Add(i00); _leafTris.Add(i10); _leafTris.Add(i11);
+                _leafTris.Add(i00); _leafTris.Add(i11); _leafTris.Add(i01);
+            }
         }
 
         /// <summary>
@@ -526,7 +606,15 @@ namespace CartoonRacer
                             u2.w = Mathf.Clamp01(u2.w + SurfaceShade);
                         }
                         _uvs.Add(u0); _uvs.Add(u1); _uvs.Add(u2);
-                        _tris.Add(idx); _tris.Add(idx + 1); _tris.Add(idx + 2);
+                        if (u0.z >= 99.5f)
+                        {
+                            if (_leafTris == null) _leafTris = new List<int>(256);
+                            _leafTris.Add(idx); _leafTris.Add(idx + 1); _leafTris.Add(idx + 2);
+                        }
+                        else
+                        {
+                            _tris.Add(idx); _tris.Add(idx + 1); _tris.Add(idx + 2);
+                        }
                     }
                     else
                     {
@@ -594,16 +682,54 @@ namespace CartoonRacer
 
             if (!flipWinding)
             {
-                for (int i = 0; i < srcTris.Length; i++)
-                    _tris.Add(baseIdx + srcTris[i]);
+                if (hasSrcUvs)
+                {
+                    for (int i = 0; i < srcTris.Length; i += 3)
+                    {
+                        int t0 = srcTris[i];
+                        int t1 = srcTris[i + 1];
+                        int t2 = srcTris[i + 2];
+                        if (srcUvs[t0].z >= 99.5f)
+                        {
+                            if (_leafTris == null) _leafTris = new List<int>(256);
+                            _leafTris.Add(baseIdx + t0);
+                            _leafTris.Add(baseIdx + t1);
+                            _leafTris.Add(baseIdx + t2);
+                        }
+                        else
+                        {
+                            _tris.Add(baseIdx + t0);
+                            _tris.Add(baseIdx + t1);
+                            _tris.Add(baseIdx + t2);
+                        }
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < srcTris.Length; i++)
+                        _tris.Add(baseIdx + srcTris[i]);
+                }
             }
             else
             {
                 for (int i = 0; i < srcTris.Length; i += 3)
                 {
-                    _tris.Add(baseIdx + srcTris[i]);
-                    _tris.Add(baseIdx + srcTris[i + 2]);
-                    _tris.Add(baseIdx + srcTris[i + 1]);
+                    int t0 = srcTris[i];
+                    int t1 = srcTris[i + 2];
+                    int t2 = srcTris[i + 1];
+                    if (hasSrcUvs && srcUvs[t0].z >= 99.5f)
+                    {
+                        if (_leafTris == null) _leafTris = new List<int>(256);
+                        _leafTris.Add(baseIdx + t0);
+                        _leafTris.Add(baseIdx + t1);
+                        _leafTris.Add(baseIdx + t2);
+                    }
+                    else
+                    {
+                        _tris.Add(baseIdx + t0);
+                        _tris.Add(baseIdx + t1);
+                        _tris.Add(baseIdx + t2);
+                    }
                 }
             }
         }
@@ -994,7 +1120,9 @@ namespace CartoonRacer
         public Mesh ToMesh(string name)
         {
             var mesh = new Mesh { name = name };
-            if (_uvs != null && _verts.Count > 3 && _tris.Count >= 3)
+            bool hasLeaves = _leafTris != null && _leafTris.Count >= 3;
+
+            if (_uvs != null && _verts.Count > 3 && (_tris.Count >= 3 || hasLeaves))
             {
                 int srcCount = _verts.Count;
                 var map = new Dictionary<WeldKey, int>(srcCount);
@@ -1033,12 +1161,38 @@ namespace CartoonRacer
                     wTris.Add(i2);
                 }
 
+                List<int> wLeafTris = null;
+                if (hasLeaves)
+                {
+                    int lCount = _leafTris.Count;
+                    wLeafTris = new List<int>(lCount);
+                    for (int t = 0; t < lCount; t += 3)
+                    {
+                        int i0 = remap[_leafTris[t]];
+                        int i1 = remap[_leafTris[t + 1]];
+                        int i2 = remap[_leafTris[t + 2]];
+                        if (i0 == i1 || i1 == i2 || i2 == i0) continue;
+                        wLeafTris.Add(i0);
+                        wLeafTris.Add(i1);
+                        wLeafTris.Add(i2);
+                    }
+                }
+
                 mesh.indexFormat = wVerts.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
                 mesh.SetVertices(wVerts);
                 mesh.SetNormals(wNorms);
                 mesh.SetColors(wCols);
                 mesh.SetUVs(0, wUvs);
-                mesh.SetTriangles(wTris, 0);
+                if (wLeafTris != null && wLeafTris.Count >= 3)
+                {
+                    mesh.subMeshCount = 2;
+                    mesh.SetTriangles(wTris, 0);
+                    mesh.SetTriangles(wLeafTris, 1);
+                }
+                else
+                {
+                    mesh.SetTriangles(wTris, 0);
+                }
                 mesh.RecalculateBounds();
                 return mesh;
             }
@@ -1049,7 +1203,16 @@ namespace CartoonRacer
             mesh.SetColors(_colors);
             if (_uvs != null)
                 mesh.SetUVs(0, _uvs);
-            mesh.SetTriangles(_tris, 0);
+            if (hasLeaves)
+            {
+                mesh.subMeshCount = 2;
+                mesh.SetTriangles(_tris, 0);
+                mesh.SetTriangles(_leafTris, 1);
+            }
+            else
+            {
+                mesh.SetTriangles(_tris, 0);
+            }
             mesh.RecalculateBounds();
             return mesh;
         }

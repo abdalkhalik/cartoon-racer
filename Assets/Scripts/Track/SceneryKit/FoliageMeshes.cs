@@ -40,19 +40,21 @@ namespace CartoonRacer
         public static void ClearCache()
         {
             Cache.Clear();
+            RealPlants.ClearCache();
         }
 
         static Mesh GetOrCreate(string key, Func<Mesh> builder)
         {
+            string cacheKey = SceneryMeshBuilder.BakeSurfaces ? (key + "|R") : key;
             Mesh mesh;
-            if (Cache.TryGetValue(key, out mesh) && mesh != null)
+            if (Cache.TryGetValue(cacheKey, out mesh) && mesh != null)
                 return mesh;
 
             mesh = builder();
             if (mesh != null)
             {
-                mesh.name = "Foliage_" + key;
-                Cache[key] = mesh;
+                mesh.name = "Foliage_" + cacheKey;
+                Cache[cacheKey] = mesh;
             }
             return mesh;
         }
@@ -68,6 +70,8 @@ namespace CartoonRacer
             int v = Mod(variant, 3);
             if (LightWorldHelper.IsLight)
                 return GetOrCreate("LightBroadleaf_" + species + "_" + v, () => BuildLightBroadleafTree(species, v));
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("Broadleaf_" + species + "_" + v, () => RealPlants.BuildBroadleafTree(species, v));
             return GetOrCreate("Broadleaf_" + species + "_" + v, () => BuildBroadleafTree(species, v));
         }
 
@@ -76,6 +80,8 @@ namespace CartoonRacer
             int v = Mod(variant, 3);
             if (LightWorldHelper.IsLight)
                 return ForestFarTree(true, v);
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate((tall ? "ConiferTall_" : "ConiferShort_") + v, () => RealPlants.BuildConiferTree(tall, v));
             return GetOrCreate((tall ? "ConiferTall_" : "ConiferShort_") + v, () => BuildConiferTree(tall, v));
         }
 
@@ -84,6 +90,8 @@ namespace CartoonRacer
             int v = Mod(variant, 4);
             if (LightWorldHelper.IsLight)
                 return ForestFarTree(true, v);
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("ForestTallConifer_" + v, () => RealPlants.BuildForestTallConifer(v));
             return GetOrCreate("ForestTallConifer_" + v, () => BuildForestTallConifer(v));
         }
 
@@ -92,6 +100,8 @@ namespace CartoonRacer
             int v = Mod(variant, 3);
             if (LightWorldHelper.IsLight)
                 return ForestFarTree(true, v);
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("ForestYoungConifer_" + v, () => RealPlants.BuildForestYoungConifer(v));
             return GetOrCreate("ForestYoungConifer_" + v, () => BuildForestYoungConifer(v));
         }
 
@@ -100,6 +110,8 @@ namespace CartoonRacer
             int v = Mod(variant, 3);
             if (LightWorldHelper.IsLight)
                 return ForestFarTree(true, v);
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("ForestCanopyConifer_" + v, () => RealPlants.BuildForestCanopyConifer(v));
             return GetOrCreate("ForestCanopyConifer_" + v, () => BuildForestCanopyConifer(v));
         }
 
@@ -108,12 +120,17 @@ namespace CartoonRacer
             int v = Mod(variant, 4);
             if (LightWorldHelper.IsLight)
                 return ForestFarTree(false, v);
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("ForestCanopyBroadleaf_" + v, () => RealPlants.BuildForestCanopyBroadleaf(v));
             return GetOrCreate("ForestCanopyBroadleaf_" + v, () => BuildForestCanopyBroadleaf(v));
         }
 
         public static Mesh ForestFarTree(bool conifer, int variant)
         {
             int v = Mod(variant, 3);
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate((conifer ? "ForestFarConifer_" : "ForestFarBroadleaf_") + v,
+                    () => RealPlants.BuildForestFarTree(conifer, v));
             return GetOrCreate((conifer ? "ForestFarConifer_" : "ForestFarBroadleaf_") + v,
                 () => BuildForestFarTree(conifer, v));
         }
@@ -121,6 +138,8 @@ namespace CartoonRacer
         public static Mesh MeadowFarBroadleaf(int variant)
         {
             int v = Mod(variant, 3);
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("MeadowFarBroadleaf_" + v, () => RealPlants.BuildMeadowFarBroadleaf(v));
             return GetOrCreate("MeadowFarBroadleaf_" + v, () => BuildMeadowFarBroadleaf(v));
         }
 
@@ -129,6 +148,8 @@ namespace CartoonRacer
             int v = Mod(variant, 4);
             if (LightWorldHelper.IsLight)
                 return GetOrCreate("LightGreenBush_" + v, () => BuildLightBush(v, flowering: false));
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("GreenBush_" + v, () => RealPlants.BuildBush(v, flowering: false));
             return GetOrCreate("GreenBush_" + v, () => BuildGreenBush(v, flowering: false));
         }
 
@@ -137,6 +158,8 @@ namespace CartoonRacer
             int v = Mod(variant, 3);
             if (LightWorldHelper.IsLight)
                 return GetOrCreate("LightFloweringBush_" + v, () => BuildLightBush(v, flowering: true));
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("FloweringBush_" + v, () => RealPlants.BuildBush(v, flowering: true));
             return GetOrCreate("FloweringBush_" + v, () => BuildGreenBush(v, flowering: true));
         }
 
@@ -145,11 +168,15 @@ namespace CartoonRacer
             int v = Mod(variant, 3);
             if (LightWorldHelper.IsLight)
                 return GetOrCreate("LightTrimmedHedge_" + v, () => BuildTrimmedHedgeSegment(v, light: true));
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("TrimmedHedge_" + v, () => RealPlants.BuildTrimmedHedgeSegment(v));
             return GetOrCreate("TrimmedHedge_" + v, () => BuildTrimmedHedgeSegment(v, light: false));
         }
 
         public static Mesh TrimmedHedgeEndCap()
         {
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("TrimmedHedgeEndCap", RealPlants.BuildTrimmedHedgeEndCap);
             return GetOrCreate("TrimmedHedgeEndCap", BuildTrimmedHedgeEndCap);
         }
 
@@ -158,7 +185,23 @@ namespace CartoonRacer
             int v = Mod(variant, 3);
             if (LightWorldHelper.IsLight)
                 return GetOrCreate("LightMeadowHedgerow_" + v, () => BuildMeadowHedgerowBay(v, light: true));
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("MeadowHedgerow_" + v, () => RealPlants.BuildMeadowHedgerowBay(v));
             return GetOrCreate("MeadowHedgerow_" + v, () => BuildMeadowHedgerowBay(v, light: false));
+        }
+
+        /// <summary>
+        /// Real leaf-card ground tuft (kind = card 7..14: Grass, LongGrass, DryGrass, Fern, BroadWeed,
+        /// Flowers, Reeds, Grain; at most 12 vertices per tuft). Falls back to classic grass when real surfaces are off.
+        /// </summary>
+        public static Mesh GrassTuft(int kind, int seed)
+        {
+            int k = Mathf.Clamp(kind, RealPlants.CardGrass, RealPlants.CardGrain);
+            int v = Mod(seed, 6);
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("GrassTuft_" + k + "_" + v,
+                    () => RealPlants.BuildGrassTuftCard(k, 74000 + k * 977 + v * 131, Color.white));
+            return GreenGrassTuft(Mod(seed, 3), k == RealPlants.CardDryGrass ? 2 : 0);
         }
 
         /// <summary>paletteId: 0 = Meadow/Farm lush green, 1 = Forest dark moss, 2 = Swamp olive sedge.</summary>
@@ -166,6 +209,8 @@ namespace CartoonRacer
         {
             int v = Mod(variant, 3);
             int p = Mod(paletteId, 3);
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("GreenGrass_" + p + "_" + v, () => RealPlants.BuildGreenGrassTuft(v, p));
             return GetOrCreate("GreenGrass_" + p + "_" + v, () => BuildGreenGrassTuft(v, p));
         }
 
@@ -173,24 +218,32 @@ namespace CartoonRacer
         public static Mesh WildflowerClump(int variant)
         {
             int v = Mod(variant, 4);
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("Wildflower_" + v, () => RealPlants.BuildWildflowerClump(v));
             return GetOrCreate("Wildflower_" + v, () => BuildWildflowerClump(v));
         }
 
         public static Mesh Fern(int variant)
         {
             int v = Mod(variant, 3);
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("Fern_" + v, () => RealPlants.BuildFern(v, giant: false));
             return GetOrCreate("Fern_" + v, () => BuildFern(v));
         }
 
         public static Mesh MushroomCluster(int variant)
         {
             int v = Mod(variant, 3);
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("Mushroom_" + v, () => RealPlants.BuildMushroomCluster(v));
             return GetOrCreate("Mushroom_" + v, () => BuildMushroomCluster(v));
         }
 
         public static Mesh ReedsAndCattails(int variant)
         {
             int v = Mod(variant, 3);
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return GetOrCreate("Reeds_" + v, () => RealPlants.BuildReedsAndCattails(v));
             return GetOrCreate("Reeds_" + v, () => BuildReedsAndCattails(v));
         }
 

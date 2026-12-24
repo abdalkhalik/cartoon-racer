@@ -162,6 +162,7 @@ namespace CartoonRacer
 
             go.AddComponent<CarStatusFX>();
             if (RealLook.Active) go.AddComponent<CarGrime>();
+            if (RealLook.Active && vehicle != VehicleType.Plane && !vehicle.IsWater()) go.AddComponent<ContactShadow>();
             return go;
         }
     }

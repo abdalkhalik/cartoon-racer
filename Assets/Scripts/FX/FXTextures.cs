@@ -22,6 +22,7 @@ namespace CartoonRacer
         static Texture2D _hexGrid;
         static Texture2D _fresnelRim;
         static Texture2D _sparkleStar;
+        static Texture2D _realGlint;
         static Texture2D _oilSlick;
         static Texture2D _scorchMark;
         static Texture2D _portalSwirl;
@@ -30,6 +31,9 @@ namespace CartoonRacer
         static Texture2D _realWaterDrop;
         static Texture2D _realSplashFan;
         static Texture2D _realLensDrop;
+        static Texture2D _realSliver;
+        static Texture2D _realPuffs;
+        static bool _realPuffsLoaded;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics()
@@ -45,6 +49,7 @@ namespace CartoonRacer
             _hexGrid = null;
             _fresnelRim = null;
             _sparkleStar = null;
+            _realGlint = null;
             _oilSlick = null;
             _scorchMark = null;
             _portalSwirl = null;
@@ -53,6 +58,9 @@ namespace CartoonRacer
             _realWaterDrop = null;
             _realSplashFan = null;
             _realLensDrop = null;
+            _realSliver = null;
+            _realPuffs = null;
+            _realPuffsLoaded = false;
         }
 
         /// <summary>Destroys the generated textures while the graphics device is still alive.</summary>
@@ -61,11 +69,15 @@ namespace CartoonRacer
             Release(ref _softPuff); Release(ref _sparkStreak); Release(ref _droplet);
             Release(ref _leafFlake); Release(ref _softRing); Release(ref _skidMark);
             Release(ref _wakeFoam); Release(ref _waterRippleNormal);
-            Release(ref _hexGrid); Release(ref _fresnelRim); Release(ref _sparkleStar);
+            Release(ref _hexGrid); Release(ref _fresnelRim); Release(ref _sparkleStar); Release(ref _realGlint);
             Release(ref _oilSlick); Release(ref _scorchMark); Release(ref _portalSwirl);
             Release(ref _vortexRing);
             Release(ref _realDustSheet); Release(ref _realWaterDrop);
             Release(ref _realSplashFan); Release(ref _realLensDrop);
+            Release(ref _realSliver);
+            // RealPuffs is a Resources asset, never DestroyImmediate it.
+            _realPuffs = null;
+            _realPuffsLoaded = false;
         }
 
         static void Release(ref Texture2D tex)
@@ -684,6 +696,32 @@ namespace CartoonRacer
             return MakeSizedTexture("FX_Tex_FresnelRim", res, pixels, TextureWrapMode.Clamp, TextureWrapMode.Clamp, 1);
         }
 
+        /// <summary>Small glowing spark with a soft halo: what the real look shows instead of the cartoon star.</summary>
+        public static Texture2D RealGlint
+        {
+            get
+            {
+                if (_realGlint != null) return _realGlint;
+                var pixels = new Color32[Size * Size];
+                float inv = 1f / (Size - 1);
+                for (int y = 0; y < Size; y++)
+                {
+                    for (int x = 0; x < Size; x++)
+                    {
+                        float nx = x * inv * 2f - 1f, ny = y * inv * 2f - 1f;
+                        float d2 = nx * nx + ny * ny;
+                        float a = Mathf.Exp(-d2 / 0.012f) + 0.22f * Mathf.Exp(-d2 / 0.075f);
+                        pixels[y * Size + x] = new Color32(255, 255, 255, ToByte(Mathf.Clamp01(a * (1f - SmoothStep(0.70f, 0.98f, Mathf.Sqrt(d2))))));
+                    }
+                }
+                _realGlint = MakeTexture("FX_Tex_RealGlint", pixels, TextureWrapMode.Clamp, TextureWrapMode.Clamp, 1);
+                return _realGlint;
+            }
+        }
+
+        /// <summary>Spark picture for item pops: a glint in the real look, the cartoon star otherwise.</summary>
+        public static Texture2D Spark { get { return RealLook.Active ? RealGlint : SparkleStar; } }
+
         static Texture2D BuildSparkleStar()
         {
             var pixels = new Color32[Size * Size];
@@ -1099,6 +1137,72 @@ namespace CartoonRacer
             }
 
             return MakeTexture("FX_Tex_RealLensDrop", pixels, TextureWrapMode.Clamp, TextureWrapMode.Clamp, 1);
+        }
+
+        /// <summary>
+        /// 1024x1024 4x4 real-look particle atlas loaded once from <c>Resources/CRReal/RealPuffs</c>:
+        /// rows 0-1 (tiles 0..7) lumpy dust/smoke puffs, row 2 (tiles 8..11) upward water splashes
+        /// with foot 6% above tile bottom, row 3 (tiles 12..15) loose drop bursts.
+        /// Null-safe: falls back to <see cref="SoftPuff"/> if the asset is missing.
+        /// </summary>
+        public static Texture2D RealPuffs
+        {
+            get
+            {
+                EnsureRealPuffsLoaded();
+                return _realPuffs != null ? _realPuffs : SoftPuff;
+            }
+        }
+
+        /// <summary>True when the 4x4 <c>CRReal/RealPuffs</c> atlas loaded (false if using 1x1 fallback).</summary>
+        internal static bool HasRealPuffs
+        {
+            get
+            {
+                EnsureRealPuffsLoaded();
+                return _realPuffs != null;
+            }
+        }
+
+        static void EnsureRealPuffsLoaded()
+        {
+            if (_realPuffsLoaded) return;
+            _realPuffsLoaded = true;
+            _realPuffs = Resources.Load<Texture2D>("CRReal/RealPuffs");
+        }
+
+        /// <summary>Soft narrow pine-needle / straw sliver for real-look Forest and Farm ambience.</summary>
+        public static Texture2D RealSliver
+        {
+            get
+            {
+                if (_realSliver == null) _realSliver = BuildRealSliver();
+                return _realSliver;
+            }
+        }
+
+        static Texture2D BuildRealSliver()
+        {
+            var pixels = new Color32[Size * Size];
+            float inv = 1f / (Size - 1);
+            for (int y = 0; y < Size; y++)
+            {
+                float ny = y * inv * 2f - 1f;
+                for (int x = 0; x < Size; x++)
+                {
+                    float nx = x * inv * 2f - 1f;
+                    // Gently curved slender needle/straw silhouette along X with soft tapered ends.
+                    float curveY = ny - nx * nx * 0.14f;
+                    float taper = Mathf.Clamp01(1f - Mathf.Abs(nx) * 0.92f);
+                    float halfW = 0.06f + taper * 0.11f;
+                    float widthMask = 1f - SmoothStep(halfW * 0.35f, halfW, Mathf.Abs(curveY));
+                    float lenMask = 1f - SmoothStep(0.76f, 0.95f, Mathf.Abs(nx));
+                    float shade = 0.80f + 0.20f * (1f - Mathf.Clamp01(Mathf.Abs(curveY) / Mathf.Max(0.01f, halfW)));
+                    byte col = ToByte(shade);
+                    pixels[y * Size + x] = new Color32(col, col, col, ToByte(widthMask * lenMask));
+                }
+            }
+            return MakeTexture("FX_Tex_RealSliver", pixels, TextureWrapMode.Clamp, TextureWrapMode.Clamp, 1);
         }
 
         static Texture2D MakeSizedTexture(string name, int res, Color32[] pixels, TextureWrapMode wrapU, TextureWrapMode wrapV, int aniso)

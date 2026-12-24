@@ -43,20 +43,374 @@ namespace CartoonRacer
 
         static Mesh GetOrCreate(string key, Func<Mesh> builder)
         {
+            string cacheKey = SceneryMeshBuilder.BakeSurfaces ? (key + "|R") : key;
             Mesh mesh;
-            if (Cache.TryGetValue(key, out mesh) && mesh != null)
+            if (Cache.TryGetValue(cacheKey, out mesh) && mesh != null)
                 return mesh;
 
             mesh = builder();
             if (mesh != null)
             {
-                mesh.name = "WaterSky_" + key;
-                Cache[key] = mesh;
+                mesh.name = "WaterSky_" + cacheKey;
+                Cache[cacheKey] = mesh;
             }
             return mesh;
         }
 
         static int Mod(int v, int m) => ((v % m) + m) % m;
+
+        // =====================================================================================
+        //  REAL-LOOK SHARED GEOMETRY HELPERS (used only when SceneryMeshBuilder.BakeSurfaces)
+        // =====================================================================================
+
+        internal static void SetSurf(SceneryMeshBuilder b, int surface, float tint = 0.55f, bool turn = false, float shade = 0f)
+        {
+            b.Surface = surface;
+            b.SurfaceTint = tint;
+            b.SurfaceTurn = turn;
+            b.SurfaceShade = shade;
+        }
+
+        /// <summary>
+        /// Wrapped-UV cylinder/frustum with optional subtle dent/organic irregularity so metal buoys,
+        /// timber pilings, masts and lighthouse drums never read as sterile toy primitives.
+        /// </summary>
+        internal static void AddWrappedCylinder(SceneryMeshBuilder b, Vector3 bot, Vector3 top,
+                                                float rBot, float rTop, int segs,
+                                                Color cBot, Color cTop,
+                                                bool capTop = true, bool capBot = false,
+                                                float dentAmp = 0f, int dentSeed = 0)
+        {
+            Vector3 axis = top - bot;
+            float len = axis.magnitude;
+            if (len < 1e-4f || segs < 3) return;
+            Vector3 dir = axis / len;
+            Vector3 refV = Mathf.Abs(dir.y) < 0.92f ? Vector3.up : Vector3.right;
+            Vector3 tx = Vector3.Cross(refV, dir).normalized;
+            Vector3 tz = Vector3.Cross(dir, tx).normalized;
+
+            float circ = Mathf.PI * (rBot + rTop);
+            var pB = new Vector3[segs];
+            var pT = new Vector3[segs];
+            var nR = new Vector3[segs];
+
+            for (int i = 0; i < segs; i++)
+            {
+                float a = (i / (float)segs) * (Mathf.PI * 2f);
+                Vector3 rad = tx * Mathf.Cos(a) + tz * Mathf.Sin(a);
+                float dB = dentAmp > 0f ? (1f + (SceneryNoise.Hash(i, dentSeed, 3) - 0.5f) * 2f * dentAmp) : 1f;
+                float dT = dentAmp > 0f ? (1f + (SceneryNoise.Hash(i, dentSeed, 11) - 0.5f) * 2f * dentAmp) : 1f;
+                pB[i] = bot + rad * (rBot * dB);
+                pT[i] = top + rad * (rTop * dT);
+                nR[i] = rad;
+            }
+
+            for (int i = 0; i < segs; i++)
+            {
+                int iNext = (i + 1) % segs;
+                float u0 = (i / (float)segs) * circ;
+                float u1 = ((i + 1) / (float)segs) * circ;
+                // Winding verified outward: Cross(pT[i]-pB[i] (+axis), pT[iNext]-pB[i] (+axis+tangent)) = +radial
+                // Wait: Cross(dir, tz) = -tx -> so (pB[i], pB[iNext], pT[iNext], pT[i]) has Cross(tangent, axis) = +radial!
+                // Let's verify at i=0: rad=tx, next=tz -> (pB[1]-pB[0]) = +tz, (pT[0]-pB[0]) = +dir. Cross(+tz, +dir) = +tx OUTWARD!
+                b.AddSmoothQuadWithUV(
+                    pB[i], pB[iNext], pT[iNext], pT[i],
+                    nR[i], nR[iNext], nR[iNext], nR[i],
+                    cBot, cBot, cTop, cTop,
+                    new Vector2(u0, 0f), new Vector2(u1, 0f), new Vector2(u1, len), new Vector2(u0, len));
+            }
+
+            if (capTop)
+            {
+                for (int i = 0; i < segs; i++)
+                {
+                    int iNext = (i + 1) % segs;
+                    b.AddFlatTriangle(top, pT[i], pT[iNext], cTop, cTop, cTop);
+                }
+            }
+            if (capBot)
+            {
+                for (int i = 0; i < segs; i++)
+                {
+                    int iNext = (i + 1) % segs;
+                    b.AddFlatTriangle(bot, pB[iNext], pB[i], cBot, cBot, cBot);
+                }
+            }
+        }
+
+        /// <summary>Curved wrapped-UV bark or pipe limb along a polyline of control points.</summary>
+        internal static void AddWrappedLimb(SceneryMeshBuilder b, Vector3[] pts, float[] rads, int segs,
+                                            Color cBot, Color cTop, int seed, float knotAmp = 0.08f, bool capTip = false)
+        {
+            if (pts == null || pts.Length < 2 || segs < 3) return;
+            int rings = pts.Length;
+            var ringPts = new Vector3[rings][];
+            var ringNorms = new Vector3[rings][];
+            var vCoord = new float[rings];
+
+            Vector3 prevRight = Vector3.right;
+            for (int r = 0; r < rings; r++)
+            {
+                Vector3 tang = r == 0 ? (pts[1] - pts[0])
+                    : (r == rings - 1 ? (pts[r] - pts[r - 1]) : (pts[r + 1] - pts[r - 1]));
+                if (tang.sqrMagnitude < 1e-6f) tang = Vector3.up;
+                tang.Normalize();
+
+                Vector3 right = prevRight - tang * Vector3.Dot(prevRight, tang);
+                if (right.sqrMagnitude < 1e-4f)
+                    right = Vector3.Cross(Mathf.Abs(tang.y) < 0.9f ? Vector3.up : Vector3.forward, tang);
+                right.Normalize();
+                Vector3 fwd = Vector3.Cross(tang, right).normalized;
+                prevRight = right;
+
+                if (r > 0) vCoord[r] = vCoord[r - 1] + Vector3.Distance(pts[r - 1], pts[r]);
+
+                ringPts[r] = new Vector3[segs];
+                ringNorms[r] = new Vector3[segs];
+                for (int j = 0; j < segs; j++)
+                {
+                    float a = (j / (float)segs) * (Mathf.PI * 2f);
+                    Vector3 radDir = right * Mathf.Cos(a) + fwd * Mathf.Sin(a);
+                    float knot = 1f + (SceneryNoise.Hash(r * 13 + j, seed, 19) - 0.5f) * 2f * knotAmp;
+                    ringPts[r][j] = pts[r] + radDir * (rads[r] * knot);
+                    ringNorms[r][j] = radDir;
+                }
+            }
+
+            for (int r = 0; r < rings - 1; r++)
+            {
+                float t0 = r / (float)(rings - 1);
+                float t1 = (r + 1) / (float)(rings - 1);
+                Color col0 = Color.Lerp(cBot, cTop, t0);
+                Color col1 = Color.Lerp(cBot, cTop, t1);
+                float circ = Mathf.PI * (rads[r] + rads[r + 1]);
+                for (int j = 0; j < segs; j++)
+                {
+                    int jNext = (j + 1) % segs;
+                    float u0 = (j / (float)segs) * circ;
+                    float u1 = ((j + 1) / (float)segs) * circ;
+                    // Verify at j=0: ringPts[r][0]=right, ringPts[r][1]=fwd -> (p1-p0)=fwd, (pTop-p0)=tang.
+                    // Cross(fwd, tang) = +right OUTWARD!
+                    b.AddSmoothQuadWithUV(
+                        ringPts[r][j], ringPts[r][jNext], ringPts[r + 1][jNext], ringPts[r + 1][j],
+                        ringNorms[r][j], ringNorms[r][jNext], ringNorms[r + 1][jNext], ringNorms[r + 1][j],
+                        col0, col0, col1, col1,
+                        new Vector2(u0, vCoord[r]), new Vector2(u1, vCoord[r]),
+                        new Vector2(u1, vCoord[r + 1]), new Vector2(u0, vCoord[r + 1]));
+                }
+            }
+
+            if (capTip)
+            {
+                int last = rings - 1;
+                Vector3 tip = pts[last];
+                for (int j = 0; j < segs; j++)
+                {
+                    int jNext = (j + 1) % segs;
+                    b.AddFlatTriangle(tip, ringPts[last][j], ringPts[last][jNext], cTop, cTop, cTop);
+                }
+            }
+        }
+
+        /// <summary>Multi-segment sagging catenary rope or cable between two anchor points.</summary>
+        internal static void AddCatenaryRope(SceneryMeshBuilder b, Vector3 a, Vector3 c,
+                                             float sag, float radius, int segs, Color cDark, Color cLight)
+        {
+            Vector3 prev = a;
+            for (int i = 1; i <= segs; i++)
+            {
+                float t = i / (float)segs;
+                Vector3 next = Vector3.Lerp(a, c, t);
+                next.y -= 4f * t * (1f - t) * sag;
+                GreenWorldMeshes.AddOrientedBeam(b, prev, next, radius, radius, cDark, cLight, Vector3.up);
+                prev = next;
+            }
+        }
+
+        /// <summary>Individual planked deck boards with real gaps, varied overhangs and board-to-board colour variation.</summary>
+        internal static void AddPlankDeck(SceneryMeshBuilder b, float x0, float x1, float yTop, float z0, float z1,
+                                          bool boardsAlongX, float boardPitch, float gap, float thickness,
+                                          Color sideCol, Color boardA, Color boardB, int seed, float endVar = 0.08f)
+        {
+            float span = boardsAlongX ? (z1 - z0) : (x1 - x0);
+            int count = Mathf.Max(1, Mathf.RoundToInt(span / boardPitch));
+            float step = span / count;
+            float w = Mathf.Max(0.06f, step - gap);
+
+            for (int i = 0; i < count; i++)
+            {
+                float h0 = SceneryNoise.Hash(i, seed, 5);
+                float h1 = SceneryNoise.Hash(i, seed, 13);
+                float h2 = SceneryNoise.Hash(i, seed, 29);
+                float yJit = (h0 - 0.5f) * 0.018f;
+                float trim0 = (h1 - 0.5f) * endVar;
+                float trim1 = (h2 - 0.5f) * endVar;
+                Color topC = Color.Lerp(boardA, boardB, h0);
+                Color sideC = Palette.Darker(Color.Lerp(sideCol, topC, 0.35f), 0.16f);
+
+                if (boardsAlongX)
+                {
+                    float bz0 = z0 + i * step + gap * 0.5f;
+                    float bz1 = bz0 + w;
+                    GreenWorldMeshes.AddAxisBox(b, x0 + trim0, x1 + trim1, yTop - thickness + yJit, yTop + yJit, bz0, bz1,
+                        sideC, topC, Palette.Lighter(topC, 0.05f), includeBottom: true);
+                }
+                else
+                {
+                    float bx0 = x0 + i * step + gap * 0.5f;
+                    float bx1 = bx0 + w;
+                    GreenWorldMeshes.AddAxisBox(b, bx0, bx1, yTop - thickness + yJit, yTop + yJit, z0 + trim0, z1 + trim1,
+                        sideC, topC, Palette.Lighter(topC, 0.05f), includeBottom: true);
+                }
+            }
+        }
+
+        /// <summary>Recessed framed window with outer timber/stone frame, sill, mullion and dark glass pane.</summary>
+        static void AddFramedWindow(SceneryMeshBuilder b, Vector3 center, Vector3 right, Vector3 up, Vector3 outward,
+                                    float width, float height, Color frameCol, Color glassCol, Color sillCol,
+                                    int frameSurf, int sillSurf, float frameTint = 0.45f)
+        {
+            float hw = width * 0.5f;
+            float hh = height * 0.5f;
+            float bar = Mathf.Min(width, height) * 0.11f;
+            float depth = 0.09f;
+
+            // Shadowed window recess + glass pane.
+            SetSurf(b, RealLook.None, 0f, false, 0.18f);
+            Vector3 gBL = center - right * (hw - bar) - up * (hh - bar) + outward * 0.015f;
+            Vector3 gBR = center + right * (hw - bar) - up * (hh - bar) + outward * 0.015f;
+            Vector3 gTR = center + right * (hw - bar) + up * (hh - bar) + outward * 0.015f;
+            Vector3 gTL = center - right * (hw - bar) + up * (hh - bar) + outward * 0.015f;
+            Color gTop = Palette.Lighter(glassCol, 0.14f);
+            Color gBot = Palette.Darker(glassCol, 0.16f);
+            // Cross(gTR - gBL, gBR - gBL) = Cross(+R+U, +R) = -outward -> use (gBL, gTL, gTR, gBR) so Cross(+U, +R) = +outward? Wait:
+            // Check right-handed: right=+X, up=+Y -> Cross(+Y, +X) = -Z. We want Cross(b-a, c-a) along +outward!
+            Vector3 testN = Vector3.Cross(gTL - gBL, gTR - gBL);
+            if (Vector3.Dot(testN, outward) >= 0f)
+                b.AddFlatQuad(gBL, gTL, gTR, gBR, gBot, gTop, gTop, gBot);
+            else
+                b.AddFlatQuad(gBL, gBR, gTR, gTL, gBot, gBot, gTop, gTop);
+
+            // Projecting frame bars + centre mullion cross.
+            SetSurf(b, frameSurf, frameTint, false, 0.08f);
+            Color fDk = Palette.Darker(frameCol, 0.22f);
+            Vector3 fOff = outward * (depth * 0.55f);
+            GreenWorldMeshes.AddOrientedBeam(b, center - right * hw + up * (hh - bar * 0.45f) + fOff, center + right * hw + up * (hh - bar * 0.45f) + fOff, bar * 0.55f, depth * 0.55f, fDk, frameCol, outward);
+            GreenWorldMeshes.AddOrientedBeam(b, center - right * (hw - bar * 0.45f) - up * hh + fOff, center - right * (hw - bar * 0.45f) + up * hh + fOff, bar * 0.55f, depth * 0.55f, fDk, frameCol, outward);
+            GreenWorldMeshes.AddOrientedBeam(b, center + right * (hw - bar * 0.45f) - up * hh + fOff, center + right * (hw - bar * 0.45f) + up * hh + fOff, bar * 0.55f, depth * 0.55f, fDk, frameCol, outward);
+            // Mullion crossbars.
+            GreenWorldMeshes.AddOrientedBeam(b, center - up * (hh - bar) + outward * 0.035f, center + up * (hh - bar) + outward * 0.035f, bar * 0.28f, 0.03f, fDk, frameCol, outward);
+            GreenWorldMeshes.AddOrientedBeam(b, center - right * (hw - bar) + outward * 0.035f, center + right * (hw - bar) + outward * 0.035f, bar * 0.28f, 0.03f, fDk, frameCol, outward);
+
+            // Projecting stone/wood sill.
+            SetSurf(b, sillSurf, 0.55f, false, 0.14f);
+            GreenWorldMeshes.AddOrientedBeam(b,
+                center - right * (hw + bar * 0.6f) - up * (hh + bar * 0.35f) + outward * (depth * 0.85f),
+                center + right * (hw + bar * 0.6f) - up * (hh + bar * 0.35f) + outward * (depth * 0.85f),
+                bar * 0.72f, depth * 0.90f, Palette.Darker(sillCol, 0.22f), sillCol, outward);
+        }
+
+        /// <summary>Small bolt heads spaced evenly around a vertical-axis circular flange.</summary>
+        internal static void AddBoltRing(SceneryMeshBuilder b, Vector3 center, float ringRad, int count, float boltR, Color col)
+        {
+            Color dk = Palette.Darker(col, 0.25f);
+            for (int i = 0; i < count; i++)
+            {
+                float a = (i / (float)count) * (Mathf.PI * 2f);
+                float bx = center.x + Mathf.Cos(a) * ringRad;
+                float bz = center.z + Mathf.Sin(a) * ringRad;
+                GreenWorldMeshes.AddAxisBox(b, bx - boltR, bx + boltR, center.y - boltR * 0.6f, center.y + boltR * 0.9f,
+                    bz - boltR, bz + boltR, dk, col, Palette.Lighter(col, 0.10f));
+            }
+        }
+
+        /// <summary>Irregular angular fractured rock outcrop with chipped edges and dark wet tidal foot.</summary>
+        static void AddFracturedRock(SceneryMeshBuilder b, Vector3 center, Vector3 radii, int seed,
+                                     int rockSurf, float surfTint, Color wetCol, Color midCol, Color topCol,
+                                     float wetBandY = 0.35f)
+        {
+            const int segs = 9;
+            float[] yFrac  = { -0.95f, -0.35f, 0.15f, 0.62f, 0.95f };
+            float[] rScale = {  1.15f,  1.06f, 0.95f, 0.72f, 0.38f };
+            int rings = yFrac.Length;
+            int strips = rings - 1;
+            var ringVerts = new Vector3[rings * segs];
+            var botCols = new Color[strips * segs];
+            var topCols = new Color[strips * segs];
+
+            for (int r = 0; r < rings; r++)
+            {
+                for (int j = 0; j < segs; j++)
+                {
+                    float a = (j / (float)segs) * (Mathf.PI * 2f) + seed * 0.17f;
+                    // Sharp angular rock fracture facets via asymmetric harmonics + hash.
+                    float ang = 0.78f + 0.24f * Mathf.Abs(Mathf.Sin(a * 2.5f + seed)) + 0.26f * SceneryNoise.Hash(j * 11 + r * 7, seed, 19);
+                    float yJ = (SceneryNoise.Hash(j * 5 + r * 17, seed, 31) - 0.5f) * radii.y * 0.22f;
+                    ringVerts[r * segs + j] = center + new Vector3(
+                        Mathf.Cos(a) * radii.x * rScale[r] * ang,
+                        yFrac[r] * radii.y + yJ,
+                        Mathf.Sin(a) * radii.z * rScale[r] * ang);
+                }
+            }
+
+            // Emit lower wet tidal rock band with higher SurfaceShade, then upper dry rock strata.
+            for (int s = 0; s < strips; s++)
+            {
+                bool isWet = (center.y + yFrac[s] * radii.y) < wetBandY;
+                SetSurf(b, rockSurf, surfTint, false, isWet ? 0.46f : (s == 1 ? 0.20f : 0.06f));
+                Color c0 = isWet ? wetCol : (s == 1 ? Color.Lerp(wetCol, midCol, 0.55f) : midCol);
+                Color c1 = isWet ? Color.Lerp(wetCol, midCol, 0.35f) : (s >= 2 ? topCol : midCol);
+
+                for (int j = 0; j < segs; j++)
+                {
+                    int jNext = (j + 1) % segs;
+                    Vector3 a0 = ringVerts[s * segs + j];
+                    Vector3 b0 = ringVerts[s * segs + jNext];
+                    Vector3 a1 = ringVerts[(s + 1) * segs + j];
+                    Vector3 b1 = ringVerts[(s + 1) * segs + jNext];
+                    // Outward winding: Cross(b0-a0 (+ccw), a1-a0 (+up)) -> check at j=0 (+X), jNext (+Z): +Z x +Y = -X (INWARD!).
+                    // So use (a0, a1, b1, b0): Cross(+Y, +Z) = +X OUTWARD!
+                    b.AddFlatQuad(a0, a1, b1, b0, c0, c1, c1, c0);
+                }
+            }
+
+            SetSurf(b, rockSurf, surfTint, false, 0.02f);
+            Vector3 apex = center + new Vector3(
+                (SceneryNoise.Hash(1, seed, 41) - 0.5f) * radii.x * 0.25f,
+                radii.y * 1.04f,
+                (SceneryNoise.Hash(2, seed, 43) - 0.5f) * radii.z * 0.25f);
+            int last = (rings - 1) * segs;
+            for (int j = 0; j < segs; j++)
+            {
+                int jNext = (j + 1) % segs;
+                b.AddFlatTriangle(apex, ringVerts[last + jNext], ringVerts[last + j], Palette.Lighter(topCol, 0.08f), topCol, topCol);
+            }
+        }
+
+        // =====================================================================================
+        //  REAL-ONLY PUBLIC ACCESSORS (called by WaterSkyDecorator only when BakeSurfaces is on)
+        // =====================================================================================
+
+        public static Mesh RealLighthouse() =>
+            GetOrCreate("RealLighthouse", BuildRealLighthouse);
+
+        public static Mesh HarbourPier(float length)
+        {
+            int rounded = Mathf.Clamp(Mathf.RoundToInt(length), 12, 42);
+            return GetOrCreate("HarbourPier_" + rounded, () => BuildHarbourPierMesh(rounded));
+        }
+
+        public static Mesh CoastalRockGroyne(int variant) =>
+            GetOrCreate("CoastalRockGroyne_" + Mod(variant, 3), () => BuildCoastalRockGroyne(Mod(variant, 3)));
+
+        public static Mesh CoastalRockyPoint(int variant) =>
+            GetOrCreate("CoastalRockyPoint_" + Mod(variant, 3), () => BuildCoastalRockyPoint(Mod(variant, 3)));
+
+        public static Mesh HarbourDockClutter(int variant) =>
+            GetOrCreate("HarbourDockClutter_" + Mod(variant, 3), () => BuildHarbourDockClutter(Mod(variant, 3)));
+
+        public static Mesh CandyParasolSet(int variant) =>
+            GetOrCreate("CandyParasolSet_" + Mod(variant, 3), () => BuildCandyParasolSet(Mod(variant, 3)));
 
         // =====================================================================================
         //  PUBLIC ACCESSORS — WATER PROPS & COASTAL LANDMARKS
@@ -530,6 +884,106 @@ namespace CartoonRacer
             Color rimDark     = candyStyle ? new Color(0.32f, 0.16f, 0.08f) : new Color(0.20f, 0.24f, 0.28f);
             Color cageCol     = candyStyle ? new Color(0.96f, 0.88f, 0.68f) : new Color(0.34f, 0.38f, 0.42f);
 
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                int seed = (candyStyle ? 88100 : 88500) + variant * 131;
+                const int segsR = 10;
+                if (candyStyle)
+                {
+                    Color chocBase = new Color(0.26f, 0.14f, 0.08f);
+                    Color glazeA = stripeA;
+                    Color glazeDark = Palette.Darker(stripeA, 0.26f);
+                    Color icingCream = new Color(0.96f, 0.93f, 0.88f);
+                    Color bronzeCol = new Color(0.62f, 0.42f, 0.24f);
+
+                    // Dipped dark chocolate submerged skirt (wet foot shade).
+                    SetSurf(b, RealLook.Chocolate, 0.62f, false, 0.42f);
+                    AddWrappedCylinder(b, new Vector3(0f, -0.55f, 0f), new Vector3(0f, 0.24f, 0f), 0.78f, 0.87f, segsR, chocBase, Palette.Lighter(chocBase, 0.08f), true, false, 0.04f, seed + 1);
+                    // Piped icing flotation collar.
+                    SetSurf(b, RealLook.Icing, 0.52f, false, 0.12f);
+                    AddWrappedCylinder(b, new Vector3(0f, 0.22f, 0f), new Vector3(0f, 0.46f, 0f), 0.94f, 0.89f, segsR, Palette.Darker(icingCream, 0.14f), icingCream, true, false, 0.03f, seed + 5);
+                    // Glazed hard-candy & icing banded buoy drum.
+                    SetSurf(b, RealLook.HardCandy, 0.38f, false, 0.08f);
+                    AddWrappedCylinder(b, new Vector3(0f, 0.45f, 0f), new Vector3(0f, 1.02f, 0f), 0.73f, 0.60f, segsR, glazeDark, glazeA, false, false, 0.025f, seed + 9);
+                    SetSurf(b, RealLook.Icing, 0.56f, false, 0.06f);
+                    AddWrappedCylinder(b, new Vector3(0f, 1.02f, 0f), new Vector3(0f, 1.56f, 0f), 0.60f, 0.48f, segsR, Palette.Darker(icingCream, 0.15f), icingCream, false, false, 0.02f, seed + 13);
+                    SetSurf(b, RealLook.HardCandy, 0.38f, false, 0.06f);
+                    AddWrappedCylinder(b, new Vector3(0f, 1.56f, 0f), new Vector3(0f, 1.98f, 0f), 0.48f, 0.39f, segsR, glazeDark, glazeA, true, false, 0.02f, seed + 17);
+                    // Bronze-caramel riveted collar & tripod beacon cage.
+                    SetSurf(b, RealLook.RustMetal, 0.45f, false, 0.14f);
+                    AddBoltRing(b, new Vector3(0f, 0.46f, 0f), 0.82f, 8, 0.038f, bronzeCol);
+                    for (int leg = 0; leg < 3; leg++)
+                    {
+                        float a = leg * (Mathf.PI * 2f / 3f) + 0.3f;
+                        float aNext = (leg + 1) * (Mathf.PI * 2f / 3f) + 0.3f;
+                        Vector3 bot = new Vector3(Mathf.Cos(a) * 0.31f, 1.92f, Mathf.Sin(a) * 0.31f);
+                        Vector3 top = new Vector3(Mathf.Cos(a) * 0.16f, 2.52f, Mathf.Sin(a) * 0.16f);
+                        Vector3 midA = Vector3.Lerp(bot, top, 0.48f);
+                        Vector3 midB = Vector3.Lerp(
+                            new Vector3(Mathf.Cos(aNext) * 0.31f, 1.92f, Mathf.Sin(aNext) * 0.31f),
+                            new Vector3(Mathf.Cos(aNext) * 0.16f, 2.52f, Mathf.Sin(aNext) * 0.16f), 0.48f);
+                        GreenWorldMeshes.AddOrientedBeam(b, bot, top, 0.044f, 0.044f, chocBase, bronzeCol, Vector3.right);
+                        GreenWorldMeshes.AddOrientedBeam(b, midA, midB, 0.028f, 0.028f, chocBase, bronzeCol, Vector3.up);
+                    }
+                    AddWrappedCylinder(b, new Vector3(0f, 2.48f, 0f), new Vector3(0f, 2.62f, 0f), 0.26f, 0.24f, 8, chocBase, bronzeCol, true, true);
+                    SetSurf(b, RealLook.HardCandy, 0.36f, false, 0.04f);
+                    AddWrappedCylinder(b, new Vector3(0f, 2.98f, 0f), new Vector3(0f, 3.14f, 0f), 0.23f, 0.05f, 8, glazeDark, glazeA, true, false);
+                }
+                else
+                {
+                    // Real maritime steel navigation buoy: barnacle-fouled wet skirt, dented rusted painted plates, bolted deck flange, padeyes & lantern cage.
+                    Color barnacleCol = new Color(0.18f, 0.23f, 0.21f);
+                    Color rustCol = new Color(0.46f, 0.27f, 0.16f);
+                    Color paintCol = variant == 0 ? new Color(0.76f, 0.21f, 0.17f) : new Color(0.84f, 0.48f, 0.14f);
+                    Color paintDk = Palette.Darker(paintCol, 0.32f);
+                    Color whtWeath = new Color(0.84f, 0.84f, 0.81f);
+                    Color ironDk = new Color(0.24f, 0.26f, 0.28f);
+
+                    // Wet barnacle-crusted submerged float skirt.
+                    SetSurf(b, RealLook.MossyRock, 0.62f, false, 0.48f);
+                    AddWrappedCylinder(b, new Vector3(0f, -0.55f, 0f), new Vector3(0f, 0.24f, 0f), 0.78f, 0.86f, segsR, barnacleCol, Palette.Darker(rustCol, 0.25f), true, false, 0.06f, seed + 3);
+                    // Dented steel waterline bumper rim with rust streaks.
+                    SetSurf(b, RealLook.RustMetal, 0.34f, false, 0.26f);
+                    AddWrappedCylinder(b, new Vector3(0f, 0.22f, 0f), new Vector3(0f, 0.47f, 0f), 0.94f, 0.89f, segsR, rustCol, paintDk, true, false, 0.055f, seed + 7);
+                    // Painted maritime steel bands (low SurfaceTint keeps red/orange/white readable while showing rust pits!).
+                    SetSurf(b, RealLook.RustMetal, 0.24f, false, 0.14f);
+                    AddWrappedCylinder(b, new Vector3(0f, 0.46f, 0f), new Vector3(0f, 1.03f, 0f), 0.72f, 0.60f, segsR, paintDk, paintCol, false, false, 0.045f, seed + 13);
+                    SetSurf(b, RealLook.RustMetal, 0.22f, false, 0.10f);
+                    AddWrappedCylinder(b, new Vector3(0f, 1.02f, 0f), new Vector3(0f, 1.56f, 0f), 0.60f, 0.48f, segsR, Palette.Darker(whtWeath, 0.20f), whtWeath, false, false, 0.040f, seed + 19);
+                    SetSurf(b, RealLook.RustMetal, 0.24f, false, 0.12f);
+                    AddWrappedCylinder(b, new Vector3(0f, 1.55f, 0f), new Vector3(0f, 1.98f, 0f), 0.48f, 0.38f, segsR, paintDk, paintCol, true, false, 0.035f, seed + 23);
+
+                    // Bolted flange ring + lifting padeye brackets + riveted tripod tower with cross-bracing.
+                    SetSurf(b, RealLook.RustMetal, 0.56f, false, 0.22f);
+                    AddBoltRing(b, new Vector3(0f, 0.47f, 0f), 0.82f, 8, 0.040f, ironDk);
+                    AddBoltRing(b, new Vector3(0f, 1.98f, 0f), 0.33f, 6, 0.032f, rustCol);
+                    for (int lug = 0; lug < 2; lug++)
+                    {
+                        float la = lug * Mathf.PI + 0.55f;
+                        Vector3 lp = new Vector3(Mathf.Cos(la) * 0.78f, 0.54f, Mathf.Sin(la) * 0.78f);
+                        GreenWorldMeshes.AddAxisBox(b, lp.x - 0.07f, lp.x + 0.07f, 0.46f, 0.66f, lp.z - 0.07f, lp.z + 0.07f, ironDk, rustCol, ironDk);
+                    }
+                    for (int leg = 0; leg < 3; leg++)
+                    {
+                        float a = leg * (Mathf.PI * 2f / 3f) + 0.3f;
+                        float aNext = (leg + 1) * (Mathf.PI * 2f / 3f) + 0.3f;
+                        Vector3 bot = new Vector3(Mathf.Cos(a) * 0.31f, 1.92f, Mathf.Sin(a) * 0.31f);
+                        Vector3 top = new Vector3(Mathf.Cos(a) * 0.16f, 2.52f, Mathf.Sin(a) * 0.16f);
+                        Vector3 botN = new Vector3(Mathf.Cos(aNext) * 0.31f, 1.92f, Mathf.Sin(aNext) * 0.31f);
+                        Vector3 topN = new Vector3(Mathf.Cos(aNext) * 0.16f, 2.52f, Mathf.Sin(aNext) * 0.16f);
+                        GreenWorldMeshes.AddOrientedBeam(b, bot, top, 0.042f, 0.042f, ironDk, rustCol, Vector3.right);
+                        GreenWorldMeshes.AddOrientedBeam(b, Vector3.Lerp(bot, top, 0.45f), Vector3.Lerp(botN, topN, 0.45f), 0.026f, 0.026f, ironDk, cageCol, Vector3.up);
+                        // Vertical cage guard bars around the lantern lens.
+                        GreenWorldMeshes.AddOrientedBeam(b, new Vector3(Mathf.Cos(a) * 0.22f, 2.56f, Mathf.Sin(a) * 0.22f),
+                            new Vector3(Mathf.Cos(a) * 0.20f, 3.00f, Mathf.Sin(a) * 0.20f), 0.020f, 0.020f, ironDk, cageCol, Vector3.right);
+                    }
+                    AddWrappedCylinder(b, new Vector3(0f, 2.48f, 0f), new Vector3(0f, 2.62f, 0f), 0.26f, 0.24f, 8, ironDk, rustCol, true, true);
+                    SetSurf(b, RealLook.RustMetal, 0.28f, false, 0.14f);
+                    AddWrappedCylinder(b, new Vector3(0f, 2.98f, 0f), new Vector3(0f, 3.15f, 0f), 0.24f, 0.05f, 8, paintDk, paintCol, true, false);
+                }
+                return b.ToMesh((candyStyle ? "CandyBuoy_" : "SeaBuoy_") + variant);
+            }
+
             const int segs = 8;
             // Submerged float skirt & thick waterline collar so the buoy sits solidly in waves.
             FoliageMeshes.AddCylinder(b, new Vector3(0f, -0.55f, 0f), new Vector3(0f, 0.24f, 0f), 0.78f, 0.86f, segs, rimDark, stripeADark, true, false);
@@ -583,42 +1037,132 @@ namespace CartoonRacer
             float height = SceneryNoise.Range(rng, 7.6f, 10.4f);
             float leanX  = SceneryNoise.Range(rng, 1.3f, 2.5f) * (variant % 2 == 0 ? 1f : -1f);
             float leanZ  = SceneryNoise.Range(rng, -0.9f, 0.9f);
-            const int rings = 9;
-            Vector3 crownPos = Vector3.zero;
 
-            for (int r = 0; r < rings; r++)
+            if (SceneryMeshBuilder.BakeSurfaces)
             {
-                float u0 = r / (float)rings;
-                float u1 = (r + 1) / (float)rings;
+                // Pastry-craft coastal palm: segmented PalmBark / Wafer trunk with caramel & icing bands, chocolate truffle coconuts, and real feather-leaf palm fronds!
+                const int rings = 10;
+                Vector3 crownPos = Vector3.zero;
+                for (int r = 0; r < rings; r++)
+                {
+                    float u0 = r / (float)rings;
+                    float u1 = (r + 1) / (float)rings;
+                    Vector3 p0 = new Vector3(leanX * u0 * u0, Mathf.Lerp(-0.65f, height, u0), leanZ * u0 * u0);
+                    Vector3 p1 = new Vector3(leanX * u1 * u1, Mathf.Lerp(-0.65f, height, u1), leanZ * u1 * u1);
+                    float rad0 = Mathf.Lerp(0.45f, 0.21f, u0);
+                    float rad1 = Mathf.Lerp(0.45f, 0.21f, u1);
+                    bool isAccent = (r & 1) == 1 && r > 0 && r < rings - 1;
+                    float shade = r == 0 ? 0.34f : (r == rings - 1 ? 0.26f : 0.08f);
+                    if (isAccent)
+                    {
+                        SetSurf(b, RealLook.Icing, 0.32f, false, shade);
+                        AddWrappedCylinder(b, p0, p1, rad0 * 0.94f, rad1 * 1.09f, 7, Palette.Darker(barkB, 0.18f), barkB, false, false, 0.05f, seed + r * 17);
+                    }
+                    else
+                    {
+                        SetSurf(b, r < 2 ? RealLook.PalmBark : RealLook.Wafer, 0.62f, false, shade);
+                        AddWrappedCylinder(b, p0, p1, rad0 * 0.95f, rad1 * 1.07f, 7, Palette.Darker(barkA, 0.22f), barkA, r == rings - 1, false, 0.06f, seed + r * 19);
+                    }
+                    crownPos = p1;
+                }
+
+                // Dark chocolate truffle coconuts dusted beneath the crown.
+                SetSurf(b, RealLook.Chocolate, 0.68f, false, 0.24f);
+                Color chocTrf = new Color(0.28f, 0.15f, 0.09f);
+                for (int c = 0; c < 4; c++)
+                {
+                    float a = c * (Mathf.PI * 0.5f) + variant * 0.45f;
+                    Vector3 cp = crownPos + new Vector3(Mathf.Cos(a) * 0.42f, -0.34f - (c & 1) * 0.10f, Mathf.Sin(a) * 0.42f);
+                    AddFracturedRock(b, cp, new Vector3(0.24f, 0.27f, 0.24f), seed + 70 + c * 11,
+                        RealLook.Chocolate, 0.64f, Palette.Darker(chocTrf, 0.25f), chocTrf, Color.Lerp(chocTrf, dropCol, 0.22f), -99f);
+                }
+
+                // 10 arching wafer-bark spines carrying layered botanical feather-leaf palm cards (submesh 1 = RealLook.Leaves).
+                const int frondCount = 10;
+                Vector3 normalCenter = crownPos - Vector3.up * 0.8f;
+                // Blend candy palette gently toward botanical palm green so leaf atlas photos look real yet candy-bay bright.
+                Color palmLeafCol = Color.Lerp(new Color(0.36f, 0.66f, 0.34f), frondBase, 0.38f);
+                Color palmTipCol = Color.Lerp(new Color(0.56f, 0.78f, 0.40f), frondTip, 0.34f);
+
+                for (int f = 0; f < frondCount; f++)
+                {
+                    float az = (f / (float)frondCount) * (Mathf.PI * 2f) + variant * 0.35f + SceneryNoise.Range(rng, -0.14f, 0.14f);
+                    bool upper = (f & 1) == 0;
+                    float len = upper ? SceneryNoise.Range(rng, 2.95f, 3.65f) : SceneryNoise.Range(rng, 3.45f, 4.25f);
+                    float lift = upper ? 1.50f : 0.88f;
+                    float drop = upper ? -0.20f : -1.25f;
+
+                    Vector3 horiz = new Vector3(Mathf.Cos(az), 0f, Mathf.Sin(az));
+                    Vector3 sideDir = new Vector3(-horiz.z, 0f, horiz.x);
+                    Vector3 fBase = crownPos + Vector3.up * (upper ? 0.16f : 0.02f);
+
+                    var spine = new Vector3[4];
+                    var sRads = new[] { 0.068f, 0.048f, 0.030f, 0.015f };
+                    for (int k = 0; k < 4; k++)
+                    {
+                        float u = k / 3f;
+                        float archY = Mathf.Sin(u * Mathf.PI) * lift + u * u * drop;
+                        spine[k] = fBase + horiz * (len * u) + Vector3.up * archY;
+                    }
+                    SetSurf(b, RealLook.PalmBark, 0.50f, false, 0.14f);
+                    AddWrappedLimb(b, spine, sRads, 4, Palette.Darker(barkA, 0.25f), palmLeafCol, seed + f * 31, 0.04f, true);
+
+                    // 3 overlapping bent feather-leaf cards along each arching frond spine (30 cards total!).
+                    for (int k = 0; k < 3; k++)
+                    {
+                        Vector3 segStart = spine[k];
+                        Vector3 segEnd = spine[k + 1];
+                        Vector3 segUp = (segEnd - segStart) * 1.18f;
+                        float cardW = Mathf.Lerp(1.15f, 0.72f, k / 2f) * (upper ? 0.92f : 1.05f);
+                        Color lc = Color.Lerp(palmLeafCol, palmTipCol, k / 2f);
+                        float sway0 = Mathf.Lerp(0.10f, 0.58f, k / 3f);
+                        float sway1 = Mathf.Lerp(0.32f, 0.88f, (k + 1) / 3f);
+                        float tilt = (k == 1 ? 0.18f : -0.14f);
+                        Vector3 cardSide = (sideDir + Vector3.up * tilt).normalized * cardW;
+                        b.AddLeafCard(segStart - segUp * 0.08f, segUp, cardSide, RealPlants.CardFeatherLeaves, lc,
+                            normalCenter, sway0, sway1, shade: upper ? 0.04f : 0.16f, bend: 1);
+                    }
+                }
+
+                return b.ToMesh("LollipopPalm_" + variant);
+            }
+
+            const int classicRings = 9;
+            Vector3 classicCrownPos = Vector3.zero;
+
+            for (int r = 0; r < classicRings; r++)
+            {
+                float u0 = r / (float)classicRings;
+                float u1 = (r + 1) / (float)classicRings;
                 Vector3 p0 = new Vector3(leanX * u0 * u0, Mathf.Lerp(-0.65f, height, u0), leanZ * u0 * u0);
                 Vector3 p1 = new Vector3(leanX * u1 * u1, Mathf.Lerp(-0.65f, height, u1), leanZ * u1 * u1);
                 float rad0 = Mathf.Lerp(0.42f, 0.21f, u0);
                 float rad1 = Mathf.Lerp(0.42f, 0.21f, u1);
                 Color ringCol = (r & 1) == 0 ? barkA : barkB;
-                FoliageMeshes.AddSmoothCylinder(b, p0, p1, rad0 * 0.94f, rad1 * 1.06f, 6, Palette.Darker(ringCol, 0.20f), ringCol, r == rings - 1, false);
-                crownPos = p1;
+                FoliageMeshes.AddSmoothCylinder(b, p0, p1, rad0 * 0.94f, rad1 * 1.06f, 6, Palette.Darker(ringCol, 0.20f), ringCol, r == classicRings - 1, false);
+                classicCrownPos = p1;
             }
 
             // Three glossy rounded candy-drop coconuts tucked beneath the fronds (60 tris).
             for (int c = 0; c < 3; c++)
             {
                 float a = c * 2.094f + variant * 0.5f;
-                Vector3 cp = crownPos + new Vector3(Mathf.Cos(a) * 0.44f, -0.34f, Mathf.Sin(a) * 0.44f);
+                Vector3 cp = classicCrownPos + new Vector3(Mathf.Cos(a) * 0.44f, -0.34f, Mathf.Sin(a) * 0.44f);
                 FoliageMeshes.AddSmoothBerryOrNut(b, cp, new Vector3(0.28f, 0.30f, 0.28f),
                     Palette.Darker(dropCol, 0.28f), dropCol, Palette.Lighter(dropCol, 0.20f), sway01: 0.14f);
             }
 
             // 10 lush smooth 5-segment arching candy palm fronds (400 tris -> 574 tris total <= 900)!
-            const int frondCount = 10;
-            Vector3 crownCenter = crownPos + Vector3.up * 0.35f;
-            for (int f = 0; f < frondCount; f++)
+            const int classicFrondCount = 10;
+            Vector3 crownCenter = classicCrownPos + Vector3.up * 0.35f;
+            for (int f = 0; f < classicFrondCount; f++)
             {
-                float az = (f / (float)frondCount) * (Mathf.PI * 2f) + variant * 0.35f + SceneryNoise.Range(rng, -0.14f, 0.14f);
+                float az = (f / (float)classicFrondCount) * (Mathf.PI * 2f) + variant * 0.35f + SceneryNoise.Range(rng, -0.14f, 0.14f);
                 bool upper = (f & 1) == 0;
                 float len = upper ? SceneryNoise.Range(rng, 2.85f, 3.55f) : SceneryNoise.Range(rng, 3.35f, 4.15f);
                 float lift = upper ? 1.48f : 0.85f;
                 float drop = upper ? -0.22f : -1.28f;
-                FoliageMeshes.AddSmoothPalmFrond(b, crownPos + Vector3.up * (upper ? 0.18f : 0.04f), az,
+                FoliageMeshes.AddSmoothPalmFrond(b, classicCrownPos + Vector3.up * (upper ? 0.18f : 0.04f), az,
                     len, lift, drop, upper ? 0.78f : 0.88f, segs: 5, baseSway: 0.15f, tipSway: 0.88f,
                     frondBase, frondTip, frondDark, crownCenter);
             }
@@ -646,6 +1190,175 @@ namespace CartoonRacer
             const float hw = 2.35f;
             const float hd = 2.25f;
             const float porchZ = 1.35f;
+
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                int seed = 91500 + variant * 97;
+                Color chocDk = new Color(0.24f, 0.12f, 0.06f);
+                Color biscMid = new Color(0.78f, 0.56f, 0.30f);
+                Color creamCol = new Color(0.96f, 0.93f, 0.86f);
+                Color glassCol = new Color(0.24f, 0.30f, 0.36f);
+
+                // 6 chocolate-dipped wafer pilings (dark wet foot shade) + diagonal underside cross-braces.
+                float[] sxR = { -hw + 0.25f, hw - 0.25f };
+                float[] szR = { -hd + 0.25f, 0.20f, hd + porchZ - 0.22f };
+                for (int ix = 0; ix < sxR.Length; ix++)
+                {
+                    for (int iz = 0; iz < szR.Length; iz++)
+                    {
+                        SetSurf(b, RealLook.Chocolate, 0.65f, false, 0.44f);
+                        AddWrappedCylinder(b, new Vector3(sxR[ix], -2.60f, szR[iz]), new Vector3(sxR[ix], 0.25f, szR[iz]), 0.18f, 0.16f, 6, chocDk, waferDark, false, false, 0.04f, seed + ix * 7 + iz);
+                        SetSurf(b, RealLook.Wafer, 0.60f, false, 0.20f);
+                        AddWrappedCylinder(b, new Vector3(sxR[ix], 0.24f, szR[iz]), new Vector3(sxR[ix], deckY, szR[iz]), 0.16f, 0.14f, 6, waferDark, waferMid, false, false, 0.03f, seed + 30 + ix * 7 + iz);
+                    }
+                }
+                SetSurf(b, RealLook.Chocolate, 0.60f, false, 0.36f);
+                GreenWorldMeshes.AddOrientedBeam(b, new Vector3(-hw + 0.25f, -0.35f, hd + porchZ - 0.22f), new Vector3(hw - 0.25f, deckY - 0.22f, hd + porchZ - 0.22f), 0.07f, 0.07f, chocDk, waferDark, Vector3.forward);
+                GreenWorldMeshes.AddOrientedBeam(b, new Vector3(hw - 0.25f, -0.35f, hd + porchZ - 0.22f), new Vector3(-hw + 0.25f, deckY - 0.22f, hd + porchZ - 0.22f), 0.07f, 0.07f, chocDk, waferDark, Vector3.forward);
+                // Under-deck chocolate floor joists.
+                GreenWorldMeshes.AddAxisBox(b, -hw - 0.10f, hw + 0.10f, deckY - 0.30f, deckY - 0.12f, -hd - 0.08f, hd + porchZ - 0.08f, chocDk, waferDark, waferDark, includeBottom: true);
+
+                // Individual staggered wafer porch planks with gaps + framed steps.
+                SetSurf(b, RealLook.Wafer, 0.58f, false, 0.08f);
+                AddPlankDeck(b, -hw - 0.18f, hw + 0.18f, deckY, -hd - 0.16f, hd + porchZ, true, 0.42f, 0.045f, 0.12f, waferDark, waferMid, waferSun, seed + 51, 0.10f);
+                // Step stringers & wafer treads.
+                SetSurf(b, RealLook.Biscuit, 0.58f, false, 0.16f);
+                GreenWorldMeshes.AddOrientedBeam(b, new Vector3(-0.78f, deckY - 0.05f, hd + porchZ), new Vector3(-0.78f, deckY - 1.48f, hd + porchZ + 1.45f), 0.07f, 0.12f, chocDk, biscMid, Vector3.right);
+                GreenWorldMeshes.AddOrientedBeam(b, new Vector3(0.78f, deckY - 0.05f, hd + porchZ), new Vector3(0.78f, deckY - 1.48f, hd + porchZ + 1.45f), 0.07f, 0.12f, chocDk, biscMid, Vector3.right);
+                SetSurf(b, RealLook.Wafer, 0.58f, false, 0.08f);
+                for (int st = 0; st < 3; st++)
+                {
+                    float sy = deckY - (st + 1) * 0.44f;
+                    float sz = hd + porchZ + 0.15f + st * 0.42f;
+                    GreenWorldMeshes.AddAxisBox(b, -0.78f, 0.78f, sy - 0.07f, sy + 0.06f, sz - 0.17f, sz + 0.17f, chocDk, waferMid, waferSun, includeBottom: true);
+                }
+
+                // Candy-striped HardCandy/Icing porch columns with biscuit plinths & porch railing!
+                for (int sx = -1; sx <= 1; sx += 2)
+                {
+                    float px = sx * (hw - 0.14f);
+                    float pz = hd + porchZ - 0.18f;
+                    SetSurf(b, RealLook.Biscuit, 0.58f, false, 0.16f);
+                    GreenWorldMeshes.AddAxisBox(b, px - 0.17f, px + 0.17f, deckY, deckY + 0.24f, pz - 0.17f, pz + 0.17f, waferDark, biscMid, waferSun);
+                    for (int band = 0; band < 4; band++)
+                    {
+                        float by0 = deckY + 0.24f + band * 0.535f;
+                        float by1 = by0 + 0.535f;
+                        bool red = (band & 1) == 0;
+                        SetSurf(b, red ? RealLook.HardCandy : RealLook.Icing, red ? 0.34f : 0.56f, false, 0.08f);
+                        AddWrappedCylinder(b, new Vector3(px, by0, pz), new Vector3(px, by1, pz), 0.11f, 0.105f, 7,
+                            red ? Palette.Darker(stripeA, 0.20f) : Palette.Darker(creamCol, 0.14f), red ? stripeA : creamCol, band == 3, false);
+                    }
+                    // Side porch biscuit railing.
+                    SetSurf(b, RealLook.Icing, 0.52f, false, 0.10f);
+                    GreenWorldMeshes.AddOrientedBeam(b, new Vector3(px, deckY + 0.88f, hd - 0.12f), new Vector3(px, deckY + 0.88f, pz), 0.055f, 0.065f, Palette.Darker(creamCol, 0.18f), creamCol, Vector3.up);
+                }
+
+                // Pastry hut body: Biscuit wainscot base + textured Sponge/WornPlaster upper walls + Biscuit corner quoins.
+                float wallTopR = deckY + 2.55f;
+                float peakYR = wallTopR + 2.15f;
+                SetSurf(b, RealLook.Biscuit, 0.62f, false, 0.18f);
+                GreenWorldMeshes.AddAxisBox(b, -hw + 0.18f, hw - 0.18f, deckY, deckY + 0.62f, -hd + 0.14f, hd - 0.08f, waferDark, biscMid, biscMid);
+                SetSurf(b, RealLook.Sponge, 0.42f, false, 0.10f);
+                GreenWorldMeshes.AddAxisBox(b, -hw + 0.22f, hw - 0.22f, deckY + 0.60f, wallTopR, -hd + 0.18f, hd - 0.12f, wallShd, wallCol, wallCol);
+                // Corner icing/biscuit trim pilasters.
+                SetSurf(b, RealLook.Icing, 0.52f, false, 0.08f);
+                for (int sx = -1; sx <= 1; sx += 2)
+                {
+                    for (int sz = -1; sz <= 1; sz += 2)
+                    {
+                        float cx = sx * (hw - 0.20f);
+                        float cz = sz > 0 ? (hd - 0.11f) : (-hd + 0.17f);
+                        GreenWorldMeshes.AddAxisBox(b, cx - 0.11f, cx + 0.11f, deckY + 0.58f, wallTopR + 0.04f, cz - 0.11f, cz + 0.11f, Palette.Darker(creamCol, 0.16f), creamCol, creamCol);
+                    }
+                }
+
+                // Deeply framed chocolate-bar panelled front door with biscuit lintel & step.
+                SetSurf(b, RealLook.Icing, 0.48f, false, 0.12f);
+                GreenWorldMeshes.AddAxisBox(b, -0.68f, 0.68f, deckY, deckY + 2.12f, hd - 0.14f, hd + 0.03f, Palette.Darker(creamCol, 0.20f), creamCol, creamCol);
+                SetSurf(b, RealLook.Chocolate, 0.62f, false, 0.22f);
+                GreenWorldMeshes.AddAxisBox(b, -0.54f, 0.54f, deckY + 0.04f, deckY + 1.98f, hd - 0.08f, hd + 0.07f, chocDk, doorCol, doorCol);
+                // Recessed door panels + candy brass knob.
+                GreenWorldMeshes.AddAxisBox(b, -0.40f, 0.40f, deckY + 0.24f, deckY + 0.92f, hd + 0.05f, hd + 0.10f, chocDk, Palette.Lighter(doorCol, 0.08f), doorCol);
+                GreenWorldMeshes.AddAxisBox(b, -0.40f, 0.40f, deckY + 1.12f, deckY + 1.80f, hd + 0.05f, hd + 0.10f, chocDk, Palette.Lighter(doorCol, 0.08f), doorCol);
+                SetSurf(b, RealLook.HardCandy, 0.35f, false, 0.05f);
+                GreenWorldMeshes.AddAxisBox(b, 0.34f, 0.44f, deckY + 0.96f, deckY + 1.06f, hd + 0.07f, hd + 0.15f, waferDark, waferSun, waferSun);
+
+                // Framed side windows with recessed glass, mullions & Wafer shutters!
+                for (int sx = -1; sx <= 1; sx += 2)
+                {
+                    Vector3 wCen = new Vector3(sx * (hw - 0.21f), deckY + 1.38f, 0f);
+                    Vector3 wOut = new Vector3(sx, 0f, 0f);
+                    Vector3 wRight = new Vector3(0f, 0f, -sx);
+                    AddFramedWindow(b, wCen, wRight, Vector3.up, wOut, 1.12f, 0.96f, creamCol, glassCol, biscMid, RealLook.Icing, RealLook.Biscuit, 0.50f);
+                    // Side shutters flanking each window.
+                    SetSurf(b, RealLook.Wafer, 0.45f, false, 0.12f);
+                    for (int sh = -1; sh <= 1; sh += 2)
+                    {
+                        float sz = sh * 0.78f;
+                        float xMin = sx > 0 ? (hw - 0.22f) : (-hw + 0.12f);
+                        float xMax = sx > 0 ? (hw - 0.12f) : (-hw + 0.22f);
+                        GreenWorldMeshes.AddAxisBox(b, xMin, xMax, deckY + 0.90f, deckY + 1.86f, sz - 0.18f, sz + 0.18f, Palette.Darker(stripeA, 0.25f), stripeA, stripeA);
+                    }
+                }
+
+                // Front & back gable walls with shadowed eave band.
+                SetSurf(b, RealLook.Sponge, 0.42f, false, 0.16f);
+                b.AddFlatTriangle(new Vector3(hw - 0.22f, wallTopR, hd - 0.12f), new Vector3(0f, peakYR, hd - 0.12f), new Vector3(-hw + 0.22f, wallTopR, hd - 0.12f), wallShd, wallCol, wallShd);
+                b.AddFlatTriangle(new Vector3(-hw + 0.22f, wallTopR, -hd + 0.18f), new Vector3(0f, peakYR, -hd + 0.18f), new Vector3(hw - 0.22f, wallTopR, -hd + 0.18f), wallShd, wallCol, wallShd);
+
+                // Overhanging gabled patisserie roof: alternating Icing & HardCandy strips, shadowed wafer soffit underside, chocolate bargeboards & scalloped meringue eave drips!
+                float eaveXR = hw + 0.68f;
+                float eaveYR = wallTopR - 0.38f;
+                float z0R = -hd - 0.48f;
+                float z1R = hd + porchZ + 0.44f;
+                const int rStripes = 8;
+                for (int s = 0; s < rStripes; s++)
+                {
+                    float sz0 = Mathf.Lerp(z0R, z1R, s / (float)rStripes);
+                    float sz1 = Mathf.Lerp(z0R, z1R, (s + 1) / (float)rStripes);
+                    bool accent = (s & 1) == 0;
+                    Color rc = accent ? stripeA : creamCol;
+                    Color rcShd = Palette.Darker(rc, 0.20f);
+                    float stepLift = accent ? 0.03f : 0f;
+
+                    Vector3 l0 = new Vector3(-eaveXR, eaveYR + stepLift, sz0);
+                    Vector3 l1 = new Vector3(-eaveXR, eaveYR + stepLift, sz1);
+                    Vector3 p0 = new Vector3(0f, peakYR + 0.18f + stepLift, sz0);
+                    Vector3 p1 = new Vector3(0f, peakYR + 0.18f + stepLift, sz1);
+                    Vector3 r0 = new Vector3(eaveXR, eaveYR + stepLift, sz0);
+                    Vector3 r1 = new Vector3(eaveXR, eaveYR + stepLift, sz1);
+
+                    SetSurf(b, accent ? RealLook.HardCandy : RealLook.Meringue, accent ? 0.34f : 0.56f, false, 0.06f);
+                    b.AddFlatQuad(l0, l1, p1, p0, rcShd, rcShd, rc, rc);
+                    b.AddFlatQuad(p0, p1, r1, r0, rc, rc, rcShd, rcShd);
+
+                    // Shadowed roof overhang underside (strong SurfaceShade = 0.38f).
+                    SetSurf(b, RealLook.Wafer, 0.58f, false, 0.38f);
+                    b.AddFlatQuad(l0 - Vector3.up * 0.18f, p0 - Vector3.up * 0.18f, p1 - Vector3.up * 0.18f, l1 - Vector3.up * 0.18f, waferDark, waferDark, waferDark, waferDark);
+                    b.AddFlatQuad(p0 - Vector3.up * 0.18f, r0 - Vector3.up * 0.18f, r1 - Vector3.up * 0.18f, p1 - Vector3.up * 0.18f, waferDark, waferDark, waferDark, waferDark);
+
+                    // Piped frosting scallop drops along left & right eaves.
+                    SetSurf(b, RealLook.Icing, 0.58f, false, 0.10f);
+                    float midZ = (sz0 + sz1) * 0.5f;
+                    float dropLen = 0.22f + 0.14f * SceneryNoise.Hash(s, seed, 77);
+                    GreenWorldMeshes.AddAxisBox(b, -eaveXR - 0.05f, -eaveXR + 0.08f, eaveYR - dropLen, eaveYR + 0.03f, midZ - 0.14f, midZ + 0.14f, Palette.Darker(creamCol, 0.18f), creamCol, creamCol);
+                    GreenWorldMeshes.AddAxisBox(b, eaveXR - 0.08f, eaveXR + 0.05f, eaveYR - dropLen, eaveYR + 0.03f, midZ - 0.14f, midZ + 0.14f, Palette.Darker(creamCol, 0.18f), creamCol, creamCol);
+                }
+
+                // Chocolate fascia bargeboards on front & back gable edges + piped meringue ridge roll.
+                SetSurf(b, RealLook.Chocolate, 0.62f, false, 0.16f);
+                for (int ez = 0; ez < 2; ez++)
+                {
+                    float gz = ez == 0 ? z0R : z1R;
+                    GreenWorldMeshes.AddOrientedBeam(b, new Vector3(-eaveXR, eaveYR - 0.06f, gz), new Vector3(0f, peakYR + 0.16f, gz), 0.10f, 0.12f, chocDk, doorCol, Vector3.up);
+                    GreenWorldMeshes.AddOrientedBeam(b, new Vector3(eaveXR, eaveYR - 0.06f, gz), new Vector3(0f, peakYR + 0.16f, gz), 0.10f, 0.12f, chocDk, doorCol, Vector3.up);
+                }
+                SetSurf(b, RealLook.Meringue, 0.58f, false, 0.04f);
+                GreenWorldMeshes.AddOrientedBeam(b, new Vector3(0f, peakYR + 0.24f, z0R - 0.05f), new Vector3(0f, peakYR + 0.24f, z1R + 0.05f), 0.16f, 0.16f, Palette.Darker(creamCol, 0.16f), creamCol, Vector3.up);
+
+                return b.ToMesh("CandyBeachHut_" + variant);
+            }
 
             // 6 wafer-biscuit pilings plunging -2.6 m so huts stand cleanly on sloped pastel beaches or shallow water.
             float[] sxList = { -hw + 0.25f, hw - 0.25f };
@@ -735,6 +1448,82 @@ namespace CartoonRacer
             const float hw = 2.55f;
             float clampedLen = Mathf.Clamp(length, 12f, 42f);
 
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                int seed = 91800 + Mathf.RoundToInt(clampedLen) * 31;
+                Color biscCol = new Color(0.76f, 0.54f, 0.28f);
+                Color rustCaramel = new Color(0.56f, 0.36f, 0.20f);
+                Color ropeHemp = new Color(0.76f, 0.68f, 0.54f);
+
+                // Heavy dark-chocolate longitudinal girder beams & transverse bearers underneath (shadowed underside).
+                SetSurf(b, RealLook.Chocolate, 0.65f, false, 0.36f);
+                GreenWorldMeshes.AddAxisBox(b, -hw + 0.22f, -hw + 0.54f, -0.36f, -0.04f, -2.0f, clampedLen, chocDark, chocDark, chocDark, includeBottom: true);
+                GreenWorldMeshes.AddAxisBox(b, hw - 0.54f, hw - 0.22f, -0.36f, -0.04f, -2.0f, clampedLen, chocDark, chocDark, chocDark, includeBottom: true);
+                GreenWorldMeshes.AddAxisBox(b, -0.18f, 0.18f, -0.34f, -0.04f, -2.0f, clampedLen, chocDark, chocDark, chocDark, includeBottom: true);
+
+                // Individual staggered crispy Wafer planks with real gaps & slightly varied edge lengths!
+                SetSurf(b, RealLook.Wafer, 0.58f, false, 0.06f);
+                AddPlankDeck(b, -hw, hw, 0.14f, -2.0f, clampedLen, true, 0.62f, 0.06f, 0.16f, chocDark, waferMid, waferSun, seed + 11, 0.16f);
+
+                // Wet chocolate-dipped pilings + biscuit cross-braces + HardCandy/Icing bollards + sagging braided ropes!
+                const float rPileStep = 4.6f;
+                int rPileRows = Mathf.FloorToInt(clampedLen / rPileStep);
+                for (int r = 0; r <= rPileRows; r++)
+                {
+                    float pz = r * rPileStep;
+                    SetSurf(b, RealLook.Chocolate, 0.64f, false, 0.36f);
+                    GreenWorldMeshes.AddAxisBox(b, -hw + 0.10f, hw - 0.10f, -0.52f, -0.26f, pz - 0.16f, pz + 0.16f, chocDark, chocDark, chocDark, includeBottom: true);
+
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        float px = side * (hw - 0.20f);
+                        // Wet submerged chocolate base -> wafer upper piling.
+                        SetSurf(b, RealLook.Chocolate, 0.66f, false, 0.46f);
+                        AddWrappedCylinder(b, new Vector3(px, -4.40f, pz), new Vector3(px, 0.25f, pz), 0.25f, 0.21f, 7, chocDark, biscCol, false, false, 0.04f, seed + r * 7 + side);
+                        // Caramel-iron collar ring at deck level.
+                        SetSurf(b, RealLook.RustMetal, 0.50f, false, 0.18f);
+                        AddWrappedCylinder(b, new Vector3(px, 0.16f, pz), new Vector3(px, 0.30f, pz), 0.23f, 0.23f, 7, chocDark, rustCaramel, true, false);
+                        // HardCandy & Icing bollard top.
+                        SetSurf(b, RealLook.HardCandy, 0.35f, false, 0.08f);
+                        AddWrappedCylinder(b, new Vector3(px, 0.28f, pz), new Vector3(px, 0.70f, pz), 0.19f, 0.19f, 7, Palette.Darker(candyRed, 0.22f), candyRed, false, false, 0.02f, seed + r * 11);
+                        SetSurf(b, RealLook.Icing, 0.55f, false, 0.06f);
+                        AddWrappedCylinder(b, new Vector3(px, 0.69f, pz), new Vector3(px, 1.08f, pz), 0.20f, 0.17f, 7, Palette.Darker(icingWht, 0.14f), icingWht, true, false, 0.02f, seed + r * 13);
+
+                        if (r < rPileRows)
+                        {
+                            float nextZ = (r + 1) * rPileStep;
+                            SetSurf(b, RealLook.Linen, 0.46f, false, 0.12f);
+                            Color ropeCol = Color.Lerp(ropeHemp, taffyRope, 0.35f);
+                            AddCatenaryRope(b, new Vector3(px, 0.88f, pz), new Vector3(px, 0.88f, nextZ), 0.30f, 0.048f, 4, Palette.Darker(ropeCol, 0.26f), ropeCol);
+                        }
+                    }
+                }
+
+                // Wide T-head deck built from individual staggered wafer boards + biscuit crates & linen sugar sacks!
+                SetSurf(b, RealLook.Chocolate, 0.64f, false, 0.36f);
+                GreenWorldMeshes.AddAxisBox(b, -hw - 1.55f, hw + 1.55f, -0.36f, -0.02f, clampedLen - 2.4f, clampedLen + 3.2f, chocDark, chocDark, chocDark, includeBottom: true);
+                SetSurf(b, RealLook.Wafer, 0.58f, true, 0.06f);
+                AddPlankDeck(b, -hw - 1.7f, hw + 1.7f, 0.16f, clampedLen - 2.6f, clampedLen + 3.4f, false, 0.64f, 0.055f, 0.16f, chocDark, waferMid, waferSun, seed + 93, 0.14f);
+
+                for (int sx = -1; sx <= 1; sx += 2)
+                {
+                    float tx = sx * (hw + 1.3f);
+                    SetSurf(b, RealLook.Chocolate, 0.66f, false, 0.46f);
+                    AddWrappedCylinder(b, new Vector3(tx, -4.40f, clampedLen + 3.0f), new Vector3(tx, 0.25f, clampedLen + 3.0f), 0.25f, 0.22f, 7, chocDark, biscCol, false, false, 0.04f, seed + 120 + sx);
+                    SetSurf(b, RealLook.HardCandy, 0.35f, false, 0.08f);
+                    AddWrappedCylinder(b, new Vector3(tx, 0.25f, clampedLen + 3.0f), new Vector3(tx, 1.15f, clampedLen + 3.0f), 0.22f, 0.19f, 7, Palette.Darker(candyRed, 0.22f), candyRed, true, false);
+                }
+
+                // Small patisserie pier props on T-head corner (biscuit crate + linen sugar sack).
+                SetSurf(b, RealLook.Biscuit, 0.60f, false, 0.14f);
+                GreenWorldMeshes.AddAxisBox(b, -hw - 1.25f, -hw - 0.15f, 0.16f, 1.05f, clampedLen + 0.65f, clampedLen + 1.75f, chocDark, biscCol, waferSun);
+                SetSurf(b, RealLook.Linen, 0.60f, false, 0.16f);
+                AddFracturedRock(b, new Vector3(-hw - 0.55f, 0.52f, clampedLen + 2.25f), new Vector3(0.46f, 0.38f, 0.38f), seed + 151,
+                    RealLook.Linen, 0.62f, Palette.Darker(ropeHemp, 0.22f), icingWht, icingWht, -99f);
+
+                return b.ToMesh("WaferPier_" + Mathf.RoundToInt(clampedLen));
+            }
+
             // Chocolate-cream girder beams underneath the wafer deck.
             GreenWorldMeshes.AddAxisBox(b, -hw + 0.25f, -hw + 0.52f, -0.34f, -0.02f, -2.0f, clampedLen, chocDark, chocDark, chocDark);
             GreenWorldMeshes.AddAxisBox(b,  hw - 0.52f,  hw - 0.25f, -0.34f, -0.02f, -2.0f, clampedLen, chocDark, chocDark, chocDark);
@@ -813,6 +1602,113 @@ namespace CartoonRacer
             float rz = variant == 0 ? 4.8f : (variant == 1 ? 5.2f : 5.4f);
             float h  = variant == 0 ? 2.4f : (variant == 1 ? 3.2f : 2.1f);
 
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                const int rSegs = 12;
+                float[] yF = { -1.35f, -0.05f, 0.44f, 0.86f, 1.00f };
+                float[] rS = {  1.48f,  1.20f, 0.96f, 0.77f, 0.56f };
+                int rc = yF.Length;
+                var rv = new Vector3[rc * rSegs];
+                for (int r = 0; r < rc; r++)
+                {
+                    float y = yF[r] * h;
+                    for (int j = 0; j < rSegs; j++)
+                    {
+                        float a = (j / (float)rSegs) * (Mathf.PI * 2f) + variant * 0.4f;
+                        float jagged = candyStyle
+                            ? (0.86f + 0.20f * Mathf.Sin(a * 3f + variant) + 0.14f * SceneryNoise.Hash(j * 7 + r * 13, seed, 5))
+                            : (0.80f + 0.22f * Mathf.Abs(Mathf.Sin(a * 2.5f + variant)) + 0.22f * SceneryNoise.Hash(j * 9 + r * 11, seed, 9));
+                        float yJit = r >= 1 && r <= 3 ? (SceneryNoise.Hash(j, seed + r * 17, 15) - 0.5f) * 0.26f : 0f;
+                        rv[r * rSegs + j] = new Vector3(
+                            Mathf.Cos(a) * rx * rS[r] * jagged,
+                            y + yJit,
+                            Mathf.Sin(a) * rz * rS[r] * jagged);
+                    }
+                }
+
+                // Emit each vertical stratum with its own authentic photo surface & wet foot occlusion!
+                for (int s = 0; s < rc - 1; s++)
+                {
+                    if (candyStyle)
+                    {
+                        int surf = s == 0 ? RealLook.BeachSand : (s == 1 ? RealLook.Biscuit : (s == 2 ? RealLook.Sponge : RealLook.Icing));
+                        float tint = s == 3 ? 0.44f : 0.64f;
+                        float shade = s == 0 ? 0.44f : (s == 1 ? 0.22f : 0.06f);
+                        SetSurf(b, surf, tint, false, shade);
+                    }
+                    else
+                    {
+                        int surf = s == 0 ? RealLook.MossyRock : (s <= 2 ? RealLook.MossCliff : RealLook.Grass);
+                        float tint = s == 3 ? 0.60f : 0.68f;
+                        float shade = s == 0 ? 0.50f : (s == 1 ? 0.28f : (s == 2 ? 0.12f : 0.04f));
+                        SetSurf(b, surf, tint, false, shade);
+                    }
+                    Color c0 = s == 0 ? wetBase : (s == 1 ? wetBase : (s == 2 ? midCol : topCol));
+                    Color c1 = s == 0 ? wetBase : (s == 1 ? midCol : (s == 2 ? topCol : Palette.Lighter(topCol, 0.08f)));
+
+                    for (int j = 0; j < rSegs; j++)
+                    {
+                        int jNext = (j + 1) % rSegs;
+                        Vector3 a0 = rv[s * rSegs + j];
+                        Vector3 b0 = rv[s * rSegs + jNext];
+                        Vector3 a1 = rv[(s + 1) * rSegs + j];
+                        Vector3 b1 = rv[(s + 1) * rSegs + jNext];
+                        // Verified outward: a0=(+X), b0=(+Z), a1=(+X,+Y) -> Cross(a1-a0, b0-a0) = Cross(+Y, +Z) = +X OUTWARD!
+                        b.AddFlatQuad(a0, a1, b1, b0, c0, c1, c1, c0);
+                    }
+                }
+
+                // Cap dome with Icing/Meringue (candy) or Grass (temperate).
+                SetSurf(b, candyStyle ? RealLook.Icing : RealLook.Grass, candyStyle ? 0.46f : 0.62f, false, 0.02f);
+                Vector3 capC = new Vector3(0f, h * 1.12f, 0f);
+                int topRing = (rc - 1) * rSegs;
+                for (int j = 0; j < rSegs; j++)
+                {
+                    int jNext = (j + 1) % rSegs;
+                    b.AddFlatTriangle(capC, rv[topRing + jNext], rv[topRing + j], Palette.Lighter(topCol, 0.08f), topCol, topCol);
+                }
+
+                if (candyStyle)
+                {
+                    // Biscuit crumb chunks & draped icing lobes along the shoreline.
+                    for (int k = 0; k < 3; k++)
+                    {
+                        float a = k * 2.1f + variant * 0.9f;
+                        Vector3 bp = new Vector3(Mathf.Cos(a) * rx * 0.78f, 0.28f, Mathf.Sin(a) * rz * 0.78f);
+                        AddFracturedRock(b, bp, new Vector3(1.1f, 0.65f, 0.95f), seed + 200 + k * 19,
+                            RealLook.Biscuit, 0.65f, wetBase, midCol, Palette.Lighter(midCol, 0.08f), 0.15f);
+                    }
+                }
+                else
+                {
+                    // Craggy sea-rock boulder beside the islet + real coastal grass tufts (submesh 1 = RealLook.Leaves)!
+                    float ra = variant * 1.9f + 0.6f;
+                    AddFracturedRock(b, new Vector3(Mathf.Cos(ra) * rx * 0.85f, 0.35f, Mathf.Sin(ra) * rz * 0.85f),
+                        new Vector3(1.85f, 1.35f, 1.55f), seed + 311, RealLook.MossyRock, 0.66f, wetBase, midCol, Palette.Lighter(midCol, 0.06f), 0.45f);
+
+                    var rngG = new System.Random(seed + 401);
+                    Vector3 normC = new Vector3(0f, -6f, 0f);
+                    Color grassTint = new Color(0.76f, 0.84f, 0.68f);
+                    for (int g = 0; g < 10; g++)
+                    {
+                        float ga = SceneryNoise.Range(rngG, 0f, Mathf.PI * 2f);
+                        float gr = SceneryNoise.Range(rngG, 0.15f, 0.62f);
+                        Vector3 foot = new Vector3(Mathf.Cos(ga) * rx * gr, h * Mathf.Lerp(1.06f, 0.82f, gr), Mathf.Sin(ga) * rz * gr);
+                        float w = SceneryNoise.Range(rngG, 0.78f, 1.18f);
+                        float th = SceneryNoise.Range(rngG, 0.55f, 0.95f);
+                        int card = (g % 3 == 0) ? RealPlants.CardDryGrass : RealPlants.CardLongGrass;
+                        for (int c = 0; c < 2; c++)
+                        {
+                            float ca = ga + c * 1.55f;
+                            Vector3 side = new Vector3(Mathf.Cos(ca), 0f, Mathf.Sin(ca)) * w;
+                            b.AddLeafCard(foot - Vector3.up * 0.08f, Vector3.up * th, side, card, grassTint, normC, 0f, 0.65f, 0.08f, bend: 1);
+                        }
+                    }
+                }
+
+                return b.ToMesh((candyStyle ? "CandyIslet_" : "TempIslet_") + variant);
+            }
+
             float[] yFrac  = { -1.35f, -0.08f, 0.45f, 0.88f, 1.00f };
             float[] rScale = {  1.45f,  1.18f, 0.96f, 0.76f, 0.58f };
             Color[] stripBot = { wetBase, wetBase, midCol, topCol };
@@ -872,6 +1768,9 @@ namespace CartoonRacer
             float rz = variant == 0 ? 8.2f  : (variant == 1 ? 9.5f  : (variant == 2 ? 7.6f  : 8.8f));
             float height = variant == 0 ? 12.8f : (variant == 1 ? 16.5f : (variant == 2 ? 10.4f : 14.5f));
 
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return BuildRealHeadland(b, variant, far, rx, rz, seed);
+
             var poly = new Vector2[segs];
             for (int j = 0; j < segs; j++)
             {
@@ -928,6 +1827,175 @@ namespace CartoonRacer
             return b.ToMesh((far ? "TempHeadlandFar_" : "TempHeadland_") + variant);
         }
 
+        // ---- Real headland: a small piece of coast, steep on the weather side, sloping to the sea on the other --------
+
+        static readonly float[] RealHeadPeak = { 12.2f, 15.5f, 9.95f, 13.6f };
+
+        /// <summary>Outline (0..1.3), where the top ends (0..1) and how steep the side is, for one direction from the middle.</summary>
+        static void RealHeadShape(int variant, float a, out float lobe, out float edge, out float steep)
+        {
+            float ca = Mathf.Cos(a), sa = Mathf.Sin(a);
+            int s = 7700 + variant * 53;
+            lobe = 1.06f + 0.52f * (SceneryNoise.Value2D(ca * 1.25f + 5.3f, sa * 1.25f + 9.1f, s) - 0.5f)
+                         + 0.26f * (SceneryNoise.Value2D(ca * 3.4f + 2.7f, sa * 3.4f + 4.4f, s + 9) - 0.5f);
+            float lee = 0.5f + 0.5f * Mathf.Cos(a - 0.9f - variant * 1.7f);   // 1 = the sheltered, sloping side
+            float n = SceneryNoise.Value2D(ca * 2.1f + 8.8f, sa * 2.1f + 1.9f, s + 17) - 0.5f;
+            steep = Mathf.Clamp01(1.12f - lee * 1.05f + n * 0.55f);
+            edge = Mathf.Lerp(0.30f, 0.80f, steep) + n * 0.10f;
+            if (variant == 2) edge = Mathf.Max(edge, 0.55f);                   // the lighthouse stands on this one
+        }
+
+        static float RealHeadProfile(int variant, float t, float edge, float steep, float x, float z)
+        {
+            float peak = RealHeadPeak[variant];
+            float roll = (SceneryNoise.Fbm2D(x * 0.13f + 3.7f, z * 0.13f + 8.2f, 2, 7900 + variant) - 0.5f) * 2f;
+            float bump = roll * (variant == 2 ? Mathf.Clamp01(t * 2.4f - 0.9f) : 1f) * 1.35f;
+            float rim = peak * Mathf.Lerp(0.62f, 0.86f, steep);
+            if (t <= edge)
+            {
+                float k = t / edge;
+                return Mathf.Lerp(peak, rim, k * k) + bump;
+            }
+            float u = Mathf.Clamp01((t - edge) / (1f - edge));
+            float down = Mathf.Lerp(Mathf.Pow(1f - u, 1.25f), 1f - SceneryNoise.SmoothStep(-0.15f, 1.0f, u), steep);
+            float under = t > 1f ? (t - 1f) * 16f : 0f;
+            return (rim + bump) * down - under;
+        }
+
+        /// <summary>Height of the real headland above its own foot, for standing trees on it.</summary>
+        public static float RealHeadlandHeight(int variant, float x, float z)
+        {
+            variant = Mod(variant, 4);
+            RealHeadSize(variant, out float rx, out float rz);
+            float a = Mathf.Atan2(z / rz, x / rx);
+            RealHeadShape(variant, a, out float lobe, out float edge, out float steep);
+            float t = Mathf.Sqrt(x * x / (rx * rx) + z * z / (rz * rz)) / lobe;
+            return RealHeadProfile(variant, t, edge, steep, x, z);
+        }
+
+        static void RealHeadSize(int variant, out float rx, out float rz)
+        {
+            rx = variant == 0 ? 12.5f : (variant == 1 ? 15.0f : (variant == 2 ? 11.0f : 13.8f));
+            rz = variant == 0 ? 8.2f  : (variant == 1 ? 9.5f  : (variant == 2 ? 7.6f  : 8.8f));
+        }
+
+        static Mesh BuildRealHeadland(SceneryMeshBuilder b, int variant, bool far, float rx, float rz, int seed)
+        {
+            int segs = far ? 26 : 40;
+            float[] inner = far ? new[] { 0f, 0.55f, 0.94f } : new[] { 0f, 0.34f, 0.66f, 0.95f };
+            float[] outer = far ? new[] { 0.16f, 0.42f, 0.70f, 1.0f } : new[] { 0.10f, 0.26f, 0.42f, 0.58f, 0.75f, 0.90f, 1.0f };
+            int rings = inner.Length + outer.Length + 1;
+
+            var pos = new Vector3[rings * segs];
+            var nrm = new Vector3[rings * segs];
+            for (int j = 0; j < segs; j++)
+            {
+                float a = j / (float)segs * Mathf.PI * 2f;
+                RealHeadShape(variant, a, out float lobe, out float edge, out float steep);
+                Vector3 dir = new Vector3(Mathf.Cos(a) * rx, 0f, Mathf.Sin(a) * rz);
+                Vector3 push = dir.normalized;
+                for (int r = 0; r < rings; r++)
+                {
+                    float t = r < inner.Length ? inner[r] * edge
+                            : r < rings - 1 ? edge + (1f - edge) * outer[r - inner.Length] : 1.22f;
+                    Vector3 p = dir * (t * lobe);
+                    p.y = RealHeadProfile(variant, t, edge, steep, p.x, p.z);
+                    if (r >= inner.Length)
+                    {
+                        // Ledges and clefts of the cliff.
+                        float cleft = SceneryNoise.Fbm3D(p.x * 0.42f, p.y * 0.16f, p.z * 0.42f, 2, seed) - 0.5f;
+                        float ledge = SceneryNoise.Value2D(p.y * 0.62f + variant * 3.1f, a * 1.4f, seed + 31) - 0.5f;
+                        float m = Mathf.Lerp(0.5f, 1f, steep) * (r == rings - 1 ? 0.5f : 1f);
+                        p += push * ((cleft * 3.4f + ledge * 1.7f) * m);
+                        p.y += cleft * 0.9f * (r == rings - 1 ? 0f : 1f);
+                    }
+                    pos[r * segs + j] = p;
+                }
+            }
+
+            for (int r = 0; r < rings - 1; r++)
+                for (int j = 0; j < segs; j++)
+                {
+                    int jn = (j + 1) % segs;
+                    int o0 = (r + 1) * segs + j, i0 = r * segs + j, i1 = r * segs + jn, o1 = (r + 1) * segs + jn;
+                    Vector3 n = Vector3.Cross(pos[i1] - pos[o0], pos[o1] - pos[i0]);
+                    if (n.y < 0f && Vector3.Dot(n, pos[o0]) < 0f) n = -n;
+                    nrm[o0] += n; nrm[i0] += n; nrm[i1] += n; nrm[o1] += n;
+                }
+            Vector3 topN = Vector3.zero;
+            for (int j = 0; j < segs; j++) topN += nrm[j];
+            for (int j = 0; j < segs; j++) nrm[j] = topN;
+
+            Color wet = new Color(0.13f, 0.14f, 0.14f), rockA = new Color(0.27f, 0.27f, 0.26f), rockB = new Color(0.40f, 0.39f, 0.36f);
+            Color turfA = new Color(0.17f, 0.21f, 0.11f), turfB = new Color(0.27f, 0.29f, 0.16f);
+            Vector2 UvRock(int r, int j) { Vector3 p = pos[r * segs + j % segs]; return new Vector2(j / (float)segs * Mathf.PI * (rx + rz), p.y + r * 0.35f); }
+            Vector2 UvTop(int r, int j) { Vector3 p = pos[r * segs + j % segs]; return new Vector2(p.x, p.z); }
+            Color ColRock(int r, int j)
+            {
+                Vector3 p = pos[r * segs + j % segs];
+                float k = SceneryNoise.Fbm3D(p.x * 0.3f, p.y * 0.7f, p.z * 0.3f, 2, seed + 71);
+                return Color.Lerp(wet, Color.Lerp(rockA, rockB, k), Mathf.Clamp01((p.y - 0.5f) * 0.45f));
+            }
+            Color ColTop(int r, int j)
+            {
+                Vector3 p = pos[r * segs + j % segs];
+                return Color.Lerp(turfA, turfB, SceneryNoise.Fbm2D(p.x * 0.35f, p.z * 0.35f, 2, seed + 83));
+            }
+
+            for (int r = 0; r < rings - 1; r++)
+                for (int j = 0; j < segs; j++)
+                {
+                    int jn = j + 1, m = jn % segs;
+                    int o0 = (r + 1) * segs + j, i0 = r * segs + j, i1 = r * segs + m, o1 = (r + 1) * segs + m;
+                    float up = (nrm[o0].normalized.y + nrm[i0].normalized.y + nrm[i1].normalized.y + nrm[o1].normalized.y) * 0.25f;
+                    float yMid = (pos[o0].y + pos[i0].y) * 0.5f;
+                    bool turf = yMid > 1.7f && up > 0.70f + (SceneryNoise.Hash(r, j, seed) - 0.5f) * 0.12f;
+                    if (turf)
+                    {
+                        SetSurf(b, RealLook.Grass, 0.50f, false, 0.05f);
+                        b.AddSmoothQuadWithUV(pos[o0], pos[i0], pos[i1], pos[o1], nrm[o0], nrm[i0], nrm[i1], nrm[o1],
+                            ColTop(r + 1, j), ColTop(r, j), ColTop(r, jn), ColTop(r + 1, jn),
+                            UvTop(r + 1, j), UvTop(r, j), UvTop(r, jn), UvTop(r + 1, jn));
+                    }
+                    else
+                    {
+                        SetSurf(b, yMid < 1.7f ? RealLook.MossyRock : RealLook.MossCliff, 0.45f, false, 0.16f);
+                        b.AddSmoothQuadWithUV(pos[o0], pos[i0], pos[i1], pos[o1], nrm[o0], nrm[i0], nrm[i1], nrm[o1],
+                            ColRock(r + 1, j), ColRock(r, j), ColRock(r, jn), ColRock(r + 1, jn),
+                            UvRock(r + 1, j), UvRock(r, j), UvRock(r, jn), UvRock(r + 1, jn));
+                    }
+                }
+
+            if (!far)
+            {
+                // Boulders that fell from the cliff lie at its foot, half under water.
+                for (int k = 0; k < 5; k++)
+                {
+                    float a = (k + SceneryNoise.Hash(k, seed, 3) * 0.8f) / 5f * Mathf.PI * 2f;
+                    RealHeadShape(variant, a, out float lobe, out _, out _);
+                    float s = 0.9f + 1.5f * SceneryNoise.Hash(k, seed, 5);
+                    AddFracturedRock(b, new Vector3(Mathf.Cos(a) * rx * lobe * 1.06f, 0.15f * s, Mathf.Sin(a) * rz * lobe * 1.06f),
+                        new Vector3(s * 1.25f, s * 0.85f, s), seed + 300 + k * 17, RealLook.MossyRock, 0.45f, wet, rockA, rockB, 0.8f);
+                }
+                // Wind-blown grass along the top.
+                var rng = new System.Random(seed + 257);
+                Vector3 low = new Vector3(0f, RealHeadPeak[variant] - 8f, 0f);
+                for (int g = 0; g < 16; g++)
+                {
+                    float a = SceneryNoise.Range(rng, 0f, Mathf.PI * 2f);
+                    RealHeadShape(variant, a, out float lobe, out float edge, out _);
+                    float t = edge * SceneryNoise.Range(rng, variant == 2 ? 0.70f : 0.25f, 1.0f) * lobe;
+                    Vector3 foot = new Vector3(Mathf.Cos(a) * rx * t, 0f, Mathf.Sin(a) * rz * t);
+                    foot.y = RealHeadlandHeight(variant, foot.x, foot.z) - 0.12f;
+                    float w = SceneryNoise.Range(rng, 0.8f, 1.3f), ga = SceneryNoise.Range(rng, 0f, Mathf.PI * 2f);
+                    b.AddLeafCard(foot, Vector3.up * SceneryNoise.Range(rng, 0.55f, 1.0f), new Vector3(Mathf.Cos(ga), 0f, Mathf.Sin(ga)) * w,
+                        g % 3 == 0 ? RealPlants.CardDryGrass : RealPlants.CardLongGrass, new Color(0.52f, 0.56f, 0.44f), low, 0f, 0.62f, 0.10f, bend: 1);
+                }
+            }
+            SetSurf(b, 0);
+            return b.ToMesh((far ? "TempHeadlandFar_" : "TempHeadland_") + variant);
+        }
+
         static Mesh BuildCoastalPine(int variant)
         {
             var b = new SceneryMeshBuilder();
@@ -941,6 +2009,85 @@ namespace CartoonRacer
             float h = variant == 0 ? 9.5f : (variant == 1 ? 11.4f : 8.2f);
             float leanX = variant == 1 ? 0.85f : (variant == 2 ? -0.65f : 0.45f);
             float leanZ = variant == 0 ? 0.32f : -0.28f;
+
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                // Real wind-sculpted coastal pine: wrapped Bark leaning trunk & gnarled boughs + real pine-needle leaf cards (submesh 1)!
+                var rngP = new System.Random(seed + 19);
+                SetSurf(b, RealLook.Bark, 0.68f, false, 0.16f);
+                var rTrunkPts = new[]
+                {
+                    new Vector3(0f, -0.55f, 0f),
+                    new Vector3(leanX * 0.18f, h * 0.24f, leanZ * 0.18f),
+                    new Vector3(leanX * 0.56f, h * 0.52f, leanZ * 0.56f),
+                    new Vector3(leanX * 0.92f, h * 0.78f, leanZ * 0.88f),
+                    new Vector3(leanX * 1.02f, h * 0.90f, leanZ * 0.96f)
+                };
+                var rTrunkRads = new[] { 0.48f, 0.35f, 0.25f, 0.15f, 0.08f };
+                AddWrappedLimb(b, rTrunkPts, rTrunkRads, 6, barkDark, barkMid, seed + 5, 0.09f, true);
+
+                // Exposed gnarled surface roots gripping the cliff edge.
+                for (int rt = 0; rt < 3; rt++)
+                {
+                    float ra = rt * 2.1f + variant * 0.8f;
+                    Vector3 rd = new Vector3(Mathf.Cos(ra), 0f, Mathf.Sin(ra));
+                    AddWrappedLimb(b,
+                        new[] { new Vector3(0f, 0.35f, 0f), rd * 0.55f + Vector3.up * 0.05f, rd * 1.15f - Vector3.up * 0.42f },
+                        new[] { 0.20f, 0.14f, 0.06f }, 4, barkDark, barkMid, seed + 21 + rt, 0.08f, true);
+                }
+
+                // 5 wind-swept primary limbs holding tiered pine boughs.
+                Vector3[] boughTips = new Vector3[6];
+                boughTips[0] = rTrunkPts[4] + Vector3.up * 0.45f;
+                for (int br = 0; br < 5; br++)
+                {
+                    float u = Mathf.Lerp(0.46f, 0.82f, br / 4f);
+                    Vector3 start = new Vector3(leanX * u * 1.05f, h * u, leanZ * u * 0.95f);
+                    float az = br * 1.38f + variant * 0.7f;
+                    // Push outer boughs subtly along leanX to read as salt-wind sculpted.
+                    Vector3 dir = new Vector3(Mathf.Cos(az) + leanX * 0.45f, 0.26f, Mathf.Sin(az) + leanZ * 0.35f).normalized;
+                    float len = Mathf.Lerp(2.45f, 1.55f, br / 4f);
+                    Vector3 mid = start + dir * (len * 0.54f) + Vector3.up * 0.18f;
+                    Vector3 tip = start + dir * len + Vector3.up * 0.10f;
+                    AddWrappedLimb(b, new[] { start, mid, tip }, new[] { 0.16f, 0.11f, 0.05f }, 4, barkDark, barkMid, seed + 60 + br * 13, 0.07f, true);
+                    boughTips[br + 1] = tip;
+                }
+
+                // Layered pine-needle cards (CardPineTuft = 2, submesh 1 = RealLook.Leaves) around each bough pad.
+                Vector3 normCenter = new Vector3(leanX * 0.78f, h * 0.64f, leanZ * 0.72f);
+                Color pineDark = new Color(0.54f, 0.64f, 0.56f);
+                Color pineMid  = new Color(0.72f, 0.82f, 0.68f);
+                Color pineSun  = new Color(0.86f, 0.94f, 0.78f);
+
+                for (int k = 0; k < boughTips.Length; k++)
+                {
+                    Vector3 pad = boughTips[k];
+                    int tufts = k == 0 ? 9 : 7;
+                    float padRad = k == 0 ? 1.55f : 1.35f;
+                    for (int t = 0; t < tufts; t++)
+                    {
+                        float a = (t / (float)tufts) * (Mathf.PI * 2f) + SceneryNoise.Range(rngP, -0.35f, 0.35f);
+                        float rr = SceneryNoise.Range(rngP, 0.15f, padRad);
+                        float dy = SceneryNoise.Range(rngP, -0.32f, 0.55f);
+                        Vector3 foot = pad + new Vector3(Mathf.Cos(a) * rr, dy, Mathf.Sin(a) * rr);
+                        float cw = SceneryNoise.Range(rngP, 1.35f, 1.95f);
+                        float ch = SceneryNoise.Range(rngP, 1.05f, 1.55f);
+                        Vector3 outDir = new Vector3(Mathf.Cos(a), SceneryNoise.Range(rngP, 0.25f, 0.72f), Mathf.Sin(a)).normalized;
+                        Vector3 upVec = outDir * ch;
+                        Vector3 sideVec = Vector3.Cross(Vector3.up, outDir);
+                        if (sideVec.sqrMagnitude < 0.05f) sideVec = Vector3.right;
+                        sideVec = sideVec.normalized * cw;
+
+                        float ht = Mathf.Clamp01((foot.y - h * 0.45f) / (h * 0.55f));
+                        Color c = ht > 0.62f ? Color.Lerp(pineMid, pineSun, (ht - 0.62f) / 0.38f)
+                                             : Color.Lerp(pineDark, pineMid, ht / 0.62f);
+                        b.AddLeafCard(foot, upVec, sideVec, RealPlants.CardPineTuft, c, normCenter,
+                            swayFoot: 0.18f, swayTop: 0.64f, shade: Mathf.Lerp(0.22f, 0.03f, ht), bend: 0);
+                    }
+                }
+
+                return b.ToMesh("CoastalPine_" + variant);
+            }
 
             // Smooth curved wind-swept coastal pine trunk + 2 angled branches (68 tris, alpha = 1).
             var trunkPts = new[]
@@ -1019,6 +2166,99 @@ namespace CartoonRacer
             float halfL = variant == 0 ? 4.4f : (variant == 1 ? 3.8f : 3.2f);
             float halfW = variant == 0 ? 1.55f : 1.32f;
 
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                int seed = 94500 + variant * 83;
+                Color antiFoul = new Color(0.28f, 0.14f, 0.13f);
+                Color fenderDk = new Color(0.16f, 0.16f, 0.18f);
+                Color ropeCol  = new Color(0.76f, 0.68f, 0.54f);
+                Color rustCol  = new Color(0.46f, 0.32f, 0.24f);
+
+                // Wet dark antifouling lower hull + weathered lapstrake Planks topsides + timber gunwale rail.
+                SetSurf(b, RealLook.Planks, 0.36f, false, 0.45f);
+                GreenWorldMeshes.AddAxisBox(b, -halfW, halfW, -0.55f, 0.14f, -halfL * 0.85f, halfL * 0.42f, Palette.Darker(antiFoul, 0.25f), antiFoul, deckDk, includeBottom: false);
+                SetSurf(b, RealLook.Planks, 0.34f, false, 0.14f);
+                GreenWorldMeshes.AddAxisBox(b, -halfW * 1.05f, halfW * 1.05f, 0.13f, 0.70f, -halfL * 0.87f, halfL * 0.42f, hullBot, hullTop, deckCol);
+
+                // Pointed bow prow with flared sheer & stem post.
+                Vector3 bowBotR = new Vector3(0f, -0.45f, halfL * 1.12f);
+                Vector3 bowTopR = new Vector3(0f, 0.86f, halfL * 1.18f);
+                Vector3 lBotR = new Vector3(-halfW, -0.50f, halfL * 0.42f);
+                Vector3 rBotR = new Vector3(halfW, -0.50f, halfL * 0.42f);
+                Vector3 lTopR = new Vector3(-halfW * 1.05f, 0.70f, halfL * 0.42f);
+                Vector3 rTopR = new Vector3(halfW * 1.05f, 0.70f, halfL * 0.42f);
+                b.AddFlatQuad(lBotR, bowBotR, bowTopR, lTopR, hullBot, hullBot, hullTop, hullTop);
+                b.AddFlatQuad(bowBotR, rBotR, rTopR, bowTopR, hullBot, hullBot, hullTop, hullTop);
+                SetSurf(b, RealLook.Planks, 0.62f, false, 0.08f);
+                b.AddFlatTriangle(lTopR, bowTopR, rTopR, deckCol, deckCol, deckCol);
+
+                // Individual weathered planked deck boards + gunwale cap rails + hanging rubber/leather fenders!
+                AddPlankDeck(b, -halfW * 0.96f, halfW * 0.96f, 0.72f, -halfL * 0.82f, halfL * 0.40f, false, 0.28f, 0.025f, 0.06f, deckDk, deckCol, Palette.Lighter(deckCol, 0.08f), seed + 7, 0.04f);
+                for (int sx = -1; sx <= 1; sx += 2)
+                {
+                    SetSurf(b, RealLook.Planks, 0.58f, false, 0.10f);
+                    GreenWorldMeshes.AddAxisBox(b, sx * halfW - 0.08f, sx * halfW + 0.08f, 0.70f, 0.84f, -halfL * 0.86f, halfL * 0.42f, deckDk, mastCol, deckCol);
+                    // Hanging harbour bumpers along port & starboard flanks.
+                    SetSurf(b, RealLook.Leather, 0.42f, false, 0.22f);
+                    for (int fd = 0; fd < 3; fd++)
+                    {
+                        float fz = Mathf.Lerp(-halfL * 0.58f, halfL * 0.20f, fd / 2f);
+                        AddWrappedCylinder(b, new Vector3(sx * (halfW * 1.09f), 0.16f, fz), new Vector3(sx * (halfW * 1.09f), 0.64f, fz), 0.10f, 0.10f, 6, fenderDk, fenderDk, true, true);
+                    }
+                }
+
+                // Iron mooring bollards at bow & stern.
+                SetSurf(b, RealLook.RustMetal, 0.58f, false, 0.20f);
+                AddWrappedCylinder(b, new Vector3(0f, 0.72f, halfL * 0.82f), new Vector3(0f, 1.02f, halfL * 0.82f), 0.09f, 0.11f, 6, fenderDk, rustCol, true, false);
+                AddWrappedCylinder(b, new Vector3(-halfW * 0.72f, 0.72f, -halfL * 0.72f), new Vector3(-halfW * 0.72f, 0.98f, -halfL * 0.72f), 0.08f, 0.09f, 6, fenderDk, rustCol, true, false);
+
+                if (variant < 2)
+                {
+                    float cw = halfW * 0.68f;
+                    // Weathered painted wheelhouse + overhanging roof brow + framed bridge windows!
+                    SetSurf(b, RealLook.WornPlaster, 0.42f, false, 0.10f);
+                    GreenWorldMeshes.AddAxisBox(b, -cw, cw, 0.70f, 2.26f, -halfL * 0.35f, halfL * 0.28f, Palette.Darker(cabinCol, 0.22f), cabinCol, cabinCol);
+                    SetSurf(b, RealLook.RustMetal, 0.32f, false, 0.12f);
+                    GreenWorldMeshes.AddAxisBox(b, -cw * 1.12f, cw * 1.12f, 2.22f, 2.48f, -halfL * 0.44f, halfL * 0.40f, Palette.Darker(roofCol, 0.26f), roofCol, roofCol, includeBottom: true);
+
+                    AddFramedWindow(b, new Vector3(0f, 1.72f, halfL * 0.28f), Vector3.right, Vector3.up, Vector3.forward, cw * 1.56f, 0.56f, mastCol, windowDk, deckDk, RealLook.Planks, RealLook.Planks, 0.52f);
+                    for (int sx = -1; sx <= 1; sx += 2)
+                        AddFramedWindow(b, new Vector3(sx * cw, 1.72f, -halfL * 0.04f), new Vector3(0f, 0f, -sx), Vector3.up, new Vector3(sx, 0f, 0f), halfL * 0.42f, 0.52f, mastCol, windowDk, deckDk, RealLook.Planks, RealLook.Planks, 0.52f);
+
+                    // Rusted exhaust stack, bare derrick mast & taut cables (strictly zero flags!).
+                    SetSurf(b, RealLook.RustMetal, 0.62f, false, 0.22f);
+                    AddWrappedCylinder(b, new Vector3(cw * 0.65f, 2.42f, -halfL * 0.22f), new Vector3(cw * 0.65f, 3.35f, -halfL * 0.26f), 0.10f, 0.09f, 6, fenderDk, rustCol, true, false);
+                    SetSurf(b, RealLook.Bark, 0.60f, false, 0.12f);
+                    AddWrappedCylinder(b, new Vector3(0f, 2.42f, -0.25f), new Vector3(0f, 4.48f, -0.35f), 0.085f, 0.052f, 6, deckDk, mastCol, true, false);
+                    // Slanted cargo boom over the aft deck with its stay, and a forestay to the bow. Never a crossbar:
+                    // on top of a white cabin that reads as a cross.
+                    AddWrappedCylinder(b, new Vector3(0f, 2.62f, -0.30f), new Vector3(0f, 3.72f, -halfL * 0.72f), 0.060f, 0.040f, 6, deckDk, mastCol, true, true);
+                    GreenWorldMeshes.AddOrientedBeam(b, new Vector3(0f, 4.40f, -0.35f), new Vector3(0f, 3.70f, -halfL * 0.71f), 0.012f, 0.012f, fenderDk, rustCol, Vector3.up);
+                    GreenWorldMeshes.AddOrientedBeam(b, new Vector3(0f, 4.40f, -0.33f), new Vector3(0f, 0.92f, halfL * 1.10f), 0.012f, 0.012f, fenderDk, rustCol, Vector3.up);
+
+                    // Aft deck wooden fish crates & coiled hemp rope + draped net!
+                    SetSurf(b, RealLook.Planks, 0.62f, false, 0.14f);
+                    GreenWorldMeshes.AddAxisBox(b, -halfW * 0.68f, -halfW * 0.12f, 0.72f, 1.32f, -halfL * 0.74f, -halfL * 0.44f, deckDk, deckCol, Palette.Lighter(deckCol, 0.08f));
+                    SetSurf(b, RealLook.Linen, 0.58f, false, 0.16f);
+                    AddWrappedCylinder(b, new Vector3(halfW * 0.45f, 0.72f, -halfL * 0.58f), new Vector3(halfW * 0.45f, 0.96f, -halfL * 0.58f), 0.34f, 0.30f, 8, Palette.Darker(ropeCol, 0.20f), ropeCol, true, false);
+                }
+                else
+                {
+                    // Coastal timber skiff/sailboat with bare Bark mast, furled Linen sail & wooden thwarts (zero flags!).
+                    SetSurf(b, RealLook.Planks, 0.62f, false, 0.12f);
+                    GreenWorldMeshes.AddAxisBox(b, -halfW * 0.88f, halfW * 0.88f, 0.52f, 0.64f, -halfL * 0.28f, -halfL * 0.08f, deckDk, mastCol, deckCol);
+                    SetSurf(b, RealLook.Bark, 0.62f, false, 0.12f);
+                    AddWrappedCylinder(b, new Vector3(0f, 0.68f, 0.20f), new Vector3(0f, 5.45f, 0.20f), 0.095f, 0.055f, 6, deckDk, mastCol, true, false);
+                    // Furled canvas sail bundled along the wooden boom.
+                    SetSurf(b, RealLook.Linen, 0.58f, false, 0.10f);
+                    AddWrappedCylinder(b, new Vector3(0f, 1.56f, 0.16f), new Vector3(0f, 1.62f, -halfL * 0.78f), 0.14f, 0.11f, 7, Palette.Darker(hullTop, 0.18f), hullTop, true, true, 0.06f, seed + 41);
+                    // Coiled bow mooring rope.
+                    AddWrappedCylinder(b, new Vector3(0f, 0.72f, halfL * 0.52f), new Vector3(0f, 0.90f, halfL * 0.52f), 0.28f, 0.24f, 7, Palette.Darker(ropeCol, 0.22f), ropeCol, true, false);
+                }
+
+                return b.ToMesh("MooredBoat_" + variant);
+            }
+
             // Tapered hull body box + pointed prow wedge.
             GreenWorldMeshes.AddAxisBox(b, -halfW, halfW, -0.55f, 0.15f, -halfL * 0.85f, halfL * 0.42f, Palette.Darker(hullBot, 0.28f), hullBot, deckDk, includeBottom: false);
             GreenWorldMeshes.AddAxisBox(b, -halfW * 1.04f, halfW * 1.04f, 0.14f, 0.68f, -halfL * 0.86f, halfL * 0.42f, hullBot, hullTop, deckCol);
@@ -1044,7 +2284,8 @@ namespace CartoonRacer
                 GreenWorldMeshes.AddAxisBox(b, -cw * 0.82f, cw * 0.82f, 1.48f, 1.98f, halfL * 0.24f, halfL * 0.31f, windowDk, windowDk, windowDk);
                 // Plain radio/derrick mast (no pennant/flag!).
                 FoliageMeshes.AddCylinder(b, new Vector3(0f, 2.40f, -0.25f), new Vector3(0f, 4.45f, -0.35f), 0.08f, 0.05f, 5, deckDk, mastCol, true, false);
-                GreenWorldMeshes.AddOrientedBeam(b, new Vector3(-0.75f, 3.65f, -0.32f), new Vector3(0.75f, 3.65f, -0.32f), 0.04f, 0.04f, deckDk, mastCol, Vector3.up);
+                // Slanted cargo boom over the aft deck (a crossbar would look like a cross).
+                GreenWorldMeshes.AddOrientedBeam(b, new Vector3(0f, 2.62f, -0.30f), new Vector3(0f, 3.72f, -halfL * 0.72f), 0.05f, 0.05f, deckDk, mastCol, Vector3.right);
             }
             else
             {
@@ -1071,6 +2312,103 @@ namespace CartoonRacer
             float hd = variant == 0 ? 2.8f : 3.1f;
             float wallH = 3.4f;
             float peakH = 5.9f;
+
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                Color stoneDk = Palette.Darker(stoneBase, 0.28f);
+                Color timberDk = new Color(0.28f, 0.20f, 0.14f);
+                Color timberMid = new Color(0.46f, 0.34f, 0.22f);
+                Color terraCol = new Color(0.68f, 0.36f, 0.24f);
+
+                // Wet StoneBlock coastal seawall plinth sunk -2.2 m + stone entrance step.
+                SetSurf(b, RealLook.StoneBlock, 0.65f, false, 0.42f);
+                GreenWorldMeshes.AddAxisBox(b, -hw - 0.26f, hw + 0.26f, -2.20f, 0.15f, -hd - 0.26f, hd + 0.26f, stoneDk, stoneBase, stoneBase);
+                SetSurf(b, RealLook.StoneBlock, 0.62f, false, 0.18f);
+                GreenWorldMeshes.AddAxisBox(b, -hw - 0.20f, hw + 0.20f, 0.14f, 0.56f, -hd - 0.20f, hd + 0.20f, stoneDk, stoneBase, Palette.Lighter(stoneBase, 0.08f));
+                GreenWorldMeshes.AddAxisBox(b, -0.78f, 0.78f, 0.24f, 0.52f, hd + 0.18f, hd + 0.68f, stoneDk, stoneBase, Palette.Lighter(stoneBase, 0.08f));
+
+                // Weathered coastal WornPlaster/Plaster cottage walls + projecting StoneBlock corner quoins.
+                SetSurf(b, variant == 0 ? RealLook.WornPlaster : RealLook.Plaster, 0.52f, false, 0.10f);
+                GreenWorldMeshes.AddAxisBox(b, -hw, hw, 0.52f, wallH, -hd, hd, wallShd, wallCol, wallCol);
+                SetSurf(b, RealLook.StoneBlock, 0.60f, false, 0.14f);
+                for (int sx = -1; sx <= 1; sx += 2)
+                {
+                    for (int sz = -1; sz <= 1; sz += 2)
+                    {
+                        for (int q = 0; q < 4; q++)
+                        {
+                            float qy0 = 0.56f + q * 0.70f;
+                            float qx = (q & 1) == 0 ? 0.34f : 0.22f;
+                            float qz = (q & 1) == 0 ? 0.22f : 0.34f;
+                            GreenWorldMeshes.AddAxisBox(b, sx * hw - qx * 0.5f, sx * hw + qx * 0.5f, qy0, qy0 + 0.64f,
+                                sz * hd - qz * 0.5f, sz * hd + qz * 0.5f, stoneDk, stoneBase, Palette.Lighter(stoneBase, 0.06f));
+                        }
+                    }
+                }
+
+                // Deeply framed timber front door + stone lintel.
+                SetSurf(b, RealLook.StoneBlock, 0.62f, false, 0.16f);
+                GreenWorldMeshes.AddAxisBox(b, -0.76f, 0.76f, 2.42f, 2.66f, hd - 0.04f, hd + 0.16f, stoneDk, stoneBase, stoneBase);
+                SetSurf(b, RealLook.Planks, 0.36f, false, 0.18f);
+                GreenWorldMeshes.AddAxisBox(b, -0.60f, 0.60f, 0.52f, 2.44f, hd - 0.04f, hd + 0.10f, Palette.Darker(trimCol, 0.26f), trimCol, trimCol);
+                GreenWorldMeshes.AddAxisBox(b, -0.48f, 0.48f, 0.56f, 2.34f, hd + 0.06f, hd + 0.13f, Palette.Darker(trimCol, 0.30f), Palette.Lighter(trimCol, 0.08f), trimCol);
+
+                // Framed mullioned front & side windows with stone sills & slatted Planks shutters!
+                for (int sx = -1; sx <= 1; sx += 2)
+                {
+                    float wx = sx * (hw * 0.58f);
+                    AddFramedWindow(b, new Vector3(wx, 1.88f, hd), Vector3.right, Vector3.up, Vector3.forward, 1.06f, 0.98f, wallCol, winWarm, stoneBase, RealLook.Planks, RealLook.StoneBlock, 0.38f);
+                    // Side shutter flaps.
+                    SetSurf(b, RealLook.Planks, 0.36f, false, 0.14f);
+                    for (int sh = -1; sh <= 1; sh += 2)
+                        GreenWorldMeshes.AddAxisBox(b, wx + sh * 0.68f - 0.16f, wx + sh * 0.68f + 0.16f, 1.38f, 2.36f, hd - 0.02f, hd + 0.10f, Palette.Darker(trimCol, 0.26f), trimCol, trimCol);
+                }
+                AddFramedWindow(b, new Vector3(hw, 1.88f, 0f), Vector3.back, Vector3.up, Vector3.right, 1.02f, 0.94f, wallCol, winWarm, stoneBase, RealLook.Planks, RealLook.StoneBlock, 0.38f);
+                AddFramedWindow(b, new Vector3(-hw, 1.88f, 0f), Vector3.forward, Vector3.up, Vector3.left, 1.02f, 0.94f, wallCol, winWarm, stoneBase, RealLook.Planks, RealLook.StoneBlock, 0.38f);
+
+                // Front & back plaster gable triangles (shaded under roof overhang).
+                SetSurf(b, variant == 0 ? RealLook.WornPlaster : RealLook.Plaster, 0.52f, false, 0.18f);
+                b.AddFlatTriangle(new Vector3(hw, wallH, hd), new Vector3(0f, peakH, hd), new Vector3(-hw, wallH, hd), wallShd, wallCol, wallShd);
+                b.AddFlatTriangle(new Vector3(-hw, wallH, -hd), new Vector3(0f, peakH, -hd), new Vector3(hw, wallH, -hd), wallShd, wallCol, wallShd);
+
+                // Overhanging steep slate-tinted RoofTile gable roof + shadowed Planks soffit + timber bargeboards & ridge!
+                float eaveXR = hw + 0.60f;
+                float eaveYR = wallH - 0.38f;
+                float z0R = -hd - 0.50f;
+                float z1R = hd + 0.50f;
+                SetSurf(b, RealLook.RoofTile, 0.36f, false, 0.08f);
+                b.AddFlatQuad(new Vector3(-eaveXR, eaveYR, z0R), new Vector3(-eaveXR, eaveYR, z1R), new Vector3(0f, peakH + 0.16f, z1R), new Vector3(0f, peakH + 0.16f, z0R), slateDk, slateDk, slateMid, slateMid);
+                b.AddFlatQuad(new Vector3(0f, peakH + 0.16f, z0R), new Vector3(0f, peakH + 0.16f, z1R), new Vector3(eaveXR, eaveYR, z1R), new Vector3(eaveXR, eaveYR, z0R), slateMid, slateMid, slateDk, slateDk);
+                // Shadowed roof overhang underside.
+                SetSurf(b, RealLook.Planks, 0.60f, false, 0.40f);
+                b.AddFlatQuad(new Vector3(-eaveXR, eaveYR - 0.16f, z0R), new Vector3(0f, peakH, z0R), new Vector3(0f, peakH, z1R), new Vector3(-eaveXR, eaveYR - 0.16f, z1R), timberDk, timberDk, timberDk, timberDk);
+                b.AddFlatQuad(new Vector3(0f, peakH, z0R), new Vector3(eaveXR, eaveYR - 0.16f, z0R), new Vector3(eaveXR, eaveYR - 0.16f, z1R), new Vector3(0f, peakH, z1R), timberDk, timberDk, timberDk, timberDk);
+                // Timber bargeboards & slate ridge roll.
+                SetSurf(b, RealLook.Planks, 0.58f, false, 0.14f);
+                for (int ez = 0; ez < 2; ez++)
+                {
+                    float gz = ez == 0 ? z0R : z1R;
+                    GreenWorldMeshes.AddOrientedBeam(b, new Vector3(-eaveXR, eaveYR - 0.06f, gz), new Vector3(0f, peakH + 0.14f, gz), 0.10f, 0.10f, timberDk, timberMid, Vector3.up);
+                    GreenWorldMeshes.AddOrientedBeam(b, new Vector3(eaveXR, eaveYR - 0.06f, gz), new Vector3(0f, peakH + 0.14f, gz), 0.10f, 0.10f, timberDk, timberMid, Vector3.up);
+                }
+                SetSurf(b, RealLook.StoneBlock, 0.42f, false, 0.12f);
+                GreenWorldMeshes.AddOrientedBeam(b, new Vector3(0f, peakH + 0.20f, z0R), new Vector3(0f, peakH + 0.20f, z1R), 0.14f, 0.14f, slateDk, slateMid, Vector3.up);
+
+                // StoneBlock/RedBrick chimney stack with corbelled cap & twin clay chimney pots!
+                SetSurf(b, variant == 0 ? RealLook.StoneBlock : RealLook.RedBrick, 0.62f, false, 0.12f);
+                float chX0 = hw * 0.42f;
+                float chX1 = chX0 + 0.96f;
+                GreenWorldMeshes.AddAxisBox(b, chX0, chX1, wallH + 0.35f, peakH + 1.10f, -0.46f, 0.46f, stoneDk, stoneBase, stoneBase);
+                GreenWorldMeshes.AddAxisBox(b, chX0 - 0.08f, chX1 + 0.08f, peakH + 1.06f, peakH + 1.24f, -0.54f, 0.54f, stoneDk, stoneBase, Palette.Lighter(stoneBase, 0.06f));
+                SetSurf(b, RealLook.RedBrick, 0.48f, false, 0.10f);
+                for (int pt = 0; pt < 2; pt++)
+                {
+                    float pz = pt == 0 ? -0.22f : 0.22f;
+                    AddWrappedCylinder(b, new Vector3((chX0 + chX1) * 0.5f, peakH + 1.22f, pz), new Vector3((chX0 + chX1) * 0.5f, peakH + 1.66f, pz), 0.13f, 0.10f, 7, Palette.Darker(terraCol, 0.22f), terraCol, true, false);
+                }
+
+                return b.ToMesh("HarbourCottage_" + variant);
+            }
 
             // Stone seawall foundation sunk -2.2 m into coastal headland rock.
             GreenWorldMeshes.AddAxisBox(b, -hw - 0.25f, hw + 0.25f, -2.20f, 0.55f, -hd - 0.25f, hd + 0.25f, Palette.Darker(stoneBase, 0.28f), stoneBase, stoneBase);
@@ -1103,6 +2441,9 @@ namespace CartoonRacer
 
         static Mesh BuildRainShaft(int variant)
         {
+            if (SceneryMeshBuilder.BakeSurfaces)
+                return new Mesh { name = "RainShaft_" + variant };
+
             var b = new SceneryMeshBuilder();
             int seed = 95100 + variant * 137;
             // Distant slender angled misty rain streaks falling from heavy storm-cloud undersides into far coastal mist.
@@ -1138,6 +2479,391 @@ namespace CartoonRacer
             }
 
             return b.ToMesh("RainShaft_" + variant);
+        }
+
+        // =====================================================================================
+        //  2B. REAL-ONLY SHORE, HARBOUR & PATISSERIE MESHES (strictly per-world loaded layers)
+        // =====================================================================================
+
+        static Mesh BuildRealLighthouse()
+        {
+            var b = new SceneryMeshBuilder();
+            // Strictly uses Thunder Bay loaded layers: StoneBlock, WornPlaster, Plaster, Planks, RustMetal.
+            Color stoneWet = new Color(0.20f, 0.23f, 0.25f);
+            Color stoneMid = new Color(0.48f, 0.50f, 0.50f);
+            Color stoneSun = new Color(0.66f, 0.67f, 0.65f);
+            Color redPaint = new Color(0.76f, 0.19f, 0.16f);
+            Color redDark  = new Color(0.48f, 0.11f, 0.10f);
+            Color whtPaint = new Color(0.86f, 0.85f, 0.81f);
+            Color whtShade = new Color(0.66f, 0.68f, 0.69f);
+            Color ironDark = new Color(0.18f, 0.20f, 0.22f);
+            Color rustIron = new Color(0.42f, 0.28f, 0.20f);
+            Color timberDk = new Color(0.28f, 0.20f, 0.14f);
+            Color glassDk  = new Color(0.22f, 0.28f, 0.32f);
+
+            const int segs = 12;
+            const int seed = 95400;
+
+            // Battered octagonal StoneBlock seawall plinth with wet dark tide base & overhanging stone coping.
+            SetSurf(b, RealLook.StoneBlock, 0.66f, false, 0.48f);
+            AddWrappedCylinder(b, new Vector3(0f, -4.20f, 0f), new Vector3(0f, 0.65f, 0f), 4.42f, 3.96f, 8, stoneWet, stoneMid, false, false, 0.03f, seed + 1);
+            SetSurf(b, RealLook.StoneBlock, 0.62f, false, 0.20f);
+            AddWrappedCylinder(b, new Vector3(0f, 0.64f, 0f), new Vector3(0f, 2.58f, 0f), 3.96f, 3.66f, 8, stoneMid, stoneSun, true, false, 0.02f, seed + 5);
+            SetSurf(b, RealLook.StoneBlock, 0.60f, false, 0.12f);
+            AddWrappedCylinder(b, new Vector3(0f, 2.56f, 0f), new Vector3(0f, 2.98f, 0f), 3.86f, 3.78f, 8, stoneMid, stoneSun, true, true, 0.015f, seed + 9);
+
+            // Stone entrance steps & recessed heavy timber lighthouse door on +Z face.
+            for (int st = 0; st < 3; st++)
+            {
+                float sy = 2.05f + st * 0.28f;
+                float sz = 3.15f - st * 0.24f;
+                GreenWorldMeshes.AddAxisBox(b, -0.78f, 0.78f, sy - 0.14f, sy + 0.14f, sz - 0.20f, sz + 0.22f, stoneWet, stoneMid, stoneSun);
+            }
+            SetSurf(b, RealLook.StoneBlock, 0.62f, false, 0.22f);
+            GreenWorldMeshes.AddAxisBox(b, -0.74f, 0.74f, 2.86f, 4.92f, 2.48f, 3.02f, stoneWet, stoneMid, stoneSun);
+            SetSurf(b, RealLook.Planks, 0.44f, false, 0.26f);
+            GreenWorldMeshes.AddAxisBox(b, -0.54f, 0.54f, 2.92f, 4.74f, 2.66f, 3.08f, timberDk, new Color(0.42f, 0.22f, 0.16f), timberDk);
+
+            // 6 bold alternating weathered red & white masonry bands (y = 2.85 .. 16.05 m).
+            const int bands = 6;
+            const float botY = 2.85f;
+            const float topY = 16.05f;
+            const float botR = 2.86f;
+            const float topR = 1.62f;
+
+            for (int k = 0; k < bands; k++)
+            {
+                float u0 = k / (float)bands;
+                float u1 = (k + 1) / (float)bands;
+                float y0 = Mathf.Lerp(botY, topY, u0);
+                float y1 = Mathf.Lerp(botY, topY, u1);
+                float r0 = Mathf.Lerp(botR, topR, u0);
+                float r1 = Mathf.Lerp(botR, topR, u1);
+                bool isRed = (k & 1) == 0;
+                float bandShade = k == 0 ? 0.22f : (k == bands - 1 ? 0.18f : 0.08f);
+                SetSurf(b, isRed ? RealLook.WornPlaster : RealLook.Plaster, isRed ? 0.26f : 0.48f, false, bandShade);
+                AddWrappedCylinder(b, new Vector3(0f, y0, 0f), new Vector3(0f, y1, 0f),
+                    r0, r1, segs, isRed ? redDark : whtShade, isRed ? redPaint : whtPaint, k == bands - 1, false, 0.012f, seed + 20 + k * 7);
+            }
+
+            // Recessed framed porthole / stair windows spiraling up the masonry tower.
+            for (int w = 0; w < 4; w++)
+            {
+                float wu = 0.24f + w * 0.18f;
+                float wy = Mathf.Lerp(botY, topY, wu);
+                float wr = Mathf.Lerp(botR, topR, wu) - 0.04f;
+                float wa = (w * 1.45f) + 0.45f;
+                Vector3 outDir = new Vector3(Mathf.Cos(wa), 0f, Mathf.Sin(wa));
+                Vector3 rightDir = new Vector3(-outDir.z, 0f, outDir.x);
+                AddFramedWindow(b, new Vector3(outDir.x * wr, wy, outDir.z * wr), rightDir, Vector3.up, outDir,
+                    0.72f, 0.92f, ironDark, glassDk, stoneSun, RealLook.RustMetal, RealLook.StoneBlock, 0.48f);
+            }
+
+            // Corbelled StoneBlock gallery deck + brackets + iron railing balusters & double handrails!
+            SetSurf(b, RealLook.StoneBlock, 0.60f, false, 0.28f);
+            for (int c = 0; c < segs; c++)
+            {
+                float a = (c / (float)segs) * (Mathf.PI * 2f);
+                Vector3 cBot = new Vector3(Mathf.Cos(a) * (topR * 0.98f), topY - 0.72f, Mathf.Sin(a) * (topR * 0.98f));
+                Vector3 cTop = new Vector3(Mathf.Cos(a) * (topR * 1.40f), topY + 0.02f, Mathf.Sin(a) * (topR * 1.40f));
+                GreenWorldMeshes.AddOrientedBeam(b, cBot, cTop, 0.13f, 0.14f, stoneWet, stoneMid, Vector3.up);
+            }
+            SetSurf(b, RealLook.StoneBlock, 0.58f, false, 0.14f);
+            AddWrappedCylinder(b, new Vector3(0f, topY - 0.06f, 0f), new Vector3(0f, topY + 0.45f, 0f),
+                topR * 1.18f, topR * 1.46f, segs, stoneMid, stoneSun, true, true);
+
+            SetSurf(b, RealLook.RustMetal, 0.56f, false, 0.16f);
+            float railR = topR * 1.39f;
+            for (int j = 0; j < segs; j++)
+            {
+                float a0 = (j / (float)segs) * (Mathf.PI * 2f);
+                float a1 = ((j + 1) / (float)segs) * (Mathf.PI * 2f);
+                Vector3 p0 = new Vector3(Mathf.Cos(a0) * railR, topY + 0.45f, Mathf.Sin(a0) * railR);
+                Vector3 p1 = new Vector3(Mathf.Cos(a1) * railR, topY + 0.45f, Mathf.Sin(a1) * railR);
+                AddWrappedCylinder(b, p0, p0 + Vector3.up * 0.96f, 0.045f, 0.042f, 5, ironDark, rustIron, true, false);
+                GreenWorldMeshes.AddOrientedBeam(b, p0 + Vector3.up * 0.92f, p1 + Vector3.up * 0.92f, 0.045f, 0.045f, ironDark, rustIron, Vector3.up);
+                GreenWorldMeshes.AddOrientedBeam(b, p0 + Vector3.up * 0.48f, p1 + Vector3.up * 0.48f, 0.032f, 0.032f, ironDark, rustIron, Vector3.up);
+            }
+
+            // Lantern room base drum + iron mullion bars framing the 16.55..18.72 glow cylinder!
+            float lanternBot = topY + 0.45f;
+            float lanternTop = lanternBot + 2.25f;
+            SetSurf(b, RealLook.RustMetal, 0.45f, false, 0.18f);
+            AddWrappedCylinder(b, new Vector3(0f, lanternBot, 0f), new Vector3(0f, lanternBot + 0.36f, 0f),
+                topR * 0.96f, topR * 0.96f, segs, ironDark, rustIron, true, false);
+            for (int j = 0; j < 8; j++)
+            {
+                float a = (j / 8f) * (Mathf.PI * 2f);
+                float mr = topR * 0.96f;
+                Vector3 mb = new Vector3(Mathf.Cos(a) * mr, lanternBot + 0.30f, Mathf.Sin(a) * mr);
+                Vector3 mt = new Vector3(Mathf.Cos(a) * mr, lanternTop + 0.05f, Mathf.Sin(a) * mr);
+                GreenWorldMeshes.AddOrientedBeam(b, mb, mt, 0.055f, 0.055f, ironDark, rustIron, Vector3.right);
+            }
+
+            // Weathered painted red-iron cupola dome roof with riveted overhang, vent cap & lightning finial!
+            SetSurf(b, RealLook.RustMetal, 0.28f, false, 0.14f);
+            AddWrappedCylinder(b, new Vector3(0f, lanternTop - 0.05f, 0f), new Vector3(0f, lanternTop + 0.34f, 0f),
+                topR * 1.18f, topR * 1.12f, segs, redDark, redPaint, true, true);
+            AddWrappedCylinder(b, new Vector3(0f, lanternTop + 0.32f, 0f), new Vector3(0f, lanternTop + 1.48f, 0f),
+                topR * 1.04f, topR * 0.56f, segs, redDark, redPaint, false, false);
+            AddWrappedCylinder(b, new Vector3(0f, lanternTop + 1.46f, 0f), new Vector3(0f, lanternTop + 2.38f, 0f),
+                topR * 0.56f, 0.16f, segs, redDark, redPaint, true, false);
+            SetSurf(b, RealLook.RustMetal, 0.58f, false, 0.10f);
+            AddWrappedCylinder(b, new Vector3(0f, lanternTop + 2.35f, 0f), new Vector3(0f, lanternTop + 2.95f, 0f), 0.18f, 0.04f, 6, ironDark, rustIron, true, false);
+
+            return b.ToMesh("RealLighthouse");
+        }
+
+        static Mesh BuildHarbourPierMesh(float length)
+        {
+            var b = new SceneryMeshBuilder();
+            // Strictly uses Thunder Bay loaded layers: Planks, Bark, RustMetal, Linen.
+            Color wetTimber = new Color(0.18f, 0.17f, 0.15f);
+            Color beamDark  = new Color(0.28f, 0.22f, 0.16f);
+            Color plankA    = new Color(0.58f, 0.49f, 0.38f);
+            Color plankB    = new Color(0.46f, 0.40f, 0.32f);
+            Color ironDark  = new Color(0.22f, 0.23f, 0.24f);
+            Color rustIron  = new Color(0.46f, 0.30f, 0.20f);
+            Color hempRope  = new Color(0.74f, 0.67f, 0.52f);
+            Color netCol    = new Color(0.32f, 0.42f, 0.38f);
+
+            const float hw = 2.75f;
+            float clampedLen = Mathf.Clamp(length, 12f, 42f);
+            int seed = 95700 + Mathf.RoundToInt(clampedLen) * 29;
+
+            // Shadowed heavy longitudinal timber stringers underneath.
+            SetSurf(b, RealLook.Planks, 0.64f, false, 0.38f);
+            GreenWorldMeshes.AddAxisBox(b, -hw + 0.22f, -hw + 0.56f, -0.38f, -0.04f, -2.0f, clampedLen, wetTimber, beamDark, beamDark, includeBottom: true);
+            GreenWorldMeshes.AddAxisBox(b, hw - 0.56f, hw - 0.22f, -0.38f, -0.04f, -2.0f, clampedLen, wetTimber, beamDark, beamDark, includeBottom: true);
+            GreenWorldMeshes.AddAxisBox(b, -0.18f, 0.18f, -0.36f, -0.04f, -2.0f, clampedLen, wetTimber, beamDark, beamDark, includeBottom: true);
+
+            // Individual weathered deck planks with gaps & uneven lengths!
+            SetSurf(b, RealLook.Planks, 0.62f, false, 0.08f);
+            AddPlankDeck(b, -hw, hw, 0.14f, -2.0f, clampedLen, true, 0.54f, 0.055f, 0.14f, beamDark, plankA, plankB, seed + 7, 0.20f);
+
+            // Weathered bark-timber pilings with dark wet tidal algae foot, iron tie bands, iron mooring bollards & sagging hemp ropes!
+            const float pileStep = 4.5f;
+            int pileRows = Mathf.FloorToInt(clampedLen / pileStep);
+            for (int r = 0; r <= pileRows; r++)
+            {
+                float pz = r * pileStep;
+                SetSurf(b, RealLook.Planks, 0.64f, false, 0.36f);
+                GreenWorldMeshes.AddAxisBox(b, -hw + 0.12f, hw - 0.12f, -0.56f, -0.28f, pz - 0.16f, pz + 0.16f, wetTimber, beamDark, beamDark, includeBottom: true);
+
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    float px = side * (hw - 0.20f);
+                    // Submerged wet barnacle timber piling.
+                    SetSurf(b, RealLook.Bark, 0.68f, false, 0.48f);
+                    AddWrappedCylinder(b, new Vector3(px, -4.40f, pz), new Vector3(px, 0.16f, pz), 0.24f, 0.21f, 7, wetTimber, beamDark, false, false, 0.05f, seed + r * 7 + side);
+                    // Dry weathered upper piling post.
+                    SetSurf(b, RealLook.Bark, 0.64f, false, 0.14f);
+                    AddWrappedCylinder(b, new Vector3(px, 0.15f, pz), new Vector3(px, 1.08f, pz), 0.21f, 0.18f, 7, beamDark, plankB, true, false, 0.04f, seed + 40 + r * 7 + side);
+                    // Rusted iron strap band & bollard cleat.
+                    SetSurf(b, RealLook.RustMetal, 0.60f, false, 0.20f);
+                    AddWrappedCylinder(b, new Vector3(px, 0.72f, pz), new Vector3(px, 0.84f, pz), 0.205f, 0.205f, 7, ironDark, rustIron, true, true);
+                    if ((r & 1) == 0)
+                    {
+                        float bx = side * (hw - 0.56f);
+                        AddWrappedCylinder(b, new Vector3(bx, 0.14f, pz), new Vector3(bx, 0.52f, pz), 0.14f, 0.12f, 7, ironDark, rustIron, false, false);
+                        AddWrappedCylinder(b, new Vector3(bx, 0.50f, pz), new Vector3(bx, 0.60f, pz), 0.17f, 0.15f, 7, ironDark, rustIron, true, true);
+                    }
+
+                    if (r < pileRows)
+                    {
+                        float nextZ = (r + 1) * pileStep;
+                        SetSurf(b, RealLook.Linen, 0.64f, false, 0.14f);
+                        AddCatenaryRope(b, new Vector3(px, 0.88f, pz), new Vector3(px, 0.88f, nextZ), 0.34f, 0.046f, 4, Palette.Darker(hempRope, 0.26f), hempRope);
+                    }
+                }
+            }
+
+            // Wide T-head jetty deck built from staggered transverse planks + wooden fish crates, coiled hemp rope & draped net!
+            float headZ0 = clampedLen - 2.8f;
+            float headZ1 = clampedLen + 3.6f;
+            SetSurf(b, RealLook.Planks, 0.64f, false, 0.38f);
+            GreenWorldMeshes.AddAxisBox(b, -hw - 1.50f, hw + 1.50f, -0.38f, -0.02f, headZ0 + 0.15f, headZ1 - 0.15f, wetTimber, beamDark, beamDark, includeBottom: true);
+            SetSurf(b, RealLook.Planks, 0.62f, true, 0.08f);
+            AddPlankDeck(b, -hw - 1.65f, hw + 1.65f, 0.16f, headZ0, headZ1, false, 0.58f, 0.055f, 0.14f, beamDark, plankA, plankB, seed + 131, 0.18f);
+
+            for (int sx = -1; sx <= 1; sx += 2)
+            {
+                float tx = sx * (hw + 1.25f);
+                SetSurf(b, RealLook.Bark, 0.68f, false, 0.48f);
+                AddWrappedCylinder(b, new Vector3(tx, -4.40f, headZ1 - 0.35f), new Vector3(tx, 0.20f, headZ1 - 0.35f), 0.26f, 0.22f, 7, wetTimber, beamDark, false, false, 0.05f, seed + 160 + sx);
+                SetSurf(b, RealLook.Bark, 0.64f, false, 0.14f);
+                AddWrappedCylinder(b, new Vector3(tx, 0.18f, headZ1 - 0.35f), new Vector3(tx, 1.18f, headZ1 - 0.35f), 0.22f, 0.19f, 7, beamDark, plankB, true, false, 0.04f, seed + 170 + sx);
+            }
+
+            // Wooden fish crates, coiled rope & draped fishing net bundle on T-head.
+            SetSurf(b, RealLook.Planks, 0.64f, false, 0.16f);
+            GreenWorldMeshes.AddAxisBox(b, -hw - 1.20f, -hw - 0.15f, 0.16f, 0.92f, headZ0 + 1.2f, headZ0 + 2.3f, beamDark, plankA, plankA);
+            GreenWorldMeshes.AddAxisBox(b, -hw - 1.05f, -hw - 0.20f, 0.92f, 1.56f, headZ0 + 1.4f, headZ0 + 2.25f, beamDark, plankB, plankA);
+            SetSurf(b, RealLook.Linen, 0.62f, false, 0.16f);
+            AddWrappedCylinder(b, new Vector3(hw + 0.45f, 0.16f, headZ0 + 2.2f), new Vector3(hw + 0.45f, 0.46f, headZ0 + 2.2f), 0.44f, 0.38f, 8, Palette.Darker(hempRope, 0.24f), hempRope, true, false);
+            AddFracturedRock(b, new Vector3(-hw - 0.45f, 0.48f, headZ0 + 3.2f), new Vector3(0.62f, 0.36f, 0.56f), seed + 211,
+                RealLook.Linen, 0.42f, Palette.Darker(netCol, 0.26f), netCol, Palette.Lighter(netCol, 0.08f), -99f);
+
+            return b.ToMesh("HarbourPier_" + Mathf.RoundToInt(clampedLen));
+        }
+
+        static Mesh BuildCoastalRockGroyne(int variant)
+        {
+            var b = new SceneryMeshBuilder();
+            int seed = 95800 + variant * 173;
+            Color wetRock = new Color(0.16f, 0.20f, 0.22f);
+            Color midRock = new Color(0.38f, 0.41f, 0.42f);
+            Color topRock = new Color(0.50f, 0.52f, 0.50f);
+            Color wetWood = new Color(0.18f, 0.16f, 0.14f);
+            Color dryWood = new Color(0.44f, 0.37f, 0.30f);
+            Color ironDk  = new Color(0.24f, 0.24f, 0.25f);
+
+            // Jagged rocky breakwater spine extending along +Z (0 .. 18 m) with wet dark tidal base & weathered timber marker posts.
+            const int boulders = 6;
+            for (int i = 0; i < boulders; i++)
+            {
+                float u = i / (float)(boulders - 1);
+                float z = u * 15.5f;
+                float x = (SceneryNoise.Hash(i, seed, 5) - 0.5f) * 1.4f;
+                float rX = Mathf.Lerp(2.9f, 1.5f, u) * (0.85f + 0.30f * SceneryNoise.Hash(i, seed, 11));
+                float rY = Mathf.Lerp(2.3f, 1.15f, u) * (0.85f + 0.30f * SceneryNoise.Hash(i, seed, 17));
+                float rZ = Mathf.Lerp(2.8f, 1.7f, u);
+                AddFracturedRock(b, new Vector3(x, rY * 0.28f - 0.35f, z), new Vector3(rX, rY, rZ), seed + i * 29,
+                    (i & 1) == 0 ? RealLook.MossyRock : RealLook.MossCliff, 0.66f, wetRock, midRock, topRock, 0.65f);
+            }
+
+            // 3 weathered Bark breakwater posts banded in RustMetal!
+            for (int p = 0; p < 3; p++)
+            {
+                float pz = 4.2f + p * 5.6f;
+                float px = (p % 2 == 0 ? 0.55f : -0.55f);
+                SetSurf(b, RealLook.Bark, 0.66f, false, 0.44f);
+                AddWrappedCylinder(b, new Vector3(px, -1.8f, pz), new Vector3(px, 0.6f, pz), 0.22f, 0.19f, 6, wetWood, dryWood, false, false, 0.05f, seed + 200 + p);
+                SetSurf(b, RealLook.Bark, 0.62f, false, 0.14f);
+                AddWrappedCylinder(b, new Vector3(px, 0.58f, pz), new Vector3(px, 2.35f - p * 0.25f, pz), 0.19f, 0.16f, 6, wetWood, dryWood, true, false, 0.04f, seed + 220 + p);
+                SetSurf(b, RealLook.RustMetal, 0.58f, false, 0.20f);
+                AddWrappedCylinder(b, new Vector3(px, 1.55f - p * 0.15f, pz), new Vector3(px, 1.70f - p * 0.15f, pz), 0.185f, 0.185f, 6, ironDk, new Color(0.46f, 0.30f, 0.20f), true, true);
+            }
+
+            return b.ToMesh("CoastalRockGroyne_" + variant);
+        }
+
+        static Mesh BuildCoastalRockyPoint(int variant)
+        {
+            var b = new SceneryMeshBuilder();
+            int seed = 95900 + variant * 197;
+            Color wetRock = new Color(0.15f, 0.19f, 0.21f);
+            Color midRock = new Color(0.37f, 0.40f, 0.41f);
+            Color topRock = new Color(0.48f, 0.51f, 0.48f);
+
+            // Dramatic jagged sea-stack cluster with wet tidal base and stepped coastal crag facets.
+            float mainH = variant == 0 ? 5.6f : (variant == 1 ? 6.8f : 4.8f);
+            AddFracturedRock(b, new Vector3(0f, mainH * 0.24f - 0.6f, 0f), new Vector3(5.2f, mainH * 0.68f, 4.4f), seed + 7,
+                RealLook.MossCliff, 0.68f, wetRock, midRock, topRock, 0.85f);
+            AddFracturedRock(b, new Vector3(3.8f, mainH * 0.12f - 0.7f, 1.8f), new Vector3(3.4f, mainH * 0.42f, 3.1f), seed + 37,
+                RealLook.MossyRock, 0.66f, wetRock, midRock, topRock, 0.75f);
+            AddFracturedRock(b, new Vector3(-3.4f, mainH * 0.08f - 0.8f, -1.6f), new Vector3(3.0f, mainH * 0.34f, 2.8f), seed + 67,
+                RealLook.MossyRock, 0.66f, wetRock, midRock, topRock, 0.70f);
+
+            return b.ToMesh("CoastalRockyPoint_" + variant);
+        }
+
+        static Mesh BuildHarbourDockClutter(int variant)
+        {
+            var b = new SceneryMeshBuilder();
+            int seed = 95950 + variant * 113;
+            Color woodDk  = new Color(0.28f, 0.21f, 0.15f);
+            Color woodA   = new Color(0.60f, 0.49f, 0.36f);
+            Color woodB   = new Color(0.48f, 0.40f, 0.30f);
+            Color ropeCol = new Color(0.76f, 0.68f, 0.52f);
+            Color netCol  = new Color(0.28f, 0.40f, 0.36f);
+            Color rustA   = variant == 1 ? new Color(0.68f, 0.24f, 0.18f) : new Color(0.26f, 0.40f, 0.48f);
+            Color ironDk  = new Color(0.20f, 0.22f, 0.24f);
+
+            // Slatted wooden fish crates with corner battens.
+            SetSurf(b, RealLook.Planks, 0.64f, false, 0.14f);
+            GreenWorldMeshes.AddAxisBox(b, -0.72f, 0.24f, 0f, 0.68f, -0.45f, 0.45f, woodDk, woodA, woodA);
+            GreenWorldMeshes.AddAxisBox(b, -0.58f, 0.14f, 0.68f, 1.24f, -0.34f, 0.36f, woodDk, woodB, woodA);
+            if (variant != 2)
+                GreenWorldMeshes.AddAxisBox(b, 0.32f, 1.04f, 0f, 0.52f, -0.22f, 0.48f, woodDk, woodB, woodA);
+
+            // Coiled hemp mooring rope + draped fishing net bundle.
+            SetSurf(b, RealLook.Linen, 0.62f, false, 0.16f);
+            AddWrappedCylinder(b, new Vector3(0.76f, 0f, -0.62f), new Vector3(0.76f, 0.28f, -0.62f), 0.38f, 0.33f, 8, Palette.Darker(ropeCol, 0.24f), ropeCol, true, false);
+            AddFracturedRock(b, new Vector3(-0.78f, 0.24f, 0.62f), new Vector3(0.55f, 0.28f, 0.48f), seed + 17,
+                RealLook.Linen, 0.40f, Palette.Darker(netCol, 0.26f), netCol, Palette.Lighter(netCol, 0.08f), -99f);
+
+            // Dented weathered steel harbour drum / spare float buoy.
+            SetSurf(b, RealLook.RustMetal, 0.32f, false, 0.18f);
+            AddWrappedCylinder(b, new Vector3(-0.92f, 0f, -0.42f), new Vector3(-0.92f, 0.94f, -0.42f), 0.31f, 0.30f, 8, ironDk, rustA, true, false, 0.04f, seed + 31);
+            SetSurf(b, RealLook.RustMetal, 0.56f, false, 0.20f);
+            AddWrappedCylinder(b, new Vector3(-0.92f, 0.30f, -0.42f), new Vector3(-0.92f, 0.36f, -0.42f), 0.325f, 0.325f, 8, ironDk, ironDk, true, true);
+            AddWrappedCylinder(b, new Vector3(-0.92f, 0.62f, -0.42f), new Vector3(-0.92f, 0.68f, -0.42f), 0.325f, 0.325f, 8, ironDk, ironDk, true, true);
+
+            return b.ToMesh("HarbourDockClutter_" + variant);
+        }
+
+        static Mesh BuildCandyParasolSet(int variant)
+        {
+            var b = new SceneryMeshBuilder();
+            // Strictly uses CandyCanyon+Boat loaded layers: Linen, Planks, Wafer, Biscuit, HardCandy.
+            Color stripeA = variant == 0
+                ? new Color(0.92f, 0.26f, 0.44f)
+                : (variant == 1 ? new Color(0.18f, 0.76f, 0.68f) : new Color(0.95f, 0.62f, 0.18f));
+            Color stripeB = new Color(0.97f, 0.95f, 0.90f);
+            Color towelCol = variant == 0 ? new Color(0.20f, 0.78f, 0.72f) : (variant == 1 ? new Color(0.94f, 0.34f, 0.52f) : new Color(0.96f, 0.78f, 0.24f));
+            Color woodDk = new Color(0.46f, 0.28f, 0.14f);
+            Color woodSun = new Color(0.84f, 0.64f, 0.38f);
+
+            // Slightly tilted wooden/wafer parasol pole + brass collar.
+            Vector3 poleBot = new Vector3(0f, -0.35f, 0f);
+            Vector3 poleTop = new Vector3(0.22f, 2.48f, -0.10f);
+            SetSurf(b, RealLook.Planks, 0.58f, false, 0.16f);
+            AddWrappedCylinder(b, poleBot, poleTop, 0.055f, 0.048f, 6, woodDk, woodSun, true, false);
+
+            // 10-panel scalloped Linen beach parasol canopy with shadowed underside & valance fringe!
+            const int segs = 10;
+            Vector3 apex = poleTop + Vector3.up * 0.34f;
+            var rim = new Vector3[segs];
+            var fringe = new Vector3[segs];
+            for (int j = 0; j < segs; j++)
+            {
+                float a = (j / (float)segs) * (Mathf.PI * 2f);
+                Vector3 rOff = new Vector3(Mathf.Cos(a) * 1.74f, -0.44f, Mathf.Sin(a) * 1.74f);
+                rim[j] = poleTop + rOff;
+                fringe[j] = rim[j] - Vector3.up * 0.20f;
+            }
+            for (int j = 0; j < segs; j++)
+            {
+                int jNext = (j + 1) % segs;
+                Color c = (j & 1) == 0 ? stripeA : stripeB;
+                Color cShd = Palette.Darker(c, 0.24f);
+                SetSurf(b, RealLook.Linen, 0.42f, false, 0.06f);
+                b.AddFlatTriangle(apex, rim[jNext], rim[j], c, c, c, normalUpBias: 0.25f);
+                b.AddFlatQuad(fringe[j], rim[j], rim[jNext], fringe[jNext], cShd, c, c, cShd);
+                // Shadowed canopy underside.
+                SetSurf(b, RealLook.Linen, 0.46f, false, 0.36f);
+                b.AddFlatTriangle(poleTop, rim[j], rim[jNext], cShd, cShd, cShd);
+            }
+
+            // Wooden slatted loungers with Linen draped towels!
+            for (int l = 0; l < (variant == 2 ? 1 : 2); l++)
+            {
+                Vector3 lp = l == 0 ? new Vector3(-1.05f, 0f, 0.85f) : new Vector3(1.05f, 0f, 0.95f);
+                Color tc = l == 0 ? towelCol : stripeA;
+                SetSurf(b, RealLook.Wafer, 0.60f, false, 0.14f);
+                GreenWorldMeshes.AddAxisBox(b, lp.x - 0.38f, lp.x + 0.38f, 0.26f, 0.35f, lp.z - 0.65f, lp.z + 0.95f, woodDk, woodSun, woodSun, includeBottom: true);
+                for (int sx = -1; sx <= 1; sx += 2)
+                {
+                    GreenWorldMeshes.AddAxisBox(b, lp.x + sx * 0.30f - 0.04f, lp.x + sx * 0.30f + 0.04f, -0.05f, 0.28f, lp.z - 0.56f, lp.z - 0.48f, woodDk, woodDk, woodSun);
+                    GreenWorldMeshes.AddAxisBox(b, lp.x + sx * 0.30f - 0.04f, lp.x + sx * 0.30f + 0.04f, -0.05f, 0.28f, lp.z + 0.78f, lp.z + 0.86f, woodDk, woodDk, woodSun);
+                }
+                SetSurf(b, RealLook.Linen, 0.42f, false, 0.08f);
+                GreenWorldMeshes.AddOrientedBeam(b, new Vector3(lp.x, 0.34f, lp.z - 0.55f), new Vector3(lp.x, 0.92f, lp.z - 1.15f), 0.36f, 0.048f, Palette.Darker(tc, 0.22f), tc, Vector3.up);
+                GreenWorldMeshes.AddAxisBox(b, lp.x - 0.34f, lp.x + 0.34f, 0.35f, 0.41f, lp.z - 0.54f, lp.z + 0.84f, Palette.Darker(tc, 0.20f), tc, Palette.Lighter(tc, 0.08f));
+            }
+
+            return b.ToMesh("CandyParasolSet_" + variant);
         }
 
         // =====================================================================================
@@ -1397,8 +3123,450 @@ namespace CartoonRacer
             b.AddSmoothIndexed(verts, norms, cols, uvs, tris);
         }
 
+        // ---- Photorealistic volumetric cloud builder (many overlapping noisy lumps, flat dark bases, UV0.w occlusion) ----
+
+        static Vector3[] _cloudIcoVerts;
+        static int[] _cloudIcoTris;
+
+        static void EnsureCloudIco()
+        {
+            if (_cloudIcoVerts != null) return;
+            // Subdivided icosahedron (level 1): 42 vertices, 80 isotropic triangles, zero pole pinching!
+            float t = (1f + Mathf.Sqrt(5f)) * 0.5f;
+            var verts = new List<Vector3>(42)
+            {
+                new Vector3(-1f,  t, 0f).normalized, new Vector3( 1f,  t, 0f).normalized,
+                new Vector3(-1f, -t, 0f).normalized, new Vector3( 1f, -t, 0f).normalized,
+                new Vector3(0f, -1f,  t).normalized, new Vector3(0f,  1f,  t).normalized,
+                new Vector3(0f, -1f, -t).normalized, new Vector3(0f,  1f, -t).normalized,
+                new Vector3( t, 0f, -1f).normalized, new Vector3( t, 0f,  1f).normalized,
+                new Vector3(-t, 0f, -1f).normalized, new Vector3(-t, 0f,  1f).normalized
+            };
+            int[] baseTris =
+            {
+                0,11,5, 0,5,1, 0,1,7, 0,7,10, 0,10,11,
+                1,5,9, 5,11,4, 11,10,2, 10,7,6, 7,1,8,
+                3,9,4, 3,4,2, 3,2,6, 3,6,8, 3,8,9,
+                4,9,5, 2,4,11, 6,2,10, 8,6,7, 9,8,1
+            };
+            // Verify outward winding once: check first tri dot(Cross(b-a, c-a), a) > 0; flip if needed.
+            Vector3 testCross = Vector3.Cross(verts[baseTris[1]] - verts[baseTris[0]], verts[baseTris[2]] - verts[baseTris[0]]);
+            if (Vector3.Dot(testCross, verts[baseTris[0]]) < 0f)
+            {
+                for (int i = 0; i < baseTris.Length; i += 3)
+                {
+                    int tmp = baseTris[i + 1];
+                    baseTris[i + 1] = baseTris[i + 2];
+                    baseTris[i + 2] = tmp;
+                }
+            }
+
+            var midCache = new Dictionary<long, int>(32);
+            var subTris = new List<int>(240);
+            int GetMid(int a, int b)
+            {
+                long key = a < b ? (((long)a << 32) | (uint)b) : (((long)b << 32) | (uint)a);
+                int idx;
+                if (midCache.TryGetValue(key, out idx)) return idx;
+                idx = verts.Count;
+                verts.Add((verts[a] + verts[b]).normalized);
+                midCache[key] = idx;
+                return idx;
+            }
+            for (int i = 0; i < baseTris.Length; i += 3)
+            {
+                int a = baseTris[i];
+                int b = baseTris[i + 1];
+                int c = baseTris[i + 2];
+                int ab = GetMid(a, b);
+                int bc = GetMid(b, c);
+                int ca = GetMid(c, a);
+                subTris.Add(a);  subTris.Add(ab); subTris.Add(ca);
+                subTris.Add(b);  subTris.Add(bc); subTris.Add(ab);
+                subTris.Add(c);  subTris.Add(ca); subTris.Add(bc);
+                subTris.Add(ab); subTris.Add(bc); subTris.Add(ca);
+            }
+            _cloudIcoVerts = verts.ToArray();
+            _cloudIcoTris = subTris.ToArray();
+        }
+
+        struct RealCloudLump
+        {
+            public Vector3 Center;
+            public Vector3 Radii;
+            public float NoiseAmp;
+            public int Seed;
+        }
+
+        struct RealCloudPalette
+        {
+            public Color UnderBase;
+            public Color ShadowSide;
+            public Color MidBody;
+            public Color SunCrown;
+            public Color WarmRim;
+            public float RimStrength;
+            public float BaseOccMax;
+        }
+
+        static RealCloudPalette GetRealCloudPalette(bool moody, bool industrial)
+        {
+            if (moody)
+            {
+                // Thunder Bay storm clouds: dark heavy slate undersides, cool rain-laden grey flanks, muted silver sunlit rims.
+                return new RealCloudPalette
+                {
+                    UnderBase   = new Color(0.22f, 0.27f, 0.35f, 1f),
+                    ShadowSide  = new Color(0.36f, 0.42f, 0.51f, 1f),
+                    MidBody     = new Color(0.54f, 0.59f, 0.66f, 1f),
+                    SunCrown    = new Color(0.76f, 0.80f, 0.85f, 1f),
+                    WarmRim     = new Color(0.86f, 0.89f, 0.92f, 1f),
+                    RimStrength = 0.34f,
+                    BaseOccMax  = 0.62f
+                };
+            }
+            if (industrial)
+            {
+                // Sky Factory real Sunset mood: warm apricot-peach sunlit rims & golden crowns over dusty slate-lavender flat bases!
+                return new RealCloudPalette
+                {
+                    UnderBase   = new Color(0.35f, 0.38f, 0.48f, 1f),
+                    ShadowSide  = new Color(0.52f, 0.55f, 0.65f, 1f),
+                    MidBody     = new Color(0.76f, 0.74f, 0.76f, 1f),
+                    SunCrown    = new Color(0.95f, 0.89f, 0.83f, 1f),
+                    WarmRim     = new Color(1.00f, 0.78f, 0.58f, 1f),
+                    RimStrength = 0.72f,
+                    BaseOccMax  = 0.56f
+                };
+            }
+            // Sky Meadow real clear daylight: deep cool powder blue-grey flat undersides, bright sunlit cream tops!
+            return new RealCloudPalette
+            {
+                UnderBase   = new Color(0.41f, 0.50f, 0.64f, 1f),
+                ShadowSide  = new Color(0.58f, 0.67f, 0.79f, 1f),
+                MidBody     = new Color(0.83f, 0.87f, 0.92f, 1f),
+                SunCrown    = new Color(0.96f, 0.97f, 0.98f, 1f),
+                WarmRim     = new Color(1.00f, 0.94f, 0.82f, 1f),
+                RimStrength = 0.60f,
+                BaseOccMax  = 0.52f
+            };
+        }
+
+        static float SampleCloud3ScaleNoise(Vector3 p, int seed)
+        {
+            // Three distinct noise scales: macro billow (0.28), medium cauliflower puffs (0.72), fine torn vapor detail (1.65).
+            float n1 = SceneryNoise.Fbm3D(p.x * 0.28f + 1.9f, p.y * 0.28f - 1.3f, p.z * 0.28f + 3.7f, 1, seed + 11) - 0.5f;
+            float n2 = SceneryNoise.Fbm3D(p.x * 0.72f - 4.1f, p.y * 0.72f + 2.6f, p.z * 0.72f - 1.8f, 1, seed + 47) - 0.5f;
+            float n3 = SceneryNoise.Fbm3D(p.x * 1.65f + 7.3f, p.y * 1.65f - 5.2f, p.z * 1.65f + 2.4f, 1, seed + 97) - 0.5f;
+            return n1 * 1.15f + n2 * 0.65f + n3 * 0.32f;
+        }
+
+        /// <summary>
+        /// Builds a real volumetric cloud bank from many overlapping 3-scale-noisy icosphere lumps,
+        /// flattened dark atmospheric condensation base, inter-lump crevice occlusion in UV0.w,
+        /// and warm-sun / cool-shadow vertex colours (alpha strictly 1.0 so no leaf sway!).
+        /// </summary>
+        static Mesh BuildRealCloudFromLumps(string meshName, RealCloudLump[] lumps,
+                                            float flatBaseY, float flatBand, float minY, float maxY,
+                                            Vector3 cloudCenter, Vector3 cloudExtent,
+                                            RealCloudPalette pal, float scaleRef)
+        {
+            EnsureCloudIco();
+            int icoV = _cloudIcoVerts.Length;
+            int icoT = _cloudIcoTris.Length;
+            int lumpCount = lumps.Length;
+            int totalV = lumpCount * icoV;
+            int totalT = lumpCount * icoT;
+
+            var verts = new Vector3[totalV];
+            var norms = new Vector3[totalV];
+            var cols  = new Color[totalV];
+            var uv4   = new List<Vector4>(totalV);
+            var tris  = new int[totalT];
+
+            float invScale = 1f / Mathf.Max(0.5f, scaleRef);
+            float ySpan = Mathf.Max(0.5f, maxY - minY);
+            float invEx = 1f / Mathf.Max(0.5f, cloudExtent.x);
+            float invEy = 1f / Mathf.Max(0.5f, cloudExtent.y);
+            float invEz = 1f / Mathf.Max(0.5f, cloudExtent.z);
+
+            for (int l = 0; l < lumpCount; l++)
+            {
+                RealCloudLump lp = lumps[l];
+                int vBase = l * icoV;
+                int tBase = l * icoT;
+
+                for (int i = 0; i < icoV; i++)
+                {
+                    Vector3 d = _cloudIcoVerts[i];
+                    Vector3 rawPos = lp.Center + new Vector3(d.x * lp.Radii.x, d.y * lp.Radii.y, d.z * lp.Radii.z);
+                    float n3 = SampleCloud3ScaleNoise(rawPos * invScale, lp.Seed);
+                    float disp = 1f + n3 * lp.NoiseAmp;
+                    float yComp = d.y < 0f ? Mathf.Lerp(1f, 0.62f, -d.y) : 1f;
+                    Vector3 p = lp.Center + new Vector3(
+                        d.x * lp.Radii.x * disp,
+                        d.y * lp.Radii.y * disp * yComp,
+                        d.z * lp.Radii.z * disp);
+
+                    // C1 flat atmospheric condensation base.
+                    float yRef = flatBaseY + flatBand;
+                    if (p.y < yRef)
+                    {
+                        float below = yRef - p.y;
+                        p.y = yRef - flatBand * (below / (flatBand + 1.05f * below));
+                    }
+                    verts[vBase + i] = p;
+                }
+
+                for (int t = 0; t < icoT; t++)
+                    tris[tBase + t] = vBase + _cloudIcoTris[t];
+
+                // Area-weighted smooth normals per lump.
+                for (int t = 0; t < icoT; t += 3)
+                {
+                    int i0 = vBase + _cloudIcoTris[t];
+                    int i1 = vBase + _cloudIcoTris[t + 1];
+                    int i2 = vBase + _cloudIcoTris[t + 2];
+                    Vector3 fn = Vector3.Cross(verts[i1] - verts[i0], verts[i2] - verts[i0]);
+                    norms[i0] += fn;
+                    norms[i1] += fn;
+                    norms[i2] += fn;
+                }
+            }
+
+            // Second pass: cohesive envelope normals, inter-lump crevice occlusion, flat base darkening, warm sun / cool shadow colouring.
+            for (int l = 0; l < lumpCount; l++)
+            {
+                int vBase = l * icoV;
+                for (int i = 0; i < icoV; i++)
+                {
+                    int vi = vBase + i;
+                    Vector3 p = verts[vi];
+                    Vector3 geomN = norms[vi].sqrMagnitude > 1e-8f ? norms[vi].normalized : Vector3.up;
+                    Vector3 rel = p - cloudCenter;
+                    Vector3 hullN = new Vector3(rel.x * invEx, rel.y * invEy, rel.z * invEz);
+                    hullN = hullN.sqrMagnitude > 1e-8f ? hullN.normalized : geomN;
+                    Vector3 smoothN = Vector3.Lerp(geomN, hullN, 0.30f).normalized;
+                    norms[vi] = smoothN;
+
+                    // Crevice occlusion where this lump tucks inside neighbouring lumps!
+                    float crevice = 0f;
+                    for (int o = 0; o < lumpCount; o++)
+                    {
+                        if (o == l) continue;
+                        RealCloudLump ol = lumps[o];
+                        Vector3 dp = p - ol.Center;
+                        float u2 = (dp.x * dp.x) / (ol.Radii.x * ol.Radii.x + 1e-4f)
+                                 + (dp.y * dp.y) / (ol.Radii.y * ol.Radii.y + 1e-4f)
+                                 + (dp.z * dp.z) / (ol.Radii.z * ol.Radii.z + 1e-4f);
+                        if (u2 < 1.35f)
+                            crevice += Mathf.Clamp01((1.35f - u2) * 0.42f);
+                    }
+                    crevice = Mathf.Clamp01(crevice * 0.55f);
+
+                    float hNorm = Mathf.Clamp01((p.y - minY) / ySpan);
+                    float upFactor = Mathf.Clamp01(smoothN.y * 0.50f + 0.50f);
+                    float baseFlatMask = 1f - SceneryNoise.SmoothStep(0.02f, 0.36f, hNorm);
+                    float downMask = Mathf.Clamp01((-smoothN.y - 0.05f) / 0.72f);
+
+                    // UV0.w = SurfaceShade occlusion for SceneryReal.shader (dark flat belly & inter-lump crevices, bright open crown).
+                    float shadeOcc = Mathf.Clamp01(
+                        baseFlatMask * pal.BaseOccMax * 0.85f
+                        + downMask * pal.BaseOccMax * 0.52f
+                        + crevice * 0.28f
+                        - hNorm * 0.14f);
+                    shadeOcc = Mathf.Clamp(shadeOcc, 0f, pal.BaseOccMax);
+
+                    float sunDot = Vector3.Dot(smoothN, CloudLocalSunDir);
+                    float sunAlign = Mathf.Clamp01(sunDot * 0.5f + 0.5f);
+                    float shadeT = Mathf.Clamp01(hNorm * 0.56f + upFactor * 0.32f + sunAlign * 0.16f - crevice * 0.22f - downMask * 0.28f);
+
+                    Color col;
+                    if (shadeT < 0.34f)
+                        col = Color.Lerp(pal.UnderBase, pal.ShadowSide, shadeT / 0.34f);
+                    else if (shadeT < 0.70f)
+                        col = Color.Lerp(pal.ShadowSide, pal.MidBody, (shadeT - 0.34f) / 0.36f);
+                    else
+                        col = Color.Lerp(pal.MidBody, pal.SunCrown, (shadeT - 0.70f) / 0.30f);
+
+                    // Warm golden/creamy sun-side silver lining on upper sunlit flanks.
+                    float sunPosBias = Mathf.Clamp01((Vector3.Dot(rel, CloudLocalSunDir) * invEz) * 0.45f + 0.55f);
+                    float rimMask = Mathf.Pow(Mathf.Clamp01(sunDot), 1.25f) * SceneryNoise.SmoothStep(0.22f, 0.82f, hNorm) * sunPosBias;
+                    col = Color.Lerp(col, pal.WarmRim, Mathf.Clamp01(rimMask * pal.RimStrength));
+
+                    // Cool blue-grey shadow tint on anti-sun flanks & deep base crevices.
+                    float coolMask = Mathf.Clamp01(-sunDot) * (1f - hNorm * 0.42f);
+                    col = Color.Lerp(col, pal.ShadowSide, coolMask * 0.32f);
+                    col.a = 1f; // strictly 1.0 so SceneryReal.shader never triggers leaf wind sway!
+
+                    cols[vi] = col;
+                    uv4.Add(new Vector4(0f, 0f, 0f, shadeOcc));
+                }
+            }
+
+            var mesh = new Mesh { name = meshName };
+            mesh.indexFormat = totalV > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+            mesh.vertices = verts;
+            mesh.normals = norms;
+            mesh.colors = cols;
+            mesh.SetUVs(0, uv4);
+            mesh.triangles = tris;
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        /// <summary>
+        /// Combines delicate semi-transparent torn cloud wisp ribbons into a single mesh rendered with
+        /// <see cref="MatFactory.TransparentSurface"/> + <see cref="FXTextures.SoftPuff"/> (1 draw call,
+        /// safe camera near-fade so planes never get screen-washed).
+        /// </summary>
+        public static Mesh BuildTornCloudWispRibbonMesh(Vector3[] centers, Vector3[] dirs,
+                                                        float[] lengths, float[] widths,
+                                                        Color topTint, Color botTint, int seed)
+        {
+            int count = centers != null ? centers.Length : 0;
+            if (count == 0) return new Mesh { name = "TornCloudWisps_Empty" };
+
+            // Each torn wisp = 2 gently tilted crossed soft strips (8 verts, 4 tris per wisp).
+            int totalV = count * 8;
+            int totalT = count * 12;
+            var verts = new Vector3[totalV];
+            var norms = new Vector3[totalV];
+            var cols  = new Color[totalV];
+            var uvs   = new Vector2[totalV];
+            var tris  = new int[totalT];
+
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 c = centers[i];
+                Vector3 fwd = dirs[i];
+                fwd.y = 0f;
+                fwd = fwd.sqrMagnitude > 1e-5f ? fwd.normalized : Vector3.forward;
+                Vector3 side = new Vector3(-fwd.z, 0f, fwd.x);
+                float hl = lengths[i] * 0.5f;
+                float hw = widths[i] * 0.5f;
+                float roll = (SceneryNoise.Hash(i, seed, 7) - 0.5f) * 0.28f;
+
+                int vb = i * 8;
+                int tb = i * 12;
+
+                // Strip 0: gently horizontal wind-sheared ribbon.
+                Vector3 s0 = (side + Vector3.up * roll).normalized * hw;
+                verts[vb + 0] = c - fwd * hl - s0;
+                verts[vb + 1] = c + fwd * hl - s0;
+                verts[vb + 2] = c + fwd * hl + s0;
+                verts[vb + 3] = c - fwd * hl + s0;
+                uvs[vb + 0] = new Vector2(0f, 0f);
+                uvs[vb + 1] = new Vector2(1f, 0f);
+                uvs[vb + 2] = new Vector2(1f, 1f);
+                uvs[vb + 3] = new Vector2(0f, 1f);
+                norms[vb + 0] = norms[vb + 1] = norms[vb + 2] = norms[vb + 3] = Vector3.up;
+                cols[vb + 0] = botTint; cols[vb + 1] = topTint; cols[vb + 2] = topTint; cols[vb + 3] = botTint;
+
+                // Strip 1: tilted wispy veil adding soft thickness when viewed from the side.
+                Vector3 upTilt = (Vector3.up * 0.72f + side * 0.42f).normalized * (hw * 0.62f);
+                verts[vb + 4] = c - fwd * (hl * 0.85f) - upTilt;
+                verts[vb + 5] = c + fwd * (hl * 0.85f) - upTilt;
+                verts[vb + 6] = c + fwd * (hl * 0.85f) + upTilt;
+                verts[vb + 7] = c - fwd * (hl * 0.85f) + upTilt;
+                uvs[vb + 4] = new Vector2(0f, 0f);
+                uvs[vb + 5] = new Vector2(1f, 0f);
+                uvs[vb + 6] = new Vector2(1f, 1f);
+                uvs[vb + 7] = new Vector2(0f, 1f);
+                norms[vb + 4] = norms[vb + 5] = norms[vb + 6] = norms[vb + 7] = Vector3.up;
+                cols[vb + 4] = botTint; cols[vb + 5] = botTint; cols[vb + 6] = topTint; cols[vb + 7] = topTint;
+
+                tris[tb + 0] = vb + 0; tris[tb + 1] = vb + 1; tris[tb + 2] = vb + 2;
+                tris[tb + 3] = vb + 0; tris[tb + 4] = vb + 2; tris[tb + 5] = vb + 3;
+                tris[tb + 6] = vb + 4; tris[tb + 7] = vb + 5; tris[tb + 8] = vb + 6;
+                tris[tb + 9] = vb + 4; tris[tb + 10] = vb + 6; tris[tb + 11] = vb + 7;
+            }
+
+            var mesh = new Mesh { name = "TornCloudWisps" };
+            mesh.indexFormat = totalV > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+            mesh.vertices = verts;
+            mesh.normals = norms;
+            mesh.colors = cols;
+            mesh.uv = uvs;
+            mesh.triangles = tris;
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
         static Mesh BuildCumulusCloud(int variant, bool towering, bool moody, bool industrial)
         {
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                int rSeed = 96100 + variant * 353 + (towering ? 1200 : 0) + (moody ? 2500 : 0) + (industrial ? 3900 : 0);
+                var rRng = new System.Random(rSeed);
+                RealCloudPalette rPal = GetRealCloudPalette(moody, industrial);
+
+                if (!towering)
+                {
+                    // 11 overlapping 3-scale noisy soft lumps (462 verts, 880 tris) — flat dark underside, billowing sunlit cauliflower crest!
+                    float flatBaseYR = -1.05f;
+                    float flatBandR  = 1.55f;
+                    float minYR      = -1.05f;
+                    float maxYR      = 4.75f;
+                    Vector3 cCenter = new Vector3(0f, 1.15f, 0f);
+                    Vector3 cExtent = new Vector3(6.4f, 3.3f, 4.7f);
+                    float cShiftX = variant == 0 ? -0.75f : (variant == 1 ? 0.85f : (variant == 2 ? -0.25f : 1.05f));
+                    float cShiftZ = (variant & 1) == 0 ? 0.35f : -0.35f;
+
+                    var lumps = new RealCloudLump[11];
+                    // Broad flat condensation shelf built from 4 overlapping base pillows.
+                    lumps[0] = new RealCloudLump { Center = new Vector3(0f, -0.10f, 0f), Radii = new Vector3(4.2f, 1.75f, 3.2f), NoiseAmp = 0.20f, Seed = rSeed + 11 };
+                    lumps[1] = new RealCloudLump { Center = new Vector3(-3.4f, -0.05f, SceneryNoise.Range(rRng, -0.6f, 0.7f)), Radii = new Vector3(2.85f, 1.50f, 2.55f), NoiseAmp = 0.22f, Seed = rSeed + 23 };
+                    lumps[2] = new RealCloudLump { Center = new Vector3( 3.4f, -0.10f, SceneryNoise.Range(rRng, -0.7f, 0.6f)), Radii = new Vector3(2.80f, 1.45f, 2.50f), NoiseAmp = 0.22f, Seed = rSeed + 37 };
+                    lumps[3] = new RealCloudLump { Center = new Vector3(SceneryNoise.Range(rRng, -1.2f, 1.2f), 0.15f, 2.05f), Radii = new Vector3(2.75f, 1.55f, 2.05f), NoiseAmp = 0.24f, Seed = rSeed + 53 };
+                    // Mid billowing flank puffs.
+                    lumps[4] = new RealCloudLump { Center = new Vector3(SceneryNoise.Range(rRng, -1.2f, 1.2f), 0.25f, -1.95f), Radii = new Vector3(2.70f, 1.55f, 2.00f), NoiseAmp = 0.24f, Seed = rSeed + 71 };
+                    lumps[5] = new RealCloudLump { Center = new Vector3(-2.45f, SceneryNoise.Range(rRng, 0.95f, 1.45f), 0.45f), Radii = new Vector3(2.35f, 1.75f, 2.15f), NoiseAmp = 0.25f, Seed = rSeed + 89 };
+                    lumps[6] = new RealCloudLump { Center = new Vector3( 2.40f, SceneryNoise.Range(rRng, 0.85f, 1.35f), -0.40f), Radii = new Vector3(2.30f, 1.70f, 2.10f), NoiseAmp = 0.25f, Seed = rSeed + 107 };
+                    // Rising cauliflower upper domes & sunlit summit turrets!
+                    lumps[7] = new RealCloudLump { Center = new Vector3(cShiftX, SceneryNoise.Range(rRng, 1.85f, 2.25f), cShiftZ), Radii = new Vector3(2.75f, 2.25f, 2.45f), NoiseAmp = 0.26f, Seed = rSeed + 127 };
+                    lumps[8] = new RealCloudLump { Center = new Vector3(cShiftX - 1.55f, SceneryNoise.Range(rRng, 1.65f, 2.15f), -cShiftZ * 0.8f), Radii = new Vector3(2.05f, 1.80f, 1.90f), NoiseAmp = 0.27f, Seed = rSeed + 149 };
+                    lumps[9] = new RealCloudLump { Center = new Vector3(cShiftX + 1.45f, SceneryNoise.Range(rRng, 1.55f, 2.05f), cShiftZ * 0.9f), Radii = new Vector3(1.95f, 1.70f, 1.85f), NoiseAmp = 0.27f, Seed = rSeed + 173 };
+                    lumps[10] = new RealCloudLump { Center = new Vector3(cShiftX * 0.7f, SceneryNoise.Range(rRng, 2.75f, 3.25f), cShiftZ * 0.5f), Radii = new Vector3(1.85f, 1.65f, 1.70f), NoiseAmp = 0.28f, Seed = rSeed + 199 };
+
+                    return BuildRealCloudFromLumps("Cumulus_" + variant, lumps, flatBaseYR, flatBandR, minYR, maxYR, cCenter, cExtent, rPal, scaleRef: 2.8f);
+                }
+                else
+                {
+                    // 15 overlapping 3-scale noisy cauliflower lumps (630 verts, 1200 tris) — grand towering cumulonimbus!
+                    float flatBaseYR = -1.6f;
+                    float flatBandR  = 3.2f;
+                    float minYR      = -1.6f;
+                    float maxYR      = 21.2f;
+                    Vector3 cCenter = new Vector3(0f, 7.2f, 0f);
+                    Vector3 cExtent = new Vector3(17.0f, 12.8f, 12.0f);
+                    float sShift = variant == 0 ? 1.8f : (variant == 1 ? -2.2f : (variant == 2 ? 0.6f : -1.2f));
+
+                    var lumps = new RealCloudLump[15];
+                    // Broad dark flat atmospheric shelf (5 overlapping base pillows).
+                    lumps[0] = new RealCloudLump { Center = new Vector3(0f, 0.5f, 0f), Radii = new Vector3(11.5f, 4.2f, 8.6f), NoiseAmp = 0.20f, Seed = rSeed + 19 };
+                    lumps[1] = new RealCloudLump { Center = new Vector3(-9.8f, 0.8f, 1.8f), Radii = new Vector3(7.6f, 3.9f, 6.8f), NoiseAmp = 0.22f, Seed = rSeed + 37 };
+                    lumps[2] = new RealCloudLump { Center = new Vector3( 9.8f, 0.7f, -1.6f), Radii = new Vector3(7.8f, 3.8f, 6.8f), NoiseAmp = 0.22f, Seed = rSeed + 59 };
+                    lumps[3] = new RealCloudLump { Center = new Vector3(-2.5f, 1.2f, 6.2f), Radii = new Vector3(7.8f, 4.0f, 5.4f), NoiseAmp = 0.23f, Seed = rSeed + 79 };
+                    lumps[4] = new RealCloudLump { Center = new Vector3( 2.8f, 1.1f, -6.0f), Radii = new Vector3(7.6f, 3.9f, 5.4f), NoiseAmp = 0.23f, Seed = rSeed + 101 };
+                    // Mid convective billowing tiers (5 overlapping shoulders).
+                    lumps[5] = new RealCloudLump { Center = new Vector3(-7.6f, SceneryNoise.Range(rRng, 4.2f, 5.4f), 1.4f), Radii = new Vector3(6.6f, 4.6f, 5.9f), NoiseAmp = 0.24f, Seed = rSeed + 127 };
+                    lumps[6] = new RealCloudLump { Center = new Vector3( 7.8f, SceneryNoise.Range(rRng, 3.8f, 5.0f), -1.5f), Radii = new Vector3(6.8f, 4.5f, 6.0f), NoiseAmp = 0.24f, Seed = rSeed + 149 };
+                    lumps[7] = new RealCloudLump { Center = new Vector3(sShift * 0.5f, SceneryNoise.Range(rRng, 5.6f, 6.8f), 4.2f), Radii = new Vector3(6.2f, 4.7f, 5.2f), NoiseAmp = 0.25f, Seed = rSeed + 173 };
+                    lumps[8] = new RealCloudLump { Center = new Vector3(-sShift * 0.4f, SceneryNoise.Range(rRng, 5.2f, 6.4f), -4.0f), Radii = new Vector3(6.0f, 4.5f, 5.2f), NoiseAmp = 0.25f, Seed = rSeed + 197 };
+                    lumps[9] = new RealCloudLump { Center = new Vector3(sShift - 4.2f, SceneryNoise.Range(rRng, 8.6f, 9.8f), -0.8f), Radii = new Vector3(5.6f, 5.0f, 5.2f), NoiseAmp = 0.26f, Seed = rSeed + 223 };
+                    // Upper towering cauliflower domes & sunlit summit turrets!
+                    lumps[10] = new RealCloudLump { Center = new Vector3(sShift + 4.0f, SceneryNoise.Range(rRng, 8.4f, 9.6f), 1.2f), Radii = new Vector3(5.5f, 4.9f, 5.1f), NoiseAmp = 0.26f, Seed = rSeed + 241 };
+                    lumps[11] = new RealCloudLump { Center = new Vector3(sShift, SceneryNoise.Range(rRng, 10.6f, 11.8f), 0.4f), Radii = new Vector3(6.2f, 5.6f, 5.6f), NoiseAmp = 0.27f, Seed = rSeed + 269 };
+                    float tOff = (variant & 1) == 0 ? -1.8f : 1.9f;
+                    lumps[12] = new RealCloudLump { Center = new Vector3(sShift + tOff, SceneryNoise.Range(rRng, 14.8f, 16.0f), -0.4f), Radii = new Vector3(4.6f, 4.4f, 4.4f), NoiseAmp = 0.28f, Seed = rSeed + 293 };
+                    lumps[13] = new RealCloudLump { Center = new Vector3(sShift - tOff * 1.15f, SceneryNoise.Range(rRng, 13.4f, 14.8f), 1.4f), Radii = new Vector3(4.1f, 3.9f, 3.9f), NoiseAmp = 0.28f, Seed = rSeed + 317 };
+                    lumps[14] = new RealCloudLump { Center = new Vector3(sShift + tOff * 0.45f, SceneryNoise.Range(rRng, 17.2f, 18.4f), 0.2f), Radii = new Vector3(3.3f, 3.2f, 3.1f), NoiseAmp = 0.28f, Seed = rSeed + 347 };
+
+                    return BuildRealCloudFromLumps("TowerCloud_" + variant, lumps, flatBaseYR, flatBandR, minYR, maxYR, cCenter, cExtent, rPal, scaleRef: 6.5f);
+                }
+            }
+
             var b = new SmoothMeshBuilder();
             int seed = 96100 + variant * 353 + (towering ? 1200 : 0) + (moody ? 2500 : 0) + (industrial ? 3900 : 0);
             var rng = new System.Random(seed);
@@ -1491,6 +3659,35 @@ namespace CartoonRacer
 
         static Mesh BuildCloudBankPuff(int variant, bool moody, bool industrial)
         {
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                int rSeed = 96800 + variant * 277 + (moody ? 1400 : 0) + (industrial ? 2900 : 0);
+                var rRng = new System.Random(rSeed);
+                RealCloudPalette rPal = GetRealCloudPalette(moody, industrial);
+
+                // 7 overlapping 3-scale noisy lumps (294 verts < 342 old!) dissolving the cloud-deck edge naturally.
+                float flatBaseYR = -1.25f;
+                float flatBandR  = 1.40f;
+                float minYR      = -1.25f;
+                float maxYR      = 3.25f;
+                Vector3 cCenter = new Vector3(0f, 0.55f, 0f);
+                Vector3 cExtent = new Vector3(4.7f, 2.5f, 3.7f);
+                float sx = variant == 0 ? -0.95f : (variant == 1 ? 1.05f : -0.35f);
+
+                var lumps = new[]
+                {
+                    new RealCloudLump { Center = new Vector3(0f, -0.15f, 0f), Radii = new Vector3(3.2f, 1.45f, 2.75f), NoiseAmp = 0.22f, Seed = rSeed + 13 },
+                    new RealCloudLump { Center = new Vector3(-2.35f, -0.05f, 0.55f), Radii = new Vector3(2.15f, 1.30f, 2.00f), NoiseAmp = 0.24f, Seed = rSeed + 31 },
+                    new RealCloudLump { Center = new Vector3( 2.35f, -0.10f, -0.50f), Radii = new Vector3(2.10f, 1.25f, 1.95f), NoiseAmp = 0.24f, Seed = rSeed + 53 },
+                    new RealCloudLump { Center = new Vector3(sx, SceneryNoise.Range(rRng, 1.05f, 1.45f), 0.35f), Radii = new Vector3(2.15f, 1.65f, 2.00f), NoiseAmp = 0.26f, Seed = rSeed + 79 },
+                    new RealCloudLump { Center = new Vector3(-sx * 1.15f, SceneryNoise.Range(rRng, 0.65f, 1.05f), -0.55f), Radii = new Vector3(1.95f, 1.35f, 1.85f), NoiseAmp = 0.26f, Seed = rSeed + 107 },
+                    new RealCloudLump { Center = new Vector3(0.35f, 0.45f, 1.65f), Radii = new Vector3(1.90f, 1.25f, 1.55f), NoiseAmp = 0.25f, Seed = rSeed + 139 },
+                    new RealCloudLump { Center = new Vector3(sx * 0.6f, SceneryNoise.Range(rRng, 1.75f, 2.15f), -0.15f), Radii = new Vector3(1.45f, 1.20f, 1.35f), NoiseAmp = 0.28f, Seed = rSeed + 173 }
+                };
+
+                return BuildRealCloudFromLumps("CloudBankPuff_" + variant, lumps, flatBaseYR, flatBandR, minYR, maxYR, cCenter, cExtent, rPal, scaleRef: 2.2f);
+            }
+
             var b = new SmoothMeshBuilder();
             int seed = 96800 + variant * 277 + (moody ? 1400 : 0) + (industrial ? 2900 : 0);
             var rng = new System.Random(seed);
@@ -1526,6 +3723,32 @@ namespace CartoonRacer
 
         static Mesh BuildCloudWisp(int variant, bool industrial)
         {
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                int rSeed = 96950 + variant * 193 + (industrial ? 1700 : 0);
+                RealCloudPalette rPal = GetRealCloudPalette(moody: false, industrial: industrial);
+
+                // 5 elongated wind-sheared ragged cloud fragments (210 verts < 228 old!).
+                float flatBaseYR = -0.60f;
+                float flatBandR  = 0.78f;
+                float minYR      = -0.60f;
+                float maxYR      = 1.85f;
+                Vector3 cCenter = new Vector3(0f, 0.28f, 0f);
+                Vector3 cExtent = new Vector3(4.8f, 1.4f, 2.5f);
+                float sgn = variant == 0 ? 1f : -1f;
+
+                var lumps = new[]
+                {
+                    new RealCloudLump { Center = new Vector3(-2.45f * sgn, 0.02f, -0.35f), Radii = new Vector3(2.15f, 0.72f, 1.35f), NoiseAmp = 0.28f, Seed = rSeed + 17 },
+                    new RealCloudLump { Center = new Vector3(-0.75f * sgn, 0.16f,  0.10f), Radii = new Vector3(2.35f, 0.96f, 1.75f), NoiseAmp = 0.26f, Seed = rSeed + 41 },
+                    new RealCloudLump { Center = new Vector3( 1.15f * sgn, 0.36f,  0.24f), Radii = new Vector3(2.10f, 1.02f, 1.60f), NoiseAmp = 0.27f, Seed = rSeed + 67 },
+                    new RealCloudLump { Center = new Vector3( 2.85f * sgn, 0.22f, -0.18f), Radii = new Vector3(1.75f, 0.68f, 1.20f), NoiseAmp = 0.30f, Seed = rSeed + 97 },
+                    new RealCloudLump { Center = new Vector3( 0.25f * sgn, 0.68f, -0.12f), Radii = new Vector3(1.45f, 0.78f, 1.15f), NoiseAmp = 0.28f, Seed = rSeed + 131 }
+                };
+
+                return BuildRealCloudFromLumps("CloudWisp_" + variant, lumps, flatBaseYR, flatBandR, minYR, maxYR, cCenter, cExtent, rPal, scaleRef: 1.9f);
+            }
+
             var b = new SmoothMeshBuilder();
             int seed = 96950 + variant * 193 + (industrial ? 1700 : 0);
             CloudPalette pal = GetCloudPalette(moody: false, industrial: industrial);
@@ -1621,8 +3844,33 @@ namespace CartoonRacer
             Color rimShade  = factoryStyle ? new Color(0.49f, 0.58f, 0.70f) : new Color(0.55f, 0.66f, 0.80f);
             Color underCol  = factoryStyle ? new Color(0.38f, 0.46f, 0.58f) : new Color(0.45f, 0.56f, 0.72f);
 
+            bool realBake = SceneryMeshBuilder.BakeSurfaces;
+            if (realBake)
+            {
+                if (factoryStyle)
+                {
+                    // Sky Factory Sunset cloud deck: apricot-kissed crests over dusty slate-lavender hollows & dark belly.
+                    topBright = new Color(0.94f, 0.88f, 0.84f);
+                    warmCrest = new Color(0.98f, 0.89f, 0.83f);
+                    topMid    = new Color(0.73f, 0.72f, 0.77f);
+                    hollowCol = new Color(0.47f, 0.50f, 0.60f);
+                    rimShade  = new Color(0.44f, 0.47f, 0.58f);
+                    underCol  = new Color(0.32f, 0.35f, 0.45f);
+                }
+                else
+                {
+                    // Sky Meadow real clear sky cloud deck: warm cream tops, deep cool powder-blue hollows & dark flat undersides.
+                    topBright = new Color(0.95f, 0.96f, 0.98f);
+                    warmCrest = new Color(1.00f, 0.94f, 0.83f);
+                    topMid    = new Color(0.77f, 0.83f, 0.91f);
+                    hollowCol = new Color(0.49f, 0.59f, 0.74f);
+                    rimShade  = new Color(0.46f, 0.56f, 0.71f);
+                    underCol  = new Color(0.36f, 0.45f, 0.60f);
+                }
+            }
+
             // Match WorldLook sun direction for Sky Meadow vs Sky Factory so sunlit mound crests align with the directional sun.
-            Vector3 worldSunDir = -(Quaternion.Euler(factoryStyle ? 32f : 30f, factoryStyle ? -42f : 42f, 0f) * Vector3.forward);
+            Vector3 worldSunDir = -(Quaternion.Euler(realBake ? (factoryStyle ? 16f : 43f) : (factoryStyle ? 32f : 30f), factoryStyle ? -42f : 42f, 0f) * Vector3.forward);
             int billowSeed = seed + 51;
 
             int vertCount = rows * prof;
@@ -1630,6 +3878,7 @@ namespace CartoonRacer
             var norms   = new Vector3[vertCount];
             var cols    = new Color[vertCount];
             var uvs     = new Vector2[vertCount];
+            var uv4     = realBake ? new List<Vector4>(vertCount) : null;
             var billows = new float[vertCount];
 
             for (int rIdx = 0; rIdx < rows; rIdx++)
@@ -1789,6 +4038,8 @@ namespace CartoonRacer
                         Vector3 billowN = new Vector3(-dBdx * 2.55f, 1.0f, -dBdz * 2.55f).normalized;
                         float blend = (p >= 4 && p <= 14) ? 0.85f : 0.48f;
                         Vector3 finalN = Vector3.Lerp(geomN, billowN, blend).normalized;
+                        // Light spreads inside a cloud: it is bright from every side, most of all under a low sun.
+                        if (realBake) finalN = (finalN + worldSunDir * (factoryStyle ? 1.15f : 0.45f)).normalized;
                         norms[vi] = finalN;
 
                         float sunFace = Mathf.Clamp01(Vector3.Dot(finalN, worldSunDir));
@@ -1821,6 +4072,15 @@ namespace CartoonRacer
                         norms[vi] = geomN;
                         cols[vi] = underCol;
                     }
+
+                    if (realBake)
+                    {
+                        cols[vi].a = 1f;
+                        float occW = (p >= 4 && p <= 14) ? Mathf.Lerp(0.24f, 0.0f, bVal)
+                            : ((p == 2 || p == 3 || p == 15 || p == 16) ? Mathf.Lerp(0.30f, 0.04f, bVal)
+                            : ((p == 1 || p == 17) ? 0.36f : 0.50f));
+                        uv4.Add(new Vector4(0f, 0f, 0f, occW));
+                    }
                 }
             }
 
@@ -1828,7 +4088,10 @@ namespace CartoonRacer
             mesh.indexFormat = vertCount > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
             mesh.vertices = verts;
             mesh.normals = norms;
-            mesh.uv = uvs;
+            if (realBake)
+                mesh.SetUVs(0, uv4);
+            else
+                mesh.uv = uvs;
             mesh.colors = cols;
             mesh.triangles = tris;
             mesh.RecalculateBounds();
@@ -1859,6 +4122,82 @@ namespace CartoonRacer
             const int arcSteps = 14;
             float aStart = -22f * Mathf.Deg2Rad;
             float aEnd   = 202f * Mathf.Deg2Rad;
+
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                // Painted riveted steel aerial gate keeping exact opening & clear readable colours!
+                // Sky Factory uses PaintedSteel + RustMetal; Sky Meadow uses RustMetal at low tint (within SunnyMeadow's 20 loaded layers).
+                int steelSurf = factoryStyle ? RealLook.PaintedSteel : RealLook.RustMetal;
+                float steelTint = factoryStyle ? 0.24f : 0.18f;
+                Color steelBolt = factoryStyle ? new Color(0.24f, 0.27f, 0.32f) : new Color(0.56f, 0.60f, 0.66f);
+                Color housingDk = new Color(0.16f, 0.18f, 0.22f);
+
+                for (int k = 0; k < arcSteps; k++)
+                {
+                    float u0 = k / (float)arcSteps;
+                    float u1 = (k + 1) / (float)arcSteps;
+                    float ang0 = Mathf.Lerp(aStart, aEnd, u0);
+                    float ang1 = Mathf.Lerp(aStart, aEnd, u1);
+                    float angMid = (ang0 + ang1) * 0.5f;
+
+                    Vector3 p0 = new Vector3(Mathf.Cos(ang0) * rx, centerY + Mathf.Sin(ang0) * ry, 0f);
+                    Vector3 p1 = new Vector3(Mathf.Cos(ang1) * rx, centerY + Mathf.Sin(ang1) * ry, 0f);
+                    Vector3 in0 = new Vector3(Mathf.Cos(ang0) * (rx - 0.64f), centerY + Mathf.Sin(ang0) * (ry - 0.64f), 0f);
+                    Vector3 in1 = new Vector3(Mathf.Cos(ang1) * (rx - 0.64f), centerY + Mathf.Sin(ang1) * (ry - 0.64f), 0f);
+                    Vector3 midIn = (in0 + in1) * 0.5f;
+                    Vector3 midOut = (p0 + p1) * 0.5f;
+                    Vector3 radDir = new Vector3(Mathf.Cos(angMid), Mathf.Sin(angMid), 0f).normalized;
+
+                    if (glowPass)
+                    {
+                        // Discrete aviation guide lamps mounted inside the inner ring housings (clear readability, real lamps not neon tube!).
+                        GreenWorldMeshes.AddOrientedBeam(b, Vector3.Lerp(in0, in1, 0.22f), Vector3.Lerp(in0, in1, 0.78f),
+                            0.14f, 0.18f, Color.white, Color.white, Vector3.forward);
+                        if (k == 3 || k == 6 || k == 7 || k == 10)
+                        {
+                            Vector3 tipPos = midOut + radDir * 1.18f;
+                            GreenWorldMeshes.AddAxisBox(b, tipPos.x - 0.24f, tipPos.x + 0.24f, tipPos.y - 0.24f, tipPos.y + 0.24f,
+                                -0.26f, 0.26f, Color.white, Color.white, Color.white, includeBottom: true);
+                        }
+                    }
+                    else
+                    {
+                        Color segCol = (k % 3 == 1) ? accentCol : frameMain;
+                        Color segDk = Palette.Darker(segCol, 0.28f);
+
+                        // Main riveted outer box-section painted steel beam + inner flange rail + diagonal truss brace!
+                        SetSurf(b, steelSurf, steelTint, false, 0.08f);
+                        GreenWorldMeshes.AddOrientedBeam(b, p0, p1, 0.40f, 0.58f, segDk, segCol, Vector3.forward);
+                        SetSurf(b, RealLook.RustMetal, factoryStyle ? 0.44f : 0.30f, false, 0.18f);
+                        GreenWorldMeshes.AddOrientedBeam(b, in0, in1, 0.12f, 0.42f, frameDark, steelBolt, Vector3.forward);
+                        GreenWorldMeshes.AddOrientedBeam(b, p0, in1, 0.08f, 0.14f, frameDark, steelBolt, Vector3.forward);
+
+                        // Bolted flange collar & visible bolt studs at every ring joint!
+                        Vector3 rad0 = new Vector3(Mathf.Cos(ang0), Mathf.Sin(ang0), 0f).normalized;
+                        GreenWorldMeshes.AddOrientedBeam(b, in0 - rad0 * 0.06f, p0 + rad0 * 0.36f, 0.10f, 0.66f, frameDark, steelBolt, Vector3.forward);
+                        for (int bz = -1; bz <= 1; bz += 2)
+                        {
+                            Vector3 bp = p0 + rad0 * 0.10f + Vector3.forward * (bz * 0.58f);
+                            GreenWorldMeshes.AddAxisBox(b, bp.x - 0.07f, bp.x + 0.07f, bp.y - 0.07f, bp.y + 0.07f, bp.z - 0.05f, bp.z + 0.05f, housingDk, steelBolt, steelBolt);
+                        }
+
+                        // Dark steel hooded lamp bezel behind each inner guide lamp.
+                        GreenWorldMeshes.AddOrientedBeam(b, Vector3.Lerp(in0, in1, 0.16f) + radDir * 0.14f, Vector3.Lerp(in0, in1, 0.84f) + radDir * 0.14f,
+                            0.18f, 0.26f, housingDk, housingDk, Vector3.forward);
+
+                        // Riveted aerodynamic outer wingtip fins & beacon brackets at 45, 90, 135 deg.
+                        if (k == 3 || k == 7 || k == 11)
+                        {
+                            SetSurf(b, steelSurf, steelTint, false, 0.08f);
+                            GreenWorldMeshes.AddOrientedBeam(b, p0, p0 + rad0 * 1.48f, 0.24f, 0.38f, Palette.Darker(accentCol, 0.26f), accentCol, Vector3.forward);
+                            SetSurf(b, RealLook.RustMetal, 0.50f, false, 0.18f);
+                            GreenWorldMeshes.AddOrientedBeam(b, p0 + rad0 * 0.62f, p1 + radDir * 0.22f, 0.08f, 0.12f, frameDark, steelBolt, Vector3.forward);
+                        }
+                    }
+                }
+
+                return b.ToMesh((factoryStyle ? "SkyGateFact" : "SkyGateMdw") + (glowPass ? "Glow_" : "_") + variant);
+            }
 
             for (int k = 0; k < arcSteps; k++)
             {
@@ -1917,6 +4256,245 @@ namespace CartoonRacer
             float rx = variant == 0 ? 11.5f : (variant == 1 ? 14.0f : 9.6f);
             float rz = variant == 0 ? 9.8f  : (variant == 1 ? 11.8f : 9.2f);
             float depth = variant == 0 ? 16.5f : (variant == 1 ? 20.0f : 13.5f);
+
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                if (factoryStyle)
+                {
+                    // Sky Factory floating platform: heavy riveted industrial steel sky-dock (strictly RobotFactory loaded layers — NO Cliff/Rock!).
+                    Color steelDk = new Color(0.18f, 0.21f, 0.26f);
+                    Color steelMd = new Color(0.36f, 0.41f, 0.48f);
+                    Color steelLt = new Color(0.54f, 0.59f, 0.64f);
+                    Color concCol = new Color(0.52f, 0.52f, 0.50f);
+                    Color hazCol  = variant == 0 ? new Color(0.86f, 0.42f, 0.16f) : new Color(0.18f, 0.62f, 0.68f);
+                    Color rustCol = new Color(0.46f, 0.30f, 0.20f);
+
+                    float hw = rx * 0.92f;
+                    float hd = rz * 0.92f;
+
+                    // Upper ConcreteFloor + TreadPlate landing/machinery deck matching classic top elevation (y = 0.0 .. 1.35 m).
+                    SetSurf(b, RealLook.ConcreteFloor, 0.62f, false, 0.08f);
+                    GreenWorldMeshes.AddAxisBox(b, -hw, hw, -0.45f, 1.10f, -hd, hd, steelDk, concCol, Palette.Lighter(concCol, 0.08f), includeBottom: true);
+                    SetSurf(b, RealLook.TreadPlate, 0.64f, false, 0.06f);
+                    GreenWorldMeshes.AddAxisBox(b, -hw * 0.72f, hw * 0.72f, 1.06f, 1.26f, -hd * 0.72f, hd * 0.72f, steelDk, steelMd, steelLt);
+                    // Chipped painted steel hazard edge girder + bolted flange plates.
+                    SetSurf(b, RealLook.PaintedSteel, 0.28f, false, 0.12f);
+                    GreenWorldMeshes.AddAxisBox(b, -hw - 0.32f, hw + 0.32f, 0.15f, 1.15f, -hd - 0.32f, -hd + 0.25f, Palette.Darker(hazCol, 0.30f), hazCol, hazCol);
+                    GreenWorldMeshes.AddAxisBox(b, -hw - 0.32f, hw + 0.32f, 0.15f, 1.15f, hd - 0.25f, hd + 0.32f, Palette.Darker(hazCol, 0.30f), hazCol, hazCol);
+                    GreenWorldMeshes.AddAxisBox(b, -hw - 0.32f, -hw + 0.25f, 0.15f, 1.15f, -hd, hd, Palette.Darker(hazCol, 0.30f), hazCol, hazCol);
+                    GreenWorldMeshes.AddAxisBox(b, hw - 0.25f, hw + 0.32f, 0.15f, 1.15f, -hd, hd, Palette.Darker(hazCol, 0.30f), hazCol, hazCol);
+
+                    // Deep riveted steel girder undercarriage converging downward to a dark heavy engine core!
+                    float coreY = -depth * 0.64f;
+                    SetSurf(b, RealLook.RustMetal, 0.56f, false, 0.40f);
+                    GreenWorldMeshes.AddAxisBox(b, -hw * 0.42f, hw * 0.42f, coreY, -0.40f, -hd * 0.42f, hd * 0.42f, steelDk, steelMd, steelDk, includeBottom: true);
+                    // 4 heavy angled corner truss legs + cross-bracing struts.
+                    for (int sx = -1; sx <= 1; sx += 2)
+                    {
+                        for (int sz = -1; sz <= 1; sz += 2)
+                        {
+                            Vector3 topC = new Vector3(sx * (hw - 0.6f), -0.35f, sz * (hd - 0.6f));
+                            Vector3 botC = new Vector3(sx * (hw * 0.36f), coreY + 0.4f, sz * (hd * 0.36f));
+                            GreenWorldMeshes.AddOrientedBeam(b, botC, topC, 0.48f, 0.48f, steelDk, steelMd, Vector3.right);
+                            GreenWorldMeshes.AddOrientedBeam(b, new Vector3(sx * (hw - 0.6f), -0.35f, 0f), botC, 0.24f, 0.24f, steelDk, rustCol, Vector3.forward);
+                        }
+                    }
+
+                    // Suspended industrial steel pressure tanks & flanged exhaust pipes hanging beneath the deck!
+                    SetSurf(b, RealLook.PaintedSteel, 0.36f, false, 0.32f);
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        float tx = side * (hw * 0.56f);
+                        AddWrappedCylinder(b, new Vector3(tx, -3.4f, -hd * 0.58f), new Vector3(tx, -3.4f, hd * 0.58f), 1.45f, 1.45f, 10, steelDk, side > 0 ? hazCol : steelLt, true, true, 0.02f, seed + 40 + side);
+                        SetSurf(b, RealLook.RustMetal, 0.58f, false, 0.28f);
+                        AddWrappedCylinder(b, new Vector3(tx, -1.95f, -hd * 0.35f), new Vector3(tx, -0.35f, -hd * 0.35f), 0.32f, 0.32f, 6, steelDk, rustCol, false, false);
+                        AddWrappedCylinder(b, new Vector3(tx, -1.95f,  hd * 0.35f), new Vector3(tx, -0.35f,  hd * 0.35f), 0.32f, 0.32f, 6, steelDk, rustCol, false, false);
+                        SetSurf(b, RealLook.PaintedSteel, 0.36f, false, 0.32f);
+                    }
+                    // Central underside vertical exhaust thruster bell & pipe ring.
+                    SetSurf(b, RealLook.RustMetal, 0.62f, false, 0.46f);
+                    AddWrappedCylinder(b, new Vector3(0f, coreY - 2.6f, 0f), new Vector3(0f, coreY + 0.2f, 0f), 2.55f, 1.95f, 10, steelDk, rustCol, false, true);
+
+                    // Compact corrugated pump/generator shack & pipe manifold tucked near rear deck edge (leaves center clear for landmarks!).
+                    SetSurf(b, RealLook.Corrugated, 0.46f, false, 0.14f);
+                    GreenWorldMeshes.AddAxisBox(b, -hw * 0.84f, -hw * 0.38f, 1.10f, 3.65f, -hd * 0.84f, -hd * 0.42f, steelDk, steelMd, steelLt);
+                    SetSurf(b, RealLook.RustMetal, 0.56f, false, 0.16f);
+                    AddWrappedCylinder(b, new Vector3(-hw * 0.36f, 1.10f, -hd * 0.64f), new Vector3(-hw * 0.36f, 5.20f, -hd * 0.64f), 0.34f, 0.28f, 7, steelDk, rustCol, true, false);
+                    // Corner perimeter handrail stanchions.
+                    for (int sx = -1; sx <= 1; sx += 2)
+                    {
+                        for (int sz = -1; sz <= 1; sz += 2)
+                        {
+                            float px = sx * (hw - 0.15f);
+                            float pz = sz * (hd - 0.15f);
+                            GreenWorldMeshes.AddAxisBox(b, px - 0.14f, px + 0.14f, 1.12f, 2.35f, pz - 0.14f, pz + 0.14f, steelDk, hazCol, hazCol);
+                        }
+                    }
+
+                    return b.ToMesh("FloatIslFact_" + variant);
+                }
+
+                // Sky Meadow real floating island: craggy MossCliff/MossyRock underside + dangling Bark roots + Grass meadow cap + real leaf cards!
+                const int rSegs = 12;
+                var rPoly = new Vector2[rSegs];
+                for (int j = 0; j < rSegs; j++)
+                {
+                    float a = (j / (float)rSegs) * (Mathf.PI * 2f) + variant * 0.4f;
+                    float lobe = 0.82f + 0.20f * Mathf.Sin(a * 3f + variant) + 0.22f * SceneryNoise.Hash(j, seed, 5);
+                    rPoly[j] = new Vector2(Mathf.Cos(a) * rx * lobe, Mathf.Sin(a) * rz * lobe);
+                }
+
+                float[] rYV = { -depth, -depth * 0.62f, -depth * 0.28f, -1.25f, 0.05f, 1.00f };
+                float[] rRS = {  0.07f,  0.38f,          0.76f,          1.05f, 1.04f, 0.94f };
+                int rCount = rYV.Length;
+                var rv = new Vector3[rCount * rSegs];
+                for (int r = 0; r < rCount; r++)
+                {
+                    for (int j = 0; j < rSegs; j++)
+                    {
+                        float jr = 0.84f + 0.30f * SceneryNoise.Hash(r * 13 + j, seed, 17);
+                        float yJ = (r > 0 && r < rCount - 1) ? (SceneryNoise.Hash(j, seed + r * 19, 23) - 0.5f) * 1.15f : 0f;
+                        rv[r * rSegs + j] = new Vector3(rPoly[j].x * rRS[r] * jr, rYV[r] + yJ, rPoly[j].y * rRS[r] * jr);
+                    }
+                }
+
+                // Stratified craggy cliff belly (strong underside shade!) rising to overhanging grassy rim!
+                for (int s = 0; s < rCount - 1; s++)
+                {
+                    int surf = s <= 2 ? RealLook.MossCliff : (s == 3 ? RealLook.MossyRock : RealLook.Grass);
+                    float tint = s == 4 ? 0.60f : 0.66f;
+                    float shade = s == 0 ? 0.48f : (s == 1 ? 0.38f : (s == 2 ? 0.26f : (s == 3 ? 0.18f : 0.05f)));
+                    SetSurf(b, surf, tint, false, shade);
+                    Color c0 = s <= 1 ? rockDeep : (s == 2 ? rockMid : (s == 3 ? rockRim : topEdge));
+                    Color c1 = s == 0 ? rockDeep : (s == 1 ? rockMid : (s == 2 ? rockRim : (s == 3 ? topEdge : topMain)));
+                    for (int j = 0; j < rSegs; j++)
+                    {
+                        int jNext = (j + 1) % rSegs;
+                        b.AddFlatQuad(rv[s * rSegs + j], rv[(s + 1) * rSegs + j], rv[(s + 1) * rSegs + jNext], rv[s * rSegs + jNext], c0, c1, c1, c0);
+                    }
+                }
+
+                // Rolling meadow turf crown.
+                SetSurf(b, RealLook.Grass, 0.62f, false, 0.02f);
+                Vector3 capC = new Vector3(0f, 1.88f, 0f);
+                int topRing = (rCount - 1) * rSegs;
+                for (int j = 0; j < rSegs; j++)
+                {
+                    int jNext = (j + 1) % rSegs;
+                    b.AddFlatTriangle(capC, rv[topRing + jNext], rv[topRing + j], topSun, topMain, topMain);
+                }
+
+                // Companion fractured floating rock chunks suspended below!
+                AddFracturedRock(b, new Vector3(rx * 0.58f, -depth * 0.54f, rz * 0.36f), new Vector3(2.3f, 2.7f, 2.1f), seed + 221,
+                    RealLook.MossyRock, 0.66f, rockDeep, rockMid, rockRim, 99f);
+                AddFracturedRock(b, new Vector3(-rx * 0.48f, -depth * 0.42f, -rz * 0.42f), new Vector3(1.6f, 2.1f, 1.5f), seed + 263,
+                    RealLook.MossyRock, 0.66f, rockDeep, rockMid, rockRim, 99f);
+
+                // Dangling gnarled Bark hanging roots trailing down beneath the rocky overhang!
+                SetSurf(b, RealLook.Bark, 0.68f, false, 0.34f);
+                Color rootDk = new Color(0.24f, 0.17f, 0.11f);
+                Color rootMd = new Color(0.38f, 0.28f, 0.19f);
+                for (int rt = 0; rt < 6; rt++)
+                {
+                    float ra = (rt / 6f) * (Mathf.PI * 2f) + variant * 0.8f;
+                    Vector3 rStart = new Vector3(Mathf.Cos(ra) * rx * 0.78f, -0.6f, Mathf.Sin(ra) * rz * 0.78f);
+                    float dropLen = 4.2f + SceneryNoise.Hash(rt, seed, 71) * 5.2f;
+                    float swayX = (SceneryNoise.Hash(rt, seed, 83) - 0.5f) * 1.4f;
+                    float swayZ = (SceneryNoise.Hash(rt, seed, 89) - 0.5f) * 1.4f;
+                    var rootPts = new[]
+                    {
+                        rStart,
+                        rStart + new Vector3(swayX * 0.35f, -dropLen * 0.38f, swayZ * 0.35f),
+                        rStart + new Vector3(-swayX * 0.25f, -dropLen * 0.72f, swayZ * 0.65f),
+                        rStart + new Vector3(swayX * 0.45f, -dropLen, -swayZ * 0.30f)
+                    };
+                    var rootRads = new[] { 0.18f, 0.13f, 0.08f, 0.03f };
+                    AddWrappedLimb(b, rootPts, rootRads, 4, rootMd, rootDk, seed + 300 + rt * 17, 0.12f, true);
+                }
+
+                // Real grass & wildflower leaf cards sprouting on top of the meadow island (submesh 1 = RealLook.Leaves)!
+                var rngG = new System.Random(seed + 419);
+                Vector3 normC = new Vector3(0f, -8f, 0f);
+                Color grassTint = new Color(0.82f, 0.90f, 0.74f);
+                Color flowerTint = new Color(0.96f, 0.94f, 0.86f);
+                for (int g = 0; g < 18; g++)
+                {
+                    float ga = SceneryNoise.Range(rngG, 0f, Mathf.PI * 2f);
+                    float gr = SceneryNoise.Range(rngG, 0.18f, 0.82f);
+                    float gx = Mathf.Cos(ga) * rx * gr;
+                    float gz = Mathf.Sin(ga) * rz * gr;
+                    float gy = Mathf.Lerp(1.82f, 0.96f, gr);
+                    int card = (g % 5 == 0) ? RealPlants.CardFlowers : ((g & 1) == 0 ? RealPlants.CardLongGrass : RealPlants.CardGrass);
+                    Color tc = card == RealPlants.CardFlowers ? flowerTint : grassTint;
+                    float cw = SceneryNoise.Range(rngG, 0.90f, 1.40f);
+                    float ch = SceneryNoise.Range(rngG, 0.62f, 1.15f);
+                    for (int c = 0; c < 2; c++)
+                    {
+                        float ca = ga + c * 1.55f;
+                        Vector3 side = new Vector3(Mathf.Cos(ca), 0f, Mathf.Sin(ca)) * cw;
+                        b.AddLeafCard(new Vector3(gx, gy - 0.10f, gz), Vector3.up * ch, side, card, tc, normC, 0f, 0.62f, 0.06f, bend: 1);
+                    }
+                }
+
+                // Natural cascading waterfall with wet mossy stone lip & multi-lobe frothy spray cloud!
+                if (withWaterfall)
+                {
+                    Color waterTop  = new Color(0.26f, 0.62f, 0.78f);
+                    Color waterMid  = new Color(0.54f, 0.80f, 0.90f);
+                    Color waterFoam = new Color(0.92f, 0.96f, 0.99f);
+
+                    // Wet rocky spring lip around the water outflow.
+                    AddFracturedRock(b, new Vector3(-2.0f, 0.95f, rz * 0.82f), new Vector3(1.15f, 0.72f, 1.05f), seed + 501,
+                        RealLook.MossyRock, 0.68f, rockDeep, rockMid, topEdge, 2.0f);
+                    AddFracturedRock(b, new Vector3( 2.0f, 0.95f, rz * 0.82f), new Vector3(1.15f, 0.72f, 1.05f), seed + 509,
+                        RealLook.MossyRock, 0.68f, rockDeep, rockMid, topEdge, 2.0f);
+
+                    // Natural spring pool + braided plunging aerated waterfall sheet.
+                    SetSurf(b, RealLook.None, 0f, false, 0.06f);
+                    AddWrappedCylinder(b, new Vector3(0f, 0.88f, rz * 0.34f), new Vector3(0f, 1.32f, rz * 0.34f),
+                        rx * 0.32f, rx * 0.28f, 10, waterTop, waterMid, true, false);
+
+                    float wfHalfW = 1.60f;
+                    float wfZ = rz * 0.92f;
+                    const int wfSegs = 8;
+                    for (int w = 0; w < wfSegs; w++)
+                    {
+                        float u0 = w / (float)wfSegs;
+                        float u1 = (w + 1) / (float)wfSegs;
+                        float y0 = Mathf.Lerp(1.15f, -30.0f, u0);
+                        float y1 = Mathf.Lerp(1.15f, -30.0f, u1);
+                        float z0 = wfZ + Mathf.Sqrt(u0) * 3.9f;
+                        float z1 = wfZ + Mathf.Sqrt(u1) * 3.9f;
+                        float hw0 = wfHalfW * Mathf.Lerp(1.0f, 1.52f, u0);
+                        float hw1 = wfHalfW * Mathf.Lerp(1.0f, 1.52f, u1);
+                        Color c0 = Color.Lerp(waterTop, waterFoam, Mathf.Pow(u0, 0.72f) * 0.90f);
+                        Color c1 = Color.Lerp(waterTop, waterFoam, Mathf.Pow(u1, 0.72f) * 0.90f);
+                        // Center stream slightly proud of edges so waterfall has 3D rounded curvature!
+                        Vector3 a0 = new Vector3(-hw0, y0, z0);
+                        Vector3 m0 = new Vector3(0f, y0, z0 + 0.32f);
+                        Vector3 b0 = new Vector3(hw0, y0, z0);
+                        Vector3 a1 = new Vector3(-hw1, y1, z1);
+                        Vector3 m1 = new Vector3(0f, y1, z1 + 0.38f);
+                        Vector3 b1 = new Vector3(hw1, y1, z1);
+                        b.AddFlatQuad(a1, a0, m0, m1, c1, c0, Palette.Lighter(c0, 0.08f), Palette.Lighter(c1, 0.08f), normalUpBias: 0.30f);
+                        b.AddFlatQuad(m1, m0, b0, b1, Palette.Lighter(c1, 0.08f), Palette.Lighter(c0, 0.08f), c0, c1, normalUpBias: 0.30f);
+                        b.AddFlatQuad(b1, b0, a0, a1, c1, c0, c0, c1, normalUpBias: 0.30f);
+                    }
+
+                    // Multi-lobe frothy mist cloud dispersing at the bottom of the cascade.
+                    SetSurf(b, RealLook.None, 0f, false, 0.18f);
+                    for (int m = 0; m < 4; m++)
+                    {
+                        float ma = m * 1.57f + 0.4f;
+                        Vector3 mp = new Vector3(Mathf.Cos(ma) * 2.1f, -30.4f + (m & 1) * 0.8f, wfZ + 4.2f + Mathf.Sin(ma) * 1.6f);
+                        FoliageMeshes.AddOrganicCanopyLobe(b, mp, new Vector3(2.8f, 1.6f, 2.4f),
+                            segs: 7, rings: 2, noiseAmp: 0.24f, seed: seed + 550 + m * 23, minY: -33f, maxY: -27f,
+                            new Color(0.62f, 0.74f, 0.86f), waterMid, waterFoam);
+                    }
+                }
+
+                return b.ToMesh("FloatIslMdw_" + variant);
+            }
 
             var poly = new Vector2[segs];
             for (int j = 0; j < segs; j++)
@@ -2048,6 +4626,88 @@ namespace CartoonRacer
             float[] ys   = { 0.00f, 1.40f, 3.20f, 5.40f, 7.60f, 9.60f, 10.95f };
             float[] rads = { 1.10f, 2.25f, 3.65f, 4.55f, 4.45f, 3.35f,  1.55f };
 
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                // Real woven-fabric hot-air balloon: 12 billowed Linen gores with stitched vertical seam ribs, Leather throat & rim, RustMetal burner + fuel tanks, Thatch/Planks wicker gondola!
+                const int gSegs = 12;
+                Color leatherDk = new Color(0.28f, 0.16f, 0.09f);
+                Color leatherMd = new Color(0.46f, 0.28f, 0.15f);
+                Color ironDk    = new Color(0.22f, 0.24f, 0.26f);
+                Color brassCol  = new Color(0.72f, 0.56f, 0.28f);
+
+                var gRings = new Vector3[ys.Length][];
+                for (int r = 0; r < ys.Length; r++)
+                {
+                    gRings[r] = new Vector3[gSegs];
+                    for (int j = 0; j < gSegs; j++)
+                    {
+                        float a = (j / (float)gSegs) * (Mathf.PI * 2f);
+                        gRings[r][j] = new Vector3(Mathf.Cos(a) * rads[r], ys[r], Mathf.Sin(a) * rads[r]);
+                    }
+                }
+
+                // Multi-gore Linen fabric envelope (low tint = 0.24f keeps bright festival colours vibrant over real fabric weave!).
+                for (int r = 0; r < ys.Length - 1; r++)
+                {
+                    bool eqBand = (r == 2 || r == 3);
+                    float ringShade = r == 0 ? 0.34f : (r == 1 ? 0.18f : 0.04f);
+                    SetSurf(b, RealLook.Linen, 0.24f, false, ringShade);
+                    for (int j = 0; j < gSegs; j++)
+                    {
+                        int jNext = (j + 1) % gSegs;
+                        Color baseC = eqBand ? (((j + r) & 1) == 0 ? colB : colC) : ((j & 1) == 0 ? colA : colC);
+                        Color botS = r == 0 ? Palette.Darker(baseC, 0.26f) : Palette.Darker(baseC, 0.10f);
+                        Color topS = r >= 4 ? Palette.Lighter(baseC, 0.10f) : baseC;
+                        // Billowed gore center slightly puffed outward between vertical load-tape seams!
+                        float aMid = ((j + 0.5f) / gSegs) * (Mathf.PI * 2f);
+                        float puff0 = rads[r] * 1.035f;
+                        float puff1 = rads[r + 1] * 1.035f;
+                        Vector3 m0 = new Vector3(Mathf.Cos(aMid) * puff0, ys[r], Mathf.Sin(aMid) * puff0);
+                        Vector3 m1 = new Vector3(Mathf.Cos(aMid) * puff1, ys[r + 1], Mathf.Sin(aMid) * puff1);
+                        b.AddFlatQuad(gRings[r][j], gRings[r + 1][j], m1, m0, botS, topS, Palette.Lighter(topS, 0.04f), Palette.Lighter(botS, 0.04f), normalUpBias: 0.12f);
+                        b.AddFlatQuad(m0, m1, gRings[r + 1][jNext], gRings[r][jNext], Palette.Lighter(botS, 0.04f), Palette.Lighter(topS, 0.04f), topS, botS, normalUpBias: 0.12f);
+                    }
+                }
+
+                // Crown cap + top deflation vent ring.
+                SetSurf(b, RealLook.Linen, 0.24f, false, 0.02f);
+                Vector3 apexR = new Vector3(0f, 11.55f, 0f);
+                int lastGR = ys.Length - 1;
+                for (int j = 0; j < gSegs; j++)
+                {
+                    int jNext = (j + 1) % gSegs;
+                    Color c = (j & 1) == 0 ? colA : colB;
+                    b.AddFlatTriangle(apexR, gRings[lastGR][jNext], gRings[lastGR][j], Palette.Lighter(c, 0.12f), c, c);
+                }
+
+                // Leather throat skirt & metal burner hoop with twin propane burner nozzles!
+                SetSurf(b, RealLook.Leather, 0.56f, false, 0.30f);
+                AddWrappedCylinder(b, new Vector3(0f, -0.35f, 0f), new Vector3(0f, 0.16f, 0f), 1.06f, 1.14f, gSegs, leatherDk, leatherMd, false, false);
+                SetSurf(b, RealLook.RustMetal, 0.56f, false, 0.20f);
+                AddWrappedCylinder(b, new Vector3(-0.22f, -1.05f, 0f), new Vector3(-0.22f, -0.45f, 0f), 0.14f, 0.16f, 6, ironDk, brassCol, true, true);
+                AddWrappedCylinder(b, new Vector3( 0.22f, -1.05f, 0f), new Vector3( 0.22f, -0.45f, 0f), 0.14f, 0.16f, 6, ironDk, brassCol, true, true);
+                GreenWorldMeshes.AddAxisBox(b, -0.78f, 0.78f, -1.10f, -0.96f, -0.78f, 0.78f, ironDk, ironDk, brassCol);
+
+                // Woven wicker basket (Thatch photo surface!) with Leather padded bolster rim & 4 braided Linen suspension cables!
+                SetSurf(b, RealLook.Thatch, 0.62f, false, 0.18f);
+                GreenWorldMeshes.AddAxisBox(b, -1.05f, 1.05f, -3.55f, -2.02f, -1.05f, 1.05f, wickerDark, wickerMid, Palette.Lighter(wickerMid, 0.10f), includeBottom: true);
+                SetSurf(b, RealLook.Leather, 0.58f, false, 0.12f);
+                GreenWorldMeshes.AddAxisBox(b, -1.14f, 1.14f, -2.06f, -1.88f, -1.14f, 1.14f, leatherDk, leatherMd, leatherMd, includeBottom: true);
+                SetSurf(b, RealLook.Linen, 0.60f, false, 0.16f);
+                for (int sx = -1; sx <= 1; sx += 2)
+                {
+                    for (int sz = -1; sz <= 1; sz += 2)
+                    {
+                        GreenWorldMeshes.AddOrientedBeam(b,
+                            new Vector3(sx * 0.94f, -1.92f, sz * 0.94f),
+                            new Vector3(sx * 0.74f,  0.08f, sz * 0.74f),
+                            0.042f, 0.042f, ropeCol, Palette.Lighter(ropeCol, 0.20f), Vector3.right);
+                    }
+                }
+
+                return b.ToMesh("HotAirBalloon_" + variant);
+            }
+
             var rings = new Vector3[ys.Length][];
             for (int r = 0; r < ys.Length; r++)
             {
@@ -2101,6 +4761,13 @@ namespace CartoonRacer
             return b.ToMesh("HotAirBalloon_" + variant);
         }
 
+        /// <summary>How much the hull of an airship faces forward at one ring (from the change of its radius).</summary>
+        static float HullSlope(float[] zFracs, float[] rFracs, int ring, float len, float maxR)
+        {
+            int a = Mathf.Max(0, ring - 1), c = Mathf.Min(zFracs.Length - 1, ring + 1);
+            return -(rFracs[c] - rFracs[a]) * maxR / Mathf.Max(0.01f, (zFracs[c] - zFracs[a]) * len);
+        }
+
         static Mesh BuildAirship(int variant, bool glowPass)
         {
             var b = new SceneryMeshBuilder();
@@ -2115,6 +4782,121 @@ namespace CartoonRacer
 
             float len = variant == 1 ? 26f : 22f;
             float maxR = variant == 1 ? 5.2f : 4.4f;
+
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                if (glowPass)
+                {
+                    // Discrete nose docking lamp, cabin window panes, and port/starboard nacelle navigation lights.
+                    GreenWorldMeshes.AddAxisBox(b, -0.34f, 0.34f, -0.34f, 0.34f, len * 0.51f, len * 0.545f, Color.white, Color.white, Color.white);
+                    for (int w = 0; w < 4; w++)
+                    {
+                        float wz = Mathf.Lerp(-1.8f, 2.2f, w / 3f);
+                        GreenWorldMeshes.AddAxisBox(b, -1.19f, 1.19f, -maxR - 1.12f, -maxR - 0.64f, wz - 0.38f, wz + 0.38f, Color.white, Color.white, Color.white);
+                    }
+                    GreenWorldMeshes.AddAxisBox(b, -maxR * 0.95f - 0.26f, -maxR * 0.95f + 0.26f, -maxR * 0.35f - 0.26f, -maxR * 0.35f + 0.26f, -2.75f, -2.35f, Color.white, Color.white, Color.white);
+                    GreenWorldMeshes.AddAxisBox(b,  maxR * 0.95f - 0.26f,  maxR * 0.95f + 0.26f, -maxR * 0.35f - 0.26f, -maxR * 0.35f + 0.26f, -2.75f, -2.35f, Color.white, Color.white, Color.white);
+                    return b.ToMesh("AirshipGlow_" + variant);
+                }
+
+                // Real ribbed dirigible airship: doped Linen / PaintedSteel gasbag panels, longitudinal girder spines, bolted nose mooring cap, braced Corrugated tail fins, riveted steel gondola & ducted RustMetal engines!
+                const int rSegs = 20;
+                float[] rZFracs = { -0.50f, -0.38f, -0.18f, 0.06f, 0.28f, 0.42f, 0.50f };
+                float[] rRFracs = {  0.14f,  0.62f,  0.94f, 1.00f, 0.88f, 0.54f, 0.12f };
+                Color rustCol = new Color(0.46f, 0.32f, 0.22f);
+
+                var rRings = new Vector3[rZFracs.Length][];
+                for (int r = 0; r < rZFracs.Length; r++)
+                {
+                    rRings[r] = new Vector3[rSegs];
+                    float z = rZFracs[r] * len;
+                    float rad = rRFracs[r] * maxR;
+                    for (int j = 0; j < rSegs; j++)
+                    {
+                        float a = (j / (float)rSegs) * (Mathf.PI * 2f);
+                        rRings[r][j] = new Vector3(Mathf.Cos(a) * rad, Mathf.Sin(a) * rad * 0.92f, z);
+                    }
+                }
+
+                for (int r = 0; r < rZFracs.Length - 1; r++)
+                {
+                    bool bandRing = (r == 2 || r == 4);
+                    float nz0 = HullSlope(rZFracs, rRFracs, r, len, maxR), nz1 = HullSlope(rZFracs, rRFracs, r + 1, len, maxR);
+                    for (int j = 0; j < rSegs; j++)
+                    {
+                        int jNext = (j + 1) % rSegs;
+                        float ny = (rRings[r][j].y + rRings[r][jNext].y) * 0.5f / Mathf.Max(0.1f, maxR);
+                        float underShade = ny < -0.15f ? Mathf.Clamp01((-ny - 0.15f) * 0.48f) : 0.04f;
+                        SetSurf(b, bandRing ? RealLook.PaintedSteel : RealLook.Linen, bandRing ? 0.24f : 0.42f, false, underShade);
+                        Color baseC = bandRing ? stripeCol : hullMid;
+                        Color c = ny > 0.25f ? Palette.Lighter(baseC, 0.14f) : (ny < -0.25f ? Palette.Darker(baseC, 0.26f) : baseC);
+                        float aj = (j / (float)rSegs) * (Mathf.PI * 2f), an = ((j + 1) / (float)rSegs) * (Mathf.PI * 2f);
+                        Vector3 dj = new Vector3(Mathf.Cos(aj) * 0.92f, Mathf.Sin(aj), 0f), dn = new Vector3(Mathf.Cos(an) * 0.92f, Mathf.Sin(an), 0f);
+                        b.AddSmoothQuadWithUV(rRings[r][j], rRings[r][jNext], rRings[r + 1][jNext], rRings[r + 1][j],
+                            (dj + Vector3.forward * nz0).normalized, (dn + Vector3.forward * nz0).normalized,
+                            (dn + Vector3.forward * nz1).normalized, (dj + Vector3.forward * nz1).normalized, c, c, c, c,
+                            new Vector2(aj * maxR, rRings[r][j].z), new Vector2(an * maxR, rRings[r][j].z),
+                            new Vector2(an * maxR, rRings[r + 1][j].z), new Vector2(aj * maxR, rRings[r + 1][j].z));
+                    }
+                }
+
+                // Raised longitudinal structural ribs along the dorsal, ventral & side meridians!
+                SetSurf(b, RealLook.RustMetal, 0.52f, false, 0.16f);
+                for (int rib = 0; rib < 4; rib++)
+                {
+                    int j = rib * (rSegs / 4);
+                    for (int r = 1; r < rZFracs.Length - 2; r++)
+                        GreenWorldMeshes.AddOrientedBeam(b, rRings[r][j], rRings[r + 1][j], 0.12f, 0.12f, hullDark, rustCol, Vector3.up);
+                }
+
+                // Bolted steel nose mooring cap & dark tail cone.
+                SetSurf(b, RealLook.RustMetal, 0.48f, false, 0.14f);
+                Vector3 tailT = new Vector3(0f, 0f, -len * 0.535f);
+                Vector3 noseT = new Vector3(0f, 0f,  len * 0.535f);
+                int lr = rZFracs.Length - 1;
+                for (int j = 0; j < rSegs; j++)
+                {
+                    int jNext = (j + 1) % rSegs;
+                    b.AddFlatTriangle(noseT, rRings[lr][j], rRings[lr][jNext], stripeCol, stripeDk, stripeDk);
+                    b.AddFlatTriangle(tailT, rRings[0][jNext], rRings[0][j], hullDark, hullDark, hullDark);
+                }
+
+                // Braced Corrugated / PaintedSteel cruciform stabilizer tail fins + rigging struts!
+                float fZ0 = -len * 0.44f;
+                float fZ1 = -len * 0.24f;
+                SetSurf(b, RealLook.Corrugated, 0.28f, false, 0.10f);
+                GreenWorldMeshes.AddAxisBox(b, -0.18f, 0.18f,  maxR * 0.45f,  maxR * 1.28f, fZ0, fZ1, stripeDk, stripeCol, stripeCol);
+                GreenWorldMeshes.AddAxisBox(b, -0.18f, 0.18f, -maxR * 1.12f, -maxR * 0.45f, fZ0, fZ1, stripeDk, stripeCol, stripeCol);
+                SetSurf(b, RealLook.PaintedSteel, 0.34f, false, 0.12f);
+                GreenWorldMeshes.AddAxisBox(b, -maxR * 1.32f, -maxR * 0.45f, -0.18f, 0.18f, fZ0, fZ1, hullDark, hullLight, hullLight);
+                GreenWorldMeshes.AddAxisBox(b,  maxR * 0.45f,  maxR * 1.32f, -0.18f, 0.18f, fZ0, fZ1, hullDark, hullLight, hullLight);
+                // Diagonal fin bracing struts.
+                SetSurf(b, RealLook.RustMetal, 0.55f, false, 0.18f);
+                for (int sx = -1; sx <= 1; sx += 2)
+                {
+                    GreenWorldMeshes.AddOrientedBeam(b, new Vector3(sx * maxR * 0.92f, 0f, (fZ0 + fZ1) * 0.5f), new Vector3(0f, maxR * 0.95f, (fZ0 + fZ1) * 0.5f), 0.08f, 0.08f, hullDark, rustCol, Vector3.forward);
+                    GreenWorldMeshes.AddOrientedBeam(b, new Vector3(sx * maxR * 0.92f, 0f, (fZ0 + fZ1) * 0.5f), new Vector3(0f, -maxR * 0.88f, (fZ0 + fZ1) * 0.5f), 0.08f, 0.08f, hullDark, rustCol, Vector3.forward);
+                }
+
+                // Riveted PaintedSteel underslung control gondola with roof overhang, window mullions & twin ducted RustMetal engine nacelles!
+                SetSurf(b, RealLook.PaintedSteel, 0.38f, false, 0.24f);
+                GreenWorldMeshes.AddAxisBox(b, -1.14f, 1.14f, -maxR - 1.88f, -maxR + 0.35f, -3.25f, 3.65f, hullDark, hullMid, hullLight, includeBottom: true);
+                SetSurf(b, RealLook.RustMetal, 0.52f, false, 0.20f);
+                GreenWorldMeshes.AddAxisBox(b, -1.24f, 1.24f, -maxR - 0.54f, -maxR - 0.34f, -3.35f, 3.80f, hullDark, hullDark, rustCol, includeBottom: true);
+                for (int sx = -1; sx <= 1; sx += 2)
+                {
+                    float ex = sx * (maxR * 0.92f);
+                    GreenWorldMeshes.AddOrientedBeam(b, new Vector3(sx * 1.0f, -maxR * 0.72f, -1.2f), new Vector3(ex, -maxR * 0.38f, -1.2f), 0.16f, 0.16f, hullDark, hullMid, Vector3.up);
+                    GreenWorldMeshes.AddOrientedBeam(b, new Vector3(sx * 1.0f, -maxR * 0.72f,  0.4f), new Vector3(ex, -maxR * 0.38f, -0.2f), 0.12f, 0.12f, hullDark, rustCol, Vector3.up);
+                    SetSurf(b, RealLook.PaintedSteel, 0.28f, false, 0.16f);
+                    AddWrappedCylinder(b, new Vector3(ex, -maxR * 0.38f, -2.5f), new Vector3(ex, -maxR * 0.38f, 0.65f), 0.58f, 0.44f, 10, stripeDk, stripeCol, true, true);
+                    // Exhaust pipe & rear prop shroud ring.
+                    SetSurf(b, RealLook.RustMetal, 0.62f, false, 0.24f);
+                    AddWrappedCylinder(b, new Vector3(ex, -maxR * 0.38f, -2.75f), new Vector3(ex, -maxR * 0.38f, -2.35f), 0.68f, 0.68f, 10, hullDark, rustCol, false, false);
+                }
+
+                return b.ToMesh("AirshipBody_" + variant);
+            }
 
             if (glowPass)
             {
@@ -2205,6 +4987,83 @@ namespace CartoonRacer
             float hw = variant == 0 ? 7.5f : (variant == 1 ? 6.2f : 8.4f);
             float hd = variant == 0 ? 6.5f : (variant == 1 ? 5.6f : 6.2f);
 
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                if (glowPass)
+                {
+                    for (int sx = -1; sx <= 1; sx += 2)
+                    {
+                        for (int sz = -1; sz <= 1; sz += 2)
+                        {
+                            Vector3 thr = new Vector3(sx * (hw - 1.35f), -2.45f, sz * (hd - 1.35f));
+                            AddWrappedCylinder(b, thr - Vector3.up * 0.30f, thr + Vector3.up * 0.08f, 0.96f, 0.68f, 8, Color.white, Color.white, false, true);
+                            GreenWorldMeshes.AddAxisBox(b, sx * hw - 0.18f, sx * hw + 0.18f, 1.36f, 1.66f, sz * hd - 0.18f, sz * hd + 0.18f, Color.white, Color.white, Color.white);
+                        }
+                    }
+                    return b.ToMesh("CargoPlatGlow_" + variant);
+                }
+
+                Color rustCol = new Color(0.46f, 0.30f, 0.20f);
+                Color rimColR = (variant & 1) == 0 ? orangeCol : tealCol;
+
+                // TreadPlate upper deck + PaintedSteel hull skirt + shadowed RustMetal belly truss!
+                SetSurf(b, RealLook.TreadPlate, 0.62f, false, 0.08f);
+                GreenWorldMeshes.AddAxisBox(b, -hw, hw, -0.35f, 0.26f, -hd, hd, steelDark, steelMid, steelLight, includeBottom: true);
+                SetSurf(b, RealLook.PaintedSteel, 0.42f, false, 0.24f);
+                GreenWorldMeshes.AddAxisBox(b, -hw + 0.25f, hw - 0.25f, -1.18f, -0.32f, -hd + 0.25f, hd - 0.25f, steelDark, steelMid, steelDark, includeBottom: true);
+                SetSurf(b, RealLook.RustMetal, 0.58f, false, 0.42f);
+                GreenWorldMeshes.AddAxisBox(b, -hw + 1.25f, hw - 1.25f, -2.08f, -1.12f, -hd + 1.25f, hd - 1.25f, steelDark, steelDark, rustCol, includeBottom: true);
+
+                // Bolted painted steel hazard perimeter bumper + safety handrail cables!
+                SetSurf(b, RealLook.PaintedSteel, 0.26f, false, 0.12f);
+                GreenWorldMeshes.AddAxisBox(b, -hw - 0.20f, hw + 0.20f, -0.46f, 0.14f, -hd - 0.20f, hd + 0.20f, Palette.Darker(rimColR, 0.28f), rimColR, rimColR);
+
+                for (int sx = -1; sx <= 1; sx += 2)
+                {
+                    for (int sz = -1; sz <= 1; sz += 2)
+                    {
+                        float tx = sx * (hw - 1.35f);
+                        float tz = sz * (hd - 1.35f);
+                        SetSurf(b, RealLook.RustMetal, 0.56f, false, 0.30f);
+                        AddWrappedCylinder(b, new Vector3(tx, -2.36f, tz), new Vector3(tx, -0.84f, tz), 1.34f, 1.06f, 10, steelDark, steelLight, false, true);
+                        AddBoltRing(b, new Vector3(tx, -1.15f, tz), 1.18f, 6, 0.08f, rustCol);
+                        // Corner stanchions + beacon cage.
+                        SetSurf(b, RealLook.PaintedSteel, 0.26f, false, 0.10f);
+                        GreenWorldMeshes.AddAxisBox(b, sx * hw - 0.16f, sx * hw + 0.16f, 0.22f, 1.36f, sz * hd - 0.16f, sz * hd + 0.16f, steelDark, yellowCol, yellowCol);
+                    }
+                }
+                // Perimeter top safety rails connecting corner stanchions.
+                SetSurf(b, RealLook.RustMetal, 0.44f, false, 0.12f);
+                for (int sx = -1; sx <= 1; sx += 2)
+                    GreenWorldMeshes.AddOrientedBeam(b, new Vector3(sx * hw, 1.12f, -hd), new Vector3(sx * hw, 1.12f, hd), 0.055f, 0.055f, steelDark, yellowCol, Vector3.up);
+                for (int sz = -1; sz <= 1; sz += 2)
+                    GreenWorldMeshes.AddOrientedBeam(b, new Vector3(-hw, 1.12f, sz * hd), new Vector3(hw, 1.12f, sz * hd), 0.055f, 0.055f, steelDark, yellowCol, Vector3.up);
+
+                // Corrugated steel shipping containers with corner castings + horizontal industrial tank & pipe run (ZERO text!).
+                Color cAR = variant == 0 ? tealCol : orangeCol;
+                Color cBR = variant == 2 ? new Color(0.30f, 0.44f, 0.60f) : yellowCol;
+                SetSurf(b, RealLook.Corrugated, 0.26f, false, 0.12f);
+                GreenWorldMeshes.AddAxisBox(b, -hw * 0.62f, -0.35f, 0.26f, 3.15f, -hd * 0.58f, hd * 0.42f, Palette.Darker(cAR, 0.30f), cAR, Palette.Lighter(cAR, 0.10f));
+                // Container corner frame rails.
+                SetSurf(b, RealLook.RustMetal, 0.52f, false, 0.18f);
+                GreenWorldMeshes.AddAxisBox(b, -hw * 0.64f, -0.33f, 2.98f, 3.18f, -hd * 0.60f, hd * 0.44f, steelDark, steelDark, steelMid);
+
+                SetSurf(b, RealLook.Corrugated, 0.26f, false, 0.12f);
+                GreenWorldMeshes.AddAxisBox(b, 0.45f, hw * 0.64f, 0.26f, 2.75f, -hd * 0.42f, hd * 0.56f, Palette.Darker(cBR, 0.30f), cBR, Palette.Lighter(cBR, 0.10f));
+
+                if (variant != 1)
+                {
+                    // Pressurized steel cargo cylinder strapped atop containers with bolted bands & pipe elbow!
+                    SetSurf(b, RealLook.PaintedSteel, 0.32f, false, 0.10f);
+                    AddWrappedCylinder(b, new Vector3(-hw * 0.36f, 4.10f, -hd * 0.12f), new Vector3(hw * 0.34f, 4.10f, -hd * 0.12f), 1.02f, 1.02f, 10, Palette.Darker(orangeCol, 0.28f), orangeCol, true, true);
+                    SetSurf(b, RealLook.RustMetal, 0.58f, false, 0.18f);
+                    AddWrappedCylinder(b, new Vector3(-hw * 0.20f, 4.10f, -hd * 0.12f), new Vector3(-hw * 0.14f, 4.10f, -hd * 0.12f), 1.08f, 1.08f, 10, steelDark, rustCol, true, true);
+                    AddWrappedCylinder(b, new Vector3( hw * 0.14f, 4.10f, -hd * 0.12f), new Vector3( hw * 0.20f, 4.10f, -hd * 0.12f), 1.08f, 1.08f, 10, steelDark, rustCol, true, true);
+                }
+
+                return b.ToMesh("CargoPlatBody_" + variant);
+            }
+
             if (glowPass)
             {
                 // 4 glowing underside anti-gravity hover thruster pads + corner amber beacons!
@@ -2265,6 +5124,85 @@ namespace CartoonRacer
             Color accent     = (variant & 1) == 0 ? new Color(0.92f, 0.44f, 0.14f) : new Color(0.14f, 0.66f, 0.74f);
             Color accentDk   = Palette.Darker(accent, 0.28f);
 
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                if (glowPass)
+                {
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        float x = side * legX;
+                        AddWrappedCylinder(b, new Vector3(x, podY - 0.50f, 0f), new Vector3(x, podY + 0.08f, 0f), 0.96f, 0.68f, 8, Color.white, Color.white, false, true);
+                        GreenWorldMeshes.AddAxisBox(b, x - 0.28f, x + 0.28f, topY + 0.45f, topY + 0.98f, -0.28f, 0.28f, Color.white, Color.white, Color.white);
+                    }
+                    // 5 discrete hooded underside approach guide lamps across the gantry span!
+                    for (int l = 0; l < 5; l++)
+                    {
+                        float lx = Mathf.Lerp(-halfWidth * 0.62f, halfWidth * 0.62f, l / 4f);
+                        GreenWorldMeshes.AddAxisBox(b, lx - 0.46f, lx + 0.46f, deckY - 0.44f, deckY - 0.12f, -0.34f, 0.34f, Color.white, Color.white, Color.white);
+                    }
+                    return b.ToMesh("FloatGantryGlow_" + variant);
+                }
+
+                Color rustCol = new Color(0.46f, 0.30f, 0.20f);
+
+                // Suspended ducted hover-thruster pylons with bolted intake collars, fuel pipes & riveted side truss legs!
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    float x = side * legX;
+                    SetSurf(b, RealLook.PaintedSteel, 0.28f, false, 0.22f);
+                    AddWrappedCylinder(b, new Vector3(x, podY, 0f), new Vector3(x, podY + 2.25f, 0f), 1.48f, 1.16f, 10, steelDark, accent, true, true);
+                    SetSurf(b, RealLook.RustMetal, 0.58f, false, 0.24f);
+                    AddBoltRing(b, new Vector3(x, podY + 2.22f, 0f), 1.05f, 8, 0.075f, rustCol);
+                    // Vertical pressurized fuel pipe running up inner pylon flank.
+                    AddWrappedCylinder(b, new Vector3(x - side * 0.72f, podY + 1.9f, 0f), new Vector3(x - side * 0.72f, deckY + 0.2f, 0f), 0.18f, 0.18f, 6, steelDark, rustCol, false, false);
+
+                    SetSurf(b, RealLook.PaintedSteel, 0.36f, false, 0.14f);
+                    GreenWorldMeshes.AddOrientedBeam(b, new Vector3(x, podY + 1.8f, -1.6f), new Vector3(x, topY, -0.75f), 0.34f, 0.34f, steelDark, steelMid, Vector3.right);
+                    GreenWorldMeshes.AddOrientedBeam(b, new Vector3(x, podY + 1.8f,  1.6f), new Vector3(x, topY,  0.75f), 0.34f, 0.34f, steelDark, steelMid, Vector3.right);
+                    GreenWorldMeshes.AddOrientedBeam(b, new Vector3(x, 6.2f, -1.35f), new Vector3(x, 6.2f, 1.35f), 0.20f, 0.20f, accentDk, accent, Vector3.up);
+                    GreenWorldMeshes.AddOrientedBeam(b, new Vector3(x, 10.0f, -1.10f), new Vector3(x, 10.0f, 1.10f), 0.20f, 0.20f, accentDk, accent, Vector3.up);
+                    // Rooftop warning beacon cage base.
+                    SetSurf(b, RealLook.RustMetal, 0.56f, false, 0.16f);
+                    GreenWorldMeshes.AddAxisBox(b, x - 0.42f, x + 0.42f, topY + 0.10f, topY + 0.46f, -0.42f, 0.42f, steelDark, rustCol, steelMid);
+                }
+
+                // Heavy riveted overhead steel box-girder + TreadPlate maintenance catwalk + handrails + bolted cross-bracing!
+                SetSurf(b, RealLook.PaintedSteel, 0.26f, false, 0.16f);
+                GreenWorldMeshes.AddAxisBox(b, -legX - 1.55f, legX + 1.55f, deckY, deckY + 0.60f, -1.28f, 1.28f, accentDk, accent, Palette.Lighter(accent, 0.10f), includeBottom: true);
+                SetSurf(b, RealLook.TreadPlate, 0.62f, false, 0.08f);
+                GreenWorldMeshes.AddAxisBox(b, -legX - 1.55f, legX + 1.55f, topY - 0.48f, topY + 0.16f, -1.04f, 1.04f, steelDark, steelMid, steelLight, includeBottom: true);
+                // Overhead catwalk safety handrails.
+                SetSurf(b, RealLook.RustMetal, 0.48f, false, 0.12f);
+                GreenWorldMeshes.AddOrientedBeam(b, new Vector3(-legX, topY + 1.02f,  0.96f), new Vector3(legX, topY + 1.02f,  0.96f), 0.055f, 0.055f, steelDark, rustCol, Vector3.up);
+                GreenWorldMeshes.AddOrientedBeam(b, new Vector3(-legX, topY + 1.02f, -0.96f), new Vector3(legX, topY + 1.02f, -0.96f), 0.055f, 0.055f, steelDark, rustCol, Vector3.up);
+
+                int rTrussSteps = 8;
+                for (int t = 0; t < rTrussSteps; t++)
+                {
+                    float x0 = Mathf.Lerp(-legX, legX, t / (float)rTrussSteps);
+                    float x1 = Mathf.Lerp(-legX, legX, (t + 1) / (float)rTrussSteps);
+                    float yA = (t & 1) == 0 ? deckY + 0.45f : topY - 0.35f;
+                    float yB = (t & 1) == 0 ? topY - 0.35f : deckY + 0.45f;
+                    SetSurf(b, RealLook.PaintedSteel, 0.28f, false, 0.12f);
+                    GreenWorldMeshes.AddOrientedBeam(b, new Vector3(x0, yA,  0.92f), new Vector3(x1, yB,  0.92f), 0.13f, 0.13f, accentDk, accent, Vector3.forward);
+                    GreenWorldMeshes.AddOrientedBeam(b, new Vector3(x0, yA, -0.92f), new Vector3(x1, yB, -0.92f), 0.13f, 0.13f, accentDk, accent, Vector3.forward);
+                    // Vertical gusset post & catwalk rail stanchion.
+                    SetSurf(b, RealLook.RustMetal, 0.56f, false, 0.18f);
+                    GreenWorldMeshes.AddOrientedBeam(b, new Vector3(x0, deckY + 0.52f,  0.94f), new Vector3(x0, topY + 1.04f,  0.94f), 0.07f, 0.07f, steelDark, rustCol, Vector3.right);
+                    GreenWorldMeshes.AddOrientedBeam(b, new Vector3(x0, deckY + 0.52f, -0.94f), new Vector3(x0, topY + 1.04f, -0.94f), 0.07f, 0.07f, steelDark, rustCol, Vector3.right);
+                }
+
+                // Hooded steel lamp housings under the gantry span.
+                SetSurf(b, RealLook.RustMetal, 0.58f, false, 0.30f);
+                for (int l = 0; l < 5; l++)
+                {
+                    float lx = Mathf.Lerp(-halfWidth * 0.62f, halfWidth * 0.62f, l / 4f);
+                    GreenWorldMeshes.AddAxisBox(b, lx - 0.56f, lx + 0.56f, deckY - 0.22f, deckY + 0.04f, -0.44f, 0.44f, steelDark, steelDark, steelMid, includeBottom: true);
+                }
+
+                return b.ToMesh("FloatGantryBody_" + variant);
+            }
+
             if (glowPass)
             {
                 for (int side = -1; side <= 1; side += 2)
@@ -2313,6 +5251,8 @@ namespace CartoonRacer
         public static Mesh BuildSkyMeadowGroundBelow(Vector3 mid, float halfExtent, float baseY, int seed)
         {
             var b = new SceneryMeshBuilder();
+            bool realBake = SceneryMeshBuilder.BakeSurfaces;
+            Color hazeCol = new Color(0.68f, 0.78f, 0.90f); // aerial daylight horizon haze for ground 250 m below
             const int segs = 48;
             int perSide = segs + 1;
             var verts = new Vector3[perSide * perSide];
@@ -2327,9 +5267,14 @@ namespace CartoonRacer
                 new Color(0.56f, 0.48f, 0.30f), // warm tilled earth
                 new Color(0.54f, 0.68f, 0.34f)  // pale sage field
             };
-            Color riverCol = new Color(0.20f, 0.56f, 0.80f);
-            Color bankCol  = new Color(0.72f, 0.68f, 0.48f);
-            Color hedgeCol = new Color(0.16f, 0.34f, 0.15f);
+            int[] fieldSurfs =
+            {
+                RealLook.Grass, RealLook.Grass, RealLook.DryGrass,
+                RealLook.Grass, RealLook.DirtRoad, RealLook.StonyDirt
+            };
+            Color riverCol = realBake ? new Color(0.30f, 0.48f, 0.66f) : new Color(0.20f, 0.56f, 0.80f);
+            Color bankCol  = realBake ? Color.Lerp(new Color(0.66f, 0.60f, 0.44f), hazeCol, 0.22f) : new Color(0.72f, 0.68f, 0.48f);
+            Color hedgeCol = realBake ? Color.Lerp(new Color(0.18f, 0.32f, 0.16f), hazeCol, 0.18f) : new Color(0.16f, 0.34f, 0.15f);
 
             for (int iz = 0; iz < perSide; iz++)
             {
@@ -2371,16 +5316,23 @@ namespace CartoonRacer
                     Color fc;
                     bool isRiver = riverDist < 20f;
                     if (isRiver)
+                    {
+                        if (realBake) SetSurf(b, RealLook.None, 0f, false, 0.06f);
                         fc = riverCol;
+                    }
                     else if (riverDist < 31f)
+                    {
+                        if (realBake) SetSurf(b, RealLook.SandyGround, 0.55f, false, 0.06f);
                         fc = bankCol;
+                    }
                     else
                     {
                         // Group 2x2 or 2x3 cells into clean rectangular patchwork farm plots!
                         int fx = ix / 2;
                         int fz = iz / 2;
                         int pick = Mathf.FloorToInt(SceneryNoise.Hash(fx * 17 + 3, fz * 23 + 7, seed + 101) * fieldPalette.Length) % fieldPalette.Length;
-                        fc = fieldPalette[pick];
+                        fc = realBake ? Color.Lerp(fieldPalette[pick], hazeCol, 0.26f) : fieldPalette[pick];
+                        if (realBake) SetSurf(b, fieldSurfs[pick], 0.52f, false, 0.04f);
                     }
 
                     b.AddFlatQuad(v00, v01, v11, v10, fc, fc, fc, fc, normalUpBias: 0.45f);
@@ -2388,6 +5340,7 @@ namespace CartoonRacer
                     // Raised dark hedgerows framing the rectangular patchwork field borders!
                     if (!isRiver && riverDist > 34f)
                     {
+                        if (realBake) SetSurf(b, RealLook.Grass, 0.55f, false, 0.16f);
                         if ((ix % 2) == 0 && ix > 0 && ix < segs - 1)
                         {
                             GreenWorldMeshes.AddOrientedBeam(b, v00 + Vector3.up * 0.9f, v01 + Vector3.up * 0.9f, 1.35f, 1.25f, Palette.Darker(hedgeCol, 0.25f), hedgeCol, Vector3.up);
@@ -2400,11 +5353,11 @@ namespace CartoonRacer
                 }
             }
 
-            // Scatter 14 compact miniature countryside villages (tiny low-poly cottages, barns & tree tufts) far below!
-            Color cottageWall = new Color(0.92f, 0.89f, 0.80f);
-            Color roofRed     = new Color(0.76f, 0.28f, 0.20f);
-            Color roofThatch  = new Color(0.78f, 0.64f, 0.34f);
-            Color treeCol     = new Color(0.22f, 0.46f, 0.20f);
+            // Scatter 14 compact miniature countryside villages (pitched cottages, barns & woodland groves) far below!
+            Color cottageWall = realBake ? Color.Lerp(new Color(0.86f, 0.83f, 0.75f), hazeCol, 0.22f) : new Color(0.92f, 0.89f, 0.80f);
+            Color roofRed     = realBake ? Color.Lerp(new Color(0.68f, 0.30f, 0.22f), hazeCol, 0.20f) : new Color(0.76f, 0.28f, 0.20f);
+            Color roofThatch  = realBake ? Color.Lerp(new Color(0.70f, 0.58f, 0.36f), hazeCol, 0.20f) : new Color(0.78f, 0.64f, 0.34f);
+            Color treeCol     = realBake ? Color.Lerp(new Color(0.22f, 0.42f, 0.20f), hazeCol, 0.24f) : new Color(0.22f, 0.46f, 0.20f);
 
             const int villages = 14;
             for (int v = 0; v < villages; v++)
@@ -2426,19 +5379,38 @@ namespace CartoonRacer
                     float hw = 2.4f + (h % 2) * 0.9f;
                     float hd = 2.0f + ((h + 1) % 2) * 0.7f;
                     float hh = 2.6f + (h == 0 ? 1.4f : 0f);
-                    Color rc = (h % 2 == 0) ? roofRed : roofThatch;
+                    bool tileRoof = (h % 2 == 0);
+                    Color rc = tileRoof ? roofRed : roofThatch;
 
+                    if (realBake) SetSurf(b, RealLook.WornPlaster, 0.52f, false, 0.12f);
                     GreenWorldMeshes.AddAxisBox(b, hx - hw, hx + hw, vy - 1.5f, vy + hh, hz - hd, hz + hd, Palette.Darker(cottageWall, 0.22f), cottageWall, rc);
-                    // Simple pitched roof block.
-                    GreenWorldMeshes.AddAxisBox(b, hx - hw * 0.78f, hx + hw * 0.78f, vy + hh, vy + hh + 1.35f, hz - hd * 0.78f, hz + hd * 0.78f, Palette.Darker(rc, 0.22f), rc, Palette.Lighter(rc, 0.12f));
+                    if (realBake)
+                    {
+                        // Real pitched triangular gable roof (not a stacked box!).
+                        SetSurf(b, tileRoof ? RealLook.RoofTile : RealLook.Thatch, 0.52f, false, 0.08f);
+                        float peak = vy + hh + 1.85f;
+                        float ex = hw + 0.35f;
+                        float ez = hd + 0.30f;
+                        Color rcDk = Palette.Darker(rc, 0.20f);
+                        b.AddFlatQuad(new Vector3(hx - ex, vy + hh - 0.15f, hz - ez), new Vector3(hx - ex, vy + hh - 0.15f, hz + ez), new Vector3(hx, peak, hz + ez), new Vector3(hx, peak, hz - ez), rcDk, rcDk, rc, rc);
+                        b.AddFlatQuad(new Vector3(hx, peak, hz - ez), new Vector3(hx, peak, hz + ez), new Vector3(hx + ex, vy + hh - 0.15f, hz + ez), new Vector3(hx + ex, vy + hh - 0.15f, hz - ez), rc, rc, rcDk, rcDk);
+                    }
+                    else
+                    {
+                        GreenWorldMeshes.AddAxisBox(b, hx - hw * 0.78f, hx + hw * 0.78f, vy + hh, vy + hh + 1.35f, hz - hd * 0.78f, hz + hd * 0.78f, Palette.Darker(rc, 0.22f), rc, Palette.Lighter(rc, 0.12f));
+                    }
                 }
 
-                // Miniature village tree cluster.
+                // Miniature village woodland cluster.
+                if (realBake) SetSurf(b, RealLook.Grass, 0.58f, false, 0.14f);
                 for (int t = 0; t < 4; t++)
                 {
                     float ta = t * 1.57f + v * 0.9f;
                     Vector3 tp = new Vector3(vx + Mathf.Cos(ta) * 18f, vy + 2.4f, vz + Mathf.Sin(ta) * 18f);
-                    FoliageMeshes.AddDiamondPuff(b, tp, new Vector3(3.4f, 3.0f, 3.4f), treeCol, Palette.Darker(treeCol, 0.28f), Palette.Lighter(treeCol, 0.16f));
+                    if (realBake)
+                        FoliageMeshes.AddOrganicCanopyLobe(b, tp, new Vector3(3.6f, 2.8f, 3.6f), 6, 2, 0.22f, seed + v * 41 + t * 13, vy, vy + 6f, Palette.Darker(treeCol, 0.26f), treeCol, Palette.Lighter(treeCol, 0.14f));
+                    else
+                        FoliageMeshes.AddDiamondPuff(b, tp, new Vector3(3.4f, 3.0f, 3.4f), treeCol, Palette.Darker(treeCol, 0.28f), Palette.Lighter(treeCol, 0.16f));
                 }
             }
 
@@ -2448,22 +5420,24 @@ namespace CartoonRacer
         public static Mesh BuildSkyFactoryGroundBelow(Vector3 mid, float halfExtent, float baseY, int seed, bool glowPass)
         {
             var b = new SceneryMeshBuilder();
-            Color groundDark  = new Color(0.16f, 0.18f, 0.22f);
-            Color roadSteel   = new Color(0.24f, 0.27f, 0.32f);
-            Color blockA      = new Color(0.24f, 0.28f, 0.34f);
-            Color blockB      = new Color(0.30f, 0.34f, 0.40f);
-            Color roofTeal    = new Color(0.16f, 0.42f, 0.48f);
-            Color roofOrange  = new Color(0.66f, 0.34f, 0.16f);
-            Color stackCol    = new Color(0.34f, 0.38f, 0.44f);
-            Color steamBot    = new Color(0.60f, 0.66f, 0.74f);
-            Color steamTop    = new Color(0.88f, 0.92f, 0.96f);
+            bool realBake = SceneryMeshBuilder.BakeSurfaces;
+            Color hazeCol = new Color(0.56f, 0.48f, 0.46f); // warm industrial Sunset haze far below Sky Factory
+            Color groundDark  = realBake ? Color.Lerp(new Color(0.20f, 0.22f, 0.26f), hazeCol, 0.26f) : new Color(0.16f, 0.18f, 0.22f);
+            Color roadSteel   = realBake ? Color.Lerp(new Color(0.28f, 0.30f, 0.34f), hazeCol, 0.26f) : new Color(0.24f, 0.27f, 0.32f);
+            Color blockA      = realBake ? Color.Lerp(new Color(0.28f, 0.31f, 0.36f), hazeCol, 0.24f) : new Color(0.24f, 0.28f, 0.34f);
+            Color blockB      = realBake ? Color.Lerp(new Color(0.36f, 0.34f, 0.34f), hazeCol, 0.24f) : new Color(0.30f, 0.34f, 0.40f);
+            Color roofTeal    = realBake ? Color.Lerp(new Color(0.22f, 0.42f, 0.46f), hazeCol, 0.24f) : new Color(0.16f, 0.42f, 0.48f);
+            Color roofOrange  = realBake ? Color.Lerp(new Color(0.64f, 0.36f, 0.20f), hazeCol, 0.22f) : new Color(0.66f, 0.34f, 0.16f);
+            Color stackCol    = realBake ? Color.Lerp(new Color(0.42f, 0.40f, 0.40f), hazeCol, 0.22f) : new Color(0.34f, 0.38f, 0.44f);
+            Color steamBot    = realBake ? new Color(0.56f, 0.52f, 0.56f) : new Color(0.60f, 0.66f, 0.74f);
+            Color steamTop    = realBake ? new Color(0.92f, 0.82f, 0.74f) : new Color(0.88f, 0.92f, 0.96f);
 
             const int grid = 14;
             float cellSpan = (halfExtent * 2f) / grid;
 
             if (!glowPass)
             {
-                // Vast dark industrial concrete foundation slab far below.
+                // Vast industrial concrete & asphalt yard slab far below.
                 const int floorSegs = 12;
                 float step = (halfExtent * 2f) / floorSegs;
                 for (int iz = 0; iz < floorSegs; iz++)
@@ -2474,14 +5448,16 @@ namespace CartoonRacer
                     {
                         float x0 = mid.x - halfExtent + ix * step;
                         float x1 = x0 + step;
-                        Color c = ((ix + iz) & 1) == 0 ? groundDark : roadSteel;
+                        bool even = ((ix + iz) & 1) == 0;
+                        if (realBake) SetSurf(b, even ? RealLook.Asphalt : RealLook.ConcreteFloor, 0.54f, false, 0.08f);
+                        Color c = even ? groundDark : roadSteel;
                         b.AddFlatQuad(new Vector3(x0, baseY, z0), new Vector3(x0, baseY, z1),
                             new Vector3(x1, baseY, z1), new Vector3(x1, baseY, z0), c, c, c, c);
                     }
                 }
             }
 
-            // Sprawling industrial city blocks: factory halls, storage silos, tall chimneys & rising steam columns!
+            // Sprawling industrial plain: factory halls with sloped saw-tooth roofs, cylindrical tank farms, tall chimneys & soft hazy steam plumes!
             for (int gz = 0; gz < grid; gz++)
             {
                 for (int gx = 0; gx < grid; gx++)
@@ -2499,34 +5475,68 @@ namespace CartoonRacer
                     {
                         if (hRoll > 0.55f)
                         {
-                            // Glowing rooftop beacons & industrial furnace/window light bands visible through cloud gaps!
+                            // Warm sodium factory window & furnace strips visible through cloud gaps!
                             GreenWorldMeshes.AddAxisBox(b, cx - bw * 0.72f, cx + bw * 0.72f, baseY + bh - 2.2f, baseY + bh - 0.8f,
                                 cz - bd - 0.3f, cz + bd + 0.3f, Color.white, Color.white, Color.white);
                         }
                         continue;
                     }
 
-                    Color wallC = ((gx + gz) & 1) == 0 ? blockA : blockB;
+                    bool brickBlock = ((gx + gz) & 1) == 1;
+                    Color wallC = brickBlock ? blockB : blockA;
                     Color topC  = hRoll > 0.78f ? roofOrange : (hRoll > 0.54f ? roofTeal : Palette.Lighter(wallC, 0.14f));
+                    if (realBake) SetSurf(b, brickBlock ? RealLook.RedBrick : RealLook.StainedWall, 0.50f, false, 0.14f);
                     GreenWorldMeshes.AddAxisBox(b, cx - bw, cx + bw, baseY - 1f, baseY + bh, cz - bd, cz + bd, groundDark, wallC, topC);
 
-                    // Saw-tooth roof ridges on larger factory city blocks.
+                    // Angled Corrugated saw-tooth roof bays on larger factory city blocks (real slope, not boxes!).
                     if (hRoll > 0.40f)
                     {
-                        GreenWorldMeshes.AddAxisBox(b, cx - bw * 0.85f, cx - bw * 0.10f, baseY + bh, baseY + bh + 3.6f, cz - bd * 0.85f, cz + bd * 0.85f, wallC, topC, Palette.Lighter(topC, 0.12f));
-                        GreenWorldMeshes.AddAxisBox(b, cx + bw * 0.15f, cx + bw * 0.85f, baseY + bh, baseY + bh + 3.6f, cz - bd * 0.85f, cz + bd * 0.85f, wallC, topC, Palette.Lighter(topC, 0.12f));
+                        if (realBake)
+                        {
+                            SetSurf(b, RealLook.Corrugated, 0.44f, false, 0.08f);
+                            float rPeak = baseY + bh + 4.2f;
+                            for (int bay = 0; bay < 2; bay++)
+                            {
+                                float bx0 = bay == 0 ? (cx - bw * 0.90f) : (cx + bw * 0.04f);
+                                float bx1 = bay == 0 ? (cx - bw * 0.04f) : (cx + bw * 0.90f);
+                                b.AddFlatQuad(new Vector3(bx0, baseY + bh, cz - bd * 0.88f), new Vector3(bx0, baseY + bh, cz + bd * 0.88f),
+                                    new Vector3(bx1, rPeak, cz + bd * 0.88f), new Vector3(bx1, rPeak, cz - bd * 0.88f), wallC, wallC, topC, topC);
+                                b.AddFlatQuad(new Vector3(bx1, rPeak, cz - bd * 0.88f), new Vector3(bx1, rPeak, cz + bd * 0.88f),
+                                    new Vector3(bx1, baseY + bh, cz + bd * 0.88f), new Vector3(bx1, baseY + bh, cz - bd * 0.88f), groundDark, groundDark, wallC, wallC);
+                            }
+                        }
+                        else
+                        {
+                            GreenWorldMeshes.AddAxisBox(b, cx - bw * 0.85f, cx - bw * 0.10f, baseY + bh, baseY + bh + 3.6f, cz - bd * 0.85f, cz + bd * 0.85f, wallC, topC, Palette.Lighter(topC, 0.12f));
+                            GreenWorldMeshes.AddAxisBox(b, cx + bw * 0.15f, cx + bw * 0.85f, baseY + bh, baseY + bh + 3.6f, cz - bd * 0.85f, cz + bd * 0.85f, wallC, topC, Palette.Lighter(topC, 0.12f));
+                        }
+                    }
+                    else if (realBake && ((gx + gz * 2) % 4 == 0))
+                    {
+                        // Cylindrical PaintedSteel / RustMetal storage tank farm on low-rise industrial yards.
+                        SetSurf(b, RealLook.PaintedSteel, 0.42f, false, 0.12f);
+                        AddWrappedCylinder(b, new Vector3(cx + bw * 0.3f, baseY, cz + bd * 0.2f), new Vector3(cx + bw * 0.3f, baseY + 11f, cz + bd * 0.2f), 5.6f, 5.6f, 8, groundDark, stackCol, true, false);
                     }
 
-                    // Tall industrial smokestacks with billowing steam plumes rising upward toward the skyway!
+                    // Tall industrial smokestacks with soft drifting sunset steam plumes rising upward toward the skyway!
                     if (((gx * 3 + gz * 5) % 5) == 0)
                     {
                         float sx = cx + bw * 0.65f;
                         float sz = cz - bd * 0.55f;
                         float stackH = 26f + SceneryNoise.Hash(gx, gz, seed + 521) * 18f;
-                        FoliageMeshes.AddCylinder(b, new Vector3(sx, baseY, sz), new Vector3(sx, baseY + stackH * 0.82f, sz),
-                            3.2f, 2.0f, 7, groundDark, stackCol, false, false);
-                        FoliageMeshes.AddCylinder(b, new Vector3(sx, baseY + stackH * 0.82f, sz), new Vector3(sx, baseY + stackH, sz),
-                            2.05f, 1.85f, 7, roofOrange, roofOrange, true, false);
+                        if (realBake)
+                        {
+                            SetSurf(b, RealLook.ConcreteFloor, 0.56f, false, 0.14f);
+                            AddWrappedCylinder(b, new Vector3(sx, baseY, sz), new Vector3(sx, baseY + stackH * 0.82f, sz), 3.2f, 2.0f, 8, groundDark, stackCol, false, false);
+                            SetSurf(b, RealLook.PaintedSteel, 0.32f, false, 0.10f);
+                            AddWrappedCylinder(b, new Vector3(sx, baseY + stackH * 0.82f, sz), new Vector3(sx, baseY + stackH, sz), 2.05f, 1.85f, 8, roofOrange, roofOrange, true, false);
+                            SetSurf(b, RealLook.None, 0f, false, 0.22f);
+                        }
+                        else
+                        {
+                            FoliageMeshes.AddCylinder(b, new Vector3(sx, baseY, sz), new Vector3(sx, baseY + stackH * 0.82f, sz), 3.2f, 2.0f, 7, groundDark, stackCol, false, false);
+                            FoliageMeshes.AddCylinder(b, new Vector3(sx, baseY + stackH * 0.82f, sz), new Vector3(sx, baseY + stackH, sz), 2.05f, 1.85f, 7, roofOrange, roofOrange, true, false);
+                        }
 
                         // 4 rising steam puffs drifting downwind up through the industrial mist!
                         for (int sp = 0; sp < 4; sp++)
@@ -2534,8 +5544,11 @@ namespace CartoonRacer
                             float su = sp / 3f;
                             Vector3 pPos = new Vector3(sx + su * 14f, baseY + stackH + 3.5f + su * 18f, sz + su * 6f);
                             float sr = Mathf.Lerp(3.2f, 8.2f, su);
-                            FoliageMeshes.AddDiamondPuff(b, pPos, new Vector3(sr * 1.15f, sr * 0.78f, sr),
-                                Color.Lerp(steamBot, steamTop, 0.5f + su * 0.35f), steamBot, steamTop);
+                            if (realBake)
+                                FoliageMeshes.AddOrganicCanopyLobe(b, pPos, new Vector3(sr * 1.15f, sr * 0.74f, sr), 6, 2, 0.22f, seed + gx * 37 + gz * 19 + sp * 11, pPos.y - sr, pPos.y + sr, steamBot, Color.Lerp(steamBot, steamTop, 0.55f), steamTop);
+                            else
+                                FoliageMeshes.AddDiamondPuff(b, pPos, new Vector3(sr * 1.15f, sr * 0.78f, sr),
+                                    Color.Lerp(steamBot, steamTop, 0.5f + su * 0.35f), steamBot, steamTop);
                         }
                     }
                 }

@@ -188,6 +188,8 @@ namespace CartoonRacer
             if (_stage == null) return;
             if (_podium != null && _podium.IsVisible) _podium.Hide();
 
+            RealLook.BeginMenu();
+
             VehicleType vehicle = (CurrentLevel >= 0 && CurrentLevel < Levels.All.Length)
                 ? Levels.All[CurrentLevel].Vehicle
                 : VehicleType.Car;
@@ -310,12 +312,20 @@ namespace CartoonRacer
             }
             var cam = _camera != null ? _camera.GetComponent<Camera>() : null;
             if (cam == null) cam = Camera.main;
+            if (_stage != null && _stage.IsVisible)
+            {
+                _stage.RebuildForLookChange(cam, _camera, () =>
+                {
+                    WorldLook.Apply(_currentDef, cam, _sun, _worldBounds);
+                    _appliedLookDef = _currentDef;
+                    _appliedLookTier = tier;
+                });
+                return;
+            }
             WorldLook.Apply(_currentDef, cam, _sun, _worldBounds);
             _appliedLookDef = _currentDef;
             _appliedLookTier = tier;
-            if (_stage != null && _stage.IsVisible)
-                _stage.ApplyToCamera(cam, _camera);
-            else if (_podium != null && _podium.IsVisible)
+            if (_podium != null && _podium.IsVisible)
                 _podium.ApplyToCamera(cam, _camera);
         }
 
@@ -331,7 +341,7 @@ namespace CartoonRacer
         {
             CancelPresentation();
             Weather.End();
-            RealLook.Begin(null);
+            RealLook.BeginMenu();
             if (_race != null) _race.Cancel();
             if (_battle != null) _battle.StopAllCoroutines();
 
@@ -350,7 +360,7 @@ namespace CartoonRacer
         {
             CancelPresentation();
             Weather.End();
-            RealLook.Begin(null);
+            RealLook.BeginMenu();
             if (_race != null) _race.Cancel();
             if (_battle != null) _battle.StopAllCoroutines();
 

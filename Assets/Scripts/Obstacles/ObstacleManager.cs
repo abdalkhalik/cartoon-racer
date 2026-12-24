@@ -14,10 +14,15 @@ namespace CartoonRacer
         Transform _staticBatchRoot;
         WaypointTrack _wp;
         TrackTheme _theme;
+        string _trackName;
         VehicleType _vehicle = VehicleType.Car;
         float _swingSpeedScale = 1f;
         int _variantSeq;
         readonly List<GameObject> _spawned = new List<GameObject>();
+        // Real look: puddles laid over the bends of this road, and road paint cut away under them.
+        readonly List<Mesh> _ownMeshes = new List<Mesh>();
+        readonly List<KeyValuePair<MeshFilter, Mesh>> _paint = new List<KeyValuePair<MeshFilter, Mesh>>();
+        Transform _surfaces;
 
         static bool UseCrafted { get { return LookSettings.Current != LookTier.Classic; } }
         static bool UseReal { get { return RealLook.Active; } }
@@ -47,9 +52,11 @@ namespace CartoonRacer
             _root = Build.Empty("Obstacles", transform).transform;
             var wp = track.Waypoints;
             _wp = wp;
+            _surfaces = track.Root != null ? track.Root.Find("Surfaces") : null;
             Physics.SyncTransforms();
             var def = track.Definition;
             _theme = def != null ? def.Theme : WorldLook.CurrentTheme;
+            _trackName = def != null ? def.Name : string.Empty;
             _vehicle = def != null ? def.Vehicle : VehicleType.Car;
             float roadGrip = def != null ? SurfaceProfile.For(def.Surface).Grip : 1f;
             // On ice (surface grip < 0.5), all swinging obstacles run at 60% speed for fairness & readability.
@@ -130,7 +137,7 @@ namespace CartoonRacer
             // The resident monster: naps beside the halfway point, lunges across the road.
             // Sky levels skip it — it cannot reach the planes.
             if (def.Vehicle != VehicleType.Plane)
-                MonsterBuilder.Create(_root, wp, wp.Wrap(wp.Count / 2));
+                MonsterBuilder.Create(_root, wp, wp.Wrap(wp.Count / 2), _theme, def.Vehicle.IsWater());
 
             // Combine opaque static hazard visuals into minimal draw calls on Balanced & Best.
             if (_staticBatchRoot != null && _staticBatchRoot.childCount > 0)
@@ -147,7 +154,10 @@ namespace CartoonRacer
             bool pink = Random.value > 0.5f;
             if (UseCrafted)
             {
-                CraftedPart("Body", HazardMeshes.BalloonBody(pink), go.transform, Vector3.zero, SceneryMat);
+                if (UseReal)
+                    CraftedPart("Body", RealHazardMeshes.Balloon(_theme, pink), go.transform, Vector3.zero, RealMat);
+                else
+                    CraftedPart("Body", HazardMeshes.BalloonBody(pink), go.transform, Vector3.zero, SceneryMat);
             }
             else
             {
@@ -190,16 +200,33 @@ namespace CartoonRacer
             const float radius = 2.5f;
             if (UseCrafted)
             {
-                var ringGlow = CraftedPart("RingGlow", HazardMeshes.BoostRingGlow(), go.transform, Vector3.zero,
-                    MatFactory.Glow(Palette.Boost, 1.8f), false, false);
-                CraftedPart("RingFrame", HazardMeshes.BoostRingFrame(), go.transform, Vector3.zero, SceneryMat);
+                if (UseReal)
+                {
+                    Color boostCol = RealHazardMeshes.BoostGlowColor(_theme);
+                    var ringGlow = CraftedPart("RingGlow", RealHazardMeshes.BoostRingGlow(), go.transform, Vector3.zero,
+                        RealLook.Glow(boostCol, 1.35f), false, false);
+                    CraftedPart("RingFrame", RealHazardMeshes.BoostRingFrame(_theme), go.transform, Vector3.zero, RealMat);
 
-                var pulse = go.AddComponent<BoostRampPulse>();
-                pulse.AccentRenderers = new[] { ringGlow.GetComponent<Renderer>() };
-                pulse.GlowColor = Palette.Boost;
-                pulse.BaseIntensity = 1.35f;
-                pulse.PeakIntensity = 2.50f;
-                pulse.Speed = 3.2f;
+                    var pulse = go.AddComponent<BoostRampPulse>();
+                    pulse.AccentRenderers = new[] { ringGlow.GetComponent<Renderer>() };
+                    pulse.GlowColor = boostCol;
+                    pulse.BaseIntensity = 0.85f;
+                    pulse.PeakIntensity = 1.75f;
+                    pulse.Speed = 3.0f;
+                }
+                else
+                {
+                    var ringGlow = CraftedPart("RingGlow", HazardMeshes.BoostRingGlow(), go.transform, Vector3.zero,
+                        MatFactory.Glow(Palette.Boost, 1.8f), false, false);
+                    CraftedPart("RingFrame", HazardMeshes.BoostRingFrame(), go.transform, Vector3.zero, SceneryMat);
+
+                    var pulse = go.AddComponent<BoostRampPulse>();
+                    pulse.AccentRenderers = new[] { ringGlow.GetComponent<Renderer>() };
+                    pulse.GlowColor = Palette.Boost;
+                    pulse.BaseIntensity = 1.35f;
+                    pulse.PeakIntensity = 2.50f;
+                    pulse.Speed = 3.2f;
+                }
             }
             else
             {
@@ -229,9 +256,18 @@ namespace CartoonRacer
                 var go = Root("Buoy", center + right * (i * half * 0.4f) + Vector3.up * 0.9f);
                 if (UseCrafted)
                 {
-                    CraftedPart("Body", HazardMeshes.BuoyBody(), go.transform, Vector3.zero, SceneryMat);
-                    CraftedPart("Lamp", HazardMeshes.BuoyLamp(), go.transform, new Vector3(0f, 0.79f, 0f),
-                        MatFactory.Glow(Palette.Gold, 1.7f), false, false);
+                    if (UseReal)
+                    {
+                        CraftedPart("Body", RealHazardMeshes.BuoyBody(_theme), go.transform, Vector3.zero, RealMat);
+                        CraftedPart("Lamp", RealHazardMeshes.BuoyLamp(), go.transform, new Vector3(0f, 0.79f, 0f),
+                            RealLook.Glow(new Color(1.00f, 0.74f, 0.28f), 1.80f), false, false);
+                    }
+                    else
+                    {
+                        CraftedPart("Body", HazardMeshes.BuoyBody(), go.transform, Vector3.zero, SceneryMat);
+                        CraftedPart("Lamp", HazardMeshes.BuoyLamp(), go.transform, new Vector3(0f, 0.79f, 0f),
+                            MatFactory.Glow(Palette.Gold, 1.7f), false, false);
+                    }
                 }
                 else
                 {
@@ -267,7 +303,10 @@ namespace CartoonRacer
             go.transform.rotation = Quaternion.LookRotation(forward, Vector3.up);
             if (UseCrafted)
             {
-                CraftedPart("Log", HazardMeshes.FloatingLog(half * 0.9f), go.transform, Vector3.zero, SceneryMat);
+                if (UseReal)
+                    CraftedPart("Log", RealHazardMeshes.FloatingLog(_theme, half * 0.9f), go.transform, Vector3.zero, RealMat);
+                else
+                    CraftedPart("Log", HazardMeshes.FloatingLog(half * 0.9f), go.transform, Vector3.zero, SceneryMat);
             }
             else
             {
@@ -308,8 +347,16 @@ namespace CartoonRacer
             if (UseCrafted)
             {
                 Material alphaMat = MatFactory.SkidMark(HazardMeshes.WhiteTex);
-                CraftedPart("Surface", HazardMeshes.WhirlpoolSurface(), go.transform, Vector3.zero, alphaMat, false, false);
-                CraftedPart("Foam", HazardMeshes.WhirlpoolFoam(), spokes.transform, Vector3.up * 0.045f, alphaMat, false, false);
+                if (UseReal)
+                {
+                    CraftedPart("Surface", RealHazardMeshes.WhirlpoolSurface(_theme, _trackName), go.transform, Vector3.zero, alphaMat, false, false);
+                    CraftedPart("Foam", RealHazardMeshes.WhirlpoolFoam(_theme, _trackName), spokes.transform, Vector3.up * 0.045f, alphaMat, false, false);
+                }
+                else
+                {
+                    CraftedPart("Surface", HazardMeshes.WhirlpoolSurface(), go.transform, Vector3.zero, alphaMat, false, false);
+                    CraftedPart("Foam", HazardMeshes.WhirlpoolFoam(), spokes.transform, Vector3.up * 0.045f, alphaMat, false, false);
+                }
             }
             else
             {
@@ -341,6 +388,132 @@ namespace CartoonRacer
             if (_root != null) Build.SafeDestroy(_root.gameObject);
             _root = null;
             _staticBatchRoot = null;
+            for (int i = 0; i < _paint.Count; i++)
+                if (_paint[i].Key != null) _paint[i].Key.sharedMesh = _paint[i].Value;
+            _paint.Clear();
+            for (int i = 0; i < _ownMeshes.Count; i++) Build.SafeDestroy(_ownMeshes[i]);
+            _ownMeshes.Clear();
+        }
+
+        /// <summary>Height of the road under a point. Rows of the road ribbon are level from side to side.</summary>
+        float RoadY(Vector3 p, int near)
+        {
+            for (int k = -8; k <= 8; k++)
+            {
+                Vector3 a = _wp.Point(near + k);
+                Vector3 b = _wp.Point(near + k + 1);
+                Vector3 fa = Vector3.Cross(_wp.Right(near + k), Vector3.up);
+                Vector3 fb = Vector3.Cross(_wp.Right(near + k + 1), Vector3.up);
+                float da = (p.x - a.x) * fa.x + (p.z - a.z) * fa.z;
+                float db = (b.x - p.x) * fb.x + (b.z - p.z) * fb.z;
+                if (da < 0f || db < 0f) continue;
+                return da + db > 1e-4f ? Mathf.Lerp(a.y, b.y, da / (da + db)) : a.y;
+            }
+            return _wp.Point(near).y;
+        }
+
+        /// <summary>
+        /// Copy of a flat ground mesh that follows the road. A flat sheet is cut off in a straight line
+        /// wherever the road rises or falls through it. The turn is around the vertical axis only.
+        /// </summary>
+        Mesh LayOnRoad(Mesh flat, Vector3 origin, Quaternion turn)
+        {
+            if (flat == null || _wp == null || _wp.Count < 3) return flat;
+            int near = _wp.NearestIndex(origin);
+            float baseY = _wp.Point(near).y;
+            var laid = Instantiate(flat);
+            laid.name = flat.name + "_Laid";
+            var v = laid.vertices;
+            for (int i = 0; i < v.Length; i++) v[i].y += RoadY(origin + turn * v[i], near) - baseY;
+            laid.vertices = v;
+            laid.RecalculateBounds();
+            _ownMeshes.Add(laid);
+            return laid;
+        }
+
+        /// <summary>Road paint lies a little higher than a puddle: cut it away where the water stands.</summary>
+        void CutPaint(Vector3 origin, Quaternion turn, int variant)
+        {
+            if (_surfaces == null) return;
+            Quaternion back = Quaternion.Inverse(turn);
+            for (int n = 0; n < PaintNames.Length; n++)
+            {
+                Transform tr = _surfaces.Find(PaintNames[n]);
+                var mr = tr != null ? tr.GetComponent<MeshRenderer>() : null;
+                var mf = tr != null ? tr.GetComponent<MeshFilter>() : null;
+                if (mr == null || mf == null || !mr.enabled || mf.sharedMesh == null || !mf.sharedMesh.isReadable) continue;
+
+                Mesh old = mf.sharedMesh;
+                var verts = new List<Vector3>(old.vertices);
+                var uvs = new List<Vector2>(old.uv);
+                bool hasUv = uvs.Count == verts.Count;
+                int[] tris = old.triangles;
+                var kept = new List<int>(tris.Length);
+                bool cut = false;
+                for (int t = 0; t < tris.Length; t += 3)
+                {
+                    Vector3 mid = (verts[tris[t]] + verts[tris[t + 1]] + verts[tris[t + 2]]) / 3f;
+                    float reach = Mathf.Max(FlatDistance(mid, verts[tris[t]]),
+                        Mathf.Max(FlatDistance(mid, verts[tris[t + 1]]), FlatDistance(mid, verts[tris[t + 2]])));
+                    if (FlatDistance(mid, origin) > reach + 4.2f)
+                    {
+                        kept.Add(tris[t]); kept.Add(tris[t + 1]); kept.Add(tris[t + 2]);
+                        continue;
+                    }
+                    cut = true;
+                    SplitPaint(verts, uvs, hasUv, kept, tris[t], tris[t + 1], tris[t + 2], 5, origin, back, variant);
+                }
+                if (!cut) continue;
+
+                var mesh = new Mesh { name = old.name + "_Cut" };
+                mesh.indexFormat = verts.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+                mesh.SetVertices(verts);
+                if (hasUv) mesh.SetUVs(0, uvs);
+                mesh.SetTriangles(kept, 0);
+                mesh.RecalculateNormals();
+                mesh.RecalculateBounds();
+                _ownMeshes.Add(mesh);
+                bool known = false;
+                for (int k = 0; k < _paint.Count; k++) known |= _paint[k].Key == mf;
+                if (!known) _paint.Add(new KeyValuePair<MeshFilter, Mesh>(mf, old));
+                mf.sharedMesh = mesh;
+            }
+        }
+
+        static readonly string[] PaintNames = { "CentreDashes", "LaneDash_L", "LaneDash_R", "EdgeLine_L", "EdgeLine_R" };
+
+        static float FlatDistance(Vector3 a, Vector3 b)
+        {
+            float dx = a.x - b.x, dz = a.z - b.z;
+            return Mathf.Sqrt(dx * dx + dz * dz);
+        }
+
+        /// <summary>Halves the longest side until the pieces are small, then drops the pieces inside the puddle.</summary>
+        static void SplitPaint(List<Vector3> verts, List<Vector2> uvs, bool hasUv, List<int> kept,
+                               int a, int b, int c, int depth, Vector3 origin, Quaternion back, int variant)
+        {
+            Vector3 la = back * (verts[a] - origin), lb = back * (verts[b] - origin), lc = back * (verts[c] - origin);
+            bool ia = RealHazardMeshes.InsidePuddle(la.x, la.z, variant);
+            bool ib = RealHazardMeshes.InsidePuddle(lb.x, lb.z, variant);
+            bool ic = RealHazardMeshes.InsidePuddle(lc.x, lc.z, variant);
+            float ab = FlatDistance(la, lb), bc = FlatDistance(lb, lc), ca = FlatDistance(lc, la);
+            float longest = Mathf.Max(ab, Mathf.Max(bc, ca));
+            if (ia && ib && ic && longest < 1.2f) return;
+            if (longest < 0.09f || depth <= -6 || (!ia && !ib && !ic && longest < 0.35f))
+            {
+                Vector3 m = (la + lb + lc) / 3f;
+                if (RealHazardMeshes.InsidePuddle(m.x, m.z, variant)) return;
+                kept.Add(a); kept.Add(b); kept.Add(c);
+                return;
+            }
+            int from = ab >= bc && ab >= ca ? a : (bc >= ca ? b : c);
+            int to = from == a ? b : (from == b ? c : a);
+            int far = from == a ? c : (from == b ? a : b);
+            int half = verts.Count;
+            verts.Add((verts[from] + verts[to]) * 0.5f);
+            if (hasUv) uvs.Add((uvs[from] + uvs[to]) * 0.5f);
+            SplitPaint(verts, uvs, hasUv, kept, from, half, far, depth - 1, origin, back, variant);
+            SplitPaint(verts, uvs, hasUv, kept, half, to, far, depth - 1, origin, back, variant);
         }
 
         GameObject Root(string name, Vector3 position)
@@ -446,7 +619,12 @@ namespace CartoonRacer
                 int variant = _variantSeq++;
                 if (UseReal)
                 {
-                    CraftedPart("Rock", RealHazardMeshes.Boulder(variant), go.transform, Vector3.zero, RealMat);
+                    CraftedPart("Rock", RealHazardMeshes.Boulder(_theme, variant), go.transform, Vector3.zero, RealMat);
+                    Color bGlowCol;
+                    float bGlowStr;
+                    Mesh bGlow = RealHazardMeshes.BoulderGlow(_theme, variant, out bGlowCol, out bGlowStr);
+                    if (bGlow != null)
+                        CraftedPart("RockGlow", bGlow, go.transform, Vector3.zero, RealLook.Glow(bGlowCol, bGlowStr), false, false);
                 }
                 else if (_theme == TrackTheme.NeonCity)
                 {
@@ -540,9 +718,14 @@ namespace CartoonRacer
 
                 if (UseReal)
                 {
-                    CraftedPart("Post", RealHazardMeshes.HammerPost(), pivot.transform, Vector3.zero, RealMat);
-                    CraftedPart("Arm", RealHazardMeshes.HammerArm(half * 1.15f, side), pivot.transform, Vector3.zero, RealMat);
-                    CraftedPart("HeadVisual", RealHazardMeshes.HammerHead(), pivot.transform, headLocal, RealMat);
+                    CraftedPart("Post", RealHazardMeshes.HammerPost(_theme), pivot.transform, Vector3.zero, RealMat);
+                    CraftedPart("Arm", RealHazardMeshes.HammerArm(_theme, half * 1.15f, side), pivot.transform, Vector3.zero, RealMat);
+                    CraftedPart("HeadVisual", RealHazardMeshes.HammerHead(_theme), pivot.transform, headLocal, RealMat);
+                    Color hGlowCol;
+                    float hGlowStr;
+                    Mesh hGlow = RealHazardMeshes.HammerGlow(_theme, out hGlowCol, out hGlowStr);
+                    if (hGlow != null)
+                        CraftedPart("HeadGlow", hGlow, pivot.transform, headLocal, RealLook.Glow(hGlowCol, hGlowStr), false, false);
                 }
                 else
                 {
@@ -592,7 +775,12 @@ namespace CartoonRacer
             {
                 if (UseReal)
                 {
-                    CraftedPart("WallBody", RealHazardMeshes.MovingWall(width), go.transform, Vector3.zero, RealMat);
+                    CraftedPart("WallBody", RealHazardMeshes.MovingWall(_theme, width), go.transform, Vector3.zero, RealMat);
+                    Color wGlowCol;
+                    float wGlowStr;
+                    Mesh wGlow = RealHazardMeshes.MovingWallGlow(_theme, width, out wGlowCol, out wGlowStr);
+                    if (wGlow != null)
+                        CraftedPart("WallGlow", wGlow, go.transform, Vector3.zero, RealLook.Glow(wGlowCol, wGlowStr), false, false);
                 }
                 else
                 {
@@ -662,14 +850,16 @@ namespace CartoonRacer
                     roadFwd = roadFwd.sqrMagnitude > 1e-4f ? roadFwd.normalized : Vector3.forward;
                     Vector3 roadEuler = Quaternion.LookRotation(roadFwd, Vector3.up).eulerAngles;
 
-                    // Wet river-mud rim (Dirt photo, darkened, 0.4 m wide, raised 1..2 cm with tyre prints)
-                    // + brown-grey standing water (smoothness 0.95, albedo 0.10/0.085/0.06), never blue.
-                    CraftedPart("MudRim", RealHazardMeshes.PuddleMudRim(variant), go.transform,
-                        Vector3.zero, RealMat, false, true, roadEuler);
-                    CraftedPart("StandingWater", RealHazardMeshes.PuddleWater(variant), go.transform,
+                    // World-matched mud/oil/ice/chocolate rim + glossy liquid pool + roadside warning stakes.
+                    Quaternion roadTurn = Quaternion.Euler(roadEuler);
+                    Vector3 pool = go.transform.position;
+                    CraftedPart("MudRim", LayOnRoad(RealHazardMeshes.PuddleMudRim(_theme, variant, def == null || def.Surface == SurfaceType.Dirt), pool, roadTurn),
+                        go.transform, Vector3.zero, RealMat, false, true, roadEuler);
+                    CraftedPart("StandingWater", LayOnRoad(RealHazardMeshes.PuddleWater(_theme, variant), pool, roadTurn), go.transform,
                         Vector3.zero, RealHazardMeshes.RealCraftedMat(), false, true, roadEuler);
+                    CutPaint(pool, roadTurn, variant);
 
-                    // Visual-only hazard marker at the roadside edge: two short wooden stakes + faded red cloth.
+                    // Visual-only hazard marker at the roadside edge (no collider).
                     float stakeSide = latOffset >= 0f ? 1f : -1f;
                     Vector3 stakePos = center + right * (stakeSide * (half + 0.18f));
                     if (!ClearOfRoad(stakePos, half - 0.15f))
@@ -678,13 +868,24 @@ namespace CartoonRacer
                         stakePos = center + right * (stakeSide * (half + 0.18f));
                     }
                     Quaternion stakeRot = Quaternion.LookRotation(stakeSide >= 0f ? roadFwd : -roadFwd, Vector3.up);
-                    StaticBatchedPart("PuddleMarkerStakes", RealHazardMeshes.PuddleMarkerStakes(),
+                    StaticBatchedPart("PuddleMarkerStakes", RealHazardMeshes.PuddleMarkerStakes(_theme),
                         stakePos, stakeRot, RealMat, true, true);
 
+                    Mesh stakeGlow = RealHazardMeshes.PuddleMarkerGlow(_theme);
+                    if (stakeGlow != null)
+                    {
+                        StaticBatchedPart("PuddleMarkerGlow", stakeGlow, stakePos, stakeRot,
+                            RealLook.Glow(new Color(1.00f, 0.62f, 0.14f), 2.10f), false, false);
+                    }
+
+                    Color realSplash;
+                    Color32 realTrack;
+                    bool realIce;
+                    RealHazardMeshes.PuddleColors(_theme, out realSplash, out realTrack, out realIce);
                     zone.IsPuddle = true;
-                    zone.PuddleSplashColor = new Color(0.32f, 0.25f, 0.18f, 0.88f);
-                    zone.PuddleTrackColor = new Color32(42, 33, 24, 185);
-                    zone.PuddleIsIce = false;
+                    zone.PuddleSplashColor = realSplash;
+                    zone.PuddleTrackColor = realTrack;
+                    zone.PuddleIsIce = realIce;
                     return;
                 }
                 Color wetRimCol;
@@ -794,8 +995,14 @@ namespace CartoonRacer
 
                 if (UseReal)
                 {
-                    StaticBatchedPart("RampReal", RealHazardMeshes.JumpRamp(rampWidth),
+                    StaticBatchedPart("RampReal", RealHazardMeshes.JumpRamp(_theme, rampWidth),
                         go.transform.position, go.transform.rotation, RealMat);
+                    Mesh rampGlow = RealHazardMeshes.JumpRampGlow(_theme, rampWidth);
+                    if (rampGlow != null)
+                    {
+                        StaticBatchedPart("RampGlow", rampGlow, go.transform.position, go.transform.rotation,
+                            RealLook.Glow(new Color(1.00f, 0.64f, 0.16f), 2.05f), false, false);
+                    }
                 }
                 else
                 {
@@ -820,7 +1027,7 @@ namespace CartoonRacer
             {
                 if (UseReal)
                 {
-                    CraftedPart("CrateReal", RealHazardMeshes.FallingCrate(), go.transform, Vector3.zero, RealMat);
+                    CraftedPart("CrateReal", RealHazardMeshes.FallingCrate(_theme), go.transform, Vector3.zero, RealMat);
                 }
                 else
                 {
@@ -851,8 +1058,10 @@ namespace CartoonRacer
             fall.DropHeight = 13f;
             if (UseCrafted)
             {
-                fall.WoodColor = UseReal ? new Color(0.50f, 0.39f, 0.27f) : HazardMeshes.CrateWoodColor(_theme);
+                fall.WoodColor = UseReal ? RealHazardMeshes.CrateWoodColor(_theme) : HazardMeshes.CrateWoodColor(_theme);
                 fall.UseCraftedFX = true;
+                if (UseReal)
+                    fall.Lifter = CraftedPart("Lifter", RealHazardMeshes.CrateLifter(_theme), go.transform, Vector3.zero, RealMat).transform;
             }
 
             go.AddComponent<HazardImpulse>().Force = 15f;
@@ -860,7 +1069,7 @@ namespace CartoonRacer
 
         void Cones(Vector3 center, Vector3 right, Vector3 forward, float half, TrackDefinition def)
         {
-            Color conePuff = UseReal ? new Color(0.76f, 0.66f, 0.50f, 0.52f)
+            Color conePuff = UseReal ? RealHazardMeshes.ConePuffColor(_theme)
                            : (_theme == TrackTheme.Glacier ? new Color(0.90f, 0.95f, 1.00f, 0.72f)
                            : (_theme == TrackTheme.Dunes || _theme == TrackTheme.Beach ? new Color(0.90f, 0.78f, 0.52f, 0.72f)
                            : new Color(0.76f, 0.74f, 0.68f, 0.68f)));
@@ -873,7 +1082,7 @@ namespace CartoonRacer
                 if (UseCrafted)
                 {
                     if (UseReal)
-                        CraftedPart("ConeBody", RealHazardMeshes.TrafficCone(), go.transform, Vector3.zero, RealMat);
+                        CraftedPart("ConeBody", RealHazardMeshes.TrafficCone(_theme), go.transform, Vector3.zero, RealMat);
                     else
                         CraftedPart("ConeBody", HazardMeshes.TrafficCone(_theme), go.transform, Vector3.zero, SceneryMat);
                     var shadowGo = CraftedPart("SoftShadow", HazardMeshes.ConeShadowQuad(), go.transform,
@@ -923,9 +1132,16 @@ namespace CartoonRacer
                 {
                     if (UseReal)
                     {
-                        CraftedPart("Fence", RealHazardMeshes.BarrierFence(barWidth), go.transform, Vector3.zero, RealMat);
-                        breakable.ChunkColor = new Color(0.50f, 0.39f, 0.26f);
-                        breakable.AccentColor = new Color(0.55f, 0.24f, 0.21f);
+                        CraftedPart("Fence", RealHazardMeshes.BarrierFence(_theme, barWidth), go.transform, Vector3.zero, RealMat);
+                        Color barGlowCol;
+                        float barGlowStr;
+                        Mesh barGlow = RealHazardMeshes.BarrierGlow(_theme, barWidth, out barGlowCol, out barGlowStr);
+                        if (barGlow != null)
+                            CraftedPart("FenceGlow", barGlow, go.transform, Vector3.zero, RealLook.Glow(barGlowCol, barGlowStr), false, false);
+                        Color rp, ra;
+                        RealHazardMeshes.BarrierColors(_theme, out rp, out ra);
+                        breakable.ChunkColor = rp;
+                        breakable.AccentColor = ra;
                         breakable.BarrierWidth = barWidth;
                         breakable.UseCraftedFX = true;
                     }
@@ -968,11 +1184,11 @@ namespace CartoonRacer
             {
                 if (UseReal)
                 {
-                    StaticBatchedPart("BoostFrame", RealHazardMeshes.BoostFrame(),
+                    StaticBatchedPart("BoostFrame", RealHazardMeshes.BoostFrame(_theme),
                         go.transform.position, go.transform.rotation, RealMat);
 
-                    Color boostCol = new Color(0.42f, 0.68f, 0.70f);
-                    Material glowMat = MatFactory.Glow(boostCol, 0.80f);
+                    Color boostCol = RealHazardMeshes.BoostGlowColor(_theme);
+                    Material glowMat = RealLook.Glow(boostCol, 0.85f);
                     Mesh chevronMesh = HazardMeshes.BoostChevron();
                     var waveRends = new Renderer[3];
                     for (int c = 0; c < 3; c++)
@@ -1049,9 +1265,15 @@ namespace CartoonRacer
             {
                 if (UseReal)
                 {
-                    StaticBatchedPart("FanHousing", RealHazardMeshes.FanHousing(),
+                    StaticBatchedPart("FanHousing", RealHazardMeshes.FanHousing(_theme),
                         housing.transform.position, housing.transform.rotation, RealMat);
-                    CraftedPart("Propeller", RealHazardMeshes.FanBlades(), blades.transform, Vector3.zero, RealMat);
+                    CraftedPart("Propeller", RealHazardMeshes.FanBlades(_theme), blades.transform, Vector3.zero, RealMat);
+                    Color fGlowCol;
+                    float fGlowStr;
+                    Mesh fGlow = RealHazardMeshes.FanGlow(_theme, out fGlowCol, out fGlowStr);
+                    if (fGlow != null)
+                        StaticBatchedPart("FanGlow", fGlow, housing.transform.position, housing.transform.rotation,
+                            RealLook.Glow(fGlowCol, fGlowStr), false, false);
                 }
                 else
                 {
@@ -1103,7 +1325,7 @@ namespace CartoonRacer
 
             if (UseReal)
             {
-                CraftedPart("Sign", RealHazardMeshes.WarningSign(friendly), go.transform, Vector3.zero, RealMat);
+                CraftedPart("Sign", RealHazardMeshes.WarningSign(_theme, friendly), go.transform, Vector3.zero, RealMat);
                 return;
             }
 

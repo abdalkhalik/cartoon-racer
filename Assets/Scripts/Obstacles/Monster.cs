@@ -145,6 +145,11 @@ namespace CartoonRacer
     {
         public static void Create(Transform parent, WaypointTrack wp, int index)
         {
+            Create(parent, wp, index, WorldLook.CurrentTheme, WaterSurface.HasTrackField);
+        }
+
+        public static void Create(Transform parent, WaypointTrack wp, int index, TrackTheme theme, bool isWater)
+        {
             float half = wp.Width * 0.5f;
             Vector3 right = wp.Right(index);
             Vector3 center = wp.Point(index);
@@ -162,12 +167,40 @@ namespace CartoonRacer
             if (RealLook.Active)
             {
                 var effigy = Build.MeshObject("Effigy", body.transform,
-                    RealHazardMeshes.RoadMonster(), RealLook.Surface(), false);
+                    RealHazardMeshes.RoadMonster(theme, isWater), RealLook.Surface(), false);
                 var emr = effigy.GetComponent<MeshRenderer>();
                 if (emr != null)
                 {
                     emr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
                     emr.receiveShadows = true;
+                }
+
+                Mesh eyeMesh = RealHazardMeshes.RoadMonsterEyes(theme, isWater);
+                if (eyeMesh != null)
+                {
+                    var eyes = Build.MeshObject("Eyes", body.transform, eyeMesh,
+                        RealHazardMeshes.RealCraftedMat(), false);
+                    var eyemr = eyes.GetComponent<MeshRenderer>();
+                    if (eyemr != null)
+                    {
+                        eyemr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                        eyemr.receiveShadows = true;
+                    }
+                }
+
+                Color glowCol;
+                float glowStrength;
+                Mesh glowMesh = RealHazardMeshes.RoadMonsterGlow(theme, isWater, out glowCol, out glowStrength);
+                if (glowMesh != null)
+                {
+                    var glow = Build.MeshObject("Glow", body.transform, glowMesh,
+                        RealLook.Glow(glowCol, glowStrength), false);
+                    var gmr = glow.GetComponent<MeshRenderer>();
+                    if (gmr != null)
+                    {
+                        gmr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                        gmr.receiveShadows = false;
+                    }
                 }
             }
             else

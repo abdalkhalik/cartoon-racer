@@ -49,6 +49,7 @@ Shader "CartoonRacer/Crafted"
 
         half4 _CRSkyTopColor;
         half4 _CRSkyHorizonColor;
+        half4 _CRGroundColor;
         ENDHLSL
 
         // =====================================================================
@@ -81,6 +82,7 @@ Shader "CartoonRacer/Crafted"
             #pragma multi_compile _ FOG_LINEAR
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "HeadLights.hlsl"
 
             TEXTURE2D(_SkinTex);
             SAMPLER(sampler_SkinTex);
@@ -94,7 +96,11 @@ Shader "CartoonRacer/Crafted"
             TEXTURE2D(_CRRealSky);
             SAMPLER(sampler_CRRealSky);
 
-            float _CRRealSkyYaw;
+            float  _CRLayerSlot[64];
+            float  CRSlot(float id) { return _CRLayerSlot[(int)clamp(id + 0.5, 0.0, 63.0)]; }
+
+            float  _CRRealSkyYaw;
+            float4 _CRSkyGrade; // x = desaturation, y = haze strength, z = haze height
 
             struct Attributes
             {
@@ -108,16 +114,16 @@ Shader "CartoonRacer/Crafted"
 
             struct Varyings
             {
-                float4 positionCS  : SV_POSITION;
-                float3 positionWS  : TEXCOORD0;
-                half3  normalWS    : TEXCOORD1;
-                half4  color       : TEXCOORD2;
-                half4  extra       : TEXCOORD3;
-                half4  normalOSFog : TEXCOORD4;
-                float4 surfUV      : TEXCOORD5;
-                float3 positionOS  : TEXCOORD6;
+                float4 positionCS      : SV_POSITION;
+                float3 positionWS      : TEXCOORD0;
+                half3  normalWS        : TEXCOORD1;
+                half4  color           : TEXCOORD2;
+                half4  extra           : TEXCOORD3;
+                half4  normalOSFog     : TEXCOORD4;
+                float4 surfUV          : TEXCOORD5;
+                float4 positionOSSlice : TEXCOORD6; // xyz = positionOS, w = resolved array slice (-1 = none)
             #if defined(REQUIRES_VERTEX_SHADOW_COORD_INTERPOLATOR)
-                float4 shadowCoord : TEXCOORD7;
+                float4 shadowCoord     : TEXCOORD7;
             #endif
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
@@ -213,6 +219,25 @@ Shader "CartoonRacer/Crafted"
                         half3 blurredEnv = GlossyEnvironmentReflection(reflectWS, perceptualRoughness, 1.0h);
                         skyCol = lerp(skyCol, blurredEnv, saturate((perceptualRoughness - 0.12h) * 2.0h));
                     }
+
+                    // Apply world sky grading (_CRSkyGrade: x = desat, y = haze strength, z = haze height).
+                    half desatBase = saturate((half)_CRSkyGrade.x);
+                    half skyLuma = dot(skyCol, half3(0.299h, 0.587h, 0.114h));
+                    half blueExcess = saturate((skyCol.b - max(skyCol.r, skyCol.g)) * 2.5h);
+                    half desat = saturate(desatBase * lerp(0.80h, 1.12h, blueExcess));
+                    skyCol = lerp(skyCol, half3(skyLuma, skyLuma, skyLuma), desat);
+
+                    half3 fogCol = (_CRSkyHorizonColor.a > 0.5h) ? _CRSkyHorizonColor.rgb : (half3)unity_FogColor.rgb;
+                    half hazeStrength = saturate((half)_CRSkyGrade.y);
+                    float seamH = max(_CRSkyGrade.z, 0.0556);
+                    half lowHaze = 1.0h - (half)smoothstep(0.0, seamH, v);
+                    half seamBlend = 1.0h - (half)smoothstep(0.0, 0.0556, v);
+                    float invV = 1.0 - saturate(v);
+                    float invV2 = invV * invV;
+                    half highTail = (half)(invV2 * invV2 * 0.14) * hazeStrength;
+                    half lowCombined = max(seamBlend, lowHaze * hazeStrength);
+                    half hazeAmt = saturate(lowCombined + highTail * (1.0h - lowCombined));
+                    skyCol = lerp(skyCol, fogCol, hazeAmt);
                 }
 
                 // Smooth horizon line between afternoon sky above and dark warm Baghdad street below.
@@ -403,14 +428,17 @@ Shader "CartoonRacer/Crafted"
                 VertexPositionInputs posInputs = GetVertexPositionInputs(input.positionOS.xyz);
                 VertexNormalInputs normInputs = GetVertexNormalInputs(input.normalOS);
 
-                output.positionCS  = posInputs.positionCS;
-                output.positionWS  = posInputs.positionWS;
-                output.normalWS    = half3(normInputs.normalWS);
-                output.color       = input.color;
-                output.extra       = half4(input.extra);
-                output.normalOSFog = half4(half3(input.normalOS), (half)ComputeFogFactor(posInputs.positionCS.z));
-                output.surfUV      = input.surfUV;
-                output.positionOS  = input.positionOS.xyz;
+                float photoId = input.surfUV.z;
+                float photoSlice = (photoId > 0.5 && photoId < 63.5) ? CRSlot(photoId) : -1.0;
+
+                output.positionCS      = posInputs.positionCS;
+                output.positionWS      = posInputs.positionWS;
+                output.normalWS        = half3(normInputs.normalWS);
+                output.color           = input.color;
+                output.extra           = half4(input.extra);
+                output.normalOSFog     = half4(half3(input.normalOS), (half)ComputeFogFactor(posInputs.positionCS.z));
+                output.surfUV          = input.surfUV;
+                output.positionOSSlice = float4(input.positionOS.xyz, photoSlice);
 
             #if defined(REQUIRES_VERTEX_SHADOW_COORD_INTERPOLATOR)
                 output.shadowCoord = GetShadowCoord(posInputs);
@@ -453,17 +481,18 @@ Shader "CartoonRacer/Crafted"
                 UNITY_BRANCH if (_RealDetail > 0.5h)
                 {
                     half photoId = (half)input.surfUV.z;
+                    float photoSlice = input.positionOSSlice.w;
                     if (photoId > 254.5h)
                     {
                         half3 skinCol = SAMPLE_TEXTURE2D(_SkinTex, sampler_SkinTex, input.surfUV.xy).rgb;
                         albedo = skinCol * albedo;
                     }
-                    else if (photoId > 0.5h && photoId < 13.5h)
+                    else if (photoId > 0.5h && photoId < 63.5h && photoSlice >= -0.5)
                     {
                         half photoStr = saturate((half)input.surfUV.w);
                         if (photoStr > 0.001h)
                         {
-                            float layerIdx = clamp(floor(input.surfUV.z + 0.5) - 1.0, 0.0, 12.0);
+                            float layerIdx = max(0.0, floor(photoSlice + 0.5));
                             half3 photoCol = SAMPLE_TEXTURE2D_ARRAY(_CRRealColor, sampler_CRRealColor, input.surfUV.xy, layerIdx).rgb;
                             albedo = lerp(albedo, saturate(albedo * (photoCol * (1.0h / 0.36h))), photoStr);
                         }
@@ -559,25 +588,27 @@ Shader "CartoonRacer/Crafted"
                     half baseGlassAlpha = lerp(0.08h, 0.30h, fresnel3);
 
                     // Thin dust film near the lower windscreen edge (~0.12 at start dust, fading cleanly up).
+                    float3 glassPosOS = input.positionOSSlice.xyz;
                     half glassDust = 0.0h;
                     if (_Dust > 0.005h)
                     {
                         half gd0, gd1;
-                        EvalGrimeNoise(input.positionOS, gd0, gd1);
+                        EvalGrimeNoise(glassPosOS, gd0, gd1);
                         half gdNoise = lerp(0.75h, 1.15h, gd0 * 0.65h + gd1 * 0.35h);
-                        half lowerEdge = saturate(smoothstep(0.98h, 0.72h, (half)input.positionOS.y) * 0.90h
+                        half lowerEdge = saturate(smoothstep(0.98h, 0.72h, (half)glassPosOS.y) * 0.90h
                                                 + smoothstep(0.92h, 0.58h, vertAO) * 0.45h);
                         half dustBase = lerp(0.11h, 0.24h, saturate((_Dust - 0.22h) / 0.78h)) * saturate(_Dust * 4.5h);
                         glassDust = saturate(dustBase * gdNoise * lowerEdge);
                     }
 
                     // One broad soft diagonal reflection band across the pane (at most ~0.10 extra, no white streaks).
-                    half diagPhase = (half)input.positionOS.x * 0.95h + (half)input.positionOS.y * 0.65h + reflectWS.y * 0.45h;
+                    half diagPhase = (half)glassPosOS.x * 0.95h + (half)glassPosOS.y * 0.65h + reflectWS.y * 0.45h;
                     half dBand = (diagPhase - 0.78h) * 3.8h;
                     half diagBand = exp(-dBand * dBand) * (1.0h - glassDust * 2.5h);
                     diagBand = saturate(diagBand);
 
-                    half3 glassBaseLit = glassBase * (ambientSH * 0.45h + mainLight.color * 0.22h);
+                    half3 glassHeadLocal = CRHeadAndLocalLightsCrafted(input.positionWS, normalWS);
+                    half3 glassBaseLit = glassBase * (ambientSH * 0.45h + mainLight.color * 0.22h + glassHeadLocal * 0.25h);
                     half3 glassColor = lerp(glassBaseLit, glassSkyTint, lerp(0.68h, 0.92h, fresnel3));
                     glassColor = lerp(glassColor, skyHoriz * 0.92h, diagBand * 0.35h);
 
@@ -606,6 +637,7 @@ Shader "CartoonRacer/Crafted"
                     half photoId = (half)input.surfUV.z;
                     half photoStr = saturate((half)input.surfUV.w);
                     bool isOwnPhoto = (photoId > 254.5h);
+                    bool isWater = (photoId > 199.5h && photoId < 200.5h); // puddles: RealHazardMeshes.WaterMirror
                     half skinLike = 0.0h;
                     half ownNormalSlope = 0.0h;
 
@@ -631,9 +663,9 @@ Shader "CartoonRacer/Crafted"
                         normalWS = half3(ApplyDetailNormalCotangent(
                             float3(normalWS), dp1, dp2, duv1, duv2, float2(ownDet.rg) * 2.0 - 1.0, 1.0));
                     }
-                    else if (photoId > 0.5h && photoId < 13.5h && photoStr > 0.001h)
+                    else if (photoId > 0.5h && photoId < 63.5h && photoStr > 0.001h && input.positionOSSlice.w >= -0.5)
                     {
-                        float layerIdx = clamp(floor(input.surfUV.z + 0.5) - 1.0, 0.0, 12.0);
+                        float layerIdx = max(0.0, floor(input.positionOSSlice.w + 0.5));
                         half3 photoCol = SAMPLE_TEXTURE2D_ARRAY(_CRRealColor, sampler_CRRealColor, photoUV, layerIdx).rgb;
                         half3 photoDet = SAMPLE_TEXTURE2D_ARRAY(_CRRealDetail, sampler_CRRealDetail, photoUV, layerIdx).rgb;
 
@@ -644,7 +676,7 @@ Shader "CartoonRacer/Crafted"
                     }
 
                     half3 normalOS = SafeNormalize(input.normalOSFog.xyz);
-                    float3 posOS = input.positionOS;
+                    float3 posOS = input.positionOSSlice.xyz;
                     float camDist = length(_WorldSpaceCameraPos.xyz - input.positionWS);
 
                     // Classify car paint (including v2 photo id 255 painted panels; fades smoothly below 0.5 smoothness in gaps),
@@ -727,15 +759,15 @@ Shader "CartoonRacer/Crafted"
                     half dustMask = 0.0h;
                     if (isTyre > 0.5h)
                     {
-                        // Real dark warm grey rubber (~0.035 linear): faint grey-tan film only in raised sidewall
-                        // rings/letters, dusty tread edges (~35%), dark polished tread center; full tan only above dust 0.8.
+                        // Real dark charcoal-grey rubber (never crushed black): faint grey-tan film on raised
+                        // sidewall rings/letters, dusty tread edges (~35%), dark grey tread center; full tan above dust 0.8.
                         half absNx = abs(normalOS.x);
                         half treadCenter = 1.0h - smoothstep(0.20h, 0.50h, absNx);
                         half treadEdge = smoothstep(0.22h, 0.52h, absNx) * (1.0h - smoothstep(0.60h, 0.88h, absNx));
                         half sideWall = smoothstep(0.68h, 0.92h, absNx);
 
-                        half rubberTone = isOwnPhoto ? clamp(albedoLuma / 0.035h, 0.45h, 1.85h) : 1.0h;
-                        half3 warmRubber = lerp(half3(0.037h, 0.035h, 0.032h), half3(0.030h, 0.029h, 0.027h), treadCenter) * rubberTone;
+                        half rubberTone = isOwnPhoto ? clamp(albedoLuma / 0.035h, 0.68h, 1.75h) : 1.0h;
+                        half3 warmRubber = lerp(half3(0.082h, 0.079h, 0.075h), half3(0.066h, 0.064h, 0.061h), treadCenter) * rubberTone;
                         albedo = warmRubber;
                         smoothness = lerp(0.18h, 0.38h, treadCenter);
 
@@ -989,28 +1021,67 @@ Shader "CartoonRacer/Crafted"
                 #endif
 
                     // Neutralize overly cold blue ambient chroma on enamel paint so shaded red stays deep pure red (#5e0c10), never wine purple.
+                    half3 realHeadLocal = CRHeadAndLocalLightsCrafted(input.positionWS, normalWS);
+                    directLighting += (diffuseColor + albedo * (metallic * 0.35h)) * (realHeadLocal * directOcc);
+
+                    // Film-crew reflector fill (real detail path only): lift sky fill + sunlit world ground bounce
+                    // so the shadow side of vehicles, wheel arches, tyres and drivers reads ~35-45% of the sunny side.
+                    half sunFacing = saturate(dot(normalWS, mainLight.direction)) * mainLight.shadowAttenuation;
+                    half shadeMask = 1.0h - saturate(sunFacing * 1.35h);
+                    half sunStrength = dot(mainLight.color, half3(0.2126h, 0.7152h, 0.0722h));
+                    half dayGate = saturate(sunStrength * 0.48h);
+
+                    // Prevent wheel arches and tyre recesses from crushing to pure black while keeping contact depth.
+                    half archOcc = lerp(indirectOcc, max(indirectOcc, lerp(0.38h, 0.52h, isTyre)), 0.55h);
+
                     half ambientLuma = dot(ambientSH, half3(0.2126h, 0.7152h, 0.0722h));
                     half3 diffAmbient = lerp(ambientSH, half3(ambientLuma, ambientLuma, ambientLuma), carPaintMask * 0.65h);
-                    half3 indirectDiffuse = diffuseColor * diffAmbient * indirectOcc;
 
-                    // Lift rider skin (~1.6x + warm street bounce from below) and suit (~1.25x) in shade only; lit side unchanged.
+                    half skyHem = saturate(normalWS.y * 0.50h + 0.55h);
+                    half3 skyColRaw = (_CRSkyHorizonColor.a > 0.5h && _CRSkyTopColor.a > 0.5h)
+                        ? lerp(_CRSkyHorizonColor.rgb, _CRSkyTopColor.rgb, 0.35h)
+                        : ambientSH;
+                    half skyColLuma = dot(skyColRaw, half3(0.2126h, 0.7152h, 0.0722h));
+                    half3 skyFillCol = lerp(skyColRaw, half3(skyColLuma, skyColLuma, skyColLuma), carPaintMask * 0.65h);
+
+                    half groundHem = saturate(0.66h - normalWS.y * 0.58h);
+                    half3 worldGround = (_CRGroundColor.a > 0.5h)
+                        ? clamp(_CRGroundColor.rgb, half3(0.08h, 0.08h, 0.08h), half3(0.55h, 0.52h, 0.48h))
+                        : half3(0.32h, 0.29h, 0.24h);
+                    half groundLuma = dot(worldGround, half3(0.2126h, 0.7152h, 0.0722h));
+                    half3 groundCol = lerp(worldGround, half3(groundLuma, groundLuma, groundLuma), carPaintMask * 0.55h);
+
+                    half shadeGain = lerp(0.38h, 1.0h, shadeMask);
+                    half3 reflectorSky = skyFillCol * ((0.22h + 0.20h * skyHem) * (0.28h + 0.72h * dayGate) * shadeGain);
+                    half3 reflectorGround = groundCol * mainLight.color * (0.46h * groundHem * shadeGain);
+
+                    half3 indirectDiffuse = diffuseColor * (diffAmbient * lerp(1.08h, 1.42h, shadeMask) + reflectorSky + reflectorGround) * archOcc;
+
+                    // Extra face & suit readability when turned away from the sun (front views); lit side unchanged.
                     if (isOwnPhoto && paintMask <= 0.5h && isTyre < 0.5h)
                     {
-                        half shadeMask = 1.0h - saturate(dot(normalWS, mainLight.direction) * mainLight.shadowAttenuation * 1.4h);
                         half suitMask = 1.0h - skinLike;
-                        half shadeBoost = lerp(1.0h, 1.25h, suitMask * shadeMask)
-                                        * lerp(1.0h, 1.38h, skinLike * shadeMask);
-                        half skinShadowOcc = lerp(indirectOcc, max(indirectOcc, 0.72h), skinLike * shadeMask * 0.55h);
-                        indirectDiffuse = diffuseColor * ambientSH * (skinShadowOcc * shadeBoost);
+                        half shadeBoost = lerp(1.0h, 1.15h, suitMask * shadeMask)
+                                        * lerp(1.0h, 1.28h, skinLike * shadeMask);
+                        half skinShadowOcc = lerp(archOcc, max(archOcc, 0.74h), skinLike * shadeMask * 0.60h);
+                        indirectDiffuse = diffuseColor
+                            * (ambientSH * lerp(1.10h, 1.45h, shadeMask) + reflectorSky + reflectorGround)
+                            * (skinShadowOcc * shadeBoost);
 
                         if (skinLike > 0.001h)
                         {
-                            half downBounce = saturate(0.65h - normalWS.y * 0.55h);
-                            half3 warmStreetBounce = half3(0.42h, 0.34h, 0.25h) * mainLight.color;
-                            indirectDiffuse += diffuseColor * warmStreetBounce * (downBounce * 0.24h * shadeMask * skinLike * skinShadowOcc);
-                            indirectDiffuse += albedo * ambientSH * (fresnel4 * 0.08h * skinShadowOcc * skinLike);
+                            half downBounce = saturate(0.68h - normalWS.y * 0.55h);
+                            half3 warmFaceBounce = lerp(groundCol, half3(0.46h, 0.36h, 0.27h), 0.55h) * mainLight.color;
+                            indirectDiffuse += diffuseColor * warmFaceBounce * (downBounce * 0.26h * shadeMask * skinLike * skinShadowOcc);
+                            indirectDiffuse += albedo * skyFillCol * (fresnel4 * 0.12h * skinShadowOcc * skinLike);
                         }
                     }
+
+                    // Weak sky rim light separates shaded vehicle flanks, tyres and rider silhouettes from the road.
+                    half skyRimMask = fresnel4 * saturate(normalWS.y * 0.45h + 0.65h) * lerp(1.0h, 0.65h, isTyre);
+                    half skyRimStr = lerp(0.06h, 0.15h, shadeMask) * (0.30h + 0.70h * dayGate);
+                    half3 skyRimTint = lerp(half3(0.42h, 0.42h, 0.42h), albedo + half3(0.24h, 0.24h, 0.24h), 0.50h);
+                    half3 skyRim = skyColRaw * skyRimTint * (skyRimMask * skyRimStr * archOcc);
 
                     half3 indirectSpec = half3(0.0h, 0.0h, 0.0h);
 
@@ -1025,7 +1096,22 @@ Shader "CartoonRacer/Crafted"
                                              * (isClothOrLeather ? 0.0h : 1.0h)
                                              * (1.0h - saturate(metallic * 3.0h));
 
-                    if (baseSpecMask > 0.01h && metallic > 0.05h)
+                    if (isWater)
+                    {
+                        // Still water: the sky in full from the side, the mud below when looking straight down.
+                        half3 poolDir = reflect(-viewDirWS, normalWS);
+                        poolDir.y = abs(poolDir.y);
+                        half poolFlat = 1.0h - saturate(dot(normalWS, viewDirWS));
+                        half poolFresnel = 0.05h + 0.90h * poolFlat * poolFlat * poolFlat * (0.35h + 0.65h * poolFlat);
+                        directLighting *= 1.0h - poolFresnel;
+                        indirectDiffuse *= 1.0h - poolFresnel;
+                        half3 poolEnv = SampleRealEnv(poolDir, 0.06h, lerp(1.0h, indirectOcc, 0.5h), 1.0h);
+                        // At night the sky is nearly black: the lit windows and signs around are what a puddle shows.
+                        if (_CRHeadPos.w > 0.01)
+                            poolEnv = max(poolEnv, GlossyEnvironmentReflection(poolDir, 0.10h, 1.0h) * (half)saturate(_CRHeadPos.w));
+                        indirectSpec += min(poolEnv * poolFresnel, half3(4.0h, 4.0h, 4.0h));
+                    }
+                    else if (baseSpecMask > 0.01h && metallic > 0.05h)
                     {
                         half3 reflectWS = reflect(-viewDirWS, normalWS);
                         half3 envSample = SampleRealEnv(reflectWS, envRoughness, indirectOcc, 1.5h);
@@ -1065,7 +1151,7 @@ Shader "CartoonRacer/Crafted"
                     }
 
                     half3 emission = albedo * (glow * _GlowStrength);
-                    half3 color = directLighting + indirectDiffuse + indirectSpec + emission;
+                    half3 color = directLighting + indirectDiffuse + indirectSpec + skyRim + emission;
                     color = MixFog(color, fogFactor);
                     return half4(color, 1.0h);
                 #endif
@@ -1165,6 +1251,9 @@ Shader "CartoonRacer/Crafted"
                         LIGHT_LOOP_END
                     }
                 #endif
+
+                    half3 stdHeadLocal = CRHeadAndLocalLightsCrafted(input.positionWS, normalWS);
+                    directLighting += (diffuseColor + albedo * (metallic * 0.35h)) * (stdHeadLocal * directOcc);
 
                     half3 indirectDiffuse = diffuseColor * ambientSH * indirectOcc;
 

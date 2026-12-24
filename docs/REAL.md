@@ -322,3 +322,67 @@ Night has no sun (moonlight). Clear: SunnyMeadow, Beach, Mesa, Sky Meadow, Candy
 
 ## 15. Vehicles and drivers
 All vehicles and riders get `_real` models as in section 5 (buggy, cruiser, pip, roadster, scrambler, riverboat, speedboat, stuntplane, tank; layla, sami, nuri, adam, huda). They are picked up through `RealLook.CraftedVariant` as soon as the files exist. Dirt, wet and wear effects of part 1 must work on, or stay off, every vehicle type without errors: no road dust on boats and planes, spray and wet hull instead.
+
+## 16. Pictures for clouds, smoke and spray (computed by Tools/CraftedArt/real/puffs.py)
+
+- `Resources/CRReal/RealClouds.png` (2048x2048, data, sRGB off). Counted from the top: rows 0 to 2 hold two wide cumulus each (1024x512, flat base at 13 percent of the tile height), row 3 holds four towers (512x512). R = sun light (sun up, to the left and in front), G = sky light, B = light from behind (bright rim), A = cover. Drawn by `CartoonRacer/CloudReal` with the template `CRMats/CR_CloudReal`; `RealClouds.cs` builds the cards of a level.
+- `Resources/CRReal/RealPuffs.png` (1024x1024, 4 by 4 tiles). From the top: rows 0 and 1 eight dust and smoke puffs, row 2 four water splashes (foot at 6 percent above the lower edge), row 3 four loose bursts of drops. RGB = grey shade, A = cover. Shared through `FXTextures.RealPuffs`, used by `RealSmoke`, `WheelFX`, `AmbientWorldFX`.
+- No effect in the real look may be a round soft ball.
+- Lamps: `HeadLights.AddLamp(Vector3 pos, Color colour, float radius)` while a level is built; the 8 nearest are drawn (4 on Balanced).
+- Smoke and steam: `RealSmoke.Plume(Transform parent, Vector3 pos, float height, float width, Color colour, float speed, int seed)`, at most 10 per level.
+
+## 17. Notes on the finished worlds
+
+**Night and lamps.** `NightGlow.shader` draws lamp heads, lit windows and neon tubes: vertex colour times
+`_Glow`, no lighting, very little fog. `LightPools.cs` lays soft pools of light on the ground under lamps and
+neon walls. `HeadLights.AddLamp(pos, colour, radius)` gives the nearest lamps to the ground shader. Neon tubes
+use a white glow material and carry their colour in the vertices; a coloured material would square the colour.
+
+**Clouds.** `FX/RealClouds.cs` builds the clouds of the sky levels from picture cards in one mesh, lit by the
+level's own sun (`CloudReal.shader`). Nothing may reach into the flying lane. The land far below is one drawn
+picture per sky level (`RealBelow_Valley`, `RealBelow_Works`, made by `Tools/CraftedArt/real/below.py`).
+
+**Air.** Spray, dust, smoke and exhaust are drawn without lighting. Every such effect multiplies its colour by
+`FX.RealAir()`, the brightness of the sun and sky with a little of their colour, so it is dark at night.
+
+**Things on the road.** `RealHazardMeshes`: `BrassCoin(theme)`, `ItemBox()`, `CrateLifter(theme)` (a patched
+balloon, or a cargo drone in the factory and the city). They only change the picture; colliders, places and
+timing are those of 1.3.
+
+**Trees.** `RealPlants.AddFullCrown` makes every broad-leaved crown: a dark heart and leaf cards spread evenly
+over an uneven egg. Do not build crowns from separate clumps at branch ends; they look like umbrellas.
+
+**Coast.** `WaterSkyMeshes.BuildRealHeadland` makes the islands of the storm bay. Ask
+`RealHeadlandHeight(variant, x, z)` for the ground height when something stands on one.
+
+**Still water.** Puddles use surface id 200 in TEXCOORD1.z (`RealHazardMeshes.WaterMirror`): `Crafted.shader`
+then mirrors the whole sky from the side and shows the mud when looking straight down. In the night levels
+(`_CRHeadPos.w` > 0) it mirrors the lit city as well. `ObstacleManager.LayOnRoad` bends rim and water to the
+height of the road, so a puddle in a bend is not cut off, and `CutPaint` removes the painted lines inside it.
+The rim takes the colour of the road of that world (`RealHazardMeshes.PuddleRoadColor`), darker where it is wet.
+
+**Waves.** `EvalRealWaterNormals` in `CRWater.shader` uses two wave trains that cross and whose crests wander and
+end. One straight train makes a river look like corduroy.
+
+**Contact shadows.** `FX/ContactShadow.cs` lays a soft dark spot under every tyre or track and a wide faint one
+under the body. The shadow map only shows the shadow the sun throws to the side; without the spots a car
+seems to hover over a bright road.
+
+**No cross shapes.** Nothing in the game may look like a religious sign: a mast has a slanted boom and stays
+instead of a crossbeam, a telegraph pole carries one arm at the very top and an equal one below it, an antenna
+has four short arms, and the chin strap of a helmet is dark leather (a light strap over the light stripe made a
+white cross on the back of every helmet, also in 1.3).
+
+**Level cards.** The menu shows `Resources/UI/Levels/l<nn>_real.jpg` (640x360, real game pictures from the
+driving camera without buttons) when the real look is on, else the 1.3 card `l<nn>.jpg`.
+
+**Sun on dry ground.** `_SunGloss` in `GroundReal.shader` sets how strongly dry ground throws the sun back
+(`RealRoad.SunGlossFor`). The factory yard uses 0.30; with 1 it looks like snow under its cloudy sky.
+
+**Giant power-up.** Fault of 1.3, fixed in both looks: `ForceMode.Acceleration` ignores the inertia of the body,
+so the longer levers of a grown vehicle turned it too hard and a giant tank shook itself up into the sky.
+`CarController.SpringPushPoint` divides the lever by the square of the scale, and the springs grow with the
+vehicle so that its wheels stand on the road. At normal size nothing is different.
+
+**Limits.** At most 1.2 million vertices in the scene of one level on Best (count of all mesh renderers),
+and no level slower than 1.3 on the Light tier, which never shows the real look.

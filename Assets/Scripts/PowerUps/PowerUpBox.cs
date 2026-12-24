@@ -27,6 +27,7 @@ namespace CartoonRacer
         MeshRenderer _underGlowRend;
         Vector3 _underGlowBaseScale = Vector3.one;
         float _growT = 1f;
+        float _glowK = 1f;
         LookTier _builtTier;
         bool _tierReady;
 
@@ -94,15 +95,19 @@ namespace CartoonRacer
             rootGo.transform.localScale = _craftedBaseScale;
             _craftedVisual = rootGo.transform;
 
-            // Glossy rounded golden cube.
-            var cubeGo = Build.MeshObject("Cube", _craftedVisual, PowerUpMeshes.ItemBoxCube(),
-                MatFactory.Solid(new Color(1.00f, 0.77f, 0.14f), 0.92f, 0.18f), false);
+            // Glossy rounded golden cube; in the real look a painted tin box with brass corners.
+            bool real = RealLook.Active;
+            _glowK = real ? 0.35f : 1f;
+            var cubeGo = Build.MeshObject("Cube", _craftedVisual,
+                real ? RealHazardMeshes.ItemBox() : PowerUpMeshes.ItemBoxCube(),
+                real ? RealLook.Surface() : MatFactory.Solid(new Color(1.00f, 0.77f, 0.14f), 0.92f, 0.18f), false);
             var cubeMr = cubeGo.GetComponent<MeshRenderer>();
             if (cubeMr != null) cubeMr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
 
             // Softly glowing question-free star & sparkle-pip emblem on all six faces.
             var emblemGo = Build.MeshObject("Emblems", _craftedVisual, PowerUpMeshes.ItemBoxEmblems(),
-                MatFactory.Glow(new Color(0.56f, 0.96f, 1.00f), 1.85f), false);
+                real ? MatFactory.Glow(new Color(1.00f, 0.90f, 0.62f), 1.05f)
+                     : MatFactory.Glow(new Color(0.56f, 0.96f, 1.00f), 1.85f), false);
             var emblemMr = emblemGo.GetComponent<MeshRenderer>();
             if (emblemMr != null)
             {
@@ -137,7 +142,13 @@ namespace CartoonRacer
             _underGlowBaseScale = new Vector3(glowDiam, 1f, glowDiam);
             glowGo.transform.localScale = _underGlowBaseScale;
             _underGlow = glowGo.transform;
-            PowerUpVFX.SetRendererColor(_underGlowRend, new Color(1.00f, 0.86f, 0.36f, 0.44f));
+            PowerUpVFX.SetRendererColor(_underGlowRend, GlowColor(0.44f));
+        }
+
+        /// <summary>Light under the box: golden, or a faint warm white in the real look.</summary>
+        Color GlowColor(float alpha)
+        {
+            return _glowK < 1f ? new Color(1.00f, 0.70f, 0.48f, alpha * 0.26f) : new Color(1.00f, 0.86f, 0.36f, alpha);
         }
 
         void Update()
@@ -191,7 +202,7 @@ namespace CartoonRacer
                 _underGlow.localScale = _underGlowBaseScale * glowPulse;
                 float camFade = PowerUpVFX.CameraProximityFade(_underGlow.position, 1.4f, 3.0f);
                 float alpha = (0.40f + 0.08f * (1f - bob * 0.5f)) * scaleMul * camFade;
-                PowerUpVFX.SetRendererColor(_underGlowRend, new Color(1.00f, 0.86f, 0.36f, alpha));
+                PowerUpVFX.SetRendererColor(_underGlowRend, GlowColor(alpha));
             }
         }
 

@@ -14,12 +14,15 @@ namespace CartoonRacer
         const int BurstPoolSize = 24;
         const int LandingPoolSize = 8;
         const int CrashPoolSize = 10;
+        const int RealCoinPoolSize = 12;
+        const int RealSparkRingPoolSize = 10;
 
         struct LandingEntry
         {
             public Transform Root;
             public ParticleSystem Ring;
             public ParticleSystem Puffs;
+            public bool IsReal;
         }
 
         struct CrashEntry
@@ -28,6 +31,22 @@ namespace CartoonRacer
             public ParticleSystem Sparks;
             public ParticleSystem Smoke;
             public ParticleSystem Debris;
+            public Transform BouncePlane;
+            public bool IsReal;
+        }
+
+        struct RealCoinEntry
+        {
+            public Transform Root;
+            public ParticleSystem Glints;
+            public ParticleSystem Flash;
+        }
+
+        struct RealSparkRingEntry
+        {
+            public Transform Root;
+            public ParticleSystem Sparks;
+            public ParticleSystem Ring;
         }
 
         static Transform _poolRoot;
@@ -40,6 +59,12 @@ namespace CartoonRacer
         static readonly CrashEntry[] _crashPool = new CrashEntry[CrashPoolSize];
         static int _crashCursor;
 
+        static readonly RealCoinEntry[] _realCoinPool = new RealCoinEntry[RealCoinPoolSize];
+        static int _realCoinCursor;
+
+        static readonly RealSparkRingEntry[] _realSparkRingPool = new RealSparkRingEntry[RealSparkRingPoolSize];
+        static int _realSparkRingCursor;
+
         static readonly ParticleSystem.Burst[] _singleBurst = new ParticleSystem.Burst[1];
 
         static Mesh _quad;
@@ -51,11 +76,18 @@ namespace CartoonRacer
         static AnimationCurve _curveExhaustGrow;
         static AnimationCurve _curveRingExpand;
         static AnimationCurve _curveSparkTaper;
+        static AnimationCurve _curveRealPuffGrow;
+        static AnimationCurve _curveRealFlashExpand;
 
         static Gradient _gradLinearFade;
         static Gradient _gradSoftFade;
         static Gradient _gradRingFade;
         static Gradient _gradSparkFade;
+        static Gradient _gradRealPuffSoft;
+        static Gradient _gradRealJetBlue;
+        static Gradient _gradRealJetWarm;
+        static Gradient _gradRealCoinGlint;
+        static Gradient _gradRealFlash;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics()
@@ -67,6 +99,10 @@ namespace CartoonRacer
             _landingCursor = 0;
             for (int i = 0; i < _crashPool.Length; i++) _crashPool[i] = default(CrashEntry);
             _crashCursor = 0;
+            for (int i = 0; i < _realCoinPool.Length; i++) _realCoinPool[i] = default(RealCoinEntry);
+            _realCoinCursor = 0;
+            for (int i = 0; i < _realSparkRingPool.Length; i++) _realSparkRingPool[i] = default(RealSparkRingEntry);
+            _realSparkRingCursor = 0;
             _quad = null;
             _horizontalQuad = null;
         }
@@ -116,6 +152,17 @@ namespace CartoonRacer
                 new Keyframe(0.65f, 0.70f),
                 new Keyframe(1f, 0.18f));
 
+            // 2.0x steady expansion over life so startSize equals peak size (trivial <= 2.2 m cap).
+            _curveRealPuffGrow = new AnimationCurve(
+                new Keyframe(0.00f, 0.48f, 1.15f, 1.15f),
+                new Keyframe(0.45f, 0.84f, 0.55f, 0.55f),
+                new Keyframe(1.00f, 1.00f, 0.15f, 0.15f));
+
+            _curveRealFlashExpand = new AnimationCurve(
+                new Keyframe(0.00f, 0.35f, 3.4f, 3.4f),
+                new Keyframe(0.45f, 0.90f, 0.6f, 0.6f),
+                new Keyframe(1.00f, 1.00f, 0.0f, 0.0f));
+
             _gradLinearFade = new Gradient();
             _gradLinearFade.SetKeys(
                 new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
@@ -157,6 +204,107 @@ namespace CartoonRacer
                     new GradientAlphaKey(0.90f, 0.55f),
                     new GradientAlphaKey(0f, 1f)
                 });
+
+            _gradRealPuffSoft = new Gradient();
+            _gradRealPuffSoft.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[]
+                {
+                    new GradientAlphaKey(0.00f, 0.00f),
+                    new GradientAlphaKey(1.00f, 0.14f),
+                    new GradientAlphaKey(0.78f, 0.48f),
+                    new GradientAlphaKey(0.24f, 0.80f),
+                    new GradientAlphaKey(0.00f, 1.00f)
+                });
+
+            _gradRealJetBlue = new Gradient();
+            _gradRealJetBlue.SetKeys(
+                new[]
+                {
+                    new GradientColorKey(new Color(0.88f, 0.96f, 1.00f), 0.00f),
+                    new GradientColorKey(new Color(0.46f, 0.82f, 1.00f), 0.34f),
+                    new GradientColorKey(new Color(1.00f, 0.54f, 0.16f), 0.72f),
+                    new GradientColorKey(new Color(0.90f, 0.26f, 0.05f), 1.00f)
+                },
+                new[]
+                {
+                    new GradientAlphaKey(0.96f, 0.00f),
+                    new GradientAlphaKey(0.86f, 0.52f),
+                    new GradientAlphaKey(0.48f, 0.82f),
+                    new GradientAlphaKey(0.00f, 1.00f)
+                });
+
+            _gradRealJetWarm = new Gradient();
+            _gradRealJetWarm.SetKeys(
+                new[]
+                {
+                    new GradientColorKey(new Color(1.00f, 0.96f, 0.80f), 0.00f),
+                    new GradientColorKey(new Color(1.00f, 0.62f, 0.18f), 0.42f),
+                    new GradientColorKey(new Color(0.92f, 0.28f, 0.08f), 0.80f),
+                    new GradientColorKey(new Color(0.55f, 0.12f, 0.04f), 1.00f)
+                },
+                new[]
+                {
+                    new GradientAlphaKey(0.95f, 0.00f),
+                    new GradientAlphaKey(0.82f, 0.52f),
+                    new GradientAlphaKey(0.00f, 1.00f)
+                });
+
+            _gradRealCoinGlint = new Gradient();
+            _gradRealCoinGlint.SetKeys(
+                new[]
+                {
+                    new GradientColorKey(new Color(1.00f, 0.98f, 0.82f), 0.00f),
+                    new GradientColorKey(new Color(1.00f, 0.84f, 0.26f), 0.40f),
+                    new GradientColorKey(new Color(0.92f, 0.62f, 0.10f), 1.00f)
+                },
+                new[]
+                {
+                    new GradientAlphaKey(0.00f, 0.00f),
+                    new GradientAlphaKey(1.00f, 0.10f),
+                    new GradientAlphaKey(0.80f, 0.62f),
+                    new GradientAlphaKey(0.00f, 1.00f)
+                });
+
+            _gradRealFlash = new Gradient();
+            _gradRealFlash.SetKeys(
+                new[]
+                {
+                    new GradientColorKey(new Color(1.00f, 0.96f, 0.78f), 0.00f),
+                    new GradientColorKey(new Color(1.00f, 0.82f, 0.30f), 1.00f)
+                },
+                new[]
+                {
+                    new GradientAlphaKey(0.68f, 0.00f),
+                    new GradientAlphaKey(0.36f, 0.38f),
+                    new GradientAlphaKey(0.00f, 1.00f)
+                });
+        }
+
+        /// <summary>
+        /// Configures a 4x4 static-tile texture sheet selecting a random frame in
+        /// [<paramref name="minTile"/>, <paramref name="maxTile"/>] from <see cref="FXTextures.RealPuffs"/>.
+        /// Disables the module cleanly if the atlas fell back to 1x1 <see cref="FXTextures.SoftPuff"/>.
+        /// </summary>
+        internal static void ConfigureRealPuffsSheet(ParticleSystem ps, int minTile, int maxTile)
+        {
+            if (ps == null) return;
+            var sheet = ps.textureSheetAnimation;
+            if (!FXTextures.HasRealPuffs)
+            {
+                sheet.enabled = false;
+                return;
+            }
+            int loTile = Mathf.Clamp(minTile, 0, 15);
+            int hiTile = Mathf.Clamp(maxTile, loTile, 15);
+            sheet.enabled = true;
+            sheet.mode = ParticleSystemAnimationMode.Grid;
+            sheet.numTilesX = 4;
+            sheet.numTilesY = 4;
+            sheet.animation = ParticleSystemAnimationType.WholeSheet;
+            sheet.cycleCount = 1;
+            sheet.frameOverTime = new ParticleSystem.MinMaxCurve(0f);
+            sheet.startFrame = new ParticleSystem.MinMaxCurve((loTile + 0.02f) / 16f, (hiTile + 0.98f) / 16f);
         }
 
         static Transform EnsurePoolRoot()
@@ -204,17 +352,29 @@ namespace CartoonRacer
             float safeSize = Mathf.Max(0.02f, startSize);
             float safeLife = Mathf.Max(0.05f, lifetime);
             bool light = IsClassic;
+            bool real = !light && RealLook.Active;
 
             var main = ps.main;
             main.loop = loop;
             main.duration = loop ? 2f : Mathf.Max(0.25f, safeLife);
             main.startLifetime = new ParticleSystem.MinMaxCurve(safeLife * 0.78f, safeLife * 1.18f);
             main.startSpeed = new ParticleSystem.MinMaxCurve(startSpeed * 0.65f, startSpeed * 1.25f);
-            main.startSize = new ParticleSystem.MinMaxCurve(safeSize * 1.05f, safeSize * 1.50f);
+            if (real)
+            {
+                float loSz = Mathf.Clamp(safeSize * 1.15f, 0.32f, 1.75f);
+                float hiSz = Mathf.Clamp(safeSize * 1.75f, loSz + 0.08f, 2.18f);
+                main.startSize = new ParticleSystem.MinMaxCurve(loSz, hiSz);
+                float realAlpha = Mathf.Clamp(color.a < 0.99f ? color.a * 0.36f : 0.22f, 0.10f, 0.28f);
+                main.startColor = MakeColorVariation(new Color(color.r, color.g, color.b, realAlpha), 0.12f, 0.14f, realAlpha);
+            }
+            else
+            {
+                main.startSize = new ParticleSystem.MinMaxCurve(safeSize * 1.05f, safeSize * 1.50f);
+                main.startColor = MakeColorVariation(color, 0.14f, 0.18f, 0.90f);
+            }
             main.startRotation3D = false;
             main.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
-            main.startColor = MakeColorVariation(color, 0.14f, 0.18f, 0.90f);
-            main.gravityModifier = gravity <= 0f ? 0.35f : gravity;
+            main.gravityModifier = gravity <= 0f ? (real ? 0.18f : 0.35f) : gravity;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.playOnAwake = false;
             main.maxParticles = light ? 28 : (IsBest ? 120 : 64);
@@ -231,27 +391,41 @@ namespace CartoonRacer
 
             var sizeOverLife = ps.sizeOverLifetime;
             sizeOverLife.enabled = true;
-            sizeOverLife.size = new ParticleSystem.MinMaxCurve(1f, _curveGrowFade);
+            sizeOverLife.size = new ParticleSystem.MinMaxCurve(1f, real ? _curveRealPuffGrow : _curveGrowFade);
 
             var colorOverLife = ps.colorOverLifetime;
             colorOverLife.enabled = true;
-            colorOverLife.color = new ParticleSystem.MinMaxGradient(_gradSoftFade);
+            colorOverLife.color = new ParticleSystem.MinMaxGradient(real ? _gradRealPuffSoft : _gradSoftFade);
 
             var rotOverLife = ps.rotationOverLifetime;
             rotOverLife.enabled = true;
-            rotOverLife.z = new ParticleSystem.MinMaxCurve(-2.2f, 2.2f);
+            rotOverLife.z = real
+                ? new ParticleSystem.MinMaxCurve(-0.55f, 0.55f)
+                : new ParticleSystem.MinMaxCurve(-2.2f, 2.2f);
 
             var limitVel = ps.limitVelocityOverLifetime;
             limitVel.enabled = gravity < 0.5f;
-            limitVel.drag = 1.8f;
+            limitVel.drag = real ? 2.2f : 1.8f;
             limitVel.multiplyDragByParticleSize = false;
             limitVel.multiplyDragByParticleVelocity = false;
 
             var renderer = ps.GetComponent<ParticleSystemRenderer>();
-            renderer.sharedMaterial = MatFactory.ParticleAlpha(FXTextures.SoftPuff);
+            if (real)
+            {
+                ConfigureRealPuffsSheet(ps, 0, 7);
+                renderer.sharedMaterial = MatFactory.TransparentSurface(
+                    FXTextures.RealPuffs, Color.white, false, false, 0, 3.0f, 5.2f);
+                renderer.maxParticleSize = 0.20f;
+            }
+            else
+            {
+                var sheet = ps.textureSheetAnimation;
+                sheet.enabled = false;
+                renderer.sharedMaterial = MatFactory.ParticleAlpha(FXTextures.SoftPuff);
+                renderer.maxParticleSize = 0.15f;
+            }
             renderer.renderMode = ParticleSystemRenderMode.Billboard;
             renderer.alignment = ParticleSystemRenderSpace.View;
-            renderer.maxParticleSize = 0.15f;
             renderer.shadowCastingMode = ShadowCastingMode.Off;
             renderer.receiveShadows = false;
         }
@@ -261,6 +435,19 @@ namespace CartoonRacer
                                            float speed, float size, float lifetime, float gravity = 0f)
         {
             EnsureCurves();
+
+            if (!IsClassic && RealLook.Active)
+            {
+                // Coin pick-up: 6 to 9 small gold glint streaks (0.10..0.25 m) and one soft short flash, no balls.
+                if (count <= 18 && size <= 0.42f && color.r > 0.88f && color.g > 0.68f && color.b < 0.38f)
+                    return PlayRealCoinBurst(position, color);
+
+                // Bright power-up / item box / boost bursts: fine sparks + light shock ring, no round balls.
+                float cMax = Mathf.Max(color.r, Mathf.Max(color.g, color.b));
+                float cMin = Mathf.Min(color.r, Mathf.Min(color.g, color.b));
+                if (cMax > 0.88f && (cMax - cMin) > 0.38f && gravity <= 0.25f)
+                    return PlayRealSparkRingBurst(position, color, count, speed, lifetime);
+            }
 
             ParticleSystem ps = AcquireBurstSlot();
             Transform root = EnsurePoolRoot();
@@ -297,6 +484,293 @@ namespace CartoonRacer
 
             ps.Play();
             return ps;
+        }
+
+        static ParticleSystem PlayRealCoinBurst(Vector3 position, Color goldColor)
+        {
+            RealCoinEntry entry = AcquireRealCoinSlot();
+            entry.Root.position = position;
+            entry.Root.rotation = Quaternion.identity;
+
+            entry.Glints.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            entry.Flash.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+            int glintCount = Random.Range(6, 10); // strictly 6 to 9 small gold glints
+            var gMain = entry.Glints.main;
+            gMain.startColor = new ParticleSystem.MinMaxGradient(
+                Color.Lerp(goldColor, Color.white, 0.45f), goldColor);
+            var gEm = entry.Glints.emission;
+            _singleBurst[0] = new ParticleSystem.Burst(0f, (short)glintCount);
+            gEm.SetBursts(_singleBurst);
+
+            var fMain = entry.Flash.main;
+            Color flashCol = Color.Lerp(goldColor, Color.white, 0.55f);
+            flashCol.a = 0.62f;
+            fMain.startColor = flashCol;
+            var fEm = entry.Flash.emission;
+            _singleBurst[0] = new ParticleSystem.Burst(0f, 1);
+            fEm.SetBursts(_singleBurst);
+
+            entry.Glints.Play();
+            entry.Flash.Play();
+            return entry.Glints;
+        }
+
+        static RealCoinEntry AcquireRealCoinSlot()
+        {
+            for (int n = 0; n < _realCoinPool.Length; n++)
+            {
+                int idx = (_realCoinCursor + n) % _realCoinPool.Length;
+                if (_realCoinPool[idx].Root == null || _realCoinPool[idx].Glints == null || _realCoinPool[idx].Flash == null)
+                {
+                    _realCoinPool[idx] = CreateRealCoinEntry();
+                    _realCoinCursor = (idx + 1) % _realCoinPool.Length;
+                    return _realCoinPool[idx];
+                }
+                if (!_realCoinPool[idx].Glints.IsAlive(true) && !_realCoinPool[idx].Flash.IsAlive(true))
+                {
+                    _realCoinCursor = (idx + 1) % _realCoinPool.Length;
+                    return _realCoinPool[idx];
+                }
+            }
+            int rec = _realCoinCursor;
+            _realCoinCursor = (_realCoinCursor + 1) % _realCoinPool.Length;
+            if (_realCoinPool[rec].Root == null) _realCoinPool[rec] = CreateRealCoinEntry();
+            return _realCoinPool[rec];
+        }
+
+        static RealCoinEntry CreateRealCoinEntry()
+        {
+            var rootGo = new GameObject("FX_RealCoin_Pooled");
+            rootGo.transform.SetParent(EnsurePoolRoot(), false);
+
+            // 6..9 small gold stretched glints (0.10..0.25 m streaks).
+            var glints = CreatePooledPS("Glints", rootGo.transform);
+            var gMain = glints.main;
+            gMain.loop = false;
+            gMain.duration = 0.36f;
+            gMain.startLifetime = new ParticleSystem.MinMaxCurve(0.16f, 0.30f);
+            gMain.startSpeed = new ParticleSystem.MinMaxCurve(2.2f, 4.8f);
+            gMain.startSize = new ParticleSystem.MinMaxCurve(0.055f, 0.11f);
+            gMain.gravityModifier = 0.85f;
+            gMain.simulationSpace = ParticleSystemSimulationSpace.World;
+            gMain.playOnAwake = false;
+            gMain.maxParticles = 12;
+
+            var gEm = glints.emission;
+            gEm.enabled = true;
+            gEm.rateOverTime = 0f;
+
+            var gShape = glints.shape;
+            gShape.enabled = true;
+            gShape.shapeType = ParticleSystemShapeType.Sphere;
+            gShape.radius = 0.16f;
+
+            var gSize = glints.sizeOverLifetime;
+            gSize.enabled = true;
+            gSize.size = new ParticleSystem.MinMaxCurve(1f, _curveSparkTaper);
+
+            var gCol = glints.colorOverLifetime;
+            gCol.enabled = true;
+            gCol.color = new ParticleSystem.MinMaxGradient(_gradRealCoinGlint);
+
+            var gDrag = glints.limitVelocityOverLifetime;
+            gDrag.enabled = true;
+            gDrag.drag = 3.2f;
+            gDrag.multiplyDragByParticleSize = false;
+            gDrag.multiplyDragByParticleVelocity = false;
+
+            var gRend = glints.GetComponent<ParticleSystemRenderer>();
+            gRend.sharedMaterial = MatFactory.ParticleAdditive(FXTextures.SparkStreak, Color.white, 6);
+            gRend.renderMode = ParticleSystemRenderMode.Stretch;
+            gRend.cameraVelocityScale = 0f;
+            gRend.velocityScale = 0.032f;
+            gRend.lengthScale = 1.65f;
+            gRend.maxParticleSize = 0.06f;
+            gRend.shadowCastingMode = ShadowCastingMode.Off;
+            gRend.receiveShadows = false;
+
+            // One soft short expanding glint ring flash (no round ball).
+            var flash = CreatePooledPS("Flash", rootGo.transform);
+            var fMain = flash.main;
+            fMain.loop = false;
+            fMain.duration = 0.22f;
+            fMain.startLifetime = 0.16f;
+            fMain.startSpeed = 0f;
+            fMain.startSize = 0.72f;
+            fMain.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            fMain.simulationSpace = ParticleSystemSimulationSpace.World;
+            fMain.playOnAwake = false;
+            fMain.maxParticles = 2;
+
+            var fEm = flash.emission;
+            fEm.enabled = true;
+            fEm.rateOverTime = 0f;
+
+            var fShape = flash.shape;
+            fShape.enabled = false;
+
+            var fSize = flash.sizeOverLifetime;
+            fSize.enabled = true;
+            fSize.size = new ParticleSystem.MinMaxCurve(1f, _curveRealFlashExpand);
+
+            var fCol = flash.colorOverLifetime;
+            fCol.enabled = true;
+            fCol.color = new ParticleSystem.MinMaxGradient(_gradRealFlash);
+
+            var fRend = flash.GetComponent<ParticleSystemRenderer>();
+            fRend.sharedMaterial = MatFactory.TransparentSurface(FXTextures.SoftRing, Color.white, true, true, 5, 1.6f, 3.2f);
+            fRend.renderMode = ParticleSystemRenderMode.Billboard;
+            fRend.alignment = ParticleSystemRenderSpace.View;
+            fRend.maxParticleSize = 0.08f;
+            fRend.shadowCastingMode = ShadowCastingMode.Off;
+            fRend.receiveShadows = false;
+
+            return new RealCoinEntry { Root = rootGo.transform, Glints = glints, Flash = flash };
+        }
+
+        static ParticleSystem PlayRealSparkRingBurst(Vector3 position, Color tint, int count, float speed, float lifetime)
+        {
+            RealSparkRingEntry entry = AcquireRealSparkRingSlot();
+            entry.Root.position = position;
+            entry.Root.rotation = Quaternion.identity;
+
+            entry.Sparks.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            entry.Ring.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+            int sparkCount = Mathf.Clamp(Mathf.RoundToInt(count * (IsBest ? 0.85f : 0.60f)), 8, IsBest ? 20 : 14);
+            float safeLife = Mathf.Clamp(lifetime, 0.18f, 0.48f);
+
+            var spMain = entry.Sparks.main;
+            spMain.startLifetime = new ParticleSystem.MinMaxCurve(safeLife * 0.55f, safeLife);
+            spMain.startSpeed = new ParticleSystem.MinMaxCurve(Mathf.Max(2.8f, speed * 0.55f), Mathf.Max(5.8f, speed * 1.15f));
+            spMain.startColor = new ParticleSystem.MinMaxGradient(
+                Color.Lerp(tint, Color.white, 0.62f), tint);
+            var spEm = entry.Sparks.emission;
+            _singleBurst[0] = new ParticleSystem.Burst(0f, (short)sparkCount);
+            spEm.SetBursts(_singleBurst);
+
+            var rMain = entry.Ring.main;
+            Color ringCol = Color.Lerp(tint, Color.white, 0.30f);
+            ringCol.a = 0.50f;
+            rMain.startColor = ringCol;
+            rMain.startSize = IsBest ? 2.5f : 2.1f;
+            rMain.startLifetime = 0.28f;
+            var rEm = entry.Ring.emission;
+            _singleBurst[0] = new ParticleSystem.Burst(0f, 1);
+            rEm.SetBursts(_singleBurst);
+
+            entry.Sparks.Play();
+            entry.Ring.Play();
+            return entry.Sparks;
+        }
+
+        static RealSparkRingEntry AcquireRealSparkRingSlot()
+        {
+            for (int n = 0; n < _realSparkRingPool.Length; n++)
+            {
+                int idx = (_realSparkRingCursor + n) % _realSparkRingPool.Length;
+                if (_realSparkRingPool[idx].Root == null || _realSparkRingPool[idx].Sparks == null || _realSparkRingPool[idx].Ring == null)
+                {
+                    _realSparkRingPool[idx] = CreateRealSparkRingEntry();
+                    _realSparkRingCursor = (idx + 1) % _realSparkRingPool.Length;
+                    return _realSparkRingPool[idx];
+                }
+                if (!_realSparkRingPool[idx].Sparks.IsAlive(true) && !_realSparkRingPool[idx].Ring.IsAlive(true))
+                {
+                    _realSparkRingCursor = (idx + 1) % _realSparkRingPool.Length;
+                    return _realSparkRingPool[idx];
+                }
+            }
+            int rec = _realSparkRingCursor;
+            _realSparkRingCursor = (_realSparkRingCursor + 1) % _realSparkRingPool.Length;
+            if (_realSparkRingPool[rec].Root == null) _realSparkRingPool[rec] = CreateRealSparkRingEntry();
+            return _realSparkRingPool[rec];
+        }
+
+        static RealSparkRingEntry CreateRealSparkRingEntry()
+        {
+            var rootGo = new GameObject("FX_RealSparkRing_Pooled");
+            rootGo.transform.SetParent(EnsurePoolRoot(), false);
+
+            var sparks = CreatePooledPS("FineSparks", rootGo.transform);
+            var spMain = sparks.main;
+            spMain.loop = false;
+            spMain.duration = 0.50f;
+            spMain.startLifetime = new ParticleSystem.MinMaxCurve(0.20f, 0.42f);
+            spMain.startSpeed = new ParticleSystem.MinMaxCurve(3.5f, 7.5f);
+            spMain.startSize = new ParticleSystem.MinMaxCurve(0.055f, 0.115f);
+            spMain.gravityModifier = 1.95f;
+            spMain.simulationSpace = ParticleSystemSimulationSpace.World;
+            spMain.playOnAwake = false;
+            spMain.maxParticles = 24;
+
+            var spEm = sparks.emission;
+            spEm.enabled = true;
+            spEm.rateOverTime = 0f;
+
+            var spShape = sparks.shape;
+            spShape.enabled = true;
+            spShape.shapeType = ParticleSystemShapeType.Sphere;
+            spShape.radius = 0.24f;
+
+            var spSize = sparks.sizeOverLifetime;
+            spSize.enabled = true;
+            spSize.size = new ParticleSystem.MinMaxCurve(1f, _curveSparkTaper);
+
+            var spCol = sparks.colorOverLifetime;
+            spCol.enabled = true;
+            spCol.color = new ParticleSystem.MinMaxGradient(_gradLinearFade);
+
+            var spRend = sparks.GetComponent<ParticleSystemRenderer>();
+            spRend.sharedMaterial = MatFactory.ParticleAdditive(FXTextures.SparkStreak, Color.white, 6);
+            spRend.renderMode = ParticleSystemRenderMode.Stretch;
+            spRend.cameraVelocityScale = 0f;
+            spRend.velocityScale = 0.042f;
+            spRend.lengthScale = 2.0f;
+            spRend.maxParticleSize = 0.07f;
+            spRend.shadowCastingMode = ShadowCastingMode.Off;
+            spRend.receiveShadows = false;
+
+            var ring = CreatePooledPS("ShockRing", rootGo.transform);
+            var rMain = ring.main;
+            rMain.loop = false;
+            rMain.duration = 0.36f;
+            rMain.startSpeed = 0f;
+            rMain.startLifetime = 0.28f;
+            rMain.startSize = 2.4f;
+            rMain.startRotation3D = true;
+            rMain.startRotationX = 0f;
+            rMain.startRotationY = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            rMain.startRotationZ = 0f;
+            rMain.simulationSpace = ParticleSystemSimulationSpace.Local;
+            rMain.playOnAwake = false;
+            rMain.maxParticles = 2;
+
+            var rEm = ring.emission;
+            rEm.enabled = true;
+            rEm.rateOverTime = 0f;
+
+            var rShape = ring.shape;
+            rShape.enabled = false;
+
+            var rSize = ring.sizeOverLifetime;
+            rSize.enabled = true;
+            rSize.size = new ParticleSystem.MinMaxCurve(1f, _curveRingExpand);
+
+            var rCol = ring.colorOverLifetime;
+            rCol.enabled = true;
+            rCol.color = new ParticleSystem.MinMaxGradient(_gradRingFade);
+
+            var rRend = ring.GetComponent<ParticleSystemRenderer>();
+            rRend.sharedMaterial = MatFactory.TransparentSurface(FXTextures.SoftRing, Color.white, true, true, 4, 2.0f, 3.8f);
+            rRend.renderMode = ParticleSystemRenderMode.Mesh;
+            rRend.mesh = HorizontalQuadMesh();
+            rRend.alignment = ParticleSystemRenderSpace.Local;
+            rRend.shadowCastingMode = ShadowCastingMode.Off;
+            rRend.receiveShadows = false;
+
+            return new RealSparkRingEntry { Root = rootGo.transform, Sparks = sparks, Ring = ring };
         }
 
         static ParticleSystem AcquireBurstSlot()
@@ -336,7 +810,15 @@ namespace CartoonRacer
             }
 
             EnsureCurves();
-            LandingEntry entry = AcquireLandingSlot();
+            int slot = AcquireLandingSlotIndex();
+            LandingEntry entry = _landingPool[slot];
+            bool real = RealLook.Active;
+            if (entry.IsReal != real)
+            {
+                ConfigureLandingVisualMode(ref entry, real);
+                _landingPool[slot] = entry;
+            }
+
             Vector3 safeNormal = normal.sqrMagnitude > 0.01f ? normal.normalized : Vector3.up;
 
             entry.Root.position = position + safeNormal * 0.07f;
@@ -351,9 +833,9 @@ namespace CartoonRacer
             // Ground-hugging expanding ring.
             var ringMain = entry.Ring.main;
             Color ringCol = Palette.Lighter(dustColor, 0.12f);
-            ringCol.a = 0.82f;
+            ringCol.a = real ? 0.36f : 0.82f;
             ringMain.startColor = ringCol;
-            ringMain.startSize = best ? 5.2f : 4.4f;
+            ringMain.startSize = real ? (best ? 4.2f : 3.6f) : (best ? 5.2f : 4.4f);
             ringMain.startLifetime = best ? 0.48f : 0.40f;
 
             var ringEm = entry.Ring.emission;
@@ -362,21 +844,62 @@ namespace CartoonRacer
 
             // Outward-rolling soft dust puffs hugging the ground plane.
             var puffMain = entry.Puffs.main;
-            puffMain.startColor = MakeColorVariation(dustColor, 0.16f, 0.16f, 0.70f);
-            puffMain.startLifetime = new ParticleSystem.MinMaxCurve(0.50f, best ? 0.72f : 0.60f);
-            puffMain.startSpeed = new ParticleSystem.MinMaxCurve(2.2f, best ? 4.2f : 3.4f);
-            puffMain.startSize = new ParticleSystem.MinMaxCurve(0.42f, best ? 0.78f : 0.66f);
-            puffMain.maxParticles = best ? 24 : 14;
+            if (real)
+            {
+                Color realCol = new Color(dustColor.r, dustColor.g, dustColor.b, 0.20f);
+                puffMain.startColor = MakeColorVariation(realCol, 0.12f, 0.12f, 0.20f);
+                puffMain.startLifetime = new ParticleSystem.MinMaxCurve(0.60f, best ? 0.95f : 0.78f);
+                puffMain.startSpeed = new ParticleSystem.MinMaxCurve(2.0f, best ? 3.8f : 3.0f);
+                puffMain.startSize = new ParticleSystem.MinMaxCurve(0.95f, best ? 1.85f : 1.55f);
+                puffMain.maxParticles = best ? 28 : 18;
+            }
+            else
+            {
+                puffMain.startColor = MakeColorVariation(dustColor, 0.16f, 0.16f, 0.70f);
+                puffMain.startLifetime = new ParticleSystem.MinMaxCurve(0.50f, best ? 0.72f : 0.60f);
+                puffMain.startSpeed = new ParticleSystem.MinMaxCurve(2.2f, best ? 4.2f : 3.4f);
+                puffMain.startSize = new ParticleSystem.MinMaxCurve(0.42f, best ? 0.78f : 0.66f);
+                puffMain.maxParticles = best ? 24 : 14;
+            }
 
             var puffEm = entry.Puffs.emission;
-            _singleBurst[0] = new ParticleSystem.Burst(0f, (short)(best ? 20 : 12));
+            _singleBurst[0] = new ParticleSystem.Burst(0f, (short)(real ? (best ? 22 : 14) : (best ? 20 : 12)));
             puffEm.SetBursts(_singleBurst);
 
             entry.Ring.Play();
             entry.Puffs.Play();
         }
 
-        static LandingEntry AcquireLandingSlot()
+        static void ConfigureLandingVisualMode(ref LandingEntry entry, bool real)
+        {
+            entry.IsReal = real;
+            var pSize = entry.Puffs.sizeOverLifetime;
+            pSize.size = new ParticleSystem.MinMaxCurve(1f, real ? _curveRealPuffGrow : _curveGrowFade);
+            var pCol = entry.Puffs.colorOverLifetime;
+            pCol.color = new ParticleSystem.MinMaxGradient(real ? _gradRealPuffSoft : _gradSoftFade);
+            var pRot = entry.Puffs.rotationOverLifetime;
+            pRot.z = real ? new ParticleSystem.MinMaxCurve(-0.55f, 0.55f) : new ParticleSystem.MinMaxCurve(-2.5f, 2.5f);
+            var pRend = entry.Puffs.GetComponent<ParticleSystemRenderer>();
+            if (real)
+            {
+                ConfigureRealPuffsSheet(entry.Puffs, 0, 7);
+                pRend.sharedMaterial = MatFactory.TransparentSurface(FXTextures.RealPuffs, Color.white, false, false, 0, 3.0f, 5.2f);
+                pRend.maxParticleSize = 0.20f;
+            }
+            else
+            {
+                var sh = entry.Puffs.textureSheetAnimation;
+                sh.enabled = false;
+                pRend.sharedMaterial = MatFactory.ParticleAlpha(FXTextures.SoftPuff);
+                pRend.maxParticleSize = 0.15f;
+            }
+            var rRend = entry.Ring.GetComponent<ParticleSystemRenderer>();
+            rRend.sharedMaterial = real
+                ? MatFactory.TransparentSurface(FXTextures.SoftRing, Color.white, false, true, -2, 2.5f, 4.5f)
+                : MatFactory.ParticleAlpha(FXTextures.SoftRing, Color.white, -2);
+        }
+
+        static int AcquireLandingSlotIndex()
         {
             for (int n = 0; n < _landingPool.Length; n++)
             {
@@ -385,12 +908,12 @@ namespace CartoonRacer
                 {
                     _landingPool[idx] = CreateLandingEntry();
                     _landingCursor = (idx + 1) % _landingPool.Length;
-                    return _landingPool[idx];
+                    return idx;
                 }
                 if (!_landingPool[idx].Ring.IsAlive(true) && !_landingPool[idx].Puffs.IsAlive(true))
                 {
                     _landingCursor = (idx + 1) % _landingPool.Length;
-                    return _landingPool[idx];
+                    return idx;
                 }
             }
 
@@ -398,7 +921,7 @@ namespace CartoonRacer
             _landingCursor = (_landingCursor + 1) % _landingPool.Length;
             if (_landingPool[recycle].Root == null)
                 _landingPool[recycle] = CreateLandingEntry();
-            return _landingPool[recycle];
+            return recycle;
         }
 
         static LandingEntry CreateLandingEntry()
@@ -520,7 +1043,15 @@ namespace CartoonRacer
             }
 
             EnsureCurves();
-            CrashEntry entry = AcquireCrashSlot();
+            int slot = AcquireCrashSlotIndex();
+            CrashEntry entry = _crashPool[slot];
+            bool real = RealLook.Active;
+            if (entry.IsReal != real)
+            {
+                ConfigureCrashVisualMode(ref entry, real);
+                _crashPool[slot] = entry;
+            }
+
             float s = Mathf.Clamp(strength, 0.2f, 1f);
             bool best = IsBest;
 
@@ -532,32 +1063,51 @@ namespace CartoonRacer
             entry.Smoke.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             entry.Debris.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
 
-            // 1. Stretched arcing sparks.
+            // 1. Stretched arcing sparks (thin, bright, bouncing in real look).
             var spMain = entry.Sparks.main;
-            spMain.startColor = new ParticleSystem.MinMaxGradient(Palette.Lighter(sparkColor, 0.55f), sparkColor);
+            spMain.startColor = new ParticleSystem.MinMaxGradient(Palette.Lighter(sparkColor, 0.65f), sparkColor);
             spMain.startSpeed = new ParticleSystem.MinMaxCurve(4.5f + s * 2.5f, 7.5f + s * 4.5f);
-            spMain.startSize = new ParticleSystem.MinMaxCurve(0.14f, 0.24f + s * 0.08f);
+            spMain.startSize = real
+                ? new ParticleSystem.MinMaxCurve(0.05f, 0.095f + s * 0.03f)
+                : new ParticleSystem.MinMaxCurve(0.14f, 0.24f + s * 0.08f);
             spMain.maxParticles = best ? 30 : 18;
             int sparkCount = Mathf.RoundToInt(Mathf.Lerp(best ? 12f : 8f, best ? 26f : 16f, s));
             var spEm = entry.Sparks.emission;
             _singleBurst[0] = new ParticleSystem.Burst(0f, (short)sparkCount);
             spEm.SetBursts(_singleBurst);
 
-            // 2. Small smoky debris puff.
+            // 2. Small smoky debris puff (RealPuffs tiles 0..7 in real look).
             var smMain = entry.Smoke.main;
-            smMain.startColor = MakeColorVariation(debrisColor, 0.18f, 0.16f, 0.65f);
-            smMain.startSize = new ParticleSystem.MinMaxCurve(0.36f, 0.60f + s * 0.24f);
-            smMain.startSpeed = new ParticleSystem.MinMaxCurve(1.4f, 3.0f + s * 1.2f);
+            if (real)
+            {
+                // Dust and smoke are grey, whatever colour the car is painted.
+                Color air = RealAir();
+                float lum = debrisColor.r * 0.30f + debrisColor.g * 0.59f + debrisColor.b * 0.11f;
+                Color smCol = Color.Lerp(new Color(0.62f, 0.60f, 0.57f), new Color(lum, lum, lum), 0.25f) * air;
+                smCol.a = 0.22f;
+                smMain.startColor = MakeColorVariation(smCol, 0.14f, 0.14f, 0.22f);
+                smMain.startSize = new ParticleSystem.MinMaxCurve(0.70f, 1.25f + s * 0.45f);
+                smMain.startSpeed = new ParticleSystem.MinMaxCurve(1.4f, 2.8f + s * 1.1f);
+            }
+            else
+            {
+                smMain.startColor = MakeColorVariation(debrisColor, 0.18f, 0.16f, 0.65f);
+                smMain.startSize = new ParticleSystem.MinMaxCurve(0.36f, 0.60f + s * 0.24f);
+                smMain.startSpeed = new ParticleSystem.MinMaxCurve(1.4f, 3.0f + s * 1.2f);
+            }
             smMain.maxParticles = best ? 16 : 10;
             int smokeCount = Mathf.RoundToInt(Mathf.Lerp(best ? 7f : 5f, best ? 13f : 8f, s));
             var smEm = entry.Smoke.emission;
             _singleBurst[0] = new ParticleSystem.Burst(0f, (short)smokeCount);
             smEm.SetBursts(_singleBurst);
 
-            // 3. Tumbling grit/debris bits.
+            // 3. Tumbling grit/debris bits (3..8 cm clumps in real look).
             var dbMain = entry.Debris.main;
             dbMain.startColor = MakeColorVariation(Palette.Darker(debrisColor, 0.35f), 0.20f, 0.18f, 0.90f);
             dbMain.startSpeed = new ParticleSystem.MinMaxCurve(3.0f, 6.0f + s * 2.5f);
+            dbMain.startSize = real
+                ? new ParticleSystem.MinMaxCurve(0.035f, 0.080f)
+                : new ParticleSystem.MinMaxCurve(0.14f, 0.24f);
             dbMain.maxParticles = best ? 12 : 6;
             int debrisCount = Mathf.RoundToInt(Mathf.Lerp(best ? 5f : 3f, best ? 10f : 6f, s));
             var dbEm = entry.Debris.emission;
@@ -569,7 +1119,41 @@ namespace CartoonRacer
             entry.Debris.Play();
         }
 
-        static CrashEntry AcquireCrashSlot()
+        static void ConfigureCrashVisualMode(ref CrashEntry entry, bool real)
+        {
+            entry.IsReal = real;
+            var spMain = entry.Sparks.main;
+            spMain.gravityModifier = real ? 3.2f : 2.6f;
+            var spColl = entry.Sparks.collision;
+            spColl.enabled = real && entry.BouncePlane != null;
+            var spRend = entry.Sparks.GetComponent<ParticleSystemRenderer>();
+            spRend.velocityScale = real ? 0.045f : 0.08f;
+            spRend.lengthScale = real ? 1.85f : 2.4f;
+            spRend.maxParticleSize = real ? 0.07f : 0.12f;
+
+            var smSize = entry.Smoke.sizeOverLifetime;
+            smSize.size = new ParticleSystem.MinMaxCurve(1f, real ? _curveRealPuffGrow : _curveGrowFade);
+            var smCol = entry.Smoke.colorOverLifetime;
+            smCol.color = new ParticleSystem.MinMaxGradient(real ? _gradRealPuffSoft : _gradSoftFade);
+            var smRot = entry.Smoke.rotationOverLifetime;
+            smRot.z = real ? new ParticleSystem.MinMaxCurve(-0.55f, 0.55f) : new ParticleSystem.MinMaxCurve(-2.4f, 2.4f);
+            var smRend = entry.Smoke.GetComponent<ParticleSystemRenderer>();
+            if (real)
+            {
+                ConfigureRealPuffsSheet(entry.Smoke, 0, 7);
+                smRend.sharedMaterial = MatFactory.TransparentSurface(FXTextures.RealPuffs, Color.white, false, false, 0, 3.0f, 5.2f);
+                smRend.maxParticleSize = 0.18f;
+            }
+            else
+            {
+                var sh = entry.Smoke.textureSheetAnimation;
+                sh.enabled = false;
+                smRend.sharedMaterial = MatFactory.ParticleAlpha(FXTextures.SoftPuff);
+                smRend.maxParticleSize = 0.15f;
+            }
+        }
+
+        static int AcquireCrashSlotIndex()
         {
             for (int n = 0; n < _crashPool.Length; n++)
             {
@@ -579,13 +1163,13 @@ namespace CartoonRacer
                 {
                     _crashPool[idx] = CreateCrashEntry();
                     _crashCursor = (idx + 1) % _crashPool.Length;
-                    return _crashPool[idx];
+                    return idx;
                 }
                 if (!_crashPool[idx].Sparks.IsAlive(true) && !_crashPool[idx].Smoke.IsAlive(true)
                     && !_crashPool[idx].Debris.IsAlive(true))
                 {
                     _crashCursor = (idx + 1) % _crashPool.Length;
-                    return _crashPool[idx];
+                    return idx;
                 }
             }
 
@@ -593,13 +1177,18 @@ namespace CartoonRacer
             _crashCursor = (_crashCursor + 1) % _crashPool.Length;
             if (_crashPool[recycle].Root == null)
                 _crashPool[recycle] = CreateCrashEntry();
-            return _crashPool[recycle];
+            return recycle;
         }
 
         static CrashEntry CreateCrashEntry()
         {
             var rootGo = new GameObject("FX_Crash_Pooled");
             rootGo.transform.SetParent(EnsurePoolRoot(), false);
+
+            var bounceGo = new GameObject("SparkBouncePlane");
+            bounceGo.transform.SetParent(rootGo.transform, false);
+            bounceGo.transform.localPosition = new Vector3(0f, -0.78f, 0f);
+            bounceGo.transform.localRotation = Quaternion.identity;
 
             // 1. Stretched sparks.
             var sparksPs = CreatePooledPS("Sparks", rootGo.transform);
@@ -613,6 +1202,15 @@ namespace CartoonRacer
             spMain.simulationSpace = ParticleSystemSimulationSpace.World;
             spMain.playOnAwake = false;
             spMain.maxParticles = 30;
+
+            var spColl = sparksPs.collision;
+            spColl.enabled = false;
+            spColl.type = ParticleSystemCollisionType.Planes;
+            spColl.AddPlane(bounceGo.transform);
+            spColl.bounce = new ParticleSystem.MinMaxCurve(0.45f, 0.65f);
+            spColl.dampen = new ParticleSystem.MinMaxCurve(0.25f);
+            spColl.lifetimeLoss = new ParticleSystem.MinMaxCurve(0.25f);
+            spColl.radiusScale = 0.1f;
 
             var spEm = sparksPs.emission;
             spEm.enabled = true;
@@ -736,7 +1334,9 @@ namespace CartoonRacer
                 Root = rootGo.transform,
                 Sparks = sparksPs,
                 Smoke = smokePs,
-                Debris = debrisPs
+                Debris = debrisPs,
+                BouncePlane = bounceGo.transform,
+                IsReal = false
             };
         }
 
@@ -796,6 +1396,28 @@ namespace CartoonRacer
             return ps;
         }
 
+        static int _airFrame = -1;
+        static Color _air = Color.white;
+
+        /// <summary>
+        /// How bright the air is right now (white in daylight, dark blue-grey in the night city). Spray, dust and
+        /// smoke are drawn without lighting, so the real look multiplies their colour by this.
+        /// </summary>
+        public static Color RealAir()
+        {
+            if (_airFrame == Time.frameCount) return _air;
+            _airFrame = Time.frameCount;
+            Light sun = RenderSettings.sun;
+            Color s = sun != null ? sun.color * (sun.intensity * 0.42f) : new Color(0.7f, 0.7f, 0.7f);
+            Color a = RenderSettings.ambientSkyColor * 0.55f;
+            // Spray, dust and smoke take the brightness of the air and only a little of its colour.
+            Color c = s + a;
+            float g = c.r * 0.30f + c.g * 0.59f + c.b * 0.11f;
+            c = Color.Lerp(new Color(g, g, g), c, 0.38f);
+            _air = new Color(Mathf.Clamp(c.r, 0.12f, 1f), Mathf.Clamp(c.g, 0.12f, 1f), Mathf.Clamp(c.b, 0.12f, 1f), 1f);
+            return _air;
+        }
+
         /// <summary>Continuous exhaust puff attached behind a car.</summary>
         public static ParticleSystem Exhaust(Transform parent, Vector3 localPos)
         {
@@ -803,6 +1425,7 @@ namespace CartoonRacer
 
             bool light = IsClassic;
             bool best = IsBest;
+            bool real = !light && RealLook.Active;
             var ps = CreatePooledPS("FX_Exhaust", parent);
             ps.transform.localPosition = localPos;
 
@@ -811,12 +1434,19 @@ namespace CartoonRacer
             main.duration = 2f;
             main.startLifetime = new ParticleSystem.MinMaxCurve(0.26f, light ? 0.38f : (best ? 0.52f : 0.44f));
             main.startSpeed = new ParticleSystem.MinMaxCurve(1.0f, 1.9f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.15f, 0.24f);
+            main.startSize = real
+                ? new ParticleSystem.MinMaxCurve(0.28f, 0.46f)
+                : new ParticleSystem.MinMaxCurve(0.15f, 0.24f);
             main.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
-            main.startColor = new ParticleSystem.MinMaxGradient(
-                new Color(0.68f, 0.68f, 0.72f, 0.13f),
-                new Color(0.80f, 0.80f, 0.84f, 0.22f));
-            main.gravityModifier = 0.15f;
+            Color exhaustAir = real ? RealAir() : Color.white;
+            main.startColor = real
+                ? new ParticleSystem.MinMaxGradient(
+                    new Color(0.76f, 0.75f, 0.72f, 0.08f) * exhaustAir,
+                    new Color(0.84f, 0.83f, 0.80f, 0.14f) * exhaustAir)
+                : new ParticleSystem.MinMaxGradient(
+                    new Color(0.68f, 0.68f, 0.72f, 0.13f),
+                    new Color(0.80f, 0.80f, 0.84f, 0.22f));
+            main.gravityModifier = real ? -0.06f : 0.15f;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.playOnAwake = false;
             main.maxParticles = light ? 8 : (best ? 24 : 14);
@@ -840,15 +1470,17 @@ namespace CartoonRacer
 
             var sizeOverLife = ps.sizeOverLifetime;
             sizeOverLife.enabled = true;
-            sizeOverLife.size = new ParticleSystem.MinMaxCurve(1f, _curveExhaustGrow);
+            sizeOverLife.size = new ParticleSystem.MinMaxCurve(1f, real ? _curveRealPuffGrow : _curveExhaustGrow);
 
             var colorOverLife = ps.colorOverLifetime;
             colorOverLife.enabled = true;
-            colorOverLife.color = new ParticleSystem.MinMaxGradient(_gradSoftFade);
+            colorOverLife.color = new ParticleSystem.MinMaxGradient(real ? _gradRealPuffSoft : _gradSoftFade);
 
             var rotOverLife = ps.rotationOverLifetime;
             rotOverLife.enabled = true;
-            rotOverLife.z = new ParticleSystem.MinMaxCurve(-1.5f, 1.5f);
+            rotOverLife.z = real
+                ? new ParticleSystem.MinMaxCurve(-0.5f, 0.5f)
+                : new ParticleSystem.MinMaxCurve(-1.5f, 1.5f);
 
             var limitVel = ps.limitVelocityOverLifetime;
             limitVel.enabled = true;
@@ -857,7 +1489,15 @@ namespace CartoonRacer
             limitVel.multiplyDragByParticleVelocity = false;
 
             var renderer = ps.GetComponent<ParticleSystemRenderer>();
-            renderer.sharedMaterial = MatFactory.ParticleAlpha(FXTextures.SoftPuff);
+            if (real)
+            {
+                ConfigureRealPuffsSheet(ps, 0, 7);
+                renderer.sharedMaterial = MatFactory.TransparentSurface(FXTextures.RealPuffs, Color.white, false, false, 0, 2.8f, 4.8f);
+            }
+            else
+            {
+                renderer.sharedMaterial = MatFactory.ParticleAlpha(FXTextures.SoftPuff);
+            }
             renderer.renderMode = ParticleSystemRenderMode.Billboard;
             renderer.maxParticleSize = 0.12f;
             renderer.shadowCastingMode = ShadowCastingMode.Off;
@@ -873,6 +1513,124 @@ namespace CartoonRacer
 
             bool light = IsClassic;
             bool best = IsBest;
+
+            // Real look: slim blue-white exhaust jet flame with orange tip (stretched SparkStreak, 0.5..1.2 m)
+            // plus thin heat-haze-like smoke from RealPuffs tiles 0..7. Zero round blue balls.
+            if (!light && RealLook.Active)
+            {
+                bool warmRocket = color.r > color.b + 0.20f;
+                var jet = CreatePooledPS("FX_Flames", parent);
+                jet.transform.localPosition = localPos;
+
+                var jMain = jet.main;
+                jMain.loop = true;
+                jMain.duration = 2f;
+                jMain.startLifetime = new ParticleSystem.MinMaxCurve(0.065f, 0.115f);
+                jMain.startSpeed = new ParticleSystem.MinMaxCurve(9.5f, 14.5f);
+                jMain.startSize = new ParticleSystem.MinMaxCurve(0.13f, 0.22f);
+                jMain.startColor = Color.white;
+                jMain.gravityModifier = 0f;
+                jMain.simulationSpace = ParticleSystemSimulationSpace.World;
+                jMain.playOnAwake = false;
+                jMain.maxParticles = best ? 44 : 26;
+
+                var jEm = jet.emission;
+                jEm.enabled = true;
+                jEm.rateOverTime = best ? 48f : 28f;
+
+                var jShape = jet.shape;
+                jShape.enabled = true;
+                jShape.shapeType = ParticleSystemShapeType.Cone;
+                jShape.angle = 3.5f;
+                jShape.radius = 0.045f;
+
+                var jInherit = jet.inheritVelocity;
+                jInherit.enabled = true;
+                jInherit.mode = ParticleSystemInheritVelocityMode.Initial;
+                jInherit.curveMultiplier = 0.25f;
+
+                var jSize = jet.sizeOverLifetime;
+                jSize.enabled = true;
+                jSize.size = new ParticleSystem.MinMaxCurve(1f, _curveSparkTaper);
+
+                var jCol = jet.colorOverLifetime;
+                jCol.enabled = true;
+                jCol.color = new ParticleSystem.MinMaxGradient(warmRocket ? _gradRealJetWarm : _gradRealJetBlue);
+
+                var jRend = jet.GetComponent<ParticleSystemRenderer>();
+                jRend.sharedMaterial = MatFactory.ParticleAdditive(FXTextures.SparkStreak, Color.white, 6);
+                jRend.renderMode = ParticleSystemRenderMode.Stretch;
+                jRend.cameraVelocityScale = 0f;
+                jRend.velocityScale = 0.055f;
+                jRend.lengthScale = 2.6f;
+                jRend.maxParticleSize = 0.12f;
+                jRend.shadowCastingMode = ShadowCastingMode.Off;
+                jRend.receiveShadows = false;
+
+                // Thin heat-haze exhaust smoke trailing the jet (RealPuffs tiles 0..7, alpha 0.08..0.13).
+                var haze = CreatePooledPS("FX_Flames_HeatHaze", jet.transform);
+                haze.transform.localPosition = new Vector3(0f, 0f, 0.22f);
+                haze.transform.localRotation = Quaternion.identity;
+
+                var hMain = haze.main;
+                hMain.loop = true;
+                hMain.duration = 2f;
+                hMain.startLifetime = new ParticleSystem.MinMaxCurve(0.28f, 0.48f);
+                hMain.startSpeed = new ParticleSystem.MinMaxCurve(2.8f, 5.2f);
+                hMain.startSize = new ParticleSystem.MinMaxCurve(0.42f, 0.78f);
+                hMain.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+                hMain.startColor = new ParticleSystem.MinMaxGradient(
+                    new Color(0.84f, 0.84f, 0.86f, 0.08f),
+                    new Color(0.92f, 0.90f, 0.88f, 0.13f));
+                hMain.gravityModifier = -0.10f;
+                hMain.simulationSpace = ParticleSystemSimulationSpace.World;
+                hMain.playOnAwake = false;
+                hMain.maxParticles = best ? 24 : 14;
+
+                var hEm = haze.emission;
+                hEm.enabled = true;
+                hEm.rateOverTime = best ? 22f : 13f;
+
+                var hShape = haze.shape;
+                hShape.enabled = true;
+                hShape.shapeType = ParticleSystemShapeType.Cone;
+                hShape.angle = 8f;
+                hShape.radius = 0.06f;
+
+                var hInherit = haze.inheritVelocity;
+                hInherit.enabled = true;
+                hInherit.mode = ParticleSystemInheritVelocityMode.Initial;
+                hInherit.curveMultiplier = 0.15f;
+
+                var hSize = haze.sizeOverLifetime;
+                hSize.enabled = true;
+                hSize.size = new ParticleSystem.MinMaxCurve(1f, _curveRealPuffGrow);
+
+                var hCol = haze.colorOverLifetime;
+                hCol.enabled = true;
+                hCol.color = new ParticleSystem.MinMaxGradient(_gradRealPuffSoft);
+
+                var hRot = haze.rotationOverLifetime;
+                hRot.enabled = true;
+                hRot.z = new ParticleSystem.MinMaxCurve(-0.6f, 0.6f);
+
+                var hDrag = haze.limitVelocityOverLifetime;
+                hDrag.enabled = true;
+                hDrag.drag = 3.2f;
+                hDrag.multiplyDragByParticleSize = false;
+                hDrag.multiplyDragByParticleVelocity = false;
+
+                ConfigureRealPuffsSheet(haze, 0, 7);
+                var hRend = haze.GetComponent<ParticleSystemRenderer>();
+                hRend.sharedMaterial = MatFactory.TransparentSurface(FXTextures.RealPuffs, Color.white, false, false, 1, 3.0f, 5.2f);
+                hRend.renderMode = ParticleSystemRenderMode.Billboard;
+                hRend.alignment = ParticleSystemRenderSpace.View;
+                hRend.maxParticleSize = 0.14f;
+                hRend.shadowCastingMode = ShadowCastingMode.Off;
+                hRend.receiveShadows = false;
+
+                return jet;
+            }
 
             // Outer soft additive glow plume.
             var outer = CreatePooledPS("FX_Flames", parent);
@@ -1007,17 +1765,24 @@ namespace CartoonRacer
 
             bool light = IsClassic;
             bool best = IsBest;
+            bool real = !light && RealLook.Active;
             var ps = CreatePooledPS("FX_Sparks", parent);
             ps.transform.localPosition = localPos;
 
             var main = ps.main;
             main.loop = true;
             main.duration = 2f;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(0.16f, light ? 0.30f : 0.38f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(3.5f, 7.0f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.12f, 0.22f);
-            main.startColor = new ParticleSystem.MinMaxGradient(Palette.Lighter(color, 0.55f), color);
-            main.gravityModifier = 3.0f;
+            main.startLifetime = real
+                ? new ParticleSystem.MinMaxCurve(0.20f, 0.42f)
+                : new ParticleSystem.MinMaxCurve(0.16f, light ? 0.30f : 0.38f);
+            main.startSpeed = real
+                ? new ParticleSystem.MinMaxCurve(4.2f, 8.2f)
+                : new ParticleSystem.MinMaxCurve(3.5f, 7.0f);
+            main.startSize = real
+                ? new ParticleSystem.MinMaxCurve(0.045f, 0.095f)
+                : new ParticleSystem.MinMaxCurve(0.12f, 0.22f);
+            main.startColor = new ParticleSystem.MinMaxGradient(Palette.Lighter(color, real ? 0.70f : 0.55f), color);
+            main.gravityModifier = real ? 3.2f : 3.0f;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.playOnAwake = false;
             main.maxParticles = light ? 16 : (best ? 56 : 30);
@@ -1030,8 +1795,8 @@ namespace CartoonRacer
             var shape = ps.shape;
             shape.enabled = true;
             shape.shapeType = ParticleSystemShapeType.Cone;
-            shape.angle = 18f;
-            shape.radius = 0.12f;
+            shape.angle = real ? 14f : 18f;
+            shape.radius = real ? 0.08f : 0.12f;
             shape.rotation = new Vector3(-14f, 180f, 0f);
 
             var inherit = ps.inheritVelocity;
@@ -1047,13 +1812,31 @@ namespace CartoonRacer
             colorOverLife.enabled = true;
             colorOverLife.color = new ParticleSystem.MinMaxGradient(_gradSparkFade);
 
+            if (real)
+            {
+                // Local ground bounce plane so sparks skip along the road without physics raycasts.
+                var bounceGo = new GameObject("SparkBouncePlane");
+                bounceGo.transform.SetParent(ps.transform, false);
+                bounceGo.transform.localPosition = new Vector3(0f, -localPos.y + 0.02f, 0f);
+                bounceGo.transform.localRotation = Quaternion.identity;
+
+                var coll = ps.collision;
+                coll.enabled = true;
+                coll.type = ParticleSystemCollisionType.Planes;
+                coll.AddPlane(bounceGo.transform);
+                coll.bounce = new ParticleSystem.MinMaxCurve(0.45f, 0.65f);
+                coll.dampen = new ParticleSystem.MinMaxCurve(0.22f);
+                coll.lifetimeLoss = new ParticleSystem.MinMaxCurve(0.28f);
+                coll.radiusScale = 0.1f;
+            }
+
             var renderer = ps.GetComponent<ParticleSystemRenderer>();
             renderer.sharedMaterial = MatFactory.ParticleAdditive(FXTextures.SparkStreak);
             renderer.renderMode = ParticleSystemRenderMode.Stretch;
             renderer.cameraVelocityScale = 0f;
-            renderer.velocityScale = 0.08f;
-            renderer.lengthScale = 2.2f;
-            renderer.maxParticleSize = 0.12f;
+            renderer.velocityScale = real ? 0.045f : 0.08f;
+            renderer.lengthScale = real ? 1.85f : 2.2f;
+            renderer.maxParticleSize = real ? 0.07f : 0.12f;
             renderer.shadowCastingMode = ShadowCastingMode.Off;
             renderer.receiveShadows = false;
 

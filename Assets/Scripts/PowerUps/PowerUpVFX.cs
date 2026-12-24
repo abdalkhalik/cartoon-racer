@@ -336,6 +336,13 @@ namespace CartoonRacer
 
         static void PlaySparkleBurst(Vector3 pos, Color tint, int count, float speed, float size, float life, bool withPuff)
         {
+            bool real = RealLook.Active;
+            if (real)
+            {
+                // Real look: a short shower of small warm sparks instead of coloured stars.
+                tint = Color.Lerp(tint, new Color(1f, 0.86f, 0.62f), 0.55f);
+                size *= 0.62f; life *= 0.85f;
+            }
             EnsurePoolRoot();
             int slot = AcquireSparkleSlot();
             SparkleEntry entry = _sparklePool[slot];
@@ -362,7 +369,8 @@ namespace CartoonRacer
             {
                 var pMain = entry.Puffs.main;
                 Color puffCol = Color.Lerp(tint, Color.white, 0.35f);
-                puffCol.a = 0.42f;
+                puffCol.a = real ? 0.13f : 0.42f;
+                if (real) puffCol = Color.Lerp(puffCol, new Color(0.8f, 0.8f, 0.8f, puffCol.a), 0.6f);
                 pMain.startColor = puffCol;
                 pMain.startSize = new ParticleSystem.MinMaxCurve(size * 0.9f, size * 1.6f);
                 pMain.startSpeed = new ParticleSystem.MinMaxCurve(speed * 0.25f, speed * 0.55f);
@@ -432,7 +440,7 @@ namespace CartoonRacer
             sDrag.drag = 2.6f;
             sDrag.multiplyDragByParticleSize = false;
             sDrag.multiplyDragByParticleVelocity = false;
-            ConfigureParticleRenderer(stars, MatFactory.ParticleAdditive(FXTextures.SparkleStar), 0.12f);
+            ConfigureParticleRenderer(stars, MatFactory.ParticleAdditive(FXTextures.Spark), 0.12f);
 
             var puffs = CreatePS("Puffs", rootGo.transform);
             var pMain = puffs.main;
@@ -1216,7 +1224,7 @@ namespace CartoonRacer
             var glCol = glints.colorOverLifetime;
             glCol.enabled = true;
             glCol.color = new ParticleSystem.MinMaxGradient(_gradSparkleFade);
-            ConfigureParticleRenderer(glints, MatFactory.ParticleAdditive(FXTextures.SparkleStar), 0.11f);
+            ConfigureParticleRenderer(glints, MatFactory.ParticleAdditive(FXTextures.Spark), 0.11f);
 
             return new ShatterEntry { Root = rootGo.transform, Shards = shards, SnowPuffs = snow, Glints = glints };
         }
@@ -1389,7 +1397,7 @@ namespace CartoonRacer
             var sCol = sparkles.colorOverLifetime;
             sCol.enabled = true;
             sCol.color = new ParticleSystem.MinMaxGradient(_gradSparkleFade);
-            ConfigureParticleRenderer(sparkles, MatFactory.ParticleAdditive(FXTextures.SparkleStar), 0.12f);
+            ConfigureParticleRenderer(sparkles, MatFactory.ParticleAdditive(FXTextures.Spark), 0.12f);
 
             rootGo.SetActive(false);
             return new GiantEntry
@@ -1618,7 +1626,7 @@ namespace CartoonRacer
             var sRot = sparkles.rotationOverLifetime;
             sRot.enabled = true;
             sRot.z = new ParticleSystem.MinMaxCurve(-5f, 5f);
-            ConfigureParticleRenderer(sparkles, MatFactory.ParticleAdditive(FXTextures.SparkleStar), 0.12f);
+            ConfigureParticleRenderer(sparkles, MatFactory.ParticleAdditive(FXTextures.Spark), 0.12f);
 
             rootGo.SetActive(false);
             return new PortalEntry
@@ -1730,7 +1738,7 @@ namespace CartoonRacer
             rot.enabled = true;
             rot.z = new ParticleSystem.MinMaxCurve(-3.5f, 3.5f);
 
-            ConfigureParticleRenderer(ps, MatFactory.ParticleAdditive(FXTextures.SparkleStar), 0.10f);
+            ConfigureParticleRenderer(ps, MatFactory.ParticleAdditive(FXTextures.Spark), 0.10f);
             return ps;
         }
 

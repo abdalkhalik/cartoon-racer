@@ -66,7 +66,8 @@ Shader "CartoonRacer/GradientSky"
 
             TEXTURE2D(_CRRealSky);
             SAMPLER(sampler_CRRealSky);
-            float _CRRealSkyYaw;
+            float  _CRRealSkyYaw;
+            float4 _CRSkyGrade; // x = desaturation, y = haze strength, z = haze height (v = deg / 90)
 
             struct Attributes
             {
@@ -235,18 +236,23 @@ Shader "CartoonRacer/GradientSky"
                     float v = saturate(asin(saturate(dir.y)) * 0.636619772);
                     half3 photoCol = SAMPLE_TEXTURE2D_LOD(_CRRealSky, sampler_CRRealSky, float2(u, v), 0.0).rgb;
 
-                    // Desaturate photo sky blue by ~25% for dusty Baghdad afternoon air.
+                    // Desaturate photo sky blue by _CRSkyGrade.x (Baghdad = 0.25 -> 0.20..0.28).
+                    half desatBase = saturate((half)_CRSkyGrade.x);
                     half skyLuma = dot(photoCol, half3(0.299h, 0.587h, 0.114h));
                     half blueExcess = saturate((photoCol.b - max(photoCol.r, photoCol.g)) * 2.5h);
-                    half desat = lerp(0.20h, 0.28h, blueExcess);
+                    half desat = saturate(desatBase * lerp(0.80h, 1.12h, blueExcess));
                     photoCol = lerp(photoCol, half3(skyLuma, skyLuma, skyLuma), desat);
 
-                    // Lift the lower 15 degrees (15/90 = 0.1667) into warm pale haze matching the fog colour.
-                    half lowHaze = 1.0h - (half)smoothstep(0.0, 0.16666667, v);
+                    // Lift the lower horizon band (_CRSkyGrade.z, strength _CRSkyGrade.y) into warm/world haze matching fog.
+                    half hazeStrength = saturate((half)_CRSkyGrade.y);
+                    float seamH = max(_CRSkyGrade.z, 0.0556);
+                    half lowHaze = 1.0h - (half)smoothstep(0.0, seamH, v);
+                    half seamBlend = 1.0h - (half)smoothstep(0.0, 0.0556, v);
                     float invV = 1.0 - saturate(v);
                     float invV2 = invV * invV;
-                    half highTail = (half)(invV2 * invV2 * 0.14);
-                    half hazeAmt = saturate(lowHaze + highTail * (1.0h - lowHaze));
+                    half highTail = (half)(invV2 * invV2 * 0.14) * hazeStrength;
+                    half lowCombined = max(seamBlend, lowHaze * hazeStrength);
+                    half hazeAmt = saturate(lowCombined + highTail * (1.0h - lowCombined));
                     photoCol = lerp(photoCol, _HorizonColor.rgb, hazeAmt);
 
                     // Keep the atmospheric halo and draw a small, very bright (HDR 6x) sun disc with a soft glow.

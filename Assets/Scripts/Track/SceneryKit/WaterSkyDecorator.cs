@@ -34,10 +34,20 @@ namespace CartoonRacer
             WaterMaterials.Clear();
         }
 
+        static Material PickGlowMat(Color col, float strength)
+        {
+            return SceneryMeshBuilder.BakeSurfaces ? RealLook.Glow(col, strength) : MatFactory.Glow(col, strength);
+        }
+
         internal static Material GetWaterMaterial(TrackDefinition def)
         {
-            bool isRealTigris = RealLook.ActiveFor(def);
-            string key = (def != null ? def.Name : "WaterDefault") + (isRealTigris ? "_RealTigris" : string.Empty);
+            bool isReal = RealLook.ActiveFor(def);
+            bool isRiverside = def != null && def.Theme == TrackTheme.Riverside;
+            bool isRealTigris = isReal && isRiverside;
+            bool isRealWater = isReal && !isRiverside;
+
+            string key = (def != null ? def.Name : "WaterDefault")
+                + (isRealTigris ? "_RealTigris" : (isRealWater ? "_RealWater" : string.Empty));
             Material existing;
             if (WaterMaterials.TryGetValue(key, out existing) && existing != null)
                 return existing;
@@ -65,6 +75,7 @@ namespace CartoonRacer
                 // Afternoon Tigris river: earthy green-brown (#5b6046 deep via _AccentColor + #7c7a58 shallow,
                 // darkened slightly for afternoon sun/exposure), visible long thin ripples, restrained Fresnel
                 // (power 4, strength 0.62) with muted blue-grey sky tint so mid-river reads ~55% water / ~45% mirror.
+                if (mat.HasProperty("_RealWater")) mat.SetFloat("_RealWater", 0.0f);
                 mat.SetColor("_ShallowColor", new Color(0.390f, 0.390f, 0.260f));
                 mat.SetColor("_DeepColor", new Color(0.360f, 0.240f, 0.010f));
                 mat.SetColor("_AccentColor", new Color(0.220f, 0.250f, 0.140f));
@@ -93,6 +104,109 @@ namespace CartoonRacer
             bool isThunderBay = def != null && (def.Name == "Thunder Bay" || def.Theme == TrackTheme.SunnyMeadow);
             bool isChocoRapids = def != null && def.Name == "Choco Rapids";
             bool isSugarSprint = def != null && def.Name == "Sugar Sprint";
+
+            if (isRealWater)
+            {
+                if (mat.HasProperty("_RealWater")) mat.SetFloat("_RealWater", 1.0f);
+
+                if (isThunderBay)
+                {
+                    // Stormy northern grey-green sea (mean brightness ~85/255, lighter crests, foam only on crests, rain rings).
+                    mat.SetColor("_ShallowColor", new Color(0.29f, 0.39f, 0.36f));
+                    mat.SetColor("_DeepColor", new Color(0.22f, 0.30f, 0.29f));
+                    mat.SetColor("_SkyTintColor", new Color(0.42f, 0.47f, 0.49f));
+                    mat.SetColor("_FoamColor", new Color(0.76f, 0.81f, 0.81f));
+                    mat.SetColor("_SunGlintColor", new Color(0.86f, 0.90f, 0.92f));
+                    if (mat.HasProperty("_SeabedColor")) mat.SetColor("_SeabedColor", new Color(0.24f, 0.27f, 0.23f));
+                    if (mat.HasProperty("_StormFactor")) mat.SetFloat("_StormFactor", 0.68f);
+                    if (mat.HasProperty("_ChocoAmount")) mat.SetFloat("_ChocoAmount", 0.0f);
+                    mat.SetFloat("_WaveAmp", 0.074f);
+                    mat.SetFloat("_WaveFreq", 0.24f);
+                    mat.SetFloat("_WaveSpeed", 2.05f);
+                    mat.SetFloat("_RippleScale", 0.082f);
+                    mat.SetFloat("_RippleStrength", 0.42f);
+                    mat.SetFloat("_FresnelPower", 3.8f);
+                    mat.SetFloat("_FresnelStrength", 0.56f);
+                    mat.SetFloat("_GlintPower", 96f);
+                    mat.SetFloat("_GlintIntensity", 0.62f);
+                    mat.SetFloat("_FoamStrength", 0.90f);
+                }
+                else if (isChocoRapids)
+                {
+                    // Thick glossy couverture chocolate rapids: slow viscous folds, marbled cream swirls, soft broad sheen, zero sea foam.
+                    mat.SetColor("_ShallowColor", new Color(0.22f, 0.12f, 0.06f));
+                    mat.SetColor("_DeepColor", new Color(0.10f, 0.045f, 0.020f));
+                    mat.SetColor("_AccentColor", new Color(0.16f, 0.072f, 0.030f));
+                    mat.SetColor("_SkyTintColor", new Color(0.80f, 0.74f, 0.66f));
+                    mat.SetColor("_FoamColor", new Color(0.86f, 0.76f, 0.60f));
+                    mat.SetColor("_SunGlintColor", new Color(1.00f, 0.92f, 0.78f));
+                    if (mat.HasProperty("_SeabedColor")) mat.SetColor("_SeabedColor", new Color(0.36f, 0.22f, 0.12f));
+                    if (mat.HasProperty("_CreamColor")) mat.SetColor("_CreamColor", new Color(0.84f, 0.72f, 0.54f));
+                    if (mat.HasProperty("_StormFactor")) mat.SetFloat("_StormFactor", 0.0f);
+                    if (mat.HasProperty("_ChocoAmount")) mat.SetFloat("_ChocoAmount", 0.94f);
+                    mat.SetFloat("_WaveAmp", 0.068f);
+                    mat.SetFloat("_WaveFreq", 0.25f);
+                    mat.SetFloat("_WaveSpeed", 2.20f);
+                    mat.SetFloat("_RippleScale", 0.070f);
+                    mat.SetFloat("_RippleStrength", 0.34f);
+                    mat.SetVector("_RippleSpeedA", new Vector4(0.036f, 0.022f, 0f, 0f));
+                    mat.SetVector("_RippleSpeedB", new Vector4(-0.026f, 0.032f, 0f, 0f));
+                    mat.SetFloat("_FresnelPower", 4.2f);
+                    mat.SetFloat("_FresnelStrength", 0.52f);
+                    mat.SetFloat("_GlintPower", 42f);
+                    mat.SetFloat("_GlintIntensity", 0.95f);
+                    mat.SetFloat("_FoamStrength", 0.85f);
+                }
+                else if (isSugarSprint)
+                {
+                    // Sparkling sunlit coastal bay: clear aqua-emerald over bright sugar sand -> rich marine blue deep water, vivid sun sparks.
+                    mat.SetColor("_ShallowColor", new Color(0.10f, 0.54f, 0.54f));
+                    mat.SetColor("_DeepColor", new Color(0.025f, 0.15f, 0.36f));
+                    mat.SetColor("_SkyTintColor", new Color(0.74f, 0.88f, 0.98f));
+                    mat.SetColor("_FoamColor", new Color(0.97f, 0.99f, 1.00f));
+                    mat.SetColor("_SunGlintColor", new Color(1.00f, 0.96f, 0.85f));
+                    if (mat.HasProperty("_SeabedColor")) mat.SetColor("_SeabedColor", new Color(0.82f, 0.76f, 0.64f));
+                    if (mat.HasProperty("_StormFactor")) mat.SetFloat("_StormFactor", 0.0f);
+                    if (mat.HasProperty("_ChocoAmount")) mat.SetFloat("_ChocoAmount", 0.0f);
+                    mat.SetFloat("_WaveAmp", 0.058f);
+                    mat.SetFloat("_WaveFreq", 0.21f);
+                    mat.SetFloat("_WaveSpeed", 1.85f);
+                    mat.SetFloat("_RippleScale", 0.072f);
+                    mat.SetFloat("_RippleStrength", 0.34f);
+                    mat.SetFloat("_FresnelPower", 4.0f);
+                    mat.SetFloat("_FresnelStrength", 0.76f);
+                    mat.SetFloat("_GlintPower", 108f);
+                    mat.SetFloat("_GlintIntensity", 1.55f);
+                    mat.SetFloat("_FoamStrength", 1.08f);
+                }
+                else // Candy Bay
+                {
+                    // Clear tropical patisserie lagoon: sunlit green-turquoise over warm golden sand -> deep coastal sapphire.
+                    mat.SetColor("_ShallowColor", new Color(0.12f, 0.56f, 0.52f));
+                    mat.SetColor("_DeepColor", new Color(0.03f, 0.16f, 0.34f));
+                    mat.SetColor("_SkyTintColor", new Color(0.72f, 0.86f, 0.98f));
+                    mat.SetColor("_FoamColor", new Color(0.96f, 0.98f, 0.99f));
+                    mat.SetColor("_SunGlintColor", new Color(1.00f, 0.96f, 0.84f));
+                    if (mat.HasProperty("_SeabedColor")) mat.SetColor("_SeabedColor", new Color(0.76f, 0.66f, 0.48f));
+                    if (mat.HasProperty("_StormFactor")) mat.SetFloat("_StormFactor", 0.0f);
+                    if (mat.HasProperty("_ChocoAmount")) mat.SetFloat("_ChocoAmount", 0.0f);
+                    mat.SetFloat("_WaveAmp", 0.050f);
+                    mat.SetFloat("_WaveFreq", 0.20f);
+                    mat.SetFloat("_WaveSpeed", 1.60f);
+                    mat.SetFloat("_RippleScale", 0.070f);
+                    mat.SetFloat("_RippleStrength", 0.32f);
+                    mat.SetFloat("_FresnelPower", 4.0f);
+                    mat.SetFloat("_FresnelStrength", 0.74f);
+                    mat.SetFloat("_GlintPower", 104f);
+                    mat.SetFloat("_GlintIntensity", 1.45f);
+                    mat.SetFloat("_FoamStrength", 1.05f);
+                }
+
+                WaterMaterials[key] = mat;
+                return mat;
+            }
+
+            if (mat.HasProperty("_RealWater")) mat.SetFloat("_RealWater", 0.0f);
 
             if (isThunderBay)
             {
@@ -226,7 +340,7 @@ namespace CartoonRacer
 
             Material sceneryMat = MatFactory.Scenery(Color.white, 0f);
             Material waterMat   = GetWaterMaterial(def);
-            Material glowMat    = MatFactory.Glow(
+            Material glowMat    = PickGlowMat(
                 isThunderBay ? new Color(1.00f, 0.80f, 0.34f) : new Color(1.00f, 0.90f, 0.42f),
                 isThunderBay ? 2.1f : 1.7f);
 
@@ -276,7 +390,7 @@ namespace CartoonRacer
 
             // 1. Restyled visual shores (beaches / rocky cliffs / wafer boardwalks / cove booms) replacing brown slabs!
             BuildWaterShores(shadowRoot, centers, rights, lineL, lineR, zoneL, zoneR,
-                half, def.WallHeight, isCandyWorld, sceneryMat, foamSpots, seed + 101);
+                half, def.WallHeight, isCandyWorld, sceneryMat, foamSpots, seed + 101, isChocoRapids);
 
             // 2. Crafted banded channel buoys with glowing lantern tops.
             BuildChannelBuoys(shadowRoot, glowRoot, centers, rights, lineL, lineR, zoneL, zoneR,
@@ -492,15 +606,27 @@ namespace CartoonRacer
         static void BuildWaterShores(Transform shadowRoot, List<Vector3> centers, List<Vector3> rights,
                                      Vector3[] lineL, Vector3[] lineR, int[] zoneL, int[] zoneR,
                                      float half, float wallHeight, bool isCandy, Material sceneryMat,
-                                     List<WaterFoamSpot> foamSpots, int seed)
+                                     List<WaterFoamSpot> foamSpots, int seed, bool isChocoRapids = false)
         {
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                BuildWaterShoresReal(shadowRoot, centers, rights, lineL, lineR, zoneL, zoneR,
+                    half, wallHeight, isCandy, sceneryMat, foamSpots, seed, isChocoRapids);
+                return;
+            }
+
             int n = centers.Count;
+            bool realBake = SceneryMeshBuilder.BakeSurfaces;
             var shoreBuilder = new SceneryMeshBuilder();
             var wallBuilder  = new SceneryMeshBuilder();
 
             // Palette for Candy shores vs Temperate Thunder Bay coast.
-            Color wetShore   = isCandy ? new Color(0.76f, 0.56f, 0.36f) : new Color(0.18f, 0.22f, 0.24f);
-            Color beachMid   = isCandy ? new Color(0.96f, 0.86f, 0.68f) : new Color(0.42f, 0.44f, 0.45f);
+            Color wetShore   = isCandy
+                ? (isChocoRapids && realBake ? new Color(0.28f, 0.16f, 0.09f) : new Color(0.76f, 0.56f, 0.36f))
+                : new Color(0.18f, 0.22f, 0.24f);
+            Color beachMid   = isCandy
+                ? (isChocoRapids && realBake ? new Color(0.68f, 0.46f, 0.26f) : new Color(0.96f, 0.86f, 0.68f))
+                : new Color(0.42f, 0.44f, 0.45f);
             Color bankCrest  = isCandy ? new Color(0.98f, 0.78f, 0.85f) : new Color(0.32f, 0.52f, 0.26f);
             Color bankAlt    = isCandy ? new Color(0.76f, 0.94f, 0.85f) : new Color(0.42f, 0.60f, 0.30f);
             Color bankOuter  = isCandy ? new Color(0.90f, 0.76f, 0.56f) : new Color(0.28f, 0.32f, 0.34f);
@@ -511,6 +637,12 @@ namespace CartoonRacer
             Color postA      = isCandy ? new Color(0.95f, 0.24f, 0.42f) : new Color(0.78f, 0.22f, 0.18f);
             Color postB      = new Color(0.96f, 0.96f, 0.94f);
             Color boomA      = isCandy ? new Color(0.96f, 0.34f, 0.52f) : new Color(0.94f, 0.48f, 0.14f);
+            Color stoneQuay  = new Color(0.46f, 0.48f, 0.48f);
+            Color stoneWet   = new Color(0.20f, 0.23f, 0.24f);
+            Color quayDeck   = new Color(0.44f, 0.45f, 0.46f);
+            Color ironRing   = new Color(0.26f, 0.24f, 0.22f);
+            Color rustCol    = new Color(0.46f, 0.30f, 0.20f);
+            Color ropeHemp   = new Color(0.76f, 0.68f, 0.52f);
 
             for (int side = 0; side < 2; side++)
             {
@@ -538,33 +670,119 @@ namespace CartoonRacer
 
                     if (z0 == 1)
                     {
-                        // ---- Wafer Boardwalk (Candy) or Timber & Stone Harbour Seawall (Thunder Bay) ----
+                        // ---- Wafer Boardwalk (Candy) or Coursed Stone Harbour Seawall (Thunder Bay) ----
                         float deckH = Mathf.Min(wallHeight * 0.65f, 1.85f);
                         float deckW = 4.6f;
 
-                        // Submerged piling wall + crisp plank deck extending outward from collider line.
                         Vector3 bCenter = midPt + midOut * (deckW * 0.5f + 0.20f);
-                        wallBuilder.AddStoneBlock(new Vector3(bCenter.x, midPt.y - 1.4f, bCenter.z), fwd,
-                            deckW * 0.5f, deckH + 1.4f, segLen * 0.52f, 0.98f, deckMid, deckTop, deckDark);
-
-                        // Railing posts & top handrail hugging the channel wall edge (+0.28 m outward).
-                        Vector3 rail0 = p0 + out0 * 0.32f + Vector3.up * (deckH + 0.85f);
-                        Vector3 rail1 = p1 + out1 * 0.32f + Vector3.up * (deckH + 0.85f);
-                        Color rCol = (i & 1) == 0 ? postA : postB;
-                        GreenWorldMeshes.AddOrientedBeam(wallBuilder, rail0, rail1, 0.11f, 0.11f, Palette.Darker(rCol, 0.22f), rCol, Vector3.up);
-
-                        if ((i % 2) == 0)
+                        if (realBake)
                         {
-                            Vector3 postBase = p0 + out0 * 0.32f;
-                            FoliageMeshes.AddCylinder(wallBuilder, postBase - Vector3.up * 0.8f, postBase + Vector3.up * (deckH + 1.05f),
-                                0.16f, 0.14f, 6, deckDark, rCol, true, false);
+                            if (isCandy)
+                            {
+                                // Wet chocolate base plinth + Biscuit seawall face + Wafer plank boardwalk deck!
+                                WaterSkyMeshes.SetSurf(wallBuilder, RealLook.Chocolate, 0.64f, false, 0.44f);
+                                wallBuilder.AddStoneBlock(new Vector3(bCenter.x, midPt.y - 1.40f, bCenter.z), fwd,
+                                    deckW * 0.5f, 1.65f, segLen * 0.52f, 0.99f, deckDark, deckDark, deckDark);
+                                WaterSkyMeshes.SetSurf(wallBuilder, RealLook.Biscuit, 0.60f, false, 0.16f);
+                                wallBuilder.AddStoneBlock(new Vector3(bCenter.x, midPt.y + 0.20f, bCenter.z), fwd,
+                                    deckW * 0.5f, deckH - 0.35f, segLen * 0.52f, 0.98f, deckMid, deckMid, deckDark);
+                                WaterSkyMeshes.SetSurf(wallBuilder, RealLook.Wafer, 0.60f, false, 0.06f);
+                                wallBuilder.AddStoneBlock(new Vector3(bCenter.x, midPt.y + deckH - 0.18f, bCenter.z), fwd,
+                                    deckW * 0.52f, 0.20f, segLen * 0.50f, 0.99f, deckMid, deckTop, deckDark);
+
+                                // Braided sagging Linen rope between HardCandy/Icing railing posts.
+                                Vector3 r0 = p0 + out0 * 0.34f + Vector3.up * (deckH + 0.84f);
+                                Vector3 r1 = p1 + out1 * 0.34f + Vector3.up * (deckH + 0.84f);
+                                WaterSkyMeshes.SetSurf(wallBuilder, RealLook.Linen, 0.50f, false, 0.12f);
+                                WaterSkyMeshes.AddCatenaryRope(wallBuilder, r0, r1, 0.14f, 0.055f, 3, Palette.Darker(ropeHemp, 0.24f), ropeHemp);
+
+                                if ((i % 2) == 0)
+                                {
+                                    Vector3 postBase = p0 + out0 * 0.34f;
+                                    bool redPost = ((i / 2) & 1) == 0;
+                                    WaterSkyMeshes.SetSurf(wallBuilder, RealLook.Chocolate, 0.64f, false, 0.42f);
+                                    WaterSkyMeshes.AddWrappedCylinder(wallBuilder, postBase - Vector3.up * 0.8f, postBase + Vector3.up * (deckH * 0.6f), 0.17f, 0.15f, 6, deckDark, deckMid, false, false);
+                                    WaterSkyMeshes.SetSurf(wallBuilder, redPost ? RealLook.HardCandy : RealLook.Icing, redPost ? 0.34f : 0.54f, false, 0.08f);
+                                    Color rCol = redPost ? postA : postB;
+                                    WaterSkyMeshes.AddWrappedCylinder(wallBuilder, postBase + Vector3.up * (deckH * 0.58f), postBase + Vector3.up * (deckH + 1.05f), 0.15f, 0.135f, 6, Palette.Darker(rCol, 0.20f), rCol, true, false);
+                                }
+                            }
+                            else
+                            {
+                                // Thunder Bay Harbour Seawall: wet StoneBlock base -> dry coursed StoneBlock face -> overhanging coping -> Asphalt quay deck + iron mooring rings + timber fenders + cast-iron bollards & sagging hemp ropes!
+                                WaterSkyMeshes.SetSurf(wallBuilder, RealLook.StoneBlock, 0.66f, false, 0.48f);
+                                wallBuilder.AddStoneBlock(new Vector3(bCenter.x, midPt.y - 1.40f, bCenter.z), fwd,
+                                    deckW * 0.5f, 1.75f, segLen * 0.52f, 0.99f, stoneWet, stoneWet, stoneWet);
+                                WaterSkyMeshes.SetSurf(wallBuilder, RealLook.StoneBlock, 0.62f, false, 0.16f);
+                                wallBuilder.AddStoneBlock(new Vector3(bCenter.x, midPt.y + 0.32f, bCenter.z), fwd,
+                                    deckW * 0.5f, deckH - 0.52f, segLen * 0.52f, 0.98f, stoneQuay, stoneQuay, stoneWet);
+                                // Projecting stone coping kerb along the water edge & weathered Asphalt quay surface.
+                                WaterSkyMeshes.SetSurf(wallBuilder, RealLook.StoneBlock, 0.58f, false, 0.08f);
+                                Vector3 copeC = midPt + midOut * 0.56f;
+                                wallBuilder.AddStoneBlock(new Vector3(copeC.x, midPt.y + deckH - 0.22f, copeC.z), fwd,
+                                    0.40f, 0.26f, segLen * 0.49f, 0.97f, stoneQuay, Palette.Lighter(stoneQuay, 0.10f), stoneWet);
+                                WaterSkyMeshes.SetSurf(wallBuilder, RealLook.Asphalt, 0.62f, false, 0.10f);
+                                Vector3 deckC = midPt + midOut * (deckW * 0.5f + 0.62f);
+                                wallBuilder.AddStoneBlock(new Vector3(deckC.x, midPt.y + deckH - 0.18f, deckC.z), fwd,
+                                    deckW * 0.42f, 0.20f, segLen * 0.52f, 0.99f, quayDeck, quayDeck, stoneWet);
+
+                                // Vertical weathered timber fender piling & recessed iron mooring ring mounted onto seawall face!
+                                if ((i % 3) == 0)
+                                {
+                                    Vector3 fBase = midPt + midOut * 0.14f;
+                                    WaterSkyMeshes.SetSurf(wallBuilder, RealLook.Planks, 0.64f, false, 0.36f);
+                                    WaterSkyMeshes.AddWrappedCylinder(wallBuilder, fBase - Vector3.up * 0.95f, fBase + Vector3.up * (deckH - 0.05f), 0.15f, 0.14f, 6, deckDark, deckMid, true, false);
+                                }
+                                if ((i % 4) == 1)
+                                {
+                                    // Recessed RustMetal iron mooring ring + plate on channel-facing side of the seawall!
+                                    Vector3 ringPos = midPt + midOut * 0.16f + Vector3.up * (deckH * 0.62f);
+                                    WaterSkyMeshes.SetSurf(wallBuilder, RealLook.RustMetal, 0.60f, false, 0.24f);
+                                    GreenWorldMeshes.AddAxisBox(wallBuilder, ringPos.x - 0.14f, ringPos.x + 0.14f, ringPos.y - 0.14f, ringPos.y + 0.14f,
+                                        ringPos.z - 0.14f, ringPos.z + 0.14f, ironRing, rustCol, ironRing);
+                                    GreenWorldMeshes.AddOrientedBeam(wallBuilder, ringPos - fwd * 0.16f - Vector3.up * 0.14f, ringPos + fwd * 0.16f - Vector3.up * 0.14f,
+                                        0.045f, 0.045f, ironRing, rustCol, Vector3.up);
+                                }
+
+                                // Cast-iron harbour bollards along coping + sagging hemp safety rope!
+                                Vector3 r0 = p0 + out0 * 0.44f + Vector3.up * (deckH + 0.72f);
+                                Vector3 r1 = p1 + out1 * 0.44f + Vector3.up * (deckH + 0.72f);
+                                WaterSkyMeshes.SetSurf(wallBuilder, RealLook.Linen, 0.64f, false, 0.14f);
+                                WaterSkyMeshes.AddCatenaryRope(wallBuilder, r0, r1, 0.18f, 0.048f, 3, Palette.Darker(ropeHemp, 0.25f), ropeHemp);
+
+                                if ((i % 2) == 0)
+                                {
+                                    Vector3 bollBase = p0 + out0 * 0.44f + Vector3.up * (deckH - 0.02f);
+                                    WaterSkyMeshes.SetSurf(wallBuilder, RealLook.RustMetal, 0.56f, false, 0.18f);
+                                    WaterSkyMeshes.AddWrappedCylinder(wallBuilder, bollBase, bollBase + Vector3.up * 0.84f, 0.16f, 0.13f, 7, ironRing, rustCol, false, false);
+                                    WaterSkyMeshes.AddWrappedCylinder(wallBuilder, bollBase + Vector3.up * 0.82f, bollBase + Vector3.up * 0.94f, 0.19f, 0.17f, 7, ironRing, rustCol, true, true);
+                                }
+                            }
+                        }
+                        else
+                        {
+                            // Classic/non-real boardwalk & harbour wall (100% unchanged).
+                            wallBuilder.AddStoneBlock(new Vector3(bCenter.x, midPt.y - 1.4f, bCenter.z), fwd,
+                                deckW * 0.5f, deckH + 1.4f, segLen * 0.52f, 0.98f, deckMid, deckTop, deckDark);
+
+                            Vector3 rail0 = p0 + out0 * 0.32f + Vector3.up * (deckH + 0.85f);
+                            Vector3 rail1 = p1 + out1 * 0.32f + Vector3.up * (deckH + 0.85f);
+                            Color rCol = (i & 1) == 0 ? postA : postB;
+                            GreenWorldMeshes.AddOrientedBeam(wallBuilder, rail0, rail1, 0.11f, 0.11f, Palette.Darker(rCol, 0.22f), rCol, Vector3.up);
+
+                            if ((i % 2) == 0)
+                            {
+                                Vector3 postBase = p0 + out0 * 0.32f;
+                                FoliageMeshes.AddCylinder(wallBuilder, postBase - Vector3.up * 0.8f, postBase + Vector3.up * (deckH + 1.05f),
+                                    0.16f, 0.14f, 6, deckDark, rCol, true, false);
+                            }
                         }
 
                         // Gently sloping coastal embankment behind the boardwalk so it meets land cleanly!
                         AddShoreSlopeSlice(shoreBuilder, p0 + out0 * (deckW + 0.1f), p1 + out1 * (deckW + 0.1f),
                             out0, out1, midPt.y + deckH * 0.72f, isCandy ? 16f : 18f, isCandy ? 2.4f : 4.2f,
                             wetShore, beachMid, ((i / 18) & 1) == 0 ? bankCrest : bankAlt, bankOuter,
-                            i, seed + side * 71);
+                            i, seed + side * 71, isCandy, isChocoRapids);
 
                         if ((i % 5) == 0)
                         {
@@ -599,7 +817,7 @@ namespace CartoonRacer
                         Color crestCol = ((i / 20 + side) & 1) == 0 ? bankCrest : bankAlt;
                         AddShoreBankSlice(shoreBuilder, toe0, toe1, out0, out1,
                             p0.y, p1.y, shoreReach, crestH * endTaper0, crestH * endTaper1,
-                            wetShore, beachMid, crestCol, bankOuter);
+                            wetShore, beachMid, crestCol, bankOuter, isCandy, isChocoRapids);
 
                         if ((i % 5) == 0)
                         {
@@ -609,13 +827,26 @@ namespace CartoonRacer
                     }
                     else
                     {
-                        // ---- Open Bay Cove: low floating marker boom along the Wall collider line! ----
-                        // Keeps the open sea panorama completely unobstructed while clearly marking the channel edge.
+                        // ---- Open Bay Cove: floating marker boom along the Wall collider line! ----
                         Vector3 bm0 = p0 + out0 * 0.35f + Vector3.up * 0.26f;
                         Vector3 bm1 = p1 + out1 * 0.35f + Vector3.up * 0.26f;
                         Color bmCol = (i & 1) == 0 ? boomA : postB;
-                        GreenWorldMeshes.AddOrientedBeam(wallBuilder, bm0, bm1, 0.24f, 0.22f,
-                            Palette.Darker(bmCol, 0.26f), bmCol, Vector3.up);
+                        if (realBake)
+                        {
+                            // Segmented float barrel + linking braided cable so booms read as real maritime/candy floats!
+                            Vector3 fStart = Vector3.Lerp(bm0, bm1, 0.14f);
+                            Vector3 fEnd   = Vector3.Lerp(bm0, bm1, 0.86f);
+                            WaterSkyMeshes.SetSurf(wallBuilder, isCandy ? ((i & 1) == 0 ? RealLook.HardCandy : RealLook.Icing) : RealLook.RustMetal,
+                                isCandy ? ((i & 1) == 0 ? 0.34f : 0.54f) : 0.24f, false, 0.18f);
+                            WaterSkyMeshes.AddWrappedCylinder(wallBuilder, fStart, fEnd, 0.24f, 0.24f, 7, Palette.Darker(bmCol, 0.24f), bmCol, true, true, 0.03f, seed + i * 7);
+                            WaterSkyMeshes.SetSurf(wallBuilder, RealLook.Linen, 0.60f, false, 0.22f);
+                            GreenWorldMeshes.AddOrientedBeam(wallBuilder, bm0, bm1, 0.055f, 0.055f, ironRing, ropeHemp, Vector3.up);
+                        }
+                        else
+                        {
+                            GreenWorldMeshes.AddOrientedBeam(wallBuilder, bm0, bm1, 0.24f, 0.22f,
+                                Palette.Darker(bmCol, 0.26f), bmCol, Vector3.up);
+                        }
                     }
                 }
             }
@@ -626,10 +857,728 @@ namespace CartoonRacer
                 sceneryMat, Vector3.zero, Quaternion.identity, Vector3.one, castShadows: true);
         }
 
+        static void BuildWaterShoresReal(Transform shadowRoot, List<Vector3> centers, List<Vector3> rights,
+                                         Vector3[] lineL, Vector3[] lineR, int[] zoneL, int[] zoneR,
+                                         float half, float wallHeight, bool isCandy, Material sceneryMat,
+                                         List<WaterFoamSpot> foamSpots, int seed, bool isChocoRapids)
+        {
+            int n = centers.Count;
+            const int cols = 9; // 9 shared cross-section points (8 textured smooth-normal bands) across each shore
+            var shoreBuilder = new SceneryMeshBuilder();
+            var wallBuilder  = new SceneryMeshBuilder();
+
+            // Rich, grounded real-world palettes per level family.
+            Color wetDark     = isCandy
+                ? (isChocoRapids ? new Color(0.24f, 0.13f, 0.07f) : new Color(0.54f, 0.41f, 0.27f))
+                : new Color(0.14f, 0.17f, 0.18f);
+            Color wetTop      = isCandy
+                ? (isChocoRapids ? new Color(0.42f, 0.25f, 0.14f) : new Color(0.76f, 0.63f, 0.44f))
+                : new Color(0.26f, 0.29f, 0.29f);
+            Color midBand     = isCandy
+                ? (isChocoRapids ? new Color(0.70f, 0.50f, 0.30f) : new Color(0.95f, 0.87f, 0.70f))
+                : new Color(0.35f, 0.41f, 0.34f);
+            Color upperSlope  = isCandy
+                ? (isChocoRapids ? new Color(0.84f, 0.68f, 0.48f) : new Color(0.97f, 0.91f, 0.80f))
+                : new Color(0.32f, 0.48f, 0.27f);
+            Color bankCrest   = isCandy ? new Color(0.98f, 0.84f, 0.89f) : new Color(0.31f, 0.50f, 0.25f);
+            Color bankAlt     = isCandy ? new Color(0.84f, 0.95f, 0.90f) : new Color(0.41f, 0.57f, 0.29f);
+            Color bankOuter   = isCandy
+                ? (isChocoRapids ? new Color(0.62f, 0.42f, 0.24f) : new Color(0.86f, 0.74f, 0.55f))
+                : new Color(0.26f, 0.30f, 0.30f);
+
+            Color deckDark    = isCandy ? new Color(0.34f, 0.17f, 0.08f) : new Color(0.22f, 0.20f, 0.18f);
+            Color deckMid     = isCandy ? new Color(0.88f, 0.66f, 0.35f) : new Color(0.48f, 0.40f, 0.30f);
+            Color deckTop     = isCandy ? new Color(0.96f, 0.82f, 0.52f) : new Color(0.62f, 0.54f, 0.42f);
+            Color postA       = isCandy ? new Color(0.95f, 0.24f, 0.42f) : new Color(0.78f, 0.22f, 0.18f);
+            Color postB       = new Color(0.96f, 0.96f, 0.94f);
+            Color boomA       = isCandy ? new Color(0.96f, 0.34f, 0.52f) : new Color(0.94f, 0.48f, 0.14f);
+            Color stoneQuay   = new Color(0.46f, 0.48f, 0.48f);
+            Color stoneWet    = new Color(0.20f, 0.23f, 0.24f);
+            Color quayDeck    = new Color(0.44f, 0.45f, 0.46f);
+            Color ironRing    = new Color(0.26f, 0.24f, 0.22f);
+            Color rustCol     = new Color(0.46f, 0.30f, 0.20f);
+            Color ropeHemp    = new Color(0.76f, 0.68f, 0.52f);
+
+            float deckH = Mathf.Min(wallHeight * 0.65f, 1.85f);
+            float deckW = 4.6f;
+
+            var outDirs      = new Vector3[n];
+            var clampedReach = new float[n];
+            var reach        = new float[n];
+            var jitter       = new float[n];
+            var rawCrest     = new float[n];
+            var crest        = new float[n];
+            var crestCol     = new Color[n];
+            var dCove        = new int[n];
+            var bankTaper    = new float[n];
+            var quayWeight   = new float[n];
+            var gridP        = new Vector3[n * cols];
+            var gridN        = new Vector3[n * cols];
+
+            for (int side = 0; side < 2; side++)
+            {
+                Vector3[] line = side == 0 ? lineL : lineR;
+                int[] zones    = side == 0 ? zoneL : zoneR;
+                int sideSign   = side == 0 ? -1 : 1;
+
+                // 1. Precompute per-waypoint outward directions, road-clamped reach, zone transitions, jitter & colour.
+                for (int i = 0; i < n; i++)
+                {
+                    int iPrev = (i - 1 + n) % n;
+                    outDirs[i] = BiomePlaceUtil.OutwardDir(line[i], centers[i], rights[i], sideSign);
+
+                    bool touchesQuay = zones[i] == 1 || zones[iPrev] == 1;
+                    quayWeight[i] = touchesQuay ? 1f : 0f;
+
+                    bool touchesCove = zones[i] == 2 || zones[iPrev] == 2;
+                    dCove[i] = touchesCove ? 0 : 4;
+
+                    float desiredReach = touchesQuay
+                        ? (deckW + (isCandy ? 16.5f : 18.5f) + 3.5f * Mathf.Sin(i * 0.14f + side * 1.9f))
+                        : (isCandy
+                            ? (20.0f + 9.0f * Mathf.Sin(i * 0.16f + side * 2.1f))
+                            : (22.0f + 11.0f * Mathf.Sin(i * 0.14f + side * 1.7f)));
+
+                    // Clamp smoothly per waypoint against other road bends without abrupt stair-steps.
+                    float safeR = 5.5f;
+                    const int probeSteps = 10;
+                    for (int s = 0; s <= probeSteps; s++)
+                    {
+                        float testR = Mathf.Lerp(desiredReach, 5.5f, s / (float)probeSteps);
+                        Vector3 tipPt = line[i] + outDirs[i] * testR;
+                        Vector3 midCheck = line[i] + outDirs[i] * (testR * 0.55f);
+                        if (TrackDecorator.ClearOfRoad(centers, tipPt, half + 4.5f)
+                            && TrackDecorator.ClearOfRoad(centers, midCheck, half + 3.8f))
+                        {
+                            safeR = testR;
+                            break;
+                        }
+                    }
+                    clampedReach[i] = safeR;
+
+                    jitter[i] = 0.84f + 0.32f * SceneryNoise.Fbm2D(
+                        line[i].x * 0.045f + side * 17.3f, line[i].z * 0.045f, 3, seed + 13);
+
+                    float baseCrest = isCandy
+                        ? (2.2f + 1.25f * Mathf.Sin(i * 0.21f + side))
+                        : (3.6f + 2.20f * Mathf.Sin(i * 0.19f + side));
+                    rawCrest[i] = baseCrest * jitter[i];
+
+                    float colWave = 0.5f + 0.5f * Mathf.Sin(i * 0.09f + side * 2.1f
+                        + SceneryNoise.Fbm2D(line[i].x * 0.025f, line[i].z * 0.025f, 2, seed + 29) * 1.8f);
+                    crestCol[i] = Color.Lerp(bankCrest, bankAlt, colWave);
+                }
+
+                // Propagate shortest waypoint distance to any open cove (0..4) around the closed loop.
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    for (int i = 0; i < n; i++)
+                        dCove[i] = Mathf.Min(dCove[i], dCove[(i - 1 + n) % n] + 1);
+                    for (int i = n - 1; i >= 0; i--)
+                        dCove[i] = Mathf.Min(dCove[i], dCove[(i + 1) % n] + 1);
+                }
+
+                // Smooth reach over +-4 waypoints, never exceeding clampedReach of waypoint or its two neighbours.
+                // Smooth crest over +-2 waypoints and compute 3-waypoint underwater end taper into coves.
+                for (int i = 0; i < n; i++)
+                {
+                    float sumR = 0f;
+                    float sumW = 0f;
+                    for (int k = -4; k <= 4; k++)
+                    {
+                        float w = 5f - Mathf.Abs(k);
+                        sumR += clampedReach[(i + k + n) % n] * w;
+                        sumW += w;
+                    }
+                    float maxNeighborSafe = Mathf.Min(clampedReach[i],
+                        Mathf.Min(clampedReach[(i - 1 + n) % n], clampedReach[(i + 1) % n]));
+                    reach[i] = Mathf.Max(5.5f, Mathf.Min(sumR / sumW, maxNeighborSafe));
+
+                    float sumC = 0f;
+                    float sumCW = 0f;
+                    for (int k = -2; k <= 2; k++)
+                    {
+                        float w = 3f - Mathf.Abs(k);
+                        sumC += rawCrest[(i + k + n) % n] * w;
+                        sumCW += w;
+                    }
+                    crest[i] = sumC / sumCW;
+
+                    int dc = dCove[i];
+                    if (dc <= 0) bankTaper[i] = 0.00f;
+                    else if (dc == 1) bankTaper[i] = 0.26f;
+                    else if (dc == 2) bankTaper[i] = 0.62f;
+                    else if (dc == 3) bankTaper[i] = 0.88f;
+                    else bankTaper[i] = 1.00f;
+                }
+
+                // 2. Build shared 9-point cross-section vertex grid P(i, c) displaced by world-position noise.
+                for (int i = 0; i < n; i++)
+                {
+                    Vector3 pBase = line[i];
+                    Vector3 outD  = outDirs[i];
+                    float wy      = pBase.y;
+                    float r       = reach[i];
+                    float hC      = crest[i];
+                    float taper   = bankTaper[i];
+                    float qw      = quayWeight[i];
+
+                    float qBack = Mathf.Min(deckW - 0.30f, r * 0.52f);
+                    float qSpan = Mathf.Max(2.2f, r - qBack);
+
+                    for (int c = 0; c < cols; c++)
+                    {
+                        float dBeach, dyBeach;
+                        float dQuay, dyQuay;
+                        switch (c)
+                        {
+                            case 0:
+                                dBeach = 0.08f;                      dyBeach = -1.65f;
+                                dQuay  = qBack * 0.55f;              dyQuay  = -1.55f;
+                                break;
+                            case 1:
+                                dBeach = Mathf.Min(1.05f, r * 0.12f); dyBeach = -0.10f;
+                                dQuay  = qBack * 0.82f;               dyQuay  = deckH * 0.45f;
+                                break;
+                            case 2:
+                                dBeach = Mathf.Min(2.35f, r * 0.22f); dyBeach = Mathf.Max(0.32f, hC * 0.22f);
+                                dQuay  = qBack;                       dyQuay  = deckH * 0.88f;
+                                break;
+                            case 3:
+                                dBeach = Mathf.Min(4.10f, r * 0.34f); dyBeach = hC * 0.54f;
+                                dQuay  = qBack + qSpan * 0.14f;       dyQuay  = deckH * 0.94f + hC * 0.30f;
+                                break;
+                            case 4:
+                                dBeach = r * 0.48f;                   dyBeach = hC * 0.86f;
+                                dQuay  = qBack + qSpan * 0.32f;       dyQuay  = deckH * 0.84f + hC * 0.70f;
+                                break;
+                            case 5:
+                                dBeach = r * 0.62f;                   dyBeach = hC * 1.00f;
+                                dQuay  = qBack + qSpan * 0.52f;       dyQuay  = deckH * 0.72f + hC * 1.00f;
+                                break;
+                            case 6:
+                                dBeach = r * 0.76f;                   dyBeach = hC * 0.82f;
+                                dQuay  = qBack + qSpan * 0.70f;       dyQuay  = deckH * 0.52f + hC * 0.78f;
+                                break;
+                            case 7:
+                                dBeach = r * 0.89f;                   dyBeach = hC * 0.32f;
+                                dQuay  = qBack + qSpan * 0.86f;       dyQuay  = hC * 0.28f;
+                                break;
+                            default:
+                                dBeach = r;                           dyBeach = -3.10f;
+                                dQuay  = r;                           dyQuay  = -3.10f;
+                                break;
+                        }
+
+                        float dVal  = Mathf.Lerp(dBeach, dQuay, qw);
+                        float dyVal = Mathf.Lerp(dyBeach, dyQuay, qw);
+
+                        // Smoothly submerge approaching open coves over 3 waypoints (zero open end walls).
+                        if (c == 0 || c == cols - 1)
+                            dyVal = Mathf.Min(dyVal, -1.65f);
+                        else
+                            dyVal = Mathf.Lerp(-1.75f, dyVal, taper);
+
+                        // Organic world-position noise displacement (0.1 to 0.5 m) breaks any straight waterline!
+                        Vector3 nomPt = pBase + outD * dVal;
+                        float nLat = (SceneryNoise.Fbm2D(nomPt.x * 0.13f, nomPt.z * 0.13f, 3, seed + 311) - 0.5f) * 2f;
+                        float nY   = (SceneryNoise.Fbm2D(nomPt.x * 0.17f + 37.1f, nomPt.z * 0.17f - 23.4f, 3, seed + 523) - 0.5f) * 2f;
+
+                        bool lockBehindQuay = qw > 0.5f && c <= 2;
+                        float dOff = 0f;
+                        float yOff = 0f;
+                        if (!lockBehindQuay && c > 0)
+                        {
+                            if (c == 1)
+                            {
+                                // Waterline meanders strictly outside the channel wall collider line!
+                                dOff = (0.28f + nLat * 0.44f) * taper;
+                                yOff = nY * (isCandy ? 0.16f : 0.24f) * taper;
+                            }
+                            else if (c < cols - 1)
+                            {
+                                dOff = nLat * (isCandy ? 0.36f : 0.46f) * taper;
+                                yOff = nY * (isCandy ? 0.22f : 0.38f) * taper;
+                                // Subtle wind-sculpted dry sand ripples on Candy/Sugar beaches!
+                                if (isCandy && !isChocoRapids && qw < 0.5f && (c == 2 || c == 3))
+                                    yOff += 0.052f * Mathf.Sin(dVal * 4.8f + nLat * 2.6f) * taper;
+                            }
+                            else
+                            {
+                                dOff = Mathf.Min(0f, nLat * 0.30f);
+                            }
+                        }
+
+                        float dFinal = Mathf.Clamp(dVal + dOff, 0.06f, r);
+                        Vector3 finalPt = pBase + outD * dFinal;
+                        finalPt.y = wy + dyVal + yOff;
+                        gridP[i * cols + c] = finalPt;
+                        gridN[i * cols + c] = Vector3.zero;
+                    }
+                }
+
+                // 3. Accumulate area-weighted smooth normals across all active continuous shore slices.
+                for (int i = 0; i < n; i++)
+                {
+                    if (zones[i] == 2) continue;
+                    int iNext = (i + 1) % n;
+                    Vector3 seg = line[iNext] - line[i];
+                    if (seg.x * seg.x + seg.z * seg.z < 0.0625f) continue;
+
+                    for (int c = 0; c < cols - 1; c++)
+                    {
+                        int idx00 = i * cols + c;
+                        int idx10 = iNext * cols + c;
+                        int idx11 = iNext * cols + c + 1;
+                        int idx01 = i * cols + c + 1;
+
+                        int q0, q1, q2, q3;
+                        if (side == 1)
+                        {
+                            q0 = idx00; q1 = idx10; q2 = idx11; q3 = idx01;
+                        }
+                        else
+                        {
+                            q0 = idx00; q1 = idx01; q2 = idx11; q3 = idx10;
+                        }
+
+                        Vector3 nA = Vector3.Cross(gridP[q1] - gridP[q0], gridP[q2] - gridP[q0]);
+                        Vector3 nB = Vector3.Cross(gridP[q2] - gridP[q0], gridP[q3] - gridP[q0]);
+                        gridN[q0] += nA + nB;
+                        gridN[q1] += nA;
+                        gridN[q2] += nA + nB;
+                        gridN[q3] += nB;
+                    }
+                }
+
+                for (int i = 0; i < n; i++)
+                {
+                    for (int c = 0; c < cols; c++)
+                    {
+                        int idx = i * cols + c;
+                        Vector3 nn = gridN[idx];
+                        nn = nn.sqrMagnitude > 1e-8f ? nn.normalized : Vector3.up;
+                        if (isCandy && c >= 1 && c <= 6)
+                            nn = Vector3.Lerp(nn, Vector3.up, 0.12f).normalized;
+                        gridN[idx] = nn;
+                    }
+                }
+
+                // 4. Emit seamless smooth-normal photo-textured shore bands!
+                for (int i = 0; i < n; i++)
+                {
+                    int iNext = (i + 1) % n;
+                    Vector3 p0 = line[i];
+                    Vector3 p1 = line[iNext];
+                    Vector3 seg = p1 - p0;
+                    float segLen = new Vector2(seg.x, seg.z).magnitude;
+                    if (segLen < 0.25f) continue;
+
+                    Vector3 fwd = new Vector3(seg.x, 0f, seg.z) / segLen;
+                    Vector3 out0 = outDirs[i];
+                    Vector3 out1 = outDirs[iNext];
+                    Vector3 midOut = (out0 + out1).normalized;
+                    Vector3 midPt = (p0 + p1) * 0.5f;
+                    int z0 = zones[i];
+
+                    if (z0 != 2)
+                    {
+                        Color cr0 = crestCol[i];
+                        Color cr1 = crestCol[iNext];
+
+                        for (int c = 0; c < cols - 1; c++)
+                        {
+                            Color inner0, inner1, outer0, outer1;
+                            if (isCandy)
+                            {
+                                switch (c)
+                                {
+                                    case 0: // Submerged wet dark sand / chocolate toe
+                                        WaterSkyMeshes.SetSurf(shoreBuilder, isChocoRapids ? RealLook.Chocolate : RealLook.BeachSand, 0.66f, false, 0.56f);
+                                        inner0 = wetDark; inner1 = wetDark; outer0 = wetDark; outer1 = wetDark;
+                                        break;
+                                    case 1: // Wet dark shoreline sand / glossy chocolate foot
+                                        WaterSkyMeshes.SetSurf(shoreBuilder, isChocoRapids ? RealLook.Chocolate : RealLook.BeachSand, 0.64f, false, 0.44f);
+                                        inner0 = wetDark; inner1 = wetDark; outer0 = wetTop; outer1 = wetTop;
+                                        break;
+                                    case 2: // Dry rippled sand / crisp biscuit crumb beach
+                                        WaterSkyMeshes.SetSurf(shoreBuilder, isChocoRapids ? RealLook.Biscuit : RealLook.BeachSand, 0.62f, false, 0.14f);
+                                        inner0 = wetTop; inner1 = wetTop; outer0 = midBand; outer1 = midBand;
+                                        break;
+                                    case 3: // Upper dry rippled sand / warm sponge transition
+                                        WaterSkyMeshes.SetSurf(shoreBuilder, isChocoRapids ? RealLook.Sponge : RealLook.BeachSand, 0.58f, false, 0.08f);
+                                        inner0 = midBand; inner1 = midBand; outer0 = upperSlope; outer1 = upperSlope;
+                                        break;
+                                    case 4: // Sugar-dusted crest slope
+                                        WaterSkyMeshes.SetSurf(shoreBuilder, RealLook.Sugar, 0.46f, false, 0.03f);
+                                        inner0 = upperSlope; inner1 = upperSlope; outer0 = cr0; outer1 = cr1;
+                                        break;
+                                    case 5: // Sugar / frosting plateau on top
+                                        WaterSkyMeshes.SetSurf(shoreBuilder, RealLook.Sugar, 0.44f, false, 0.02f);
+                                        inner0 = cr0; inner1 = cr1; outer0 = cr0; outer1 = cr1;
+                                        break;
+                                    case 6: // Outer biscuit/sponge shoulder
+                                        WaterSkyMeshes.SetSurf(shoreBuilder, isChocoRapids ? RealLook.Biscuit : RealLook.Sponge, 0.58f, false, 0.16f);
+                                        inner0 = cr0; inner1 = cr1; outer0 = bankOuter; outer1 = bankOuter;
+                                        break;
+                                    default: // Outer submerged sea plunge
+                                        WaterSkyMeshes.SetSurf(shoreBuilder, isChocoRapids ? RealLook.Chocolate : RealLook.BeachSand, 0.64f, false, 0.44f);
+                                        inner0 = bankOuter; inner1 = bankOuter; outer0 = wetDark; outer1 = wetDark;
+                                        break;
+                                }
+                            }
+                            else
+                            {
+                                // Thunder Bay: wet dark coastal rock -> mossy cliff rock -> moss & windswept grass above!
+                                switch (c)
+                                {
+                                    case 0: // Submerged granite shelf
+                                        WaterSkyMeshes.SetSurf(shoreBuilder, RealLook.MossyRock, 0.68f, false, 0.58f);
+                                        inner0 = wetDark; inner1 = wetDark; outer0 = wetDark; outer1 = wetDark;
+                                        break;
+                                    case 1: // Wet dark coastal rock at waterline
+                                        WaterSkyMeshes.SetSurf(shoreBuilder, RealLook.MossyRock, 0.68f, false, 0.48f);
+                                        inner0 = wetDark; inner1 = wetDark; outer0 = wetTop; outer1 = wetTop;
+                                        break;
+                                    case 2: // Lower splash-zone mossy cliff rock
+                                        WaterSkyMeshes.SetSurf(shoreBuilder, RealLook.MossCliff, 0.66f, false, 0.30f);
+                                        inner0 = wetTop; inner1 = wetTop; outer0 = midBand; outer1 = midBand;
+                                        break;
+                                    case 3: // Mossy rock transitioning into coastal moss
+                                        WaterSkyMeshes.SetSurf(shoreBuilder, RealLook.MossCliff, 0.64f, false, 0.18f);
+                                        inner0 = midBand; inner1 = midBand; outer0 = upperSlope; outer1 = upperSlope;
+                                        break;
+                                    case 4: // Lush coastal moss & grass slope
+                                        WaterSkyMeshes.SetSurf(shoreBuilder, RealLook.Grass, 0.62f, false, 0.08f);
+                                        inner0 = upperSlope; inner1 = upperSlope; outer0 = cr0; outer1 = cr1;
+                                        break;
+                                    case 5: // Windswept headland grass top
+                                        WaterSkyMeshes.SetSurf(shoreBuilder, RealLook.DryGrass, 0.60f, false, 0.05f);
+                                        inner0 = cr0; inner1 = cr1; outer0 = cr0; outer1 = cr1;
+                                        break;
+                                    case 6: // Outer mossy granite cliff shoulder
+                                        WaterSkyMeshes.SetSurf(shoreBuilder, RealLook.MossCliff, 0.64f, false, 0.22f);
+                                        inner0 = cr0; inner1 = cr1; outer0 = bankOuter; outer1 = bankOuter;
+                                        break;
+                                    default: // Outer sea plunge
+                                        WaterSkyMeshes.SetSurf(shoreBuilder, RealLook.MossyRock, 0.68f, false, 0.48f);
+                                        inner0 = bankOuter; inner1 = bankOuter; outer0 = wetDark; outer1 = wetDark;
+                                        break;
+                                }
+                            }
+
+                            int idx00 = i * cols + c;
+                            int idx10 = iNext * cols + c;
+                            int idx11 = iNext * cols + c + 1;
+                            int idx01 = i * cols + c + 1;
+
+                            if (side == 1)
+                            {
+                                Vector3 v0 = gridP[idx00], v1 = gridP[idx10], v2 = gridP[idx11], v3 = gridP[idx01];
+                                shoreBuilder.AddSmoothQuadWithUV(v0, v1, v2, v3,
+                                    gridN[idx00], gridN[idx10], gridN[idx11], gridN[idx01],
+                                    inner0, inner1, outer1, outer0,
+                                    new Vector2(v0.x, v0.z), new Vector2(v1.x, v1.z),
+                                    new Vector2(v2.x, v2.z), new Vector2(v3.x, v3.z));
+                            }
+                            else
+                            {
+                                Vector3 v0 = gridP[idx00], v1 = gridP[idx01], v2 = gridP[idx11], v3 = gridP[idx10];
+                                shoreBuilder.AddSmoothQuadWithUV(v0, v1, v2, v3,
+                                    gridN[idx00], gridN[idx01], gridN[idx11], gridN[idx10],
+                                    inner0, outer0, outer1, inner1,
+                                    new Vector2(v0.x, v0.z), new Vector2(v1.x, v1.z),
+                                    new Vector2(v2.x, v2.z), new Vector2(v3.x, v3.z));
+                            }
+                        }
+
+                        if ((i % 5) == 0)
+                        {
+                            Vector3 fs = midPt + midOut * (z0 == 1 ? 10f : reach[i] * 0.45f);
+                            foamSpots.Add(new WaterFoamSpot(fs.x, fs.z, 6f, 12f));
+                        }
+                    }
+
+                    // 5. Continuous joined boardwalk / harbour seawall (zone == 1) or floating channel booms (zone == 2).
+                    if (z0 == 1)
+                    {
+                        Vector3 in0  = p0 + out0 * 0.20f;
+                        Vector3 in1  = p1 + out1 * 0.20f;
+                        Vector3 outP0 = p0 + out0 * (0.20f + deckW);
+                        Vector3 outP1 = p1 + out1 * (0.20f + deckW);
+                        Vector3 copeIn0 = p0 + out0 * 0.14f;
+                        Vector3 copeIn1 = p1 + out1 * 0.14f;
+                        Vector3 copeOut0 = p0 + out0 * 0.94f;
+                        Vector3 copeOut1 = p1 + out1 * 0.94f;
+
+                        float yBot0 = p0.y - 1.45f, yBot1 = p1.y - 1.45f;
+                        float yWet0 = p0.y + 0.30f, yWet1 = p1.y + 0.30f;
+                        float yCopB0 = p0.y + deckH - 0.22f, yCopB1 = p1.y + deckH - 0.22f;
+                        float yTop0 = p0.y + deckH, yTop1 = p1.y + deckH;
+                        Vector3 inward = -midOut;
+
+                        bool startCap = zones[(i - 1 + n) % n] != 1;
+                        bool endCap   = zones[iNext] != 1;
+
+                        if (isCandy)
+                        {
+                            // Joined wet Chocolate plinth -> Biscuit wall -> overhanging Wafer coping & deck!
+                            WaterSkyMeshes.SetSurf(wallBuilder, RealLook.Chocolate, 0.64f, false, 0.44f);
+                            AddOrientedSeawallQuad(wallBuilder,
+                                new Vector3(in0.x, yBot0, in0.z), new Vector3(in1.x, yBot1, in1.z),
+                                new Vector3(in1.x, yWet1, in1.z), new Vector3(in0.x, yWet0, in0.z),
+                                inward, deckDark, deckDark, deckDark, deckDark);
+
+                            WaterSkyMeshes.SetSurf(wallBuilder, RealLook.Biscuit, 0.60f, false, 0.16f);
+                            AddOrientedSeawallQuad(wallBuilder,
+                                new Vector3(in0.x, yWet0, in0.z), new Vector3(in1.x, yWet1, in1.z),
+                                new Vector3(in1.x, yCopB1, in1.z), new Vector3(in0.x, yCopB0, in0.z),
+                                inward, deckMid, deckMid, deckMid, deckMid);
+
+                            WaterSkyMeshes.SetSurf(wallBuilder, RealLook.Wafer, 0.60f, false, 0.06f);
+                            AddOrientedSeawallQuad(wallBuilder,
+                                new Vector3(copeIn0.x, yCopB0, copeIn0.z), new Vector3(copeIn1.x, yCopB1, copeIn1.z),
+                                new Vector3(copeIn1.x, yTop1, copeIn1.z), new Vector3(copeIn0.x, yTop0, copeIn0.z),
+                                inward, deckMid, deckMid, deckTop, deckTop);
+                            AddOrientedSeawallQuad(wallBuilder,
+                                new Vector3(copeIn0.x, yTop0, copeIn0.z), new Vector3(copeIn1.x, yTop1, copeIn1.z),
+                                new Vector3(outP1.x, yTop1, outP1.z), new Vector3(outP0.x, yTop0, outP0.z),
+                                Vector3.up, deckTop, deckTop, deckMid, deckMid);
+                            AddOrientedSeawallQuad(wallBuilder,
+                                new Vector3(outP0.x, yBot0, outP0.z), new Vector3(outP1.x, yBot1, outP1.z),
+                                new Vector3(outP1.x, yTop1, outP1.z), new Vector3(outP0.x, yTop0, outP0.z),
+                                midOut, deckDark, deckDark, deckMid, deckMid);
+
+                            if (startCap)
+                            {
+                                WaterSkyMeshes.SetSurf(wallBuilder, RealLook.Biscuit, 0.60f, false, 0.22f);
+                                AddOrientedSeawallQuad(wallBuilder,
+                                    new Vector3(in0.x, yBot0, in0.z), new Vector3(outP0.x, yBot0, outP0.z),
+                                    new Vector3(outP0.x, yTop0, outP0.z), new Vector3(in0.x, yTop0, in0.z),
+                                    -fwd, deckDark, deckDark, deckTop, deckTop);
+                            }
+                            if (endCap)
+                            {
+                                WaterSkyMeshes.SetSurf(wallBuilder, RealLook.Biscuit, 0.60f, false, 0.22f);
+                                AddOrientedSeawallQuad(wallBuilder,
+                                    new Vector3(in1.x, yBot1, in1.z), new Vector3(outP1.x, yBot1, outP1.z),
+                                    new Vector3(outP1.x, yTop1, outP1.z), new Vector3(in1.x, yTop1, in1.z),
+                                    fwd, deckDark, deckDark, deckTop, deckTop);
+                            }
+
+                            Vector3 r0 = p0 + out0 * 0.34f + Vector3.up * (deckH + 0.84f);
+                            Vector3 r1 = p1 + out1 * 0.34f + Vector3.up * (deckH + 0.84f);
+                            WaterSkyMeshes.SetSurf(wallBuilder, RealLook.Linen, 0.50f, false, 0.12f);
+                            WaterSkyMeshes.AddCatenaryRope(wallBuilder, r0, r1, 0.14f, 0.055f, 3, Palette.Darker(ropeHemp, 0.24f), ropeHemp);
+
+                            if ((i % 2) == 0)
+                            {
+                                Vector3 postBase = p0 + out0 * 0.34f;
+                                bool redPost = ((i / 2) & 1) == 0;
+                                WaterSkyMeshes.SetSurf(wallBuilder, RealLook.Chocolate, 0.64f, false, 0.42f);
+                                WaterSkyMeshes.AddWrappedCylinder(wallBuilder, postBase - Vector3.up * 0.8f, postBase + Vector3.up * (deckH * 0.6f), 0.17f, 0.15f, 6, deckDark, deckMid, false, false);
+                                WaterSkyMeshes.SetSurf(wallBuilder, redPost ? RealLook.HardCandy : RealLook.Icing, redPost ? 0.34f : 0.54f, false, 0.08f);
+                                Color rCol = redPost ? postA : postB;
+                                WaterSkyMeshes.AddWrappedCylinder(wallBuilder, postBase + Vector3.up * (deckH * 0.58f), postBase + Vector3.up * (deckH + 1.05f), 0.15f, 0.135f, 6, Palette.Darker(rCol, 0.20f), rCol, true, false);
+                            }
+                        }
+                        else
+                        {
+                            // Thunder Bay Harbour Seawall: continuous StoneBlock wall + projecting stone coping + Asphalt quay deck!
+                            WaterSkyMeshes.SetSurf(wallBuilder, RealLook.StoneBlock, 0.66f, false, 0.48f);
+                            AddOrientedSeawallQuad(wallBuilder,
+                                new Vector3(in0.x, yBot0, in0.z), new Vector3(in1.x, yBot1, in1.z),
+                                new Vector3(in1.x, yWet1, in1.z), new Vector3(in0.x, yWet0, in0.z),
+                                inward, stoneWet, stoneWet, stoneWet, stoneWet);
+
+                            WaterSkyMeshes.SetSurf(wallBuilder, RealLook.StoneBlock, 0.62f, false, 0.16f);
+                            AddOrientedSeawallQuad(wallBuilder,
+                                new Vector3(in0.x, yWet0, in0.z), new Vector3(in1.x, yWet1, in1.z),
+                                new Vector3(in1.x, yCopB1, in1.z), new Vector3(in0.x, yCopB0, in0.z),
+                                inward, stoneQuay, stoneQuay, stoneQuay, stoneQuay);
+
+                            // Projecting stone coping kerb along the water edge.
+                            WaterSkyMeshes.SetSurf(wallBuilder, RealLook.StoneBlock, 0.58f, false, 0.08f);
+                            Color copeLight = Palette.Lighter(stoneQuay, 0.10f);
+                            AddOrientedSeawallQuad(wallBuilder,
+                                new Vector3(copeIn0.x, yCopB0, copeIn0.z), new Vector3(copeIn1.x, yCopB1, copeIn1.z),
+                                new Vector3(copeIn1.x, yTop1 + 0.04f, copeIn1.z), new Vector3(copeIn0.x, yTop0 + 0.04f, copeIn0.z),
+                                inward, stoneQuay, stoneQuay, copeLight, copeLight);
+                            AddOrientedSeawallQuad(wallBuilder,
+                                new Vector3(copeIn0.x, yTop0 + 0.04f, copeIn0.z), new Vector3(copeIn1.x, yTop1 + 0.04f, copeIn1.z),
+                                new Vector3(copeOut1.x, yTop1 + 0.04f, copeOut1.z), new Vector3(copeOut0.x, yTop0 + 0.04f, copeOut0.z),
+                                Vector3.up, copeLight, copeLight, stoneQuay, stoneQuay);
+
+                            // Continuous Asphalt quay surface behind the coping kerb + closed back wall.
+                            WaterSkyMeshes.SetSurf(wallBuilder, RealLook.Asphalt, 0.62f, false, 0.10f);
+                            AddOrientedSeawallQuad(wallBuilder,
+                                new Vector3(copeOut0.x, yTop0, copeOut0.z), new Vector3(copeOut1.x, yTop1, copeOut1.z),
+                                new Vector3(outP1.x, yTop1, outP1.z), new Vector3(outP0.x, yTop0, outP0.z),
+                                Vector3.up, quayDeck, quayDeck, quayDeck, quayDeck);
+                            WaterSkyMeshes.SetSurf(wallBuilder, RealLook.StoneBlock, 0.62f, false, 0.24f);
+                            AddOrientedSeawallQuad(wallBuilder,
+                                new Vector3(outP0.x, yBot0, outP0.z), new Vector3(outP1.x, yBot1, outP1.z),
+                                new Vector3(outP1.x, yTop1, outP1.z), new Vector3(outP0.x, yTop0, outP0.z),
+                                midOut, stoneWet, stoneWet, stoneQuay, stoneQuay);
+
+                            if (startCap)
+                            {
+                                WaterSkyMeshes.SetSurf(wallBuilder, RealLook.StoneBlock, 0.62f, false, 0.24f);
+                                AddOrientedSeawallQuad(wallBuilder,
+                                    new Vector3(in0.x, yBot0, in0.z), new Vector3(outP0.x, yBot0, outP0.z),
+                                    new Vector3(outP0.x, yTop0, outP0.z), new Vector3(in0.x, yTop0, in0.z),
+                                    -fwd, stoneWet, stoneWet, stoneQuay, stoneQuay);
+                            }
+                            if (endCap)
+                            {
+                                WaterSkyMeshes.SetSurf(wallBuilder, RealLook.StoneBlock, 0.62f, false, 0.24f);
+                                AddOrientedSeawallQuad(wallBuilder,
+                                    new Vector3(in1.x, yBot1, in1.z), new Vector3(outP1.x, yBot1, outP1.z),
+                                    new Vector3(outP1.x, yTop1, outP1.z), new Vector3(in1.x, yTop1, in1.z),
+                                    fwd, stoneWet, stoneWet, stoneQuay, stoneQuay);
+                            }
+
+                            if ((i % 3) == 0)
+                            {
+                                Vector3 fBase = midPt + midOut * 0.14f;
+                                WaterSkyMeshes.SetSurf(wallBuilder, RealLook.Planks, 0.64f, false, 0.36f);
+                                WaterSkyMeshes.AddWrappedCylinder(wallBuilder, fBase - Vector3.up * 0.95f, fBase + Vector3.up * (deckH - 0.05f), 0.15f, 0.14f, 6, deckDark, deckMid, true, false);
+                            }
+                            if ((i % 4) == 1)
+                            {
+                                Vector3 ringPos = midPt + midOut * 0.16f + Vector3.up * (deckH * 0.62f);
+                                WaterSkyMeshes.SetSurf(wallBuilder, RealLook.RustMetal, 0.60f, false, 0.24f);
+                                GreenWorldMeshes.AddAxisBox(wallBuilder, ringPos.x - 0.14f, ringPos.x + 0.14f, ringPos.y - 0.14f, ringPos.y + 0.14f,
+                                    ringPos.z - 0.14f, ringPos.z + 0.14f, ironRing, rustCol, ironRing);
+                                GreenWorldMeshes.AddOrientedBeam(wallBuilder, ringPos - fwd * 0.16f - Vector3.up * 0.14f, ringPos + fwd * 0.16f - Vector3.up * 0.14f,
+                                    0.045f, 0.045f, ironRing, rustCol, Vector3.up);
+                            }
+
+                            Vector3 r0 = p0 + out0 * 0.44f + Vector3.up * (deckH + 0.72f);
+                            Vector3 r1 = p1 + out1 * 0.44f + Vector3.up * (deckH + 0.72f);
+                            WaterSkyMeshes.SetSurf(wallBuilder, RealLook.Linen, 0.64f, false, 0.14f);
+                            WaterSkyMeshes.AddCatenaryRope(wallBuilder, r0, r1, 0.18f, 0.048f, 3, Palette.Darker(ropeHemp, 0.25f), ropeHemp);
+
+                            if ((i % 2) == 0)
+                            {
+                                Vector3 bollBase = p0 + out0 * 0.44f + Vector3.up * (deckH - 0.02f);
+                                WaterSkyMeshes.SetSurf(wallBuilder, RealLook.RustMetal, 0.56f, false, 0.18f);
+                                WaterSkyMeshes.AddWrappedCylinder(wallBuilder, bollBase, bollBase + Vector3.up * 0.84f, 0.16f, 0.13f, 7, ironRing, rustCol, false, false);
+                                WaterSkyMeshes.AddWrappedCylinder(wallBuilder, bollBase + Vector3.up * 0.82f, bollBase + Vector3.up * 0.94f, 0.19f, 0.17f, 7, ironRing, rustCol, true, true);
+                            }
+                        }
+                    }
+                    else if (z0 == 2)
+                    {
+                        // Open Bay Cove: floating segmented channel marker boom along the Wall collider line.
+                        Vector3 bm0 = p0 + out0 * 0.35f + Vector3.up * 0.26f;
+                        Vector3 bm1 = p1 + out1 * 0.35f + Vector3.up * 0.26f;
+                        Color bmCol = (i & 1) == 0 ? boomA : postB;
+                        Vector3 fStart = Vector3.Lerp(bm0, bm1, 0.14f);
+                        Vector3 fEnd   = Vector3.Lerp(bm0, bm1, 0.86f);
+                        WaterSkyMeshes.SetSurf(wallBuilder, isCandy ? ((i & 1) == 0 ? RealLook.HardCandy : RealLook.Icing) : RealLook.RustMetal,
+                            isCandy ? ((i & 1) == 0 ? 0.34f : 0.54f) : 0.24f, false, 0.18f);
+                        WaterSkyMeshes.AddWrappedCylinder(wallBuilder, fStart, fEnd, 0.24f, 0.24f, 7, Palette.Darker(bmCol, 0.24f), bmCol, true, true, 0.03f, seed + i * 7);
+                        WaterSkyMeshes.SetSurf(wallBuilder, RealLook.Linen, 0.60f, false, 0.22f);
+                        GreenWorldMeshes.AddOrientedBeam(wallBuilder, bm0, bm1, 0.055f, 0.055f, ironRing, ropeHemp, Vector3.up);
+                    }
+                }
+
+                // 6. Thunder Bay: irregular wet coastal boulders hugging the rocky waterline (own RNG, no colliders).
+                if (!isCandy)
+                {
+                    var bRng = new System.Random(seed ^ (side == 0 ? 0x3A19 : 0x7C43));
+                    for (int i = 0; i < n; i += 2)
+                    {
+                        if (zones[i] != 0 || bankTaper[i] < 0.35f || quayWeight[i] > 0.5f) continue;
+                        int clusterCount = bRng.NextDouble() < 0.45 ? 2 : 1;
+                        Vector3 tang = WaypointForward(centers, i);
+                        for (int bIdx = 0; bIdx < clusterCount; bIdx++)
+                        {
+                            float rx = SceneryNoise.Range(bRng, 0.65f, 1.55f);
+                            float ry = SceneryNoise.Range(bRng, 0.42f, 1.12f);
+                            float rz = SceneryNoise.Range(bRng, 0.65f, 1.45f);
+                            float minOut = Mathf.Max(rx, rz) + 0.55f;
+                            float outPush = minOut + SceneryNoise.Range(bRng, 0.15f, 1.35f);
+                            float alongPush = SceneryNoise.Range(bRng, -1.6f, 1.6f);
+                            Vector3 bPos = line[i] + outDirs[i] * outPush + tang * alongPush;
+                            bPos.y = line[i].y + SceneryNoise.Range(bRng, -0.18f, 0.18f);
+                            float yaw = SceneryNoise.Range(bRng, 0f, 360f);
+                            AddWaterlineBoulder(shoreBuilder, bPos, rx, ry, rz, yaw, seed + i * 31 + bIdx * 17 + side * 701,
+                                wetDark, wetTop, midBand);
+                        }
+                    }
+                }
+            }
+
+            BiomePlaceUtil.PlaceSceneryMesh("WaterShoreTerrain", shadowRoot, shoreBuilder.ToMesh("WaterShoreTerrain"),
+                sceneryMat, Vector3.zero, Quaternion.identity, Vector3.one, castShadows: true);
+            BiomePlaceUtil.PlaceSceneryMesh("WaterBoardwalkAndBooms", shadowRoot, wallBuilder.ToMesh("WaterBoardwalkAndBooms"),
+                sceneryMat, Vector3.zero, Quaternion.identity, Vector3.one, castShadows: true);
+        }
+
+        static void AddOrientedSeawallQuad(SceneryMeshBuilder b, Vector3 a, Vector3 bPt, Vector3 c, Vector3 d,
+                                           Vector3 desiredNormal, Color ca, Color cb, Color cc, Color cd)
+        {
+            if (Vector3.Dot(Vector3.Cross(bPt - a, c - a), desiredNormal) >= 0f)
+                b.AddFlatQuad(a, bPt, c, d, ca, cb, cc, cd);
+            else
+                b.AddFlatQuad(a, d, c, bPt, ca, cd, cc, cb);
+        }
+
+        static void AddWaterlineBoulder(SceneryMeshBuilder b, Vector3 center, float rx, float ry, float rz,
+                                        float yawDeg, int bSeed, Color wetCol, Color dryCol, Color mossCol)
+        {
+            const int segs = 7;
+            Quaternion qRot = Quaternion.Euler(0f, yawDeg, 0f);
+            var ringBot = new Vector3[segs];
+            var ringMid = new Vector3[segs];
+            var ringTop = new Vector3[segs];
+
+            for (int k = 0; k < segs; k++)
+            {
+                float ang = (k / (float)segs) * Mathf.PI * 2f;
+                float ca = Mathf.Cos(ang);
+                float sa = Mathf.Sin(ang);
+
+                float n0 = 0.78f + 0.44f * SceneryNoise.Fbm3D(ca * 1.4f, -0.4f, sa * 1.4f, 2, bSeed);
+                float n1 = 0.74f + 0.50f * SceneryNoise.Fbm3D(ca * 1.6f, 0.25f, sa * 1.6f, 2, bSeed + 19);
+                float n2 = 0.70f + 0.48f * SceneryNoise.Fbm3D(ca * 1.5f, 0.85f, sa * 1.5f, 2, bSeed + 41);
+
+                ringBot[k] = center + qRot * new Vector3(ca * rx * 1.04f * n0, -ry * 0.55f, sa * rz * 1.04f * n0);
+                ringMid[k] = center + qRot * new Vector3(ca * rx * 0.96f * n1,  ry * 0.28f * n1, sa * rz * 0.96f * n1);
+                ringTop[k] = center + qRot * new Vector3(ca * rx * 0.52f * n2,  ry * 0.86f * n2, sa * rz * 0.52f * n2);
+            }
+
+            Vector3 apex = center + qRot * new Vector3(
+                (SceneryNoise.Hash(bSeed, 3, 1) - 0.5f) * rx * 0.28f,
+                ry * (0.94f + 0.16f * SceneryNoise.Hash(bSeed, 7, 2)),
+                (SceneryNoise.Hash(bSeed, 11, 3) - 0.5f) * rz * 0.28f);
+
+            // Wet submerged / splash lower rock face (CW from outside -> outward normals).
+            WaterSkyMeshes.SetSurf(b, RealLook.MossyRock, 0.68f, false, 0.48f);
+            for (int k = 0; k < segs; k++)
+            {
+                int kn = (k + 1) % segs;
+                b.AddFlatQuad(ringBot[k], ringMid[k], ringMid[kn], ringBot[kn], wetCol, dryCol, dryCol, wetCol);
+            }
+
+            // Craggy upper mossy rock crown.
+            WaterSkyMeshes.SetSurf(b, RealLook.MossCliff, 0.64f, false, 0.20f);
+            for (int k = 0; k < segs; k++)
+            {
+                int kn = (k + 1) % segs;
+                b.AddFlatQuad(ringMid[k], ringTop[k], ringTop[kn], ringMid[kn], dryCol, mossCol, mossCol, dryCol, 0.15f);
+                b.AddFlatTriangle(ringTop[k], apex, ringTop[kn], mossCol, mossCol, mossCol, 0.35f);
+            }
+        }
+
         static void AddShoreBankSlice(SceneryMeshBuilder b, Vector3 p0, Vector3 p1, Vector3 out0, Vector3 out1,
                                       float y0, float y1, float reach, float h0, float h1,
-                                      Color wetCol, Color midCol, Color crestCol, Color outerCol)
+                                      Color wetCol, Color midCol, Color crestCol, Color outerCol,
+                                      bool isCandy = true, bool isChocoRapids = false)
         {
+            bool realBake = SceneryMeshBuilder.BakeSurfaces;
             // 5 cross-section points: submerged channel toe -> wet shoreline -> raised beach/cliff berm ->
             // broad shore plateau -> sloping outer sea dive (-2.4 m underwater!).
             Vector3 a0 = new Vector3(p0.x, y0 - 0.55f, p0.z);
@@ -647,16 +1596,26 @@ namespace CartoonRacer
             Vector3 e0 = p0 + out0 * reach; e0.y = y0 - 2.60f;
             Vector3 e1 = p1 + out1 * reach; e1.y = y1 - 2.60f;
 
+            // Band 0: dark wet shore toe rising out of water!
+            if (realBake) WaterSkyMeshes.SetSurf(b, isCandy ? (isChocoRapids ? RealLook.Chocolate : RealLook.BeachSand) : RealLook.SandyGround, 0.66f, false, 0.46f);
             AddUpwardQuadSafe(b, a0, a1, b1, b0, wetCol, wetCol, midCol, midCol, 0.24f);
+            // Band 1: lower beach / rocky coastal bank.
+            if (realBake) WaterSkyMeshes.SetSurf(b, isCandy ? (isChocoRapids ? RealLook.Biscuit : RealLook.Sponge) : RealLook.MossyRock, 0.64f, false, 0.18f);
             AddUpwardQuadSafe(b, b0, b1, c1, c0, midCol, midCol, crestCol, crestCol, 0.34f);
+            // Band 2: upper plateau (poured Icing/Sugar or windswept Grass).
+            if (realBake) WaterSkyMeshes.SetSurf(b, isCandy ? RealLook.Icing : RealLook.Grass, isCandy ? 0.44f : 0.62f, false, 0.04f);
             AddUpwardQuadSafe(b, c0, c1, d1, d0, crestCol, crestCol, crestCol, crestCol, 0.42f);
+            // Band 3: outer sea dive slope.
+            if (realBake) WaterSkyMeshes.SetSurf(b, isCandy ? RealLook.Biscuit : RealLook.MossCliff, 0.64f, false, 0.24f);
             AddUpwardQuadSafe(b, d0, d1, e1, e0, crestCol, crestCol, outerCol, outerCol, 0.16f);
         }
 
         static void AddShoreSlopeSlice(SceneryMeshBuilder b, Vector3 p0, Vector3 p1, Vector3 out0, Vector3 out1,
                                        float topY, float reach, float extraH,
-                                       Color wetCol, Color midCol, Color crestCol, Color outerCol, int idx, int seed)
+                                       Color wetCol, Color midCol, Color crestCol, Color outerCol, int idx, int seed,
+                                       bool isCandy = true, bool isChocoRapids = false)
         {
+            bool realBake = SceneryMeshBuilder.BakeSurfaces;
             float jit = 0.85f + 0.30f * SceneryNoise.Hash(idx, seed, 5);
             Vector3 a0 = new Vector3(p0.x, topY, p0.z);
             Vector3 a1 = new Vector3(p1.x, topY, p1.z);
@@ -665,7 +1624,9 @@ namespace CartoonRacer
             Vector3 e0 = p0 + out0 * reach; e0.y = topY - 4.4f;
             Vector3 e1 = p1 + out1 * reach; e1.y = topY - 4.4f;
 
+            if (realBake) WaterSkyMeshes.SetSurf(b, isCandy ? (isChocoRapids ? RealLook.Sponge : RealLook.Icing) : RealLook.Grass, isCandy ? 0.48f : 0.62f, false, 0.08f);
             AddUpwardQuadSafe(b, a0, a1, c1, c0, midCol, midCol, crestCol, crestCol, 0.36f);
+            if (realBake) WaterSkyMeshes.SetSurf(b, isCandy ? RealLook.Biscuit : RealLook.MossCliff, 0.64f, false, 0.24f);
             AddUpwardQuadSafe(b, c0, c1, e1, e0, crestCol, crestCol, outerCol, outerCol, 0.18f);
         }
 
@@ -875,7 +1836,9 @@ namespace CartoonRacer
                             Quaternion vRot = Quaternion.Euler(0f, SceneryNoise.Hash(i, seed, 59) * 360f, 0f);
                             Mesh vMesh;
                             if (roll < 0.78f && !isChocoRapids)
-                                vMesh = DunesBeachMeshes.BeachUmbrellaSet((i + side) % 3);
+                                vMesh = SceneryMeshBuilder.BakeSurfaces
+                                    ? WaterSkyMeshes.CandyParasolSet((i + side) % 3)
+                                    : DunesBeachMeshes.BeachUmbrellaSet((i + side) % 3);
                             else if (roll < 0.84f)
                                 vMesh = CandyFactoryMeshes.CandyCanePost((i + side) % 3);
                             else
@@ -978,8 +1941,11 @@ namespace CartoonRacer
 
                 Vector3 towerPos = new Vector3(lhPos.x, lhWaterY + 6.4f, lhPos.z);
                 Quaternion towerRot = Quaternion.LookRotation(-outDir, Vector3.up);
+                Mesh lhMesh = SceneryMeshBuilder.BakeSurfaces
+                    ? WaterSkyMeshes.RealLighthouse()
+                    : DunesBeachMeshes.StripedLighthouse();
                 BiomePlaceUtil.PlaceSceneryMesh("StripedLighthouse", shadowRoot,
-                    DunesBeachMeshes.StripedLighthouse(), sceneryMat, towerPos, towerRot, Vector3.one * 1.22f, castShadows: true);
+                    lhMesh, sceneryMat, towerPos, towerRot, Vector3.one * 1.22f, castShadows: true);
 
                 // Glowing warm maritime beacon cylinder wrapping the lighthouse lantern room cleanly!
                 var lanternMesh = new SceneryMeshBuilder();
@@ -1016,8 +1982,11 @@ namespace CartoonRacer
                     float pWaterY = WaterSkyMeshes.SampleWaterHeight(centers, half, trackMin.y, pierStart.x, pierStart.z, out pDist);
                     pierStart.y = pWaterY + 1.55f;
                     Quaternion pierRot = Quaternion.LookRotation(outDir, Vector3.up);
+                    Mesh pierMesh = SceneryMeshBuilder.BakeSurfaces
+                        ? WaterSkyMeshes.HarbourPier(pierLen)
+                        : DunesBeachMeshes.BuildWoodenPierMesh(pierLen);
                     BiomePlaceUtil.PlaceSceneryMesh("HarbourPier", shadowRoot,
-                        DunesBeachMeshes.BuildWoodenPierMesh(pierLen), sceneryMat, pierStart, pierRot, Vector3.one, castShadows: true);
+                        pierMesh, sceneryMat, pierStart, pierRot, Vector3.one, castShadows: true);
 
                     // 3 moored harbour boats bobbing cleanly alongside the pier!
                     for (int mb = 0; mb < 3; mb++)
@@ -1116,6 +2085,21 @@ namespace CartoonRacer
 
                             // Wind-swept pines perched atop the green cliff headland!
                             float topY = cwy + (11.5f * sc);
+                            if (SceneryMeshBuilder.BakeSurfaces)
+                            {
+                                // Real headland: every pine stands on the ground under it, two or three together.
+                                int hv = (i + side) % 4;
+                                for (int p = 0; p < 2 + (i / 12) % 2; p++)
+                                {
+                                    float pa = roll * 6.28f + p * 2.3f, pr = p * 2.1f;
+                                    float px = Mathf.Cos(pa) * pr * 1.4f, pz = Mathf.Sin(pa) * pr;
+                                    float py = WaterSkyMeshes.RealHeadlandHeight(hv, px, pz);
+                                    detailBaker.Add(WaterSkyMeshes.CoastalPine((i + side + p) % 3),
+                                        cPos + cRot * Vector3.Scale(new Vector3(px, py - 0.25f, pz), new Vector3(sc, sc * 1.08f, sc)),
+                                        Quaternion.Euler(0f, roll * 360f + p * 130f, 0f), Vector3.one * (0.62f + 0.42f * SceneryNoise.Hash(i, p, seed)));
+                                }
+                            }
+                            else
                             detailBaker.Add(WaterSkyMeshes.CoastalPine((i + side) % 3),
                                 new Vector3(cPos.x, topY, cPos.z),
                                 Quaternion.Euler(0f, roll * 360f, 0f), Vector3.one * (0.95f + roll * 0.35f));
@@ -1151,9 +2135,9 @@ namespace CartoonRacer
                         if (TrackDecorator.ClearOfRoad(centers, rPos, half + 5.0f)
                             && BiomePlaceUtil.HasSpace(placed, rPos.x, rPos.z, 5.2f))
                         {
-                            Mesh rm = (i % 16 == 0)
-                                ? DunesBeachMeshes.RockGroyne((i + side) % 2)
-                                : DunesBeachMeshes.BeachRockyPoint((i + side) % 3);
+                            Mesh rm = SceneryMeshBuilder.BakeSurfaces
+                                ? ((i % 16 == 0) ? WaterSkyMeshes.CoastalRockGroyne((i + side) % 3) : WaterSkyMeshes.CoastalRockyPoint((i + side) % 3))
+                                : ((i % 16 == 0) ? DunesBeachMeshes.RockGroyne((i + side) % 2) : DunesBeachMeshes.BeachRockyPoint((i + side) % 3));
                             float sc = (i % 16 == 0) ? 0.72f : (0.65f + roll * 0.35f);
                             detailBaker.Add(rm, rPos, Quaternion.LookRotation(outDir, Vector3.up), Vector3.one * sc);
                             placed.Add(new BiomeFootprint(rPos.x, rPos.z, 4.8f));
@@ -1175,18 +2159,62 @@ namespace CartoonRacer
                     }
                     else if (zones[i] == 0)
                     {
-                        // Dune grass tufts along the grassy headland rim.
+                        // Coastal grass tufts along the grassy headland rim (real leaf cards when BakeSurfaces is on!).
                         Vector3 gPos = line[i] + outDir * (4.0f + roll * 6.5f);
                         gPos.y = centers[i].y + 2.2f;
                         if (TrackDecorator.ClearOfRoad(centers, gPos, half + 4.5f))
-                            detailBaker.Add(DunesBeachMeshes.DuneGrassTuft((i + side) % 3), gPos,
-                                Quaternion.Euler(0f, roll * 360f, 0f), Vector3.one * 1.45f);
+                        {
+                            Mesh gMesh = SceneryMeshBuilder.BakeSurfaces
+                                ? RealPlants.GrassTuft(((i + side) % 3) == 0 ? RealPlants.CardDryGrass : RealPlants.CardLongGrass, i + side)
+                                : DunesBeachMeshes.DuneGrassTuft((i + side) % 3);
+                            detailBaker.Add(gMesh, gPos, Quaternion.Euler(0f, roll * 360f, 0f), Vector3.one * 1.45f);
+                        }
+                    }
+                }
+            }
+
+            // 4B. Real-only collider-free coastal quay clutter (crates, coiled ropes, fishing nets, drums) & shoreline reeds!
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                var detailRng = new System.Random(seed + 8111);
+                for (int side = 0; side < 2; side++)
+                {
+                    Vector3[] line = side == 0 ? lineL : lineR;
+                    int[] zones = side == 0 ? zoneL : zoneR;
+                    int sideSign = side == 0 ? -1 : 1;
+                    for (int i = 2; i < n; i += 7)
+                    {
+                        Vector3 outDir = BiomePlaceUtil.OutwardDir(line[i], centers[i], rights[i], sideSign);
+                        if (zones[i] == 1 && detailRng.NextDouble() < 0.42)
+                        {
+                            // Quay deck clutter placed safely on the stone harbour promenade (+2.4 m outside collider wall).
+                            Vector3 qPos = line[i] + outDir * (2.35f + (float)detailRng.NextDouble() * 1.25f);
+                            qPos.y = centers[i].y + 1.84f;
+                            if (TrackDecorator.ClearOfRoad(centers, qPos, half + 3.8f))
+                            {
+                                detailBaker.Add(WaterSkyMeshes.HarbourDockClutter(detailRng.Next(3)), qPos,
+                                    Quaternion.Euler(0f, (float)detailRng.NextDouble() * 360f, 0f), Vector3.one);
+                            }
+                        }
+                        else if (zones[i] == 0 && detailRng.NextDouble() < 0.55)
+                        {
+                            Vector3 rPos = line[i] + outDir * (3.2f + (float)detailRng.NextDouble() * 5.2f);
+                            rPos.y = centers[i].y + 1.65f;
+                            if (TrackDecorator.ClearOfRoad(centers, rPos, half + 4.4f))
+                            {
+                                int cardKind = detailRng.Next(3) == 0 ? RealPlants.CardReeds : RealPlants.CardLongGrass;
+                                detailBaker.Add(RealPlants.GrassTuft(cardKind, detailRng.Next(6)), rPos,
+                                    Quaternion.Euler(0f, (float)detailRng.NextDouble() * 360f, 0f),
+                                    Vector3.one * (1.25f + (float)detailRng.NextDouble() * 0.45f));
+                            }
+                        }
                     }
                 }
             }
 
             // 5. Moody Thunder Bay Sky: Smooth Dark-Bottomed Storm Clouds + Distant Rain Shafts (NO lightning flashes!)
-            int stormClouds = LightWorldHelper.IsLight ? 10 : 18;
+            // Real look: the storm sky picture has all the clouds this bay needs.
+            int stormClouds = SceneryMeshBuilder.BakeSurfaces ? 0 : LightWorldHelper.IsLight ? 10 : 18;
             for (int c = 0; c < stormClouds; c++)
             {
                 float ang = (c / (float)stormClouds) * (Mathf.PI * 2f) + 0.18f;
@@ -1202,8 +2230,8 @@ namespace CartoonRacer
                 detailBaker.Add(WaterSkyMeshes.CumulusCloud(c % 4, towering: isTower, moody: true),
                     cPos, cRot, new Vector3(cScale * 1.30f, cScale * 0.82f, cScale * 1.05f));
 
-                // 6 distant misty rain shafts falling from heavy storm-cloud undersides into the distant bay!
-                if ((c % 3) == 0 && dist > 235f)
+                // 6 distant misty rain shafts falling from heavy storm-cloud undersides into the distant bay (classic only; real mode uses WeatherFX rain + water rings)!
+                if (!SceneryMeshBuilder.BakeSurfaces && (c % 3) == 0 && dist > 235f)
                 {
                     Vector3 rainTop = new Vector3(cPos.x, cPos.y - 4f, cPos.z);
                     detailBaker.Add(WaterSkyMeshes.RainShaft(c % 3), rainTop,
@@ -1260,7 +2288,10 @@ namespace CartoonRacer
                     isletPropBaker.Add(WaterSkyMeshes.CoastalPine(isletCount % 3),
                         new Vector3(pos.x + 0.9f * sc, crownY, pos.z - 0.6f * sc),
                         Quaternion.Euler(0f, isletCount * 61f, 0f), Vector3.one * (0.85f + sc * 0.22f));
-                    isletPropBaker.Add(DunesBeachMeshes.BeachRockyPoint(isletCount % 3),
+                    Mesh isletRock = SceneryMeshBuilder.BakeSurfaces
+                        ? WaterSkyMeshes.CoastalRockyPoint(isletCount % 3)
+                        : DunesBeachMeshes.BeachRockyPoint(isletCount % 3);
+                    isletPropBaker.Add(isletRock,
                         new Vector3(pos.x - 1.8f * sc, waterY + 0.3f, pos.z + 1.4f * sc),
                         rot, Vector3.one * (0.52f * sc));
                 }
@@ -1341,10 +2372,10 @@ namespace CartoonRacer
             Vector3[] lineR = BiomePlaceUtil.ExtractWallPolyline(root, "Wall_R", centers, rights,   half + 2.0f);
 
             Material sceneryMat = MatFactory.Scenery(Color.white, 0f);
-            Material gateGlowMat = MatFactory.Glow(
+            Material gateGlowMat = PickGlowMat(
                 isFactory ? new Color(0.24f, 0.92f, 1.00f) : new Color(1.00f, 0.86f, 0.34f),
                 isFactory ? 2.4f : 2.0f);
-            Material accentGlowMat = MatFactory.Glow(
+            Material accentGlowMat = PickGlowMat(
                 isFactory ? new Color(1.00f, 0.56f, 0.16f) : new Color(0.32f, 0.86f, 1.00f),
                 isFactory ? 2.2f : 1.7f);
 
@@ -1361,18 +2392,34 @@ namespace CartoonRacer
 
             // 1. Soft Lumpy Cumulus Cloud-Deck Flight Lane + delicate edge cloud billows/wisps (glass walls hidden!).
             Mesh deckMesh = WaterSkyMeshes.BuildCloudDeckLaneMesh(lineL, lineR, centers, rights, isFactory, seed + 19);
-            BiomePlaceUtil.PlaceSceneryMesh("CloudDeckLane", deckRoot, deckMesh, sceneryMat,
+            Material deckMat = sceneryMat;
+            if (isFactory && SceneryMeshBuilder.BakeSurfaces && sceneryMat != null)
+            {
+                // The low orange sun alone makes the lane look like sand: a cloud also carries the blue of the sky inside it.
+                deckMat = new Material(sceneryMat) { name = "CR_CloudDeckReal" };
+                deckMat.SetColor("_EmissionColor", new Color(0.06f, 0.17f, 0.30f, 1f));
+            }
+            BiomePlaceUtil.PlaceSceneryMesh("CloudDeckLane", deckRoot, deckMesh, deckMat,
                 Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
 
-            BuildLaneEdgeCloudWisps(deckRoot, centers, rights, lineL, lineR, trackMin, trackMax,
-                half, isFactory, sceneryMat, seed + 61);
+            bool realSky = SceneryMeshBuilder.BakeSurfaces;
+            RealClouds clouds = realSky ? new RealClouds(trackMid, isFactory ? 138f : 222f, centers, half) : null;
+            if (realSky)
+                BuildRealLaneEdgeClouds(clouds, centers, rights, lineL, lineR, seed + 61);
+            else
+                BuildLaneEdgeCloudWisps(deckRoot, centers, rights, lineL, lineR, trackMin, trackMax,
+                    half, isFactory, sceneryMat, seed + 61);
 
             // 2. Glowing Ring Gates along the flight lane (shapes only, zero colliders, clear of StartFinish).
             BuildSkyRingGates(shadowRoot, glowRoot, centers, half, isFactory, sceneryMat, gateGlowMat);
 
             // 3. Depth Far Below (y = minY - 64 m) seen through wide gaps in the cloud banks!
             float groundY = trackMin.y - 64f;
-            if (isFactory)
+            if (realSky && RealClouds.BuildLandBelow(isFactory ? "RealBelow_Works" : "RealBelow_Valley", detailRoot, trackMid, groundY, seed + 131))
+            {
+                // The land far below is one drawn picture on a wavy sheet.
+            }
+            else if (isFactory)
             {
                 Mesh cityBelow = WaterSkyMeshes.BuildSkyFactoryGroundBelow(trackMid, 620f, groundY, seed + 131, glowPass: false);
                 BiomePlaceUtil.PlaceSceneryMesh("SkyFactoryGroundBelow", detailRoot, cityBelow, sceneryMat,
@@ -1402,13 +2449,89 @@ namespace CartoonRacer
             }
 
             // 5. Layered Cumulus Clouds in several sizes + Towering Horizon Clouds (replacing sphere puffs!).
-            BuildLayeredSkyClouds(detailRoot, centers, rights, trackMin, trackMax, trackMid, half,
-                isFactory, sceneryMat, seed + 419);
+            if (realSky)
+            {
+                BuildRealSkyClouds(clouds, centers, rights, trackMin, trackMax, trackMid, half, seed + 419);
+                clouds.Emit("RealClouds", root,
+                    isFactory ? new Color(1.00f, 0.95f, 0.88f) : new Color(1.00f, 0.98f, 0.95f),
+                    isFactory ? new Color(0.94f, 0.92f, 0.96f) : new Color(0.92f, 0.96f, 1.00f));
+            }
+            else
+                BuildLayeredSkyClouds(detailRoot, centers, rights, trackMin, trackMax, trackMid, half,
+                    isFactory, sceneryMat, seed + 419);
 
             StaticBatchingUtility.Combine(deckRoot.gameObject);
             StaticBatchingUtility.Combine(shadowRoot.gameObject);
             StaticBatchingUtility.Combine(detailRoot.gameObject);
             StaticBatchingUtility.Combine(glowRoot.gameObject);
+        }
+
+        /// <summary>Low soft clouds along the rims of the cloud floor (real look).</summary>
+        static void BuildRealLaneEdgeClouds(RealClouds clouds, List<Vector3> centers, List<Vector3> rights,
+                                            Vector3[] lineL, Vector3[] lineR, int seed)
+        {
+            int n = centers.Count;
+            for (int side = 0; side < 2; side++)
+            {
+                Vector3[] line = side == 0 ? lineL : lineR;
+                int sideSign = side == 0 ? -1 : 1;
+                for (int i = 0; i < n; i += 6)
+                {
+                    Vector3 outDir = BiomePlaceUtil.OutwardDir(line[i], centers[i], rights[i], sideSign);
+                    float r1 = SceneryNoise.Hash(i * 11 + side * 29, seed, 7);
+                    float r2 = SceneryNoise.Hash(i * 17 + side * 43, seed, 19);
+                    float width = 11f + r1 * 9f;
+                    Vector3 p = line[i] + outDir * (width * 0.52f + 1.5f + r2 * 3f) + Vector3.up * (-1.6f + r2 * 0.9f);
+                    clouds.Low(p, width, width * (0.30f + r1 * 0.12f), seed + i * 7 + side);
+                    if (i % 18 == 0)
+                    {
+                        float w2 = 22f + r2 * 16f;
+                        clouds.Low(p + outDir * (w2 * 0.7f) + Vector3.up * (-4f + r1 * 3f), w2, w2 * 0.34f, seed + i * 13 + side);
+                    }
+                }
+            }
+        }
+
+        /// <summary>Free clouds around the flying lane and the towers on the horizon (real look).</summary>
+        static void BuildRealSkyClouds(RealClouds clouds, List<Vector3> centers, List<Vector3> rights,
+                                       Vector3 trackMin, Vector3 trackMax, Vector3 trackMid, float half, int seed)
+        {
+            int n = centers.Count;
+            bool best = LookSettings.Current == LookTier.Best;
+            int step = Mathf.Max(5, n / (best ? 26 : 15));
+            for (int i = 0; i < n; i += step)
+            {
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    float roll = SceneryNoise.Hash(i, seed + side * 13, 5);
+                    if (roll < 0.30f) continue;
+                    float dist = half + 34f + SceneryNoise.Hash(i, seed + side * 31, 11) * 130f;
+                    float alt = -26f + SceneryNoise.Hash(i, seed + side * 37, 17) * 56f;
+                    float width = Mathf.Lerp(26f, 74f, roll) * Mathf.Lerp(0.8f, 1.25f, (dist - half) / 160f);
+                    clouds.Wide(centers[i] + rights[i] * (side * dist) + Vector3.up * alt, width, seed + i * 3 + side);
+                }
+            }
+
+            float ring = Mathf.Max(trackMax.x - trackMin.x, trackMax.z - trackMin.z) * 0.5f + 240f;
+            int towers = best ? 15 : 10;
+            for (int k = 0; k < towers; k++)
+            {
+                float a = (k + SceneryNoise.Hash(k, seed, 41) * 0.7f) / towers * (Mathf.PI * 2f);
+                float d = ring + SceneryNoise.Hash(k, seed, 47) * 170f;
+                Vector3 p = new Vector3(trackMid.x + Mathf.Cos(a) * d, trackMin.y - 40f + SceneryNoise.Hash(k, seed, 53) * 26f, trackMid.z + Mathf.Sin(a) * d);
+                float w = 95f + SceneryNoise.Hash(k, seed, 59) * 70f;
+                if (SceneryNoise.Hash(k, seed, 61) > 0.45f) clouds.Tower(p, w, w * (0.95f + SceneryNoise.Hash(k, seed, 67) * 0.35f), seed + k * 5);
+                else clouds.Wide(p, w * 1.7f, seed + k * 5);
+            }
+            // A last bank of low clouds in the haze closes the horizon.
+            int far = best ? 18 : 12;
+            for (int k = 0; k < far; k++)
+            {
+                float a = (k + 0.5f * SceneryNoise.Hash(k, seed, 71)) / far * (Mathf.PI * 2f);
+                float d = ring + 300f + SceneryNoise.Hash(k, seed, 73) * 90f;
+                float w = 210f + SceneryNoise.Hash(k, seed, 79) * 90f;
+                clouds.Low(new Vector3(trackMid.x + Mathf.Cos(a) * d, trackMin.y - 62f + SceneryNoise.Hash(k, seed, 83) * 18f, trackMid.z + Mathf.Sin(a) * d), w, w * 0.40f, seed + k * 11);
+            }
         }
 
         static void BuildLaneEdgeCloudWisps(Transform deckRoot, List<Vector3> centers, List<Vector3> rights,
@@ -1442,7 +2565,8 @@ namespace CartoonRacer
                     if (TrackDecorator.ClearOfRoad(centers, pPos, half + 0.45f + 2.85f * scXZ))
                     {
                         float yaw = sunAz + (r3 - 0.5f) * 44f;
-                        Mesh puffMesh = WaterSkyMeshes.CloudBankPuff((i + side) % 3, moody: false, industrial: isFactory && r1 > 0.58f);
+                        bool indEdge = SceneryMeshBuilder.BakeSurfaces ? isFactory : (isFactory && r1 > 0.58f);
+                        Mesh puffMesh = WaterSkyMeshes.CloudBankPuff((i + side) % 3, moody: false, industrial: indEdge);
                         edgeBaker.Add(puffMesh, pPos, Quaternion.Euler(0f, yaw, 0f), new Vector3(scXZ * 1.15f, scY, scXZ * 0.95f));
                     }
 
@@ -1453,7 +2577,8 @@ namespace CartoonRacer
                         if (TrackDecorator.ClearOfRoad(centers, featherPos, half + 5.5f))
                         {
                             float fYaw = sunAz + (r1 - 0.5f) * 48f;
-                            Mesh fMesh = WaterSkyMeshes.CloudWisp((i + side) % 2, industrial: isFactory && r2 > 0.50f);
+                            bool indF = SceneryMeshBuilder.BakeSurfaces ? isFactory : (isFactory && r2 > 0.50f);
+                            Mesh fMesh = WaterSkyMeshes.CloudWisp((i + side) % 2, industrial: indF);
                             edgeBaker.Add(fMesh, featherPos, Quaternion.Euler(0f, fYaw, 0f), new Vector3(1.25f + r1 * 0.55f, 0.72f, 1.10f + r2 * 0.45f));
                         }
                     }
@@ -1465,7 +2590,8 @@ namespace CartoonRacer
                         if (TrackDecorator.ClearOfRoad(centers, wispPos, half + 5.0f))
                         {
                             float wYaw = sunAz + (r2 - 0.5f) * 44f;
-                            Mesh wispMesh = WaterSkyMeshes.CloudWisp((i + 1) % 2, industrial: isFactory && r3 > 0.65f);
+                            bool indW = SceneryMeshBuilder.BakeSurfaces ? isFactory : (isFactory && r3 > 0.65f);
+                            Mesh wispMesh = WaterSkyMeshes.CloudWisp((i + 1) % 2, industrial: indW);
                             edgeBaker.Add(wispMesh, wispPos, Quaternion.Euler(0f, wYaw, 0f), new Vector3(0.95f + r3 * 0.35f, 0.55f, 0.85f + r1 * 0.30f));
                         }
                     }
@@ -1695,6 +2821,20 @@ namespace CartoonRacer
                 BiomePlaceUtil.PlaceSceneryMesh("HeroSkyFactoryChimney", shadowRoot,
                     CandyFactoryMeshes.FactoryChimney(0), sceneryMat, dockPos + new Vector3(8.5f, 1.8f, 4.5f),
                     Quaternion.identity, Vector3.one * 1.15f, castShadows: true);
+                if (SceneryMeshBuilder.BakeSurfaces)
+                {
+                    // Red-amber aviation warning beacons perched atop the infield sky-factory chimney & dock corners!
+                    Material warnGlow = RealLook.Glow(new Color(1.00f, 0.30f, 0.12f), 2.6f);
+                    var warnB = new SceneryMeshBuilder();
+                    GreenWorldMeshes.AddAxisBox(warnB, -0.45f, 0.45f, -0.45f, 0.45f, -0.45f, 0.45f, Color.white, Color.white, Color.white, includeBottom: true);
+                    Mesh warnMesh = warnB.ToMesh("SkyFactoryWarnLamp");
+                    BiomePlaceUtil.PlaceSceneryMesh("HeroSkyChimneyBeacon", glowRoot, warnMesh, warnGlow,
+                        dockPos + new Vector3(8.5f, 22.8f, 4.5f), Quaternion.identity, Vector3.one, castShadows: false);
+                    BiomePlaceUtil.PlaceSceneryMesh("HeroSkyDockBeaconL", glowRoot, warnMesh, warnGlow,
+                        dockPos + new Vector3(-12.5f, 3.6f, 10.5f), Quaternion.identity, Vector3.one * 0.72f, castShadows: false);
+                    BiomePlaceUtil.PlaceSceneryMesh("HeroSkyDockBeaconR", glowRoot, warnMesh, warnGlow,
+                        dockPos + new Vector3(12.5f, 3.6f, -10.5f), Quaternion.identity, Vector3.one * 0.72f, castShadows: false);
+                }
                 placed.Add(new BiomeFootprint(dockPos.x, dockPos.z, 26f));
             }
         }
@@ -1731,7 +2871,7 @@ namespace CartoonRacer
                     float sc = dist < half + 34f
                         ? (1.15f + roll * 1.25f)
                         : (1.95f + roll * 2.50f);
-                    bool indTint = isFactory && roll < 0.22f;
+                    bool indTint = SceneryMeshBuilder.BakeSurfaces ? isFactory : (isFactory && roll < 0.22f);
                     float yaw = sunAz + (SceneryNoise.Hash(i, seed, 29) - 0.5f) * 48f;
                     Quaternion rot = Quaternion.Euler(0f, yaw, 0f);
                     int variant = (i + (side > 0 ? 1 : 0)) % 4;
@@ -1759,11 +2899,63 @@ namespace CartoonRacer
                 float hYaw = sunAz + (SceneryNoise.Hash(k, seed, 73) - 0.5f) * 52f;
                 Quaternion hRot = Quaternion.Euler(0f, hYaw, 0f);
 
-                bool hIndTint = isFactory && (k % 3) == 0;
+                bool hIndTint = SceneryMeshBuilder.BakeSurfaces ? isFactory : (isFactory && (k % 3) == 0);
                 Mesh hMesh = hIndTint
                     ? WaterSkyMeshes.IndustrialCumulusCloud(k % 4, towering: true)
                     : WaterSkyMeshes.CumulusCloud(k % 4, towering: true, moody: false);
                 cloudBaker.Add(hMesh, hPos, hRot, new Vector3(scXZ, scY, scXZ * 0.92f));
+            }
+
+            // 3. Real-only far atmospheric cloud-bank layer in haze + delicate translucent torn cloud wisps (own RNG, zero colliders)!
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                var skyRng = new System.Random(seed + 9101);
+                // Far atmospheric haze deck ring behind the main horizon clouds for multi-layer sky depth!
+                const int farLayerCount = 16;
+                for (int f = 0; f < farLayerCount; f++)
+                {
+                    float fAng = (f / (float)farLayerCount) * (Mathf.PI * 2f) + ((float)skyRng.NextDouble() - 0.5f) * 0.16f;
+                    float fDist = horizonRadius + 235f + (float)skyRng.NextDouble() * 115f;
+                    float fAlt = trackMin.y - 38f + (float)skyRng.NextDouble() * 42f;
+                    Vector3 fPos = new Vector3(trackMid.x + Mathf.Cos(fAng) * fDist, fAlt, trackMid.z + Mathf.Sin(fAng) * fDist);
+                    float fScXZ = 4.6f + (float)skyRng.NextDouble() * 3.0f;
+                    float fScY  = 1.85f + (float)skyRng.NextDouble() * 1.45f;
+                    float fYaw  = sunAz + ((float)skyRng.NextDouble() - 0.5f) * 40f;
+                    Mesh farCloud = isFactory
+                        ? WaterSkyMeshes.IndustrialCumulusCloud(f % 4, towering: false)
+                        : WaterSkyMeshes.CumulusCloud(f % 4, towering: false, moody: false);
+                    cloudBaker.Add(farCloud, fPos, Quaternion.Euler(0f, fYaw, 0f), new Vector3(fScXZ, fScY, fScXZ * 0.85f));
+                }
+
+                // Soft translucent torn cloud wisp ribbons drifting beside the flight lane & mid-air skyways (1 draw call, safe camera fade 8..22 m).
+                var wCenters = new List<Vector3>(40);
+                var wDirs    = new List<Vector3>(40);
+                var wLens    = new List<float>(40);
+                var wWidths  = new List<float>(40);
+                int wStride  = Mathf.Max(8, n / 22);
+                for (int i = 4; i < n; i += wStride)
+                {
+                    int side = ((i / wStride) & 1) == 0 ? 1 : -1;
+                    float dist = half + 11f + (float)skyRng.NextDouble() * 28f;
+                    float alt = -3.5f + (float)skyRng.NextDouble() * 16f;
+                    Vector3 wp = centers[i] + rights[i] * (side * dist) + Vector3.up * alt;
+                    if (!TrackDecorator.ClearOfRoad(centers, wp, half + 8.5f)) continue;
+                    wCenters.Add(wp);
+                    wDirs.Add(WaypointForward(centers, i));
+                    wLens.Add(14f + (float)skyRng.NextDouble() * 14f);
+                    wWidths.Add(5.0f + (float)skyRng.NextDouble() * 4.5f);
+                }
+                if (wCenters.Count > 0)
+                {
+                    Color wTop = isFactory ? new Color(1.00f, 0.84f, 0.68f, 0.28f) : new Color(0.99f, 0.98f, 0.96f, 0.30f);
+                    Color wBot = isFactory ? new Color(0.62f, 0.62f, 0.72f, 0.18f) : new Color(0.72f, 0.80f, 0.90f, 0.20f);
+                    Mesh tornMesh = WaterSkyMeshes.BuildTornCloudWispRibbonMesh(
+                        wCenters.ToArray(), wDirs.ToArray(), wLens.ToArray(), wWidths.ToArray(), wTop, wBot, seed + 9337);
+                    Material wispMat = MatFactory.TransparentSurface(FXTextures.SoftPuff, Color.white,
+                        additive: false, doubleSided: true, queueOffset: -5, camNear: 8f, camFar: 22f);
+                    BiomePlaceUtil.PlaceSceneryMesh("TornCloudWisps", detailRoot, tornMesh, wispMat,
+                        Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
+                }
             }
 
             cloudBaker.Emit("LayeredSkyClouds", detailRoot, sceneryMat, castShadows: false);
