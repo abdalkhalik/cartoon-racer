@@ -1,0 +1,743 @@
+[
+{
+"id": 1,
+"name": "YellowBrick",
+"tile": 2.0,
+"mean": [
+0.661,
+0.557,
+0.449
+],
+"smooth": 0.16,
+"clip": 0.01,
+"made": false
+},
+{
+"id": 2,
+"name": "PaleBrick",
+"tile": 2.0,
+"mean": [
+0.669,
+0.605,
+0.507
+],
+"smooth": 0.47,
+"clip": 0.0,
+"made": false
+},
+{
+"id": 3,
+"name": "RedBrick",
+"tile": 1.2,
+"mean": [
+0.7,
+0.562,
+0.414
+],
+"smooth": 0.31,
+"clip": 0.002,
+"made": false
+},
+{
+"id": 4,
+"name": "WornPlaster",
+"tile": 2.6,
+"mean": [
+0.58,
+0.516,
+0.455
+],
+"smooth": 0.09,
+"clip": 0.0,
+"made": false
+},
+{
+"id": 5,
+"name": "Plaster",
+"tile": 3.0,
+"mean": [
+0.663,
+0.632,
+0.62
+],
+"smooth": 0.08,
+"clip": 0.0,
+"made": false
+},
+{
+"id": 6,
+"name": "Paving",
+"tile": 2.4,
+"mean": [
+0.569,
+0.546,
+0.507
+],
+"smooth": 0.26,
+"clip": 0.0,
+"made": false
+},
+{
+"id": 7,
+"name": "StoneBlock",
+"tile": 2.2,
+"mean": [
+0.52,
+0.449,
+0.364
+],
+"smooth": 0.23,
+"clip": 0.0,
+"made": false
+},
+{
+"id": 8,
+"name": "Planks",
+"tile": 1.8,
+"mean": [
+0.378,
+0.299,
+0.231
+],
+"smooth": 0.35,
+"clip": 0.001,
+"made": false
+},
+{
+"id": 9,
+"name": "SandyGround",
+"tile": 3.0,
+"mean": [
+0.576,
+0.432,
+0.309
+],
+"smooth": 0.21,
+"clip": 0.001,
+"made": false
+},
+{
+"id": 10,
+"name": "PalmBark",
+"tile": 0.9,
+"mean": [
+0.603,
+0.559,
+0.509
+],
+"smooth": 0.3,
+"clip": 0.002,
+"made": false
+},
+{
+"id": 11,
+"name": "Linen",
+"tile": 0.5,
+"mean": [
+0.533,
+0.627,
+0.752
+],
+"smooth": 0.34,
+"clip": 0.0,
+"made": false
+},
+{
+"id": 12,
+"name": "Leather",
+"tile": 0.4,
+"mean": [
+0.307,
+0.173,
+0.063
+],
+"smooth": 0.34,
+"clip": 0.004,
+"made": false
+},
+{
+"id": 13,
+"name": "RustMetal",
+"tile": 1.0,
+"mean": [
+0.627,
+0.531,
+0.373
+],
+"smooth": 0.58,
+"clip": 0.002,
+"made": false
+},
+{
+"id": 14,
+"name": "Grass",
+"tile": 2.4,
+"mean": [
+0.553,
+0.48,
+0.329
+],
+"smooth": 0.31,
+"clip": 0.003,
+"made": false
+},
+{
+"id": 15,
+"name": "DryGrass",
+"tile": 2.4,
+"mean": [
+0.644,
+0.553,
+0.458
+],
+"smooth": 0.19,
+"clip": 0.0,
+"made": false
+},
+{
+"id": 16,
+"name": "ForestFloor",
+"tile": 2.4,
+"mean": [
+0.481,
+0.444,
+0.317
+],
+"smooth": 0.06,
+"clip": 0.008,
+"made": false
+},
+{
+"id": 17,
+"name": "Leaves",
+"tile": 2.0,
+"mean": [
+0.512,
+0.407,
+0.233
+],
+"smooth": 0.07,
+"clip": 0.036,
+"made": false
+},
+{
+"id": 18,
+"name": "Mud",
+"tile": 1.8,
+"mean": [
+0.316,
+0.28,
+0.226
+],
+"smooth": 0.48,
+"clip": 0.002,
+"made": false
+},
+{
+"id": 19,
+"name": "DirtRoad",
+"tile": 2.4,
+"mean": [
+0.697,
+0.534,
+0.382
+],
+"smooth": 0.08,
+"clip": 0.0,
+"made": false
+},
+{
+"id": 20,
+"name": "StonyDirt",
+"tile": 2.4,
+"mean": [
+0.517,
+0.453,
+0.377
+],
+"smooth": 0.35,
+"clip": 0.001,
+"made": false
+},
+{
+"id": 21,
+"name": "Rubble",
+"tile": 3.0,
+"mean": [
+0.538,
+0.488,
+0.431
+],
+"smooth": 0.14,
+"clip": 0.002,
+"made": false
+},
+{
+"id": 22,
+"name": "BeachSand",
+"tile": 5.0,
+"mean": [
+0.505,
+0.446,
+0.359
+],
+"smooth": 0.04,
+"clip": 0.0,
+"made": false
+},
+{
+"id": 23,
+"name": "DuneSand",
+"tile": 3.0,
+"mean": [
+0.625,
+0.565,
+0.421
+],
+"smooth": 0.01,
+"clip": 0.0,
+"made": false
+},
+{
+"id": 24,
+"name": "CrackedEarth",
+"tile": 2.0,
+"mean": [
+0.759,
+0.619,
+0.475
+],
+"smooth": 0.24,
+"clip": 0.0,
+"made": false
+},
+{
+"id": 25,
+"name": "RedRock",
+"tile": 2.6,
+"mean": [
+0.517,
+0.393,
+0.278
+],
+"smooth": 0.48,
+"clip": 0.005,
+"made": false
+},
+{
+"id": 26,
+"name": "Sandstone",
+"tile": 3.0,
+"mean": [
+0.751,
+0.579,
+0.419
+],
+"smooth": 0.09,
+"clip": 0.0,
+"made": false
+},
+{
+"id": 27,
+"name": "Cliff",
+"tile": 4.0,
+"mean": [
+0.507,
+0.407,
+0.312
+],
+"smooth": 0.18,
+"clip": 0.0,
+"made": false
+},
+{
+"id": 28,
+"name": "MossCliff",
+"tile": 14.0,
+"mean": [
+0.424,
+0.36,
+0.237
+],
+"smooth": 0.18,
+"clip": 0.041,
+"made": false
+},
+{
+"id": 29,
+"name": "MossyRock",
+"tile": 3.0,
+"mean": [
+0.422,
+0.413,
+0.337
+],
+"smooth": 0.19,
+"clip": 0.003,
+"made": false
+},
+{
+"id": 30,
+"name": "BurntGround",
+"tile": 1.8,
+"mean": [
+0.377,
+0.328,
+0.278
+],
+"smooth": 0.48,
+"clip": 0.061,
+"made": false
+},
+{
+"id": 31,
+"name": "Snow",
+"tile": 3.0,
+"mean": [
+0.555,
+0.554,
+0.561
+],
+"smooth": 0.2,
+"clip": 0.0,
+"made": false
+},
+{
+"id": 32,
+"name": "PatchySnow",
+"tile": 2.6,
+"mean": [
+0.53,
+0.525,
+0.515
+],
+"smooth": 0.06,
+"clip": 0.0,
+"made": false
+},
+{
+"id": 33,
+"name": "PineBark",
+"tile": 1.2,
+"mean": [
+0.391,
+0.315,
+0.246
+],
+"smooth": 0.29,
+"clip": 0.004,
+"made": false
+},
+{
+"id": 34,
+"name": "Bark",
+"tile": 1.1,
+"mean": [
+0.346,
+0.314,
+0.245
+],
+"smooth": 0.1,
+"clip": 0.022,
+"made": false
+},
+{
+"id": 35,
+"name": "Thatch",
+"tile": 2.0,
+"mean": [
+0.526,
+0.455,
+0.352
+],
+"smooth": 0.04,
+"clip": 0.005,
+"made": false
+},
+{
+"id": 36,
+"name": "Asphalt",
+"tile": 4.0,
+"mean": [
+0.334,
+0.332,
+0.313
+],
+"smooth": 0.23,
+"clip": 0.02,
+"made": false
+},
+{
+"id": 37,
+"name": "OldAsphalt",
+"tile": 4.0,
+"mean": [
+0.522,
+0.506,
+0.493
+],
+"smooth": 0.07,
+"clip": 0.0,
+"made": false
+},
+{
+"id": 38,
+"name": "SmoothAsphalt",
+"tile": 2.4,
+"mean": [
+0.261,
+0.266,
+0.267
+],
+"smooth": 0.34,
+"clip": 0.0,
+"made": false
+},
+{
+"id": 39,
+"name": "ConcreteFloor",
+"tile": 3.0,
+"mean": [
+0.333,
+0.335,
+0.326
+],
+"smooth": 0.46,
+"clip": 0.0,
+"made": false
+},
+{
+"id": 40,
+"name": "StainedWall",
+"tile": 3.0,
+"mean": [
+0.808,
+0.726,
+0.625
+],
+"smooth": 0.38,
+"clip": 0.0,
+"made": false
+},
+{
+"id": 41,
+"name": "TreadPlate",
+"tile": 0.8,
+"mean": [
+0.236,
+0.194,
+0.109
+],
+"smooth": 0.41,
+"clip": 0.002,
+"made": false
+},
+{
+"id": 42,
+"name": "PaintedSteel",
+"tile": 2.5,
+"mean": [
+0.165,
+0.246,
+0.301
+],
+"smooth": 0.72,
+"clip": 0.003,
+"made": false
+},
+{
+"id": 43,
+"name": "Corrugated",
+"tile": 2.4,
+"mean": [
+0.332,
+0.401,
+0.262
+],
+"smooth": 0.05,
+"clip": 0.001,
+"made": false
+},
+{
+"id": 44,
+"name": "Shutter",
+"tile": 2.0,
+"mean": [
+0.486,
+0.5,
+0.511
+],
+"smooth": 0.37,
+"clip": 0.0,
+"made": false
+},
+{
+"id": 45,
+"name": "RubberTile",
+"tile": 2.0,
+"mean": [
+0.124,
+0.128,
+0.143
+],
+"smooth": 0.25,
+"clip": 0.0,
+"made": false
+},
+{
+"id": 46,
+"name": "RoofTile",
+"tile": 2.6,
+"mean": [
+0.455,
+0.393,
+0.331
+],
+"smooth": 0.25,
+"clip": 0.003,
+"made": false
+},
+{
+"id": 47,
+"name": "Soil",
+"tile": 1.8,
+"mean": [
+0.418,
+0.333,
+0.23
+],
+"smooth": 0.47,
+"clip": 0.038,
+"made": false
+},
+{
+"id": 48,
+"name": "Rock",
+"tile": 2.4,
+"mean": [
+0.522,
+0.458,
+0.372
+],
+"smooth": 0.48,
+"clip": 0.0,
+"made": false
+},
+{
+"id": 49,
+"name": "Ice",
+"tile": 3.0,
+"mean": [
+0.628,
+0.77,
+0.854
+],
+"smooth": 0.78,
+"clip": 0.0,
+"made": true
+},
+{
+"id": 50,
+"name": "Chocolate",
+"tile": 3.0,
+"mean": [
+0.346,
+0.197,
+0.118
+],
+"smooth": 0.6,
+"clip": 0.0,
+"made": true
+},
+{
+"id": 51,
+"name": "Sponge",
+"tile": 2.0,
+"mean": [
+0.869,
+0.687,
+0.385
+],
+"smooth": 0.16,
+"clip": 0.0,
+"made": true
+},
+{
+"id": 52,
+"name": "Biscuit",
+"tile": 2.0,
+"mean": [
+0.76,
+0.548,
+0.29
+],
+"smooth": 0.2,
+"clip": 0.0,
+"made": true
+},
+{
+"id": 53,
+"name": "Sugar",
+"tile": 1.4,
+"mean": [
+0.944,
+0.933,
+0.919
+],
+"smooth": 0.24,
+"clip": 0.0,
+"made": true
+},
+{
+"id": 54,
+"name": "Icing",
+"tile": 3.0,
+"mean": [
+0.969,
+0.964,
+0.959
+],
+"smooth": 0.66,
+"clip": 0.0,
+"made": true
+},
+{
+"id": 55,
+"name": "Wafer",
+"tile": 1.6,
+"mean": [
+0.882,
+0.663,
+0.372
+],
+"smooth": 0.26,
+"clip": 0.0,
+"made": true
+},
+{
+"id": 56,
+"name": "HardCandy",
+"tile": 2.0,
+"mean": [
+0.863,
+0.863,
+0.873
+],
+"smooth": 0.9,
+"clip": 0.0,
+"made": true
+},
+{
+"id": 57,
+"name": "Meringue",
+"tile": 2.4,
+"mean": [
+0.968,
+0.935,
+0.878
+],
+"smooth": 0.28,
+"clip": 0.0,
+"made": true
+}
+]

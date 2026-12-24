@@ -103,22 +103,222 @@ public static void Build(Transform parent, Vector3[] roadLeft, Vector3[] roadRig
 ```
 
 ## 6. How the models and pictures are made (`Tools/CraftedArt/real/`)
-- `body.py`, `parts.mjs`, `person.py`: Layla. The body comes from the MakeHuman base mesh and system assets (CC0); suit, helmet, goggles, gloves, boots, hair and all painting are made here. `person.py . parts.json` writes both detail levels and both pictures.
+- `body.py`, `parts.mjs`, `person.py`, `people.py`, `outfits.py`: the five drivers. The bodies come from the MakeHuman base mesh and system assets (CC0); clothes, helmets, caps, goggles, scarves, vests, hair and all painting are made here. `people.py` holds each driver's height, face mix, skin, hair and outfit.
 - `car.mjs`, `car_pic.py`: the red roadster, sculpted from formulas, and its picture (panel gaps, louvres, rivets, chips, tyre wall and tread, number, dials).
+- `rebake.mjs`, `tank.mjs`: the other eight vehicles, made again from their own shape formulas on a finer grid (into `source/veh/`); the tank has a new shape. `skin.py`, `skin_cfg.py`: unwraps them and paints gaps, rivets, chips, dirt, wood, leather and rubber.
 - `decimate.mjs`: triangle reduction that keeps edges and photo borders. `view.html`, `view.js`, `render.mjs`: preview pictures without Unity (letters look mirrored there).
-- `surfaces.py`: packs the photo surfaces and the sky. Source: Poly Haven (CC0).
+- `layers.py` + `layers.json`, `skies.py` + `skies.json`, `leaves.py`: the photo surfaces (`Surf/`), the skies and the leaf cards. Source: Poly Haven (CC0). `surfaces.py` made the first set of 16 and the afternoon sky.
 - No AI-made pictures are used in the game.
 
 Rebuild (from `Tools/CraftedArt/real/`; downloads live in `source/`, which git ignores):
 ```
-python surfaces.py source              (add "get" to download the photos first)
-node parts.mjs source/parts.json
-python person.py source source/parts.json
-node car.mjs hi
-node car.mjs lo
-python car_pic.py
+python layers.py                        (photo surfaces; photos must lie in source/ph)
+python skies.py ; python leaves.py
+node parts.mjs source/parts5.json
+python person.py source source/parts5.json layla      (first: the others need its head)
+python person.py source source/parts5.json sami       (then nuri, adam, huda)
+node car.mjs hi ; node car.mjs lo ; python car_pic.py
+node rebake.mjs                         (all eight other vehicles)
+python skin.py buggy cruiser pip scrambler riverboat speedboat stuntplane tank
 ```
 `source/` holds `ph/` (Poly Haven), `dl/mh/` (MakeHuman base mesh, rig, targets) and `mhx/` (skins and eyebrows unpacked from `makehuman_system_assets.zip`).
 
 ## 7. Checking it
-`CartoonRacer.exe -autoshot <folder> -autoshotLevels 27 -autoshotTier 2 -autoshotViews` takes the normal pictures, eight close views and writes a `[AutoShot] PERF` line. Add `-realOff` for the 1.3 look. Tigris Riverside is level index 27.
+`CartoonRacer.exe -autoshot <folder> -autoshotLevels 27 -autoshotTier 2 -autoshotViews` takes the normal pictures, eight close views and writes a `[AutoShot] PERF` line. Add `-realOff` for the 1.3 look. Tigris Riverside is level index 27. `-realAll` also switches on worlds that are not in the `WorldReady` table yet.
+
+# PART 2: ALL WORLDS
+
+Part 1 built one world. Part 2 brings the same realism to every world, vehicle and driver. Everything in part 1 stays true unless a line here changes it. Tigris Riverside must keep looking as it does now.
+
+## 8. Rules of part 2
+- `RealLook.ActiveFor(def)` is now true for every world whose theme is marked ready, on Balanced and Best. The Light tier (`LookTier.Classic`) and `-realOff` must give exactly today's picture, mesh for mesh.
+- Racing must not change: no change to colliders, triggers, track points, road width, obstacle places, forces, AI or random sequences used by them. Scenery keeps its places (same layout code, same random calls in the same order). Only meshes, materials, colours, light and small collider-free details change.
+- Same meshes, two looks: a mesh function that is cached by a key must add `"|R"` to its key while `SceneryMeshBuilder.BakeSurfaces` is on, so that both versions can live side by side.
+- Budget per world on Best: at most the vertex count of 1.3 plus 15 percent, at most plus 20 SetPass calls. Balanced: not more vertices than 1.3. No allocations per frame.
+- Real does not mean grey. Worlds keep their own colours and mood, as a good photograph of a real place would show them: rich, sunlit, with dirt, wear, soft shadows and distance haze. No cartoon outlines, no flat plastic colour, no perfectly round or straight shapes where nature would be uneven.
+- Never: religious buildings, brands, readable text, weapons in the scenery, alcohol, gambling.
+
+## 9. Photo surfaces: one file each
+`Resources/CRReal/Surf/<Name>_C.jpg` (colour) and `<Name>_D.jpg` (detail), 1024x1024, packed like the sheets of part 1. The two old sheets `RealSurfaces_Color/_Detail` go away. **Global id** = the number below; meshes always store the global id, never a slot. Constants in `RealLook` have these names. `LayerCount` = 57.
+
+| id | name | metres | mean (sRGB) |
+|---|---|---|---|
+| 1 | YellowBrick | 2 | 0.661 0.557 0.449 |
+| 2 | PaleBrick | 2 | 0.669 0.605 0.507 |
+| 3 | RedBrick | 1.2 | 0.700 0.562 0.414 |
+| 4 | WornPlaster | 2.6 | 0.580 0.516 0.455 |
+| 5 | Plaster | 3 | 0.663 0.632 0.620 |
+| 6 | Paving | 2.4 | 0.569 0.546 0.507 |
+| 7 | StoneBlock | 2.2 | 0.520 0.449 0.364 |
+| 8 | Planks | 1.8 | 0.378 0.299 0.231 |
+| 9 | SandyGround | 3 | 0.576 0.432 0.309 |
+| 10 | PalmBark | 0.9 | 0.603 0.559 0.509 |
+| 11 | Linen | 0.5 | 0.560 0.560 0.560 |
+| 12 | Leather | 0.4 | 0.307 0.173 0.063 |
+| 13 | RustMetal | 1 | 0.627 0.531 0.373 |
+| 14 | Grass | 2.4 | 0.553 0.480 0.329 |
+| 15 | DryGrass | 2.4 | 0.644 0.553 0.458 |
+| 16 | ForestFloor | 2.4 | 0.481 0.444 0.317 |
+| 17 | Leaves | 2 | 0.512 0.407 0.233 |
+| 18 | Mud | 1.8 | 0.316 0.280 0.226 |
+| 19 | DirtRoad | 2.4 | 0.697 0.534 0.382 |
+| 20 | StonyDirt | 2.4 | 0.517 0.453 0.377 |
+| 21 | Rubble | 3 | 0.538 0.488 0.431 |
+| 22 | BeachSand | 5 | 0.505 0.446 0.359 |
+| 23 | DuneSand | 3 | 0.625 0.565 0.421 |
+| 24 | CrackedEarth | 2 | 0.759 0.619 0.475 |
+| 25 | RedRock | 2.6 | 0.517 0.393 0.278 |
+| 26 | Sandstone | 3 | 0.751 0.579 0.419 |
+| 27 | Cliff | 4 | 0.507 0.407 0.312 |
+| 28 | MossCliff | 14 | 0.424 0.360 0.237 |
+| 29 | MossyRock | 3 | 0.422 0.413 0.337 |
+| 30 | BurntGround | 1.8 | 0.377 0.328 0.278 |
+| 31 | Snow | 3 | 0.555 0.554 0.561 |
+| 32 | PatchySnow | 2.6 | 0.530 0.525 0.515 |
+| 33 | PineBark | 1.2 | 0.391 0.315 0.246 |
+| 34 | Bark | 1.1 | 0.346 0.314 0.245 |
+| 35 | Thatch | 2 | 0.526 0.455 0.352 |
+| 36 | Asphalt | 4 | 0.334 0.332 0.313 |
+| 37 | OldAsphalt | 4 | 0.522 0.506 0.493 |
+| 38 | SmoothAsphalt | 2.4 | 0.261 0.266 0.267 |
+| 39 | ConcreteFloor | 3 | 0.333 0.335 0.326 |
+| 40 | StainedWall | 3 | 0.808 0.726 0.625 |
+| 41 | TreadPlate | 0.8 | 0.236 0.194 0.109 |
+| 42 | PaintedSteel | 2.5 | 0.165 0.246 0.301 |
+| 43 | Corrugated | 2.4 | 0.332 0.401 0.262 |
+| 44 | Shutter | 2 | 0.486 0.500 0.511 |
+| 45 | RubberTile | 2 | 0.124 0.128 0.143 |
+| 46 | RoofTile | 2.6 | 0.455 0.393 0.331 |
+| 47 | Soil | 1.8 | 0.418 0.333 0.230 |
+| 48 | Rock | 2.4 | 0.522 0.458 0.372 |
+| 49 | Ice | 3 | 0.628 0.770 0.854 |
+| 50 | Chocolate | 3 | 0.346 0.197 0.118 |
+| 51 | Sponge | 2 | 0.869 0.687 0.385 |
+| 52 | Biscuit | 2 | 0.760 0.548 0.290 |
+| 53 | Sugar | 1.4 | 0.944 0.933 0.919 |
+| 54 | Icing | 3 | 0.969 0.964 0.959 |
+| 55 | Wafer | 1.6 | 0.882 0.663 0.372 |
+| 56 | HardCandy | 2 | 0.863 0.863 0.873 |
+| 57 | Meringue | 2.4 | 0.968 0.935 0.878 |
+
+49 to 57 are made from formulas (sweets, ice); the rest are photographs.
+
+**Slots.** `RealLook.Begin(def)` works out the list of surfaces a level needs (at most 20), builds one `Texture2DArray` for colour (sRGB) and one for detail (linear) with exactly these slices and all mip levels, copied on the CPU (`GetRawTextureData<byte>`/`GetPixelData` per mip -> `SetPixelData`, `Apply(false, true)`), then unloads the single pictures (`Resources.UnloadAsset`). The arrays are kept until a level with another list starts; the old ones are destroyed first. Global shader values: `_CRRealColor`, `_CRRealDetail` (the arrays) and
+```hlsl
+float _CRLayerSlot[64];                                                            // global id -> slice, -1 = not loaded
+float CRSlot(float id) { return _CRLayerSlot[(int)clamp(id + 0.5, 0.0, 63.0)]; }    // call it in the vertex shader
+```
+If a loaded picture is not in a block-compressed format (very old phones without ASTC), the real look stays off for the session, because the arrays would be too big.
+
+Every level has: WornPlaster, StoneBlock, Planks, SandyGround, Linen, Leather, RustMetal (road objects and vehicles use them). In addition:
+- SunnyMeadow: Grass DryGrass DirtRoad StonyDirt Asphalt MossyRock Bark MossCliff RoofTile Plaster PaleBrick Thatch RedBrick
+- Farm: Grass DryGrass Soil DirtRoad StonyDirt OldAsphalt Bark Thatch Corrugated RedBrick RoofTile MossyRock MossCliff
+- Forest: ForestFloor Leaves Grass Soil StonyDirt DirtRoad PineBark Bark MossyRock MossCliff Rock Thatch
+- Swamp: Mud ForestFloor Leaves Grass Soil StonyDirt Bark PineBark MossyRock MossCliff Corrugated Thatch
+- Dunes: DuneSand Sandstone CrackedEarth YellowBrick PaleBrick Plaster PalmBark RedRock Cliff Paving DirtRoad StonyDirt Thatch
+- Beach: BeachSand DuneSand PalmBark Grass MossyRock Rock MossCliff Thatch Plaster RoofTile OldAsphalt Paving PaleBrick
+- Mesa: Cliff RedRock Sandstone CrackedEarth StonyDirt DryGrass DirtRoad Bark Rubble Corrugated Asphalt
+- Volcano: BurntGround Rubble Rock StonyDirt Cliff RedRock SmoothAsphalt CrackedEarth Bark TreadPlate MossyRock
+- Glacier: Snow PatchySnow Ice Rock Cliff MossyRock PineBark Bark Rubble Corrugated StonyDirt Plaster
+- Mine: Rock Cliff Rubble StonyDirt DirtRoad Bark TreadPlate ConcreteFloor MossyRock Soil Corrugated
+- RobotFactory: ConcreteFloor SmoothAsphalt Asphalt OldAsphalt StainedWall TreadPlate PaintedSteel Corrugated Shutter RubberTile RedBrick Paving Grass
+- NeonCity: SmoothAsphalt Asphalt ConcreteFloor StainedWall PaintedSteel Shutter TreadPlate RubberTile Paving RedBrick Corrugated Plaster RoofTile
+- CandyCanyon: Chocolate Sponge Biscuit Sugar Icing Wafer HardCandy Meringue Grass
+- Riverside: YellowBrick PaleBrick RedBrick Plaster Paving PalmBark
+- Boat levels (Boat, Speedboat) also: BeachSand MossyRock MossCliff PalmBark; plane levels also: Grass MossCliff Rock RoofTile (as far as they fit in 20).
+
+## 10. `RealLook` additions
+```csharp
+public const int YellowBrick = 1 ... Meringue = 57;                        // every name of the table
+public static bool WorldReady(TrackDefinition def);                      // a small table by TrackTheme plus "is it a water or plane level"; today only Riverside. Command line -realAll makes every world ready
+public static bool ActiveFor(TrackDefinition def);                       // Enabled && WorldReady(def) && not Classic && pictures can be loaded
+public static int[] LayersFor(TrackDefinition def);                      // the list above
+public static Material Leaves();                                         // shared LeafReal material (template CRMats/CR_LeafReal)
+public static Material Glow(Color c, float strength);                    // cached; lamps, neon, lava cracks, crystals: SceneryReal with emission, blooms on Best
+public static Texture2D Sky { get; }                                     // the sky of the current level
+```
+`Surface()`, `Road()`, `TileMetres`, `PhotoMean`, `CraftedVariant` and the puddle calls stay as they are.
+
+## 11. Leaves, grass and trees
+`Resources/CRReal/RealLeaves.png`, 2048x2048, sRGB with alpha: 4 x 4 cards of 512 px, card 0 top left, then left to right, then down. True colours. Every plant grows upwards from the middle of the bottom edge of its card.
+0 FirBough, 1 FirTip, 2 PineTuft, 3 LargeLeaves (round clump), 4 SmallLeaves (round clump), 5 FeatherLeaves (round clump), 6 DenseLeaves (many tiny leaves, for far trees), 7 Grass, 8 LongGrass, 9 DryGrass, 10 Fern, 11 BroadWeed, 12 Flowers, 13 Reeds, 14 Grain, 15 BareTwigs.
+
+A vertex with **UV0.z >= 100 is a leaf card**: z = 100 + card number, xy = place inside the card (0..1, v up), w = shade 0..1. Vertex colour = tint (white = photo colour), vertex alpha below 0.95 = wind sway as today. Normals of tree cards point away from the middle of the crown, normals of grass point up: soft, round light, no visible flat cards.
+
+`SceneryMeshBuilder` gains:
+```csharp
+public void AddLeafCard(Vector3 foot, Vector3 up, Vector3 side, int card, Color tint, Vector3 normalCentre, float swayFoot, float swayTop, float shade = 0f, int bend = 0);
+// foot = middle of the bottom edge, up = full height vector, side = full width vector, bend = extra rows for a curved card. Only when BakeSurfaces is on, else it does nothing
+```
+`ToMesh` puts leaf triangles into **submesh 1** and everything else into submesh 0. Meshes without leaves keep one submesh. `RealMesh` (new file `SceneryKit/RealMesh.cs`):
+```csharp
+public static class RealMesh
+{
+    public static void SetMaterials(MeshRenderer mr, Mesh mesh, Material solid);          // one or two shared materials, by mesh.subMeshCount; the second is RealLook.Leaves()
+    public static bool HasLeaves(Mesh mesh);
+}
+```
+Every place that puts a scenery mesh on a renderer or joins meshes into chunks must handle a second submesh (leaves go into their own chunk mesh) and must carry UV0.
+
+`FoliageMeshes` keeps all its public functions, sizes and pivots. While `BakeSurfaces` is on they return the real plant: trunk and branches with a bark surface, crowns and bushes from leaf cards (near version about 40 to 90 cards, far version 8 to 14 big cards), so every world gets real trees through the calls it already makes. New: `FoliageMeshes.GrassTuft(int kind, int seed)` (kind = card 7..14, two or three crossed bent cards).
+
+`LeafReal.shader`: same light, fog, wet and snow behaviour as SceneryReal, two-sided, alpha cut at 0.45, some light shining through leaves against the sun, cuts also in shadow and depth passes, wind from vertex alpha.
+
+## 12. Ground and road of all other worlds
+`GroundReal.shader` (road and terrain, not used by Riverside) and `Track/RealRoad.cs`.
+- Road: a visual mesh over the unchanged road collider (the old renderer is switched off, as Riverside does it), about 9 columns across. UV0 = (metres across / tile, metres along / tile, layer A, dust 0..1), UV1 = (layer B, share of B 0..1, wheel track 0..1, edge 0..1). A and B are mixed by height (the lower one fills the joints), so gravel, mud, snow or leaves creep in from the verges and lie between the wheel tracks. Asphalt: patches, sealed cracks, darker polished wheel lines, worn paint lines, tyre marks before corners. Soft roads: two pressed wheel tracks, loose stuff in the middle and at the sides.
+- Terrain: near-road surface, main surface and steep surface per world, mixed by distance to the road, noise and slope, world-space photo coordinates, plus a second, much larger scale so that no repeat is visible. The painted colours of today stay as a soft tint (about 35 percent).
+- Samples: Balanced at most 7, Best at most 10.
+- Puddles from `RealLook.SetPuddles` with the look of part 1: many in Swamp and Neon, some in Forest, RobotFactory and Dirt Rally, none elsewhere unless it rains.
+
+| world | road A / B | near / main / steep ground |
+|---|---|---|
+| SunnyMeadow | Asphalt / DryGrass (Dirt Rally, Iron Valley: DirtRoad / StonyDirt) | DryGrass / Grass / MossCliff |
+| Farm | DirtRoad / Grass | Soil / Grass / MossCliff |
+| Forest | DirtRoad / Leaves | Leaves / ForestFloor / MossCliff |
+| Swamp | Mud / Leaves | Mud / ForestFloor / MossyRock |
+| Dunes | DirtRoad / DuneSand | DuneSand / DuneSand / Sandstone |
+| Beach | BeachSand / DuneSand | BeachSand / BeachSand, Grass inland / MossyRock |
+| Mesa | StonyDirt / DirtRoad | DirtRoad / CrackedEarth / Cliff |
+| Volcano | SmoothAsphalt / BurntGround | BurntGround / Rubble / Rock |
+| Glacier | Snow / Ice | PatchySnow / Snow / Rock |
+| Mine | StonyDirt / Rock | Rubble / StonyDirt / Cliff |
+| RobotFactory | ConcreteFloor / Asphalt | OldAsphalt / ConcreteFloor / StainedWall |
+| NeonCity | SmoothAsphalt / Asphalt | Paving / ConcreteFloor / StainedWall |
+| CandyCanyon | Biscuit / Chocolate | Sugar / Sponge, Icing patches / Chocolate |
+
+## 13. Skies and light
+`Resources/CRReal/RealSky_<name>.jpg`, 4096x1024, laid out like `RealSky_Afternoon`. The sun in the scene must stand where the photo sun stands (`_CRRealSkyYaw`), and the fog colour must match the horizon.
+
+| sky | sun at U | sun height | horizon colour |
+|---|---|---|---|
+| Clear | 0.6 | 43.0 | 0.76 0.824 0.878 |
+| Mist | 0.618 | 44.1 | 0.774 0.796 0.778 |
+| Sunset | 0.605 | 2.4 | 0.76 0.583 0.453 |
+| Snow | 0.619 | 17.1 | 0.789 0.815 0.833 |
+| Storm | 0.469 | 34.7 | 0.402 0.425 0.44 |
+| Night | 0.6 | 38 | 0.36 0.25 0.47 |
+| Afternoon | 0.595 | 48 | 0.93 0.885 0.8 |
+
+Night has no sun (moonlight). Clear: SunnyMeadow, Beach, Mesa, Sky Meadow, Candy Bay, Dirt Rally, Iron Valley. Afternoon: Riverside, Farm, CandyCanyon, Dunes, Choco Rapids, Sugar Sprint. Mist: Forest, Swamp. Sunset: Volcano, Ash Battalion, Sky Factory. Snow: Glacier. Storm: Thunder Bay, RobotFactory, Steel Yard. Night: NeonCity, Neon Moto GP; Mine uses Night only for reflections, its background is black rock.
+`WorldLook` gets one `WorldMood` per world for the real look (`RealMood(def)`), natural film-like contrast, true sun and sky colours, saturation close to 0, haze that eats far hills. Weather still works on top.
+
+## 14. What each world should look like
+- **Sunny Meadow, Dirt Rally, Iron Valley, Sky Meadow islands:** an English country lane in May. Tall grass and flowers moving at the verge, old oaks, hawthorn hedges, dry stone walls with moss, a stone farmhouse with a tiled roof, hay.
+- **Harvest Fields:** ripe grain up to the fence, ploughed earth, a wooden barn with a rusty tin roof, straw bales, dust in low sun.
+- **Pine Hollow:** tall dark firs, ferns, fallen trunks with moss, needles and leaves on the ground, light through mist.
+- **Croc Creek:** brown water, roots, reeds, mud, hanging moss, planks and tin huts on posts.
+- **Sun Dunes:** wind ripples, worn sandstone ruins, date palms, a mud-brick village, sand blown over the road.
+- **Palm Cove:** pale wet sand, coconut palms, driftwood, wooden beach huts with thatch, black rocks in foam.
+- **Red Mesa:** layered red cliffs, dry bushes, cracked earth, a tin petrol shack without text, dust.
+- **Ember Ridge, Ash Battalion:** black basalt, glowing cracks with orange light on nearby rock, ash, burnt trees, smoke.
+- **Frost Peak:** real snow with blue shadows, firs loaded with snow, blue glacier ice, grey rock faces, a log hut.
+- **Deep Delve:** wet rock walls lit by work lamps, timber props, rails, ore carts, clusters of real quartz with a faint glow.
+- **Robot Factory, Steel Yard, Sky Factory:** an old working plant. Steel frames, corrugated halls, pipes with rust streaks, painted hazard stripes that are chipped, oil on concrete, sodium lamps, robots as real machines with bolts and cables.
+- **Neon Downtown, Neon Moto GP:** a big city on a rainy night. Wet asphalt that mirrors the lights, real house fronts with lit rooms, neon tubes (shapes only, no letters), steam from grates.
+- **Candy Canyon, Candy Bay, Choco Rapids, Sugar Sprint:** as if a pastry chef built it and a food photographer lit it. Sponge cliffs with cream between the layers, poured chocolate, crisp biscuit road, sugar crystals, boiled sweets that let light through, icing that has run and set.
+- **Water levels:** water with real depth: clear and green over sand, dark far out, small wind waves, sun glitter, white broken foam at rocks and behind boats, the photo sky mirrored in it.
+- **Plane levels:** soft real cloud tops lit by the sun with blue shadow sides, farmland or factory far below in haze.
+
+## 15. Vehicles and drivers
+All vehicles and riders get `_real` models as in section 5 (buggy, cruiser, pip, roadster, scrambler, riverboat, speedboat, stuntplane, tank; layla, sami, nuri, adam, huda). They are picked up through `RealLook.CraftedVariant` as soon as the files exist. Dirt, wet and wear effects of part 1 must work on, or stay off, every vehicle type without errors: no road dust on boats and planes, spray and wet hull instead.
