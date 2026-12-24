@@ -324,6 +324,7 @@ Shader "CartoonRacer/Crafted"
                 half  roughness2,
                 half  metallic,
                 half  skinLike,
+                half  clothMask,
                 half  fresnel4,
                 half  clearCoatWeight,
                 half3 coatNormalWS,
@@ -351,13 +352,23 @@ Shader "CartoonRacer/Crafted"
                 float ggxF = (float)roughness2 / max(d * d * ldoth2 * ((float)roughness * 4.0 + 2.0), 1e-5);
                 half ggxSpec = (half)min(ggxF, 64.0);
 
-                half3 directSpec = min(lightCol * (f0 * (ggxSpec * ndotl)), half3(6.0h, 6.0h, 6.0h));
+                // Matte cotton/nomex cloth cuts dielectric GGX specular to 0.15x to avoid broad latex glare.
+                half specScale = lerp(1.0h, 0.15h, clothMask);
+                half3 directSpec = min(lightCol * (f0 * (ggxSpec * ndotl * specScale)), half3(6.0h, 6.0h, 6.0h));
 
                 half3 extra = half3(0.0h, 0.0h, 0.0h);
                 if (skinLike > 0.001h)
                 {
                     half skinSheenAmt = fresnel4 * 0.14h * saturate(rawNdotL + 0.35h) * skinLike;
                     extra += lightCol * lerp(albedo, half3(1.0h, 0.94h, 0.88h), 0.55h) * skinSheenAmt;
+                }
+
+                if (clothMask > 0.001h)
+                {
+                    // Very soft woven sheen only at grazing angles (<= 0.05 of light colour, tinted by cloth colour).
+                    half clothSheenAmt = fresnel4 * 0.05h * ndotl * clothMask;
+                    half3 clothTint = lerp(albedo, half3(1.0h, 1.0h, 1.0h), 0.25h);
+                    extra += lightCol * clothTint * clothSheenAmt;
                 }
 
                 if (clearCoatWeight > 0.01h)
@@ -532,44 +543,53 @@ Shader "CartoonRacer/Crafted"
                     half3 ambientSH = SampleSH(normalWS);
                     half3 glassBase = albedo * _GlassTint.rgb;
                     half3 reflectWS = reflect(-viewDirWS, normalWS);
-                    half3 envReflRaw = SampleRealEnv(reflectWS, 0.25h, 1.0h, 3.0h);
-                    half envReflLuma = dot(envReflRaw, half3(0.2126h, 0.7152h, 0.0722h));
-                    half3 glassMirror = lerp(half3(envReflLuma, envReflLuma, envReflLuma), envReflRaw, 0.5h) * 0.60h;
 
-                    // Soft blurred Fresnel-only sky mirror (LOD 3) so the driver stays clearly visible with no white streaks.
-                    half glassFresnel = min(0.04h + 0.96h * (fresnel4 * oneMinusNdotV), 0.45h);
+                    // Soft sky tint with heavily blurred probe (zero hard cloud shapes, zero white streaks).
+                    half skyT = saturate(reflectWS.y * 1.4h + 0.15h);
+                    half3 skyHoriz = (_CRSkyHorizonColor.a > 0.5h) ? _CRSkyHorizonColor.rgb : half3(0.76h, 0.82h, 0.86h);
+                    half3 skyTop = (_CRSkyTopColor.a > 0.5h) ? _CRSkyTopColor.rgb : half3(0.42h, 0.64h, 0.88h);
+                    half3 smoothSky = lerp(skyHoriz, skyTop, skyT);
+                    half3 softProbe = GlossyEnvironmentReflection(reflectWS, 0.55h, 1.0h);
+                    half3 glassSkyTint = lerp(smoothSky, softProbe, 0.45h);
+                    half skyTintLuma = dot(glassSkyTint, half3(0.2126h, 0.7152h, 0.0722h));
+                    glassSkyTint = lerp(half3(skyTintLuma, skyTintLuma, skyTintLuma), glassSkyTint, 0.55h) * 0.85h;
 
-                    half3 glassHalfDir = SafeNormalize(mainLight.direction + viewDirWS);
-                    half glassNdotH = saturate(dot(normalWS, glassHalfDir));
-                    half glint = pow(max(glassNdotH, 1e-4h), 160.0h) * 0.75h
-                               * mainLight.distanceAttenuation * mainLight.shadowAttenuation;
-                    half3 glassGlint = min(mainLight.color * glint, half3(0.85h, 0.85h, 0.85h));
+                    // Fresnel curve: alpha 0.08 facing viewer up to 0.30 at grazing angles so glass reads clearly while keeping driver visible.
+                    half fresnel3 = fresnel2 * oneMinusNdotV;
+                    half baseGlassAlpha = lerp(0.08h, 0.30h, fresnel3);
 
-                    // Faint ~4% dust near the lower windscreen edge at start dust, fading cleanly up.
+                    // Thin dust film near the lower windscreen edge (~0.12 at start dust, fading cleanly up).
                     half glassDust = 0.0h;
                     if (_Dust > 0.005h)
                     {
                         half gd0, gd1;
                         EvalGrimeNoise(input.positionOS, gd0, gd1);
-                        half gdNoise = lerp(0.72h, 1.18h, gd0 * 0.65h + gd1 * 0.35h);
-                        half lowerEdge = saturate(smoothstep(1.08h, 0.72h, (half)input.positionOS.y) * 0.85h
-                                                + smoothstep(0.95h, 0.58h, vertAO) * 0.45h);
-                        glassDust = saturate(_Dust * 0.18h * gdNoise * lowerEdge);
+                        half gdNoise = lerp(0.75h, 1.15h, gd0 * 0.65h + gd1 * 0.35h);
+                        half lowerEdge = saturate(smoothstep(0.98h, 0.72h, (half)input.positionOS.y) * 0.90h
+                                                + smoothstep(0.92h, 0.58h, vertAO) * 0.45h);
+                        half dustBase = lerp(0.11h, 0.24h, saturate((_Dust - 0.22h) / 0.78h)) * saturate(_Dust * 4.5h);
+                        glassDust = saturate(dustBase * gdNoise * lowerEdge);
                     }
 
-                    half3 glassBaseLit = glassBase * (ambientSH * 0.35h + mainLight.color * 0.20h);
-                    half mirrorMix = saturate(glassFresnel * 3.5h);
-                    half3 glassColor = lerp(glassBaseLit, glassMirror, mirrorMix)
-                                     + glassGlint * (1.0h - glassDust * 0.8h);
+                    // One broad soft diagonal reflection band across the pane (at most ~0.10 extra, no white streaks).
+                    half diagPhase = (half)input.positionOS.x * 0.95h + (half)input.positionOS.y * 0.65h + reflectWS.y * 0.45h;
+                    half dBand = (diagPhase - 0.78h) * 3.8h;
+                    half diagBand = exp(-dBand * dBand) * (1.0h - glassDust * 2.5h);
+                    diagBand = saturate(diagBand);
+
+                    half3 glassBaseLit = glassBase * (ambientSH * 0.45h + mainLight.color * 0.22h);
+                    half3 glassColor = lerp(glassBaseLit, glassSkyTint, lerp(0.68h, 0.92h, fresnel3));
+                    glassColor = lerp(glassColor, skyHoriz * 0.92h, diagBand * 0.35h);
+
                     if (glassDust > 0.001h)
                     {
                         half gNdotL = saturate(dot(normalWS, mainLight.direction));
                         half3 dustLit = (_DustColor.rgb * 0.72h) * (mainLight.color * (gNdotL * mainLight.distanceAttenuation * mainLight.shadowAttenuation) + ambientSH);
-                        glassColor = lerp(glassColor, dustLit, saturate(glassDust * 2.5h));
+                        glassColor = lerp(glassColor, dustLit, saturate(glassDust * 4.0h));
                     }
                     glassColor += albedo * (glow * _GlowStrength);
 
-                    half glassAlpha = saturate(0.06h + glassFresnel * 0.85h + glassDust);
+                    half glassAlpha = saturate(baseGlassAlpha + diagBand * 0.09h + glassDust);
                     glassColor = MixFog(glassColor, fogFactor);
                     return half4(glassColor, glassAlpha);
                 #else
@@ -627,13 +647,9 @@ Shader "CartoonRacer/Crafted"
                     float3 posOS = input.positionOS;
                     float camDist = length(_WorldSpaceCameraPos.xyz - input.positionWS);
 
-                    // Classify car paint (including v2 photo id 255 painted panels; fades smoothly below 0.5 smoothness in gaps)
-                    // and tyres (both v1 dark-vertex tyres and v2 own-photo tyres, excluding warm brown hair/leather and glossy dials)
-                    // before wear/dust/mud/wet alter albedo & smoothness.
-                    half coatSmoothMask = isOwnPhoto
-                        ? smoothstep(0.35h, 0.52h, smoothness)
-                        : step(0.6h, smoothness);
-                    half carPaintMask = step(0.5h, paintMask) * coatSmoothMask * (1.0h - skinLike);
+                    // Classify car paint (including v2 photo id 255 painted panels; fades smoothly below 0.5 smoothness in gaps),
+                    // tyres (v1 dark-vertex & v2 own-photo tyres, excluding warm brown hair/leather and glossy dials),
+                    // and matte cloth (isOwnPhoto, not skin/tyre, smoothness < 0.34 fading smoothly to normal by 0.42).
                     half vertLuma = dot(vertAlbedo, half3(0.2126h, 0.7152h, 0.0722h));
                     half albedoLuma = dot(albedo, half3(0.2126h, 0.7152h, 0.0722h));
                     half albedoMax = max(albedo.r, max(albedo.g, albedo.b));
@@ -641,17 +657,28 @@ Shader "CartoonRacer/Crafted"
                     half isNeutralDark = step(albedoLuma, 0.085h) * step(albedoMax - albedoMin, albedoMax * 0.35h + 0.004h);
                     half isTyre = isNeutralDark * step(smoothness, 0.40h) * step(paintMask, 0.5h) * step(metallic, 0.3h);
 
+                    half clothMask = (isOwnPhoto ? 1.0h : 0.0h)
+                                   * (1.0h - skinLike)
+                                   * (1.0h - isTyre)
+                                   * (1.0h - smoothstep(0.34h, 0.42h, smoothness));
+                    half effPaintMask = paintMask * (1.0h - clothMask);
+
+                    half coatSmoothMask = isOwnPhoto
+                        ? smoothstep(0.35h, 0.52h, smoothness)
+                        : step(0.6h, smoothness);
+                    half carPaintMask = step(0.5h, effPaintMask) * coatSmoothMask * (1.0h - skinLike);
+
                     // Shared grime octaves (6/m and 23/m) computed at most once per fragment for dust, mud and chip clusters.
                     half nGrime6 = 0.5h;
                     half nGrime23 = 0.5h;
-                    if (_Dust > 0.005h || (_Mud > 0.005h && posOS.y < 0.80) || (camDist < 6.0 && _Wear > 0.005h && paintMask > 0.5h && normalOS.z > 0.25h))
+                    if (_Dust > 0.005h || (_Mud > 0.005h && posOS.y < 0.80) || (camDist < 6.0 && _Wear > 0.005h && effPaintMask > 0.5h && normalOS.z > 0.25h))
                     {
                         EvalGrimeNoise(posOS, nGrime6, nGrime23);
                     }
 
                     // ---- Wear: 2..8 mm stone chips clustered on low front-facing nose/wing edges (170/m, fade out by 6 m) ----
                     half wearMask = 0.0h;
-                    UNITY_BRANCH if (camDist < 6.0 && _Wear > 0.005h && paintMask > 0.5h && normalOS.z > 0.25h && posOS.y < 0.82)
+                    UNITY_BRANCH if (camDist < 6.0 && _Wear > 0.005h && effPaintMask > 0.5h && normalOS.z > 0.25h && posOS.y < 0.82)
                     {
                         half frontFace = smoothstep(0.25h, 0.55h, normalOS.z) * (1.0h - smoothstep(0.50h, 0.82h, normalOS.y));
                         half lowWear = 1.0h - smoothstep(0.45h, 0.82h, (half)posOS.y);
@@ -846,6 +873,7 @@ Shader "CartoonRacer/Crafted"
 
                     // ---- Car paint: soft Fresnel clear coat (0.04 + 0.96*(1-NdotV)^5 capped 0.55, LOD 3.5) ----
                     half clearCoatWeight = carPaintMask
+                                         * (1.0h - clothMask)
                                          * saturate(1.0h - dustMask * 1.35h)
                                          * saturate(1.0h - mudMask * 1.35h)
                                          * saturate(1.0h - wearMask);
@@ -922,6 +950,7 @@ Shader "CartoonRacer/Crafted"
                         roughness2,
                         metallic,
                         skinLike,
+                        clothMask,
                         fresnel4,
                         clearCoatWeight,
                         coatNormalWS,
@@ -949,6 +978,7 @@ Shader "CartoonRacer/Crafted"
                                 roughness2,
                                 metallic,
                                 skinLike,
+                                clothMask,
                                 fresnel4,
                                 clearCoatWeight,
                                 coatNormalWS,
@@ -990,6 +1020,7 @@ Shader "CartoonRacer/Crafted"
                     bool isClothOrLeather = (photoId > 10.5h && photoId < 12.5h);
                     half glossDielectricMask = smoothstep(0.56h, 0.68h, drySmoothness)
                                              * (1.0h - skinLike)
+                                             * (1.0h - clothMask)
                                              * (1.0h - isTyre)
                                              * (isClothOrLeather ? 0.0h : 1.0h)
                                              * (1.0h - saturate(metallic * 3.0h));
