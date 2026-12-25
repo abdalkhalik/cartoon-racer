@@ -210,10 +210,10 @@ namespace CartoonRacer
 
                         SetSurf(wallB, RealLook.ConcreteFloor, 0.52f, false, 0.36f);
                         wallB.AddStoneBlock(new Vector3(basePos.x, basePos.y - 0.20f, basePos.z), fwd,
-                            0.46f, wallH * 0.42f + 0.20f, segLen * 0.51f, 0.85f, concDark, concMid, concDark);
+                            0.46f, wallH * 0.42f + 0.20f, segLen * 0.51f, 0.85f, concDark, concMid, concDark, uprightEnds: true);
                         SetSurf(wallB, RealLook.StainedWall, 0.50f, false, 0.14f);
                         wallB.AddStoneBlock(new Vector3(basePos.x, basePos.y + wallH * 0.40f, basePos.z), fwd,
-                            0.32f, wallH * 0.62f, segLen * 0.51f, 0.90f, bounceTint, concTop, concDark);
+                            0.32f, wallH * 0.62f, segLen * 0.51f, 0.90f, bounceTint, concTop, concDark, uprightEnds: true);
 
                         // Rusted steel expansion joint plate every 3 segments.
                         if (i % 3 == 0)

@@ -2104,7 +2104,7 @@ namespace CartoonRacer
                     float halfSeg = segLen * 0.5f + bendOverlap;
 
                     // Tiny alternating thickness/height jitter prevents coplanar z-fighting across overlaps.
-                    float zfW = (i & 1) == 0 ? 0.0f : -0.007f;
+                    float zfW = (i & 1) == 0 ? 0.0f : -0.003f;
                     float zfH = (i & 1) == 0 ? 0.0f : -0.005f;
 
                     // 3 rich working-plant wall zones: (0) Yellow/black chipped hazard barriers,
@@ -2114,9 +2114,11 @@ namespace CartoonRacer
 
                     if (zone == 0)
                     {
+                        // Each course stands a few millimetres proud of the one below: a narrow bright ledge would
+                        // break up into a dotted line from the driving camera.
                         SetSurf(b, RealLook.ConcreteFloor, 0.60f, false, 0.28f);
                         b.AddStoneBlock(new Vector3(basePos.x, basePos.y - 0.24f, basePos.z), fwd,
-                            0.44f + zfW, wallH * 0.40f + 0.24f + zfH, halfSeg, 0.86f, concMid, concTop, concDark);
+                            0.44f + zfW, wallH * 0.40f + 0.24f + zfH, halfSeg, 0.86f, concMid, concTop, concDark, uprightEnds: true);
 
                         float chipRoll = SceneryNoise.Hash(i, seed + side * 37, 13);
                         bool chipped = chipRoll > 0.84f;
@@ -2124,29 +2126,29 @@ namespace CartoonRacer
                         {
                             SetSurf(b, RealLook.RustMetal, 0.52f, false, 0.20f);
                             b.AddStoneBlock(new Vector3(basePos.x, basePos.y + wallH * 0.38f, basePos.z), fwd,
-                                0.36f + zfW, wallH * 0.46f + zfH, halfSeg, 0.94f, rustMid, rustMid, rustDark);
+                                0.385f + zfW, wallH * 0.46f + zfH, halfSeg, 0.94f, rustMid, rustMid, rustDark, uprightEnds: true);
                         }
                         else
                         {
                             Color stripeCol = (i & 1) == 0 ? hazYel : hazBlk;
                             SetSurf(b, RealLook.PaintedSteel, 0.18f, false, 0.12f);
                             b.AddStoneBlock(new Vector3(basePos.x, basePos.y + wallH * 0.38f, basePos.z), fwd,
-                                0.36f + zfW, wallH * 0.46f + zfH, halfSeg, 0.94f, stripeCol, Palette.Lighter(stripeCol, 0.08f), Palette.Darker(stripeCol, 0.22f));
+                                0.385f + zfW, wallH * 0.46f + zfH, halfSeg, 0.94f, stripeCol, Palette.Lighter(stripeCol, 0.08f), Palette.Darker(stripeCol, 0.22f), uprightEnds: true);
                         }
 
                         SetSurf(b, RealLook.ConcreteFloor, 0.60f, false, 0.12f);
                         b.AddStoneBlock(new Vector3(basePos.x, basePos.y + wallH * 0.83f, basePos.z), fwd,
-                            0.35f + zfW, wallH * 0.20f + zfH, halfSeg, 0.90f, concMid, concTop, concDark);
+                            0.372f + zfW, wallH * 0.20f + zfH, halfSeg, 0.90f, concMid, concTop, concDark, uprightEnds: true);
                     }
                     else if (zone == 1)
                     {
                         // Aged warm RedBrick factory retaining wall with stone cap & industrial green top pipe rail!
                         SetSurf(b, RealLook.RedBrick, 0.38f, false, 0.22f);
                         b.AddStoneBlock(new Vector3(basePos.x, basePos.y - 0.24f, basePos.z), fwd,
-                            0.40f + zfW, wallH * 0.84f + 0.24f + zfH, halfSeg, 0.96f, brickMid, brickTop, brickBot);
+                            0.40f + zfW, wallH * 0.84f + 0.24f + zfH, halfSeg, 0.96f, brickMid, brickTop, brickBot, uprightEnds: true);
                         SetSurf(b, RealLook.StoneBlock, 0.56f, false, 0.10f);
                         b.AddStoneBlock(new Vector3(basePos.x, basePos.y + wallH * 0.82f, basePos.z), fwd,
-                            0.43f + zfW, wallH * 0.18f + zfH, halfSeg, 0.94f, concMid, concTop, concDark);
+                            0.43f + zfW, wallH * 0.18f + zfH, halfSeg, 0.94f, concMid, concTop, concDark, uprightEnds: true);
 
                         // Green painted top guard bar + rusty stanchion posts
                         float railY = wallH + 0.24f;
@@ -2172,7 +2174,7 @@ namespace CartoonRacer
                         // Damp concrete curb + industrial green & yellow railings + outer flanged rust/green/orange pipeline!
                         SetSurf(b, RealLook.ConcreteFloor, 0.60f, false, 0.28f);
                         b.AddStoneBlock(new Vector3(basePos.x, basePos.y - 0.22f, basePos.z), fwd,
-                            0.33f + zfW, Mathf.Max(0.44f, wallH * 0.34f) + zfH, halfSeg, 0.90f, concMid, concTop, concDark);
+                            0.33f + zfW, Mathf.Max(0.44f, wallH * 0.34f) + zfH, halfSeg, 0.90f, concMid, concTop, concDark, uprightEnds: true);
 
                         float rail1Y = wallH * 0.58f;
                         float rail2Y = wallH * 0.96f;

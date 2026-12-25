@@ -2061,6 +2061,35 @@ namespace CartoonRacer
             return Mathf.Max(0.12f, Mathf.Min(wanted, t));
         }
 
+        // Phones have no depth fading, so a card that sinks into the sea is cut off in a straight line and looks like a
+        // box. Each kind of water card therefore stays above the surface for as long as it can be seen.
+
+        /// <summary>Splash card: its foot stands on the particle, so it is gone when the particle comes back down.</summary>
+        void EmitSplashOnWater(ParticleSystem.EmitParams ep)
+        {
+            const float lift = 0.05f;
+            ep.position += Vector3.up * lift;
+            ep.startLifetime = LifeAbove(ep.velocity.y, lift, 1.45f, ep.startLifetime);
+            _realWaterSplashPS.Emit(ep, 1);
+        }
+
+        /// <summary>Drop burst: a card around the particle, so it starts half a card up and ends half a card up.</summary>
+        void EmitDropsOnWater(ParticleSystem.EmitParams ep, float height)
+        {
+            float half = ep.startSize * 0.40f;
+            float raise = Mathf.Max(0f, half + 0.06f - height);
+            ep.position += Vector3.up * raise;
+            ep.startLifetime = LifeAbove(ep.velocity.y, height + raise - half, 1.55f, ep.startLifetime);
+            _realWaterDropBurstPS.Emit(ep, 1);
+        }
+
+        /// <summary>Mist: grows while it drifts, so it starts high enough for its full size.</summary>
+        void EmitMistOnWater(ParticleSystem.EmitParams ep, float height)
+        {
+            ep.position += Vector3.up * Mathf.Max(0f, ep.startSize * 0.38f - height);
+            _realDustPS.Emit(ep, 1);
+        }
+
         static void CullNearCamera(ParticleSystem ps)
         {
             if (ps == null || ps.particleCount <= 0) return;
@@ -2227,7 +2256,7 @@ namespace CartoonRacer
                 epSplash.startColor = sCol;
                 epSplash.rotation = Random.Range(-30f, 30f);
                 epSplash.angularVelocity = Random.Range(-12f, 12f);
-                _realWaterSplashPS.Emit(epSplash, 1);
+                EmitSplashOnWater(epSplash);
 
                 // Loose burst of drops (tiles 12..15) thrown outside the splash sheet.
                 if (_realWaterDropBurstPS != null)
@@ -2245,7 +2274,7 @@ namespace CartoonRacer
                     epDrop.startColor = dCol;
                     epDrop.rotation = Random.Range(0f, 360f);
                     epDrop.angularVelocity = Random.Range(-45f, 45f);
-                    _realWaterDropBurstPS.Emit(epDrop, 1);
+                    EmitDropsOnWater(epDrop, 0.25f * scaleY);
                 }
 
                 // Low soft mist from tiles 0..7 at alpha ~0.10.
@@ -2259,7 +2288,7 @@ namespace CartoonRacer
                     epMist.startColor = new Color(waterTint.r, waterTint.g, waterTint.b, Random.Range(0.08f, 0.12f));
                     epMist.rotation = Random.Range(0f, 360f);
                     epMist.angularVelocity = Random.Range(-16f, 16f);
-                    _realDustPS.Emit(epMist, 1);
+                    EmitMistOnWater(epMist, 0.16f * scaleY);
                 }
             }
         }
@@ -2303,7 +2332,7 @@ namespace CartoonRacer
                     ep.startColor = c;
                     ep.rotation = Random.Range(-28f, 28f);
                     ep.angularVelocity = Random.Range(-12f, 12f);
-                    _realWaterSplashPS.Emit(ep, 1);
+                    EmitSplashOnWater(ep);
                 }
             }
 
@@ -2334,7 +2363,7 @@ namespace CartoonRacer
                         epD.startColor = dc;
                         epD.rotation = Random.Range(0f, 360f);
                         epD.angularVelocity = Random.Range(-50f, 50f);
-                        _realWaterDropBurstPS.Emit(epD, 1);
+                        EmitDropsOnWater(epD, 0.22f * scaleY);
                     }
 
                     if (d == 0 && _realDustPS != null && Random.value < 0.65f)
@@ -2347,7 +2376,7 @@ namespace CartoonRacer
                         epM.startColor = new Color(waterTint.r, waterTint.g, waterTint.b, Random.Range(0.08f, 0.12f));
                         epM.rotation = Random.Range(0f, 360f);
                         epM.angularVelocity = Random.Range(-16f, 16f);
-                        _realDustPS.Emit(epM, 1);
+                        EmitMistOnWater(epM, 0.22f * scaleY);
                     }
                 }
             }
@@ -2384,7 +2413,7 @@ namespace CartoonRacer
                     ep.startColor = c;
                     ep.rotation = Random.Range(-22f, 22f);
                     ep.angularVelocity = Random.Range(-14f, 14f);
-                    _realWaterSplashPS.Emit(ep, 1);
+                    EmitSplashOnWater(ep);
                 }
             }
 
@@ -2410,7 +2439,7 @@ namespace CartoonRacer
                     ep.startColor = c;
                     ep.rotation = Random.Range(0f, 360f);
                     ep.angularVelocity = Random.Range(-60f, 60f);
-                    _realWaterDropBurstPS.Emit(ep, 1);
+                    EmitDropsOnWater(ep, 0.25f);
                 }
             }
 
@@ -2429,7 +2458,7 @@ namespace CartoonRacer
                     ep.startColor = new Color(waterTint.r, waterTint.g, waterTint.b, Random.Range(0.09f, 0.13f));
                     ep.rotation = Random.Range(0f, 360f);
                     ep.angularVelocity = Random.Range(-18f, 18f);
-                    _realDustPS.Emit(ep, 1);
+                    EmitMistOnWater(ep, 0.25f);
                 }
             }
         }

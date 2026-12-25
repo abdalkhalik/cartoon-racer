@@ -911,7 +911,7 @@ namespace CartoonRacer
             if (!Application.isPlaying || FXShutdown.Quitting) return;
             int count = Mathf.RoundToInt(Mathf.Lerp(6f, 16f, Mathf.Clamp01(strength)));
             Color sprayCol = new Color(0.90f, 0.97f, 1.00f);
-            FX.Burst(worldPos + Vector3.up * 0.25f, sprayCol, count, 4.2f + strength * 4.5f, 0.36f, 0.34f);
+            FX.Burst(worldPos + Vector3.up * (RealLook.Active ? 0.50f : 0.25f), sprayCol, count, 4.2f + strength * 4.5f, 0.36f, 0.34f);
         }
 
         void ApplyWaterThrustAndDrag(float throttle, float steer, Vector3 flatFwd,

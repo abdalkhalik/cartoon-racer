@@ -1010,10 +1010,12 @@ namespace CartoonRacer
         /// <summary>
         /// Appends a chunky 5-face (no bottom) tapered sandstone block aligned with <paramref name="fwd"/>.
         /// Uses baked base-AO darkening and a sunlit top face so stacked masonry courses read clearly.
+        /// With <paramref name="uprightEnds"/> only the two long sides lean in, so blocks in a row meet without a
+        /// V-shaped gap (cast concrete barriers).
         /// </summary>
         public void AddStoneBlock(Vector3 baseCenter, Vector3 fwd,
                                   float halfWidth, float height, float halfLength, float topTaper,
-                                  Color sideCol, Color topCol, Color baseAOCol)
+                                  Color sideCol, Color topCol, Color baseAOCol, bool uprightEnds = false)
         {
             Vector3 f = new Vector3(fwd.x, 0f, fwd.z);
             f = f.sqrMagnitude > 1e-6f ? f.normalized : Vector3.forward;
@@ -1021,7 +1023,7 @@ namespace CartoonRacer
             Vector3 u = Vector3.up * height;
 
             float tw = halfWidth * topTaper;
-            float tl = halfLength * topTaper;
+            float tl = uprightEnds ? halfLength : halfLength * topTaper;
 
             Vector3 b00 = baseCenter - r * halfWidth - f * halfLength;
             Vector3 b10 = baseCenter + r * halfWidth - f * halfLength;

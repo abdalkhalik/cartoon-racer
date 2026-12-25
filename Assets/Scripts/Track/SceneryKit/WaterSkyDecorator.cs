@@ -1342,6 +1342,11 @@ namespace CartoonRacer
                                 inward, deckMid, deckMid, deckMid, deckMid);
 
                             WaterSkyMeshes.SetSurf(wallBuilder, RealLook.Wafer, 0.60f, false, 0.06f);
+                            // Underside of the overhang: without it the sky shows through the slot above the wall face.
+                            AddOrientedSeawallQuad(wallBuilder,
+                                new Vector3(copeIn0.x, yCopB0, copeIn0.z), new Vector3(copeIn1.x, yCopB1, copeIn1.z),
+                                new Vector3(in1.x, yCopB1, in1.z), new Vector3(in0.x, yCopB0, in0.z),
+                                Vector3.down, deckMid, deckMid, deckDark, deckDark);
                             AddOrientedSeawallQuad(wallBuilder,
                                 new Vector3(copeIn0.x, yCopB0, copeIn0.z), new Vector3(copeIn1.x, yCopB1, copeIn1.z),
                                 new Vector3(copeIn1.x, yTop1, copeIn1.z), new Vector3(copeIn0.x, yTop0, copeIn0.z),
@@ -1381,11 +1386,9 @@ namespace CartoonRacer
                             {
                                 Vector3 postBase = p0 + out0 * 0.34f;
                                 bool redPost = ((i / 2) & 1) == 0;
-                                WaterSkyMeshes.SetSurf(wallBuilder, RealLook.Chocolate, 0.64f, false, 0.42f);
-                                WaterSkyMeshes.AddWrappedCylinder(wallBuilder, postBase - Vector3.up * 0.8f, postBase + Vector3.up * (deckH * 0.6f), 0.17f, 0.15f, 6, deckDark, deckMid, false, false);
                                 WaterSkyMeshes.SetSurf(wallBuilder, redPost ? RealLook.HardCandy : RealLook.Icing, redPost ? 0.34f : 0.54f, false, 0.08f);
                                 Color rCol = redPost ? postA : postB;
-                                WaterSkyMeshes.AddWrappedCylinder(wallBuilder, postBase + Vector3.up * (deckH * 0.58f), postBase + Vector3.up * (deckH + 1.05f), 0.15f, 0.135f, 6, Palette.Darker(rCol, 0.20f), rCol, true, false);
+                                WaterSkyMeshes.AddWrappedCylinder(wallBuilder, postBase + Vector3.up * (deckH - 0.05f), postBase + Vector3.up * (deckH + 1.05f), 0.15f, 0.135f, 6, Palette.Darker(rCol, 0.20f), rCol, true, false);
                             }
                         }
                         else
@@ -1406,6 +1409,10 @@ namespace CartoonRacer
                             // Projecting stone coping kerb along the water edge.
                             WaterSkyMeshes.SetSurf(wallBuilder, RealLook.StoneBlock, 0.58f, false, 0.08f);
                             Color copeLight = Palette.Lighter(stoneQuay, 0.10f);
+                            AddOrientedSeawallQuad(wallBuilder,
+                                new Vector3(copeIn0.x, yCopB0, copeIn0.z), new Vector3(copeIn1.x, yCopB1, copeIn1.z),
+                                new Vector3(in1.x, yCopB1, in1.z), new Vector3(in0.x, yCopB0, in0.z),
+                                Vector3.down, stoneQuay, stoneQuay, stoneWet, stoneWet);
                             AddOrientedSeawallQuad(wallBuilder,
                                 new Vector3(copeIn0.x, yCopB0, copeIn0.z), new Vector3(copeIn1.x, yCopB1, copeIn1.z),
                                 new Vector3(copeIn1.x, yTop1 + 0.04f, copeIn1.z), new Vector3(copeIn0.x, yTop0 + 0.04f, copeIn0.z),

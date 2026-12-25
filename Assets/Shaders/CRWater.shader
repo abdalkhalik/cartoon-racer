@@ -241,6 +241,19 @@ Shader "CartoonRacer/Water"
                 return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
             }
 
+            // Distance to the nearest of four scattered points: 0 in the middle of a bubble, 0.5 and more in the
+            // web between bubbles. Four cells are enough because the points stay near the middle of their cell.
+            float FoamBubble(float2 p)
+            {
+                float2 i = floor(p);
+                float2 f = p - i;
+                float2 a = Hash22(i) * 0.7 - 0.35 - f;
+                float2 b = Hash22(i + float2(1.0, 0.0)) * 0.7 - 0.35 + float2(1.0, 0.0) - f;
+                float2 c = Hash22(i + float2(0.0, 1.0)) * 0.7 - 0.35 + float2(0.0, 1.0) - f;
+                float2 d = Hash22(i + float2(1.0, 1.0)) * 0.7 - 0.35 + float2(1.0, 1.0) - f;
+                return sqrt(min(min(dot(a, a), dot(b, b)), min(dot(c, c), dot(d, d))));
+            }
+
             // Analytical value noise returning (value, d/dx, d/dy) for non-repeating wave slopes.
             float3 ValueNoiseGrad2D(float2 p)
             {
@@ -806,7 +819,27 @@ Shader "CartoonRacer/Water"
                                 crestFoam = (half)(capBroken * (float)capDrive * lerp(0.75, 0.96, (float)stormAmt));
                             }
 
-                            foam = saturate(max(shoreFoam, crestFoam) * _FoamStrength * (1.0h - chocoMask));
+                            half cover = max(shoreFoam, crestFoam);
+                            // Close to the camera the soft patches break up into a see-through lace of bubbles of two sizes
+                            // (about 35 and 15 cm): dense foam keeps small holes, thin foam only its strands and a film.
+                            float laceNear = 1.0 - smoothstep(14.0, 38.0, camDist);
+                            if (laceNear > 0.01 && cover > 0.02h)
+                            {
+                                float soft = (float)cover;
+                                float dense = smoothstep(0.05, 0.85, soft);
+                                float fineNear = 1.0 - smoothstep(6.0, 18.0, camDist);
+                                float2 laceXZ = wpXZ * 2.8 + float2(nMoveB, nFine) * 1.25 - windDir * (waveTime * 0.20);
+                                float webA = smoothstep(lerp(0.58, 0.10, dense), lerp(0.74, 0.46, dense), FoamBubble(laceXZ));
+                                float webB = smoothstep(lerp(0.52, 0.14, dense), lerp(0.72, 0.50, dense), FoamBubble(laceXZ * 2.4 + 7.7));
+                                float lace = webA * lerp(1.0, webB, 0.55 * fineNear + 0.10);
+                            #if defined(_CR_RICH)
+                                lace *= 1.0 - 0.30 * fineNear * (1.0 - ValueNoise2D(wpXZ * 31.0));
+                            #endif
+                                float film = 0.18 * smoothstep(0.03, 0.45, soft);
+                                cover = (half)lerp(soft, min(film + lace * 0.80, 0.90) * smoothstep(0.02, 0.12, soft), laceNear);
+                            }
+
+                            foam = saturate(cover * _FoamStrength * (1.0h - chocoMask));
                         }
                     }
 

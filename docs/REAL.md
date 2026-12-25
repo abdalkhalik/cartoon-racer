@@ -345,7 +345,9 @@ picture per sky level (`RealBelow_Valley`, `RealBelow_Works`, made by `Tools/Cra
 **Air.** Spray, dust, smoke and exhaust are drawn without lighting. Every such effect multiplies its colour by
 `FX.RealAir()`, the brightness of the sun and sky with a little of their colour, so it is dark at night. Puffs
 are flat pictures, so the road cuts a straight edge through one that sits in it: dust that rolls along the
-ground starts about 0.7 m up and does not sink (`SettleGroundPuffs`, landing ring in `FX.cs`).
+ground starts about 0.7 m up and does not sink (`SettleGroundPuffs`, landing ring in `FX.cs`), and the spray of
+boats goes through `EmitSplashOnWater`, `EmitDropsOnWater` and `EmitMistOnWater`, which end a card or start it high
+enough before its lower edge reaches the sea. Depth fading does not help: phones have no depth texture.
 Loose smoke, dust and snow are few, wide and thin puffs that melt into one cloud. The many small dense ones of
 1.3 look like popcorn with the real smoke picture, most of all over dark ground, so everything is thinner over
 the volcano (`FX.RealThin`). Smoke trails are laid by distance, not by time. The effect pools outlive a level:
@@ -376,8 +378,18 @@ woven net, above all from far away. `_RealWater` in `CRWater.shader` picks the c
 and the chocolate (`EvalRealWaterNormals`), 0.25 (`WaterSkyDecorator.RealRipples`) rivers, ponds, swamps and
 lagoons (`EvalRealRipples`). Both real versions use short crests made of noise, rough and smooth patches, and fade
 ripples that are smaller than a pixel. Rivers and ponds also carry two finer trains of ripples close to the camera
-(under about 0.5 m long): without them near water shows big smooth patches and looks like oil. `_BankMirror` is the colour of the banks and trees that calm water mirrors
-low down; its alpha is their height (0 = none). Without it a pond looks like a flat blue disc.
+(under about 0.5 m long): without them near water shows big smooth patches and looks like oil. `_BankMirror` is the
+colour of the banks and trees that calm water mirrors low down; its alpha is their height (0 = none). Without it a pond
+looks like a flat blue disc.
+Foam is a see-through lace: within about 35 m of the camera the soft patches are cut by bubbles of two sizes
+(`FoamBubble`), dense near the bank and only strands and a thin film further out. Smooth white patches look like paint.
+
+**Walls.** Blocks in a row need upright ends (`AddStoneBlock(..., uprightEnds: true)`): the taper of 1.3 also shortens
+a block, which leaves a V between every two barriers. An overhanging top course needs an underside, or the sky shows
+through the slot. Avoid ledges narrower than about 3 cm: they break up into a dotted bright line. Whatever stands on a
+wall starts on top of it; hidden feet poke through the face.
+
+**Signs.** The corner sign carries one bent arrow and nothing else, as in 1.3.
 
 **Boats.** The body that takes part in the race still cuts through wave crests as in 1.3, and that used to put the sea
 inside the open boat. Now only the picture is lifted (`CarVisual.KeepAfloat`) until the whole rim is 0.30 m clear of the

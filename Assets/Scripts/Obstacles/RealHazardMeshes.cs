@@ -2179,7 +2179,7 @@ namespace CartoonRacer
 
                 if (!litBox)
                 {
-                    // 4. Clear bent corner arrow + bold directional chevron accent on the painted steel face.
+                    // 4. One clear bent corner arrow on the painted steel face, the same as in the classic look.
                     float s = turnRight ? -1f : 1f;
                     const float zArrow = zFront + 0.023f;
                     AddCornerArrowRelief(b, cy, s, zFront, zArrow, arrowInk, arrowSide);
@@ -2189,7 +2189,7 @@ namespace CartoonRacer
         }
 
         /// <summary>
-        /// Backlit glowing chevron &amp; bent-arrow panel for NeonCity and Neon Moto GP night corner signs.
+        /// Backlit glowing bent-arrow panel for NeonCity and Neon Moto GP night corner signs.
         /// Rendered with <see cref="RealLook.Glow(Color, float)"/>.
         /// </summary>
         public static Mesh CornerSignLitPanel(bool turnRight)
@@ -2246,19 +2246,6 @@ namespace CartoonRacer
             AddRaisedFrontTri(b,
                 new Vector2(0.18f * s, cy - 0.12f), new Vector2(0.68f * s, cy + 0.18f),
                 new Vector2(0.18f * s, cy + 0.48f), zBase, zTop, faceCol, sideCol);
-
-            // Secondary sharp directional chevron tucked below the turn arm for quick high-speed reading.
-            float chevX0 = 0.06f * s;
-            float chevX1 = 0.24f * s;
-            float chevTip = 0.48f * s;
-            AddRaisedFrontQuad(b,
-                new Vector2(chevX0, cy - 0.48f), new Vector2(chevX1, cy - 0.48f),
-                new Vector2(chevTip, cy - 0.28f), new Vector2(chevTip - 0.18f * s, cy - 0.28f),
-                zBase, zTop, faceCol, sideCol);
-            AddRaisedFrontQuad(b,
-                new Vector2(chevTip - 0.18f * s, cy - 0.28f), new Vector2(chevTip, cy - 0.28f),
-                new Vector2(chevX1, cy - 0.08f), new Vector2(chevX0, cy - 0.08f),
-                zBase, zTop, faceCol, sideCol);
         }
 
         public static Mesh WarningSign(bool friendly)
