@@ -112,8 +112,8 @@ namespace CartoonRacer
             // 8. Distant jagged snowy alpine peak horizon ring.
             SceneryHorizon.Build(root, def, field, sceneryMat);
 
-            StaticBatchingUtility.Combine(shadowRoot.gameObject);
-            StaticBatchingUtility.Combine(detailRoot.gameObject);
+            RealGround.Combine(shadowRoot.gameObject);
+            RealGround.Combine(detailRoot.gameObject);
             if (glowRoot != null)
                 StaticBatchingUtility.Combine(glowRoot.gameObject);
         }
@@ -809,7 +809,7 @@ namespace CartoonRacer
                             float sc = 1.05f + 0.85f * SceneryNoise.Hash(ring * 53 + k * 5 + ct, seed, 29);
                             Mesh treeM = GlacierVolcanoMeshes.SnowConiferFar((k + ring + ct) % 3);
                             if (real)
-                                realBaker.Add(treeM, new Vector3(tx, ty, tz), Quaternion.Euler(0f, yaw + ct * 75f, 0f), Vector3.one * sc);
+                                realBaker.Add(treeM, new Vector3(tx, ty, tz), Quaternion.Euler(0f, yaw + ct * 75f, 0f), Vector3.one * sc, GroundFit.Root);
                             else
                                 baker.Add(treeM, new Vector3(tx, ty, tz), Quaternion.Euler(0f, yaw + ct * 75f, 0f), Vector3.one * sc, normalUpBias: 0.25f);
                         }
@@ -820,7 +820,7 @@ namespace CartoonRacer
                         float sc = 1.65f + 1.25f * SceneryNoise.Hash(ring * 53 + k, seed, 37);
                         Mesh iceM = (k & 1) == 0 ? GlacierVolcanoMeshes.BlueIceCliff(k % 4) : GlacierVolcanoMeshes.IceSerac(k % 3);
                         if (real)
-                            realBaker.Add(iceM, new Vector3(px, py - 0.3f, pz), Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc);
+                            realBaker.Add(iceM, new Vector3(px, py - 0.3f, pz), Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, GroundFit.Root);
                         else
                             baker.Add(iceM, new Vector3(px, py - 0.3f, pz), Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, normalUpBias: 0.08f);
                     }
@@ -830,7 +830,7 @@ namespace CartoonRacer
                         float sc = 1.60f + 1.30f * SceneryNoise.Hash(ring * 53 + k, seed, 43);
                         Mesh rockM = GlacierVolcanoMeshes.AlpineRockRidge(k % 3);
                         if (real)
-                            realBaker.Add(rockM, new Vector3(px, py - 0.2f, pz), Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc);
+                            realBaker.Add(rockM, new Vector3(px, py - 0.2f, pz), Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, GroundFit.Rock);
                         else
                             baker.Add(rockM, new Vector3(px, py - 0.2f, pz), Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, normalUpBias: 0.08f);
                     }
@@ -1080,8 +1080,8 @@ namespace CartoonRacer
                 SceneryHorizon.Build(root, def, field, sceneryMat);
             }
 
-            StaticBatchingUtility.Combine(shadowRoot.gameObject);
-            StaticBatchingUtility.Combine(detailRoot.gameObject);
+            RealGround.Combine(shadowRoot.gameObject);
+            RealGround.Combine(detailRoot.gameObject);
             StaticBatchingUtility.Combine(glowRoot.gameObject);
         }
 
@@ -2054,7 +2054,7 @@ namespace CartoonRacer
                         if (real)
                         {
                             realBaker.Add(GlacierVolcanoMeshes.CharredVolcanoTree((k + ring) % 4, far: true),
-                                new Vector3(px, py, pz), Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc);
+                                new Vector3(px, py, pz), Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, GroundFit.Root);
                             realBaker.Add(GlacierVolcanoMeshes.VolcanoGiantFern(k % 3),
                                 new Vector3(px + 2.5f, py, pz - 2.0f), Quaternion.Euler(0f, yaw + 40f, 0f), Vector3.one * (sc * 1.1f));
                         }
@@ -2073,7 +2073,7 @@ namespace CartoonRacer
                         float sc = 1.55f + 1.45f * SceneryNoise.Hash(ring * 47 + k, seed, 37);
                         Mesh colM = GlacierVolcanoMeshes.BasaltColumnFar((k + ring) % 3);
                         if (real)
-                            realBaker.Add(colM, new Vector3(px, py - 0.3f, pz), Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc);
+                            realBaker.Add(colM, new Vector3(px, py - 0.3f, pz), Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, GroundFit.Root);
                         else
                             baker.Add(colM, new Vector3(px, py - 0.3f, pz), Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, normalUpBias: 0.08f);
                     }
@@ -2298,6 +2298,7 @@ namespace CartoonRacer
                 public Color32[] Cols;
                 public Vector4[] Uvs;
                 public int[] Tris;
+                public RealGround.Shape Shape;
             }
 
             sealed class UnpackedMesh
@@ -2407,8 +2408,16 @@ namespace CartoonRacer
                 return data;
             }
 
-            static void AppendSub(SubBucket dst, UnpackedSub src, Vector3 pos, Quaternion rot, Vector3 scale)
+            static void AppendSub(SubBucket dst, UnpackedSub src, Vector3 pos, Quaternion rot, Vector3 scale,
+                                  GroundFit fit = GroundFit.None)
             {
+                Vector3[] verts = src.Verts, norms = src.Norms;
+                Vector4[] uvs = src.Uvs;
+                if (fit != GroundFit.None)
+                {
+                    if (src.Shape == null) src.Shape = RealGround.Describe(verts, norms, uvs, src.Tris);
+                    RealGround.FitPiece(fit, src.Shape, ref pos, ref rot, scale, ref verts, ref norms, ref uvs);
+                }
                 int vCount = src.Verts.Length;
                 float invSx = Mathf.Abs(scale.x) > 1e-5f ? (1f / scale.x) : 1f;
                 float invSy = Mathf.Abs(scale.y) > 1e-5f ? (1f / scale.y) : 1f;
@@ -2419,11 +2428,11 @@ namespace CartoonRacer
                 int baseIdx = dst.Verts.Count;
                 for (int i = 0; i < vCount; i++)
                 {
-                    dst.Verts.Add(pos + rot * Vector3.Scale(src.Verts[i], scale));
-                    Vector3 n = rot * Vector3.Scale(src.Norms[i], invScale);
+                    dst.Verts.Add(pos + rot * Vector3.Scale(verts[i], scale));
+                    Vector3 n = rot * Vector3.Scale(norms[i], invScale);
                     dst.Norms.Add(n.sqrMagnitude > 1e-10f ? n.normalized : Vector3.up);
                     dst.Cols.Add(src.Cols[i]);
-                    dst.Uvs.Add(src.Uvs[i]);
+                    dst.Uvs.Add(uvs[i]);
                 }
 
                 int[] tris = src.Tris;
@@ -2443,7 +2452,7 @@ namespace CartoonRacer
                 }
             }
 
-            public void Add(Mesh mesh, Vector3 pos, Quaternion rot, Vector3 scale)
+            public void Add(Mesh mesh, Vector3 pos, Quaternion rot, Vector3 scale, GroundFit fit = GroundFit.None)
             {
                 if (mesh == null) return;
                 UnpackedMesh data = GetUnpacked(mesh);
@@ -2457,7 +2466,7 @@ namespace CartoonRacer
                 {
                     SubBucket sb = _solidCells[cellIdx];
                     if (sb == null) { sb = new SubBucket(); _solidCells[cellIdx] = sb; }
-                    AppendSub(sb, data.Solid, pos, rot, scale);
+                    AppendSub(sb, data.Solid, pos, rot, scale, fit);
                 }
                 if (data.Leaves != null)
                 {

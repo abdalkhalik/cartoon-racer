@@ -2211,12 +2211,21 @@ namespace CartoonRacer
                     float phi = Mathf.Lerp(0.85f, 2.28f, SceneryNoise.Hash(s, seed, 47));
                     Vector3 radDir = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
                     Vector3 nLocal = (radDir * Mathf.Cos(phi) + Vector3.up * Mathf.Sin(phi)).normalized;
-                    Vector3 pLocal = radDir * majorR + nLocal * (minorR + 0.09f + spRad * 0.5f);
                     Vector3 tang = new Vector3(-radDir.z, 0f, radDir.x);
                     float yaw = SceneryNoise.Hash(s, seed, 53) * Mathf.PI;
                     Vector3 axisLocal = (tang * Mathf.Cos(yaw) + Vector3.Cross(nLocal, tang) * Mathf.Sin(yaw)).normalized;
+
+                    // The ring is drawn with flat faces, so the sprinkle asks its own face where the glaze is.
+                    float ringAt = a / (Mathf.PI * 2f) * ringSegs, tubeAt = phi / (Mathf.PI * 2f) * tubeSegs;
+                    int r0 = Mathf.FloorToInt(ringAt), t0 = Mathf.FloorToInt(tubeAt);
+                    Vector3[] g0 = glazePts[r0 % ringSegs], g1 = glazePts[(r0 + 1) % ringSegs];
+                    Vector3 p00 = g0[t0 % tubeSegs], p01 = g0[(t0 + 1) % tubeSegs], p10 = g1[t0 % tubeSegs], p11 = g1[(t0 + 1) % tubeSegs];
+                    Vector3 skin = Vector3.Lerp(Vector3.Lerp(p00, p01, tubeAt - t0), Vector3.Lerp(p10, p11, tubeAt - t0), ringAt - r0);
+                    Vector3 face = Vector3.Cross(p01 - p10, p11 - p00).normalized;
+                    if (Vector3.Dot(face, rot * nLocal) < 0f) face = -face;
+                    Vector3 axis = Vector3.ProjectOnPlane(rot * axisLocal, face).normalized;
                     Color sc = edibleSprinkles[(s + seed) % edibleSprinkles.Length];
-                    AddSprinkleCapsule(b, center + rot * pLocal, rot * axisLocal, rot * nLocal, spHalfL, spRad, sc);
+                    AddSprinkleCapsule(b, skin + face * (spRad * 0.45f), axis, face, spHalfL, spRad, sc);
                 }
             }
         }
@@ -2392,48 +2401,99 @@ namespace CartoonRacer
             }
         }
 
-        static void AddPouredChocoTongue(SceneryMeshBuilder b, Vector3 topOrigin, Vector3 outDir,
-                                         float halfW, float dropLen, float thick,
-                                         Color chocTop, Color chocMid, Color chocDark,
-                                         int surface = RealLook.Chocolate, float surfTint = 0.56f)
+        // Point on a closed ring of corners: whole numbers are the corners, the rest lies on the way to the next one.
+        static Vector3 RingAt(Vector3[] ring, float q)
         {
-            Vector3 side = new Vector3(-outDir.z, 0f, outDir.x).normalized;
-            // 3 smooth stations tapering gently then swelling into a glossy set tear-drop bead
-            float[] dF = { 0.00f, 0.52f, 0.86f, 1.00f };
-            float[] wF = { 1.00f, 0.72f, 0.84f, 0.26f };
-            float[] tF = { 0.88f, 0.96f, 1.18f, 0.52f };
+            int n = ring.Length, j = Mathf.FloorToInt(q);
+            float f = q - j;
+            j = ((j % n) + n) % n;
+            return Vector3.Lerp(ring[j], ring[(j + 1) % n], f);
+        }
+
+        // Point on the side of a cake (rings from the foot up) at a height.
+        static Vector3 CakeWall(Vector3[][] rings, float q, float y)
+        {
+            int r = 0;
+            while (r + 2 < rings.Length && rings[r + 1][0].y < y) r++;
+            float f = Mathf.InverseLerp(rings[r][0].y, rings[r + 1][0].y, y);
+            Vector3 p = Vector3.Lerp(RingAt(rings[r], q), RingAt(rings[r + 1], q), f);
+            p.y = y;
+            return p;
+        }
+
+        /// <summary>
+        /// Icing that runs over the edge of a cake: it starts on top, rounds the edge and hangs down as one solid tongue. Its
+        /// sides and its tip end inside the cake at every height, so no drip ever stands free in the air beside it.
+        /// </summary>
+        /// <param name="rings">Rings of the cake from the foot up, all with the same number of corners.</param>
+        /// <param name="top">The ring it runs over.</param>
+        /// <param name="q">Place on that ring (see <see cref="RingAt"/>).</param>
+        /// <param name="rise">How much higher the top of the cake is 0.42 m in from the edge.</param>
+        static void AddIcingDrip(SceneryMeshBuilder b, Vector3[][] rings, int top, float q, float halfW, float dropLen, float thick, float rise,
+                                 Color colTop, Color colMid, Color colDark, int surface, float surfTint)
+        {
+            Vector3[] rim = rings[top];
+            float edgeR = Mathf.Floor(q), edgeL = Mathf.Ceil(q) - 1f;
+            float lenR = Vector3.Distance(RingAt(rim, edgeR), RingAt(rim, edgeR + 1f));
+            float lenL = Vector3.Distance(RingAt(rim, edgeL), RingAt(rim, edgeL + 1f));
+            Vector3 mid = Vector3.zero;
+            for (int j = 0; j < rim.Length; j++) mid += rim[j] / rim.Length;
+            Vector3 along = RingAt(rim, q + 0.3f) - RingAt(rim, q - 0.3f);
+            Vector3 outDir = new Vector3(along.z, 0f, -along.x).normalized;
+            if (Vector3.Dot(outDir, RingAt(rim, q) - mid) < 0f) outDir = -outDir;
+
+            const int rows = 6, cols = 5;
+            float edgeY = rim[0].y;
+            float[] y = { rise + 0.05f, 0.03f, -0.22f, -0.52f * dropLen, -0.86f * dropLen, -dropLen };
+            float[] front = { -0.42f, 0.18f, 0.10f + thick * 0.88f, 0.10f + thick * 0.96f, 0.10f + thick * 1.18f, 0f };
+            float[] wide = { 0.96f, 1.00f, 0.98f, 0.72f, 0.84f, 0.26f };
+            float[] u = { -1f, -0.62f, 0f, 0.62f, 1f };
+            var p = new Vector3[rows * cols];
+            for (int r = 0; r < rows; r++)
+                for (int k = 0; k < cols; k++)
+                {
+                    float m = u[k] * halfW * wide[r], h = edgeY + y[r];
+                    float qk = q + (m >= 0f ? m / lenR : m / lenL);
+                    bool side = k == 0 || k == cols - 1;
+                    Vector3 at = RingAt(rim, qk);
+                    float reach = k == 2 ? front[r] : 0.10f + (front[r] - 0.10f) * 0.74f;
+                    if (r == 0) { reach = front[0]; if (side) h -= 0.14f; }
+                    else if (r == 1) { if (side) { reach = -0.04f; h = edgeY - 0.05f; } }
+                    else if (side || r == rows - 1)
+                    {
+                        float wall = Vector3.Dot(CakeWall(rings, qk, h) - at, outDir) - 0.12f;
+                        reach = r == rows - 1 ? wall : Mathf.Min(wall, reach - 0.05f);
+                    }
+                    Vector3 v = at + outDir * reach;
+                    v.y = h;
+                    p[r * cols + k] = v;
+                }
+
+            // One soft skin: every point is shared by its neighbours.
+            var n = new Vector3[p.Length];
+            for (int r = 0; r + 1 < rows; r++)
+                for (int k = 0; k + 1 < cols; k++)
+                {
+                    int i = r * cols + k;
+                    Vector3 c = Vector3.Cross(p[i + cols + 1] - p[i], p[i + cols] - p[i + 1]);
+                    n[i] += c; n[i + 1] += c; n[i + cols] += c; n[i + cols + 1] += c;
+                }
+            float turn = Vector3.Dot(n[2 * cols + 2], outDir) < 0f ? -1f : 1f;
+            var run = new float[rows];
+            for (int r = 1; r < rows; r++) run[r] = run[r - 1] - Vector3.Distance(p[r * cols + 2], p[(r - 1) * cols + 2]);
+            for (int i = 0; i < n.Length; i++) n[i] = (n[i] * turn).normalized;
 
             SetSurf(b, surface, surfTint, false, 0.03f);
-            for (int s = 0; s < 3; s++)
+            for (int r = 0; r + 1 < rows; r++)
             {
-                float y0 = -dropLen * dF[s];
-                float y1 = -dropLen * dF[s + 1];
-                float w0 = halfW * wF[s];
-                float w1 = halfW * wF[s + 1];
-                float th0 = thick * tF[s];
-                float th1 = thick * tF[s + 1];
-
-                Vector3 l0 = topOrigin - side * w0 + outDir * (th0 * 0.25f) + Vector3.up * y0;
-                Vector3 c0 = topOrigin + outDir * th0 + Vector3.up * y0;
-                Vector3 r0 = topOrigin + side * w0 + outDir * (th0 * 0.25f) + Vector3.up * y0;
-
-                Vector3 l1 = topOrigin - side * w1 + outDir * (th1 * 0.25f) + Vector3.up * y1;
-                Vector3 c1 = topOrigin + outDir * th1 + Vector3.up * y1;
-                Vector3 r1 = topOrigin + side * w1 + outDir * (th1 * 0.25f) + Vector3.up * y1;
-
-                Color ca = s == 0 ? chocTop : chocMid;
-                Color cb = s == 2 ? chocDark : chocMid;
-                // Keep tip SurfaceShade light (0.06 vs 0.26) so chocolate drips stay luminous cocoa, never black!
-                b.SurfaceShade = s == 2 ? 0.06f : 0.02f;
-
-                Vector3 nL = (outDir - side * 0.60f + Vector3.up * 0.12f).normalized;
-                Vector3 nC = (outDir + Vector3.up * (s == 2 ? -0.10f : 0.10f)).normalized;
-                Vector3 nR = (outDir + side * 0.60f + Vector3.up * 0.12f).normalized;
-
-                AddSmoothOutwardQuadUV(b, l0, l1, c1, c0, nL, nL, nC, nC, ca, cb, cb, ca,
-                    new Vector2(0f, y0), new Vector2(0f, y1), new Vector2(w0, y1), new Vector2(w0, y0), nL + nC);
-                AddSmoothOutwardQuadUV(b, c0, c1, r1, r0, nC, nC, nR, nR, ca, cb, cb, ca,
-                    new Vector2(w0, y0), new Vector2(w0, y1), new Vector2(w0 * 2f, y1), new Vector2(w0 * 2f, y0), nR + nC);
+                Color ca = r < 2 ? colTop : r < 4 ? colMid : colDark, cb = r + 1 < 2 ? colTop : r + 1 < 4 ? colMid : colDark;
+                for (int k = 0; k + 1 < cols; k++)
+                {
+                    int i = r * cols + k, j = i + cols;
+                    AddSmoothOutwardQuadUV(b, p[i], p[j], p[j + 1], p[i + 1], n[i], n[j], n[j + 1], n[i + 1], ca, cb, cb, ca,
+                        new Vector2(u[k] * halfW, run[r]), new Vector2(u[k] * halfW, run[r + 1]), new Vector2(u[k + 1] * halfW, run[r + 1]), new Vector2(u[k + 1] * halfW, run[r]),
+                        n[i] + n[j] + n[j + 1] + n[i + 1]);
+                }
             }
         }
 
@@ -2588,8 +2648,6 @@ namespace CartoonRacer
                 Vector3 rim0 = rings[9][j];
                 Vector3 rim1 = rings[9][jNext];
                 Vector3 rimMid = (rim0 + rim1) * 0.5f;
-                Vector3 outMid = new Vector3(rimMid.x, 0f, rimMid.z).normalized;
-                Vector3 out0 = new Vector3(rim0.x, 0f, rim0.z).normalized;
                 float segW = Vector3.Distance(rim0, rim1);
 
                 float hRoll = SceneryNoise.Hash(j, seed, 47);
@@ -2598,32 +2656,24 @@ namespace CartoonRacer
                     : Mathf.Lerp(1.4f, 3.2f, hRoll);
 
                 float tongueHalfW = segW * Mathf.Lerp(0.30f, 0.46f, SceneryNoise.Hash(j, seed, 53)) * (far ? 0.78f : 1f);
-                AddPouredChocoTongue(b, rimMid + outMid * 0.14f - Vector3.up * 0.04f, outMid,
-                    tongueHalfW, tongueLen, thick: 0.48f, chocoTop, chocoMid, chocoDark, surface: glaze, surfTint: glazeTint);
+                AddIcingDrip(b, rings, 9, j + 0.5f, tongueHalfW, tongueLen, 0.48f, 0.65f / new Vector2(rimMid.x, rimMid.z).magnitude, chocoTop, chocoMid, chocoDark, glaze, glazeTint);
 
                 // Companion secondary chocolate drip hanging at the rim vertex between main tongues!
                 float secLen = Mathf.Lerp(1.1f, 3.4f, SceneryNoise.Hash(j, seed, 59));
-                AddPouredChocoTongue(b, rim0 + out0 * 0.14f - Vector3.up * 0.04f, out0,
-                    segW * 0.22f, secLen, thick: 0.36f, chocoTop, chocoMid, chocoDark, surface: glaze, surfTint: glazeTint);
+                AddIcingDrip(b, rings, 9, j, segW * 0.22f, secLen, 0.36f, 0.65f / new Vector2(rim0.x, rim0.z).magnitude - 0.03f, chocoTop, chocoMid, chocoDark, glaze, glazeTint);
 
                 if (!far)
                 {
                     // Oozing raspberry jam / cream drip squeezing down from the middle cake filling seams!
                     if ((j % 2) == 0)
                     {
-                        Vector3 jamMid = (rings[6][j] + rings[6][jNext]) * 0.5f;
-                        Vector3 jamOut = new Vector3(jamMid.x, 0f, jamMid.z).normalized;
-                        AddPouredChocoTongue(b, jamMid + jamOut * 0.08f, jamOut,
-                            segW * 0.18f, Mathf.Lerp(0.85f, 1.95f, SceneryNoise.Hash(j, seed, 63)),
-                            thick: 0.24f, jamFill, jamFill, jamShd, surface: RealLook.HardCandy, surfTint: 0.16f);
+                        AddIcingDrip(b, rings, 6, j + 0.5f, segW * 0.18f, Mathf.Lerp(0.85f, 1.95f, SceneryNoise.Hash(j, seed, 63)),
+                            0.24f, 0.24f, jamFill, jamFill, jamShd, RealLook.HardCandy, 0.16f);
                     }
                     else
                     {
-                        Vector3 crMid = (rings[3][j] + rings[3][jNext]) * 0.5f;
-                        Vector3 crOut = new Vector3(crMid.x, 0f, crMid.z).normalized;
-                        AddPouredChocoTongue(b, crMid + crOut * 0.08f, crOut,
-                            segW * 0.20f, Mathf.Lerp(0.65f, 1.45f, SceneryNoise.Hash(j, seed, 65)),
-                            thick: 0.26f, creamFill, creamFill, creamShd, surface: RealLook.Icing, surfTint: 0.26f);
+                        AddIcingDrip(b, rings, 3, j + 0.5f, segW * 0.20f, Mathf.Lerp(0.65f, 1.45f, SceneryNoise.Hash(j, seed, 65)),
+                            0.26f, 0.24f, creamFill, creamFill, creamShd, RealLook.Icing, 0.26f);
                     }
                 }
             }
@@ -2697,10 +2747,8 @@ namespace CartoonRacer
                 {
                     int bjNext = (bj + 1) % btSegs;
                     AddOutwardTri(b, btCap, btRings[5][bjNext], btRings[5][bj], chocoTop, chocoMid, chocoMid, Vector3.up);
-                    Vector3 tm = (btRings[5][bj] + btRings[5][bjNext]) * 0.5f;
-                    Vector3 to = new Vector3(tm.x - btOff.x, 0f, tm.z - btOff.z).normalized;
-                    AddPouredChocoTongue(b, tm + to * 0.10f, to, 0.92f, Mathf.Lerp(1.2f, 2.8f, SceneryNoise.Hash(bj, seed + 419, 17)),
-                        0.34f, chocoTop, chocoMid, chocoDark, surface: glaze, surfTint: glazeTint);
+                    AddIcingDrip(b, btRings, 5, bj + 0.5f, 0.92f, Mathf.Lerp(1.2f, 2.8f, SceneryNoise.Hash(bj, seed + 419, 17)),
+                        0.34f, 0.04f, chocoTop, chocoMid, chocoDark, glaze, glazeTint);
                 }
 
                 // Scattered sponge/biscuit crumbs resting on top of the lower terrace ledge too!
@@ -3529,7 +3577,7 @@ namespace CartoonRacer
             if (variant == 0)
             {
                 // Mini Glazed Doughnut with real sprinkles + small broken biscuit shard!
-                AddRealDoughnut(b, new Vector3(-0.08f, 0.24f, 0f), Quaternion.Euler(14f, 22f, -8f),
+                AddRealDoughnut(b, new Vector3(-0.08f, 0.17f, 0f), Quaternion.Euler(7f, 22f, -4f),
                     majorR: 0.46f, minorR: 0.20f, ringSegs: 8, tubeSegs: 5,
                     doughBot, doughMid, new Color(0.92f, 0.80f, 0.54f),
                     new Color(0.74f, 0.44f, 0.18f), new Color(0.52f, 0.28f, 0.10f), withSprinkles: true, seed: 84101);

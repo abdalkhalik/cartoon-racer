@@ -4625,6 +4625,11 @@ namespace CartoonRacer
                 AddOrientedBeam(b, new Vector3(px, deckY + 0.96f, frontWallZ), new Vector3(px, deckY + 0.92f, hd + 1.30f), 0.050f, 0.055f, woodDark, woodSun, Vector3.up);
                 AddOrientedBeam(b, new Vector3(px, deckY + 0.50f, frontWallZ), new Vector3(px, deckY + 0.48f, hd + 1.30f), 0.040f, 0.045f, woodDark, woodMid, Vector3.up);
             }
+            // Two beams from the deck down into the water carry the steps.
+            SetSurf(b, RealLook.Planks, 0.50f, false, 0.26f);
+            for (int sx = -1; sx <= 1; sx += 2)
+                AddOrientedBeam(b, new Vector3(sx * 0.62f, deckY - 0.25f - 0.13f + 0.55f * 0.44f, hd + 1.65f - 0.55f * 0.38f),
+                    new Vector3(sx * 0.62f, deckY - 0.25f - 0.13f - 4.6f * 0.44f, hd + 1.65f + 4.6f * 0.38f), 0.045f, 0.085f, pilingWet, woodDark, Vector3.up);
             for (int s = 0; s < 4; s++)
             {
                 float sy = deckY - 0.25f - s * 0.44f;

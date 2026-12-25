@@ -515,6 +515,13 @@ namespace CartoonRacer
             return GetOrCreate(tag, () => BuildFloatingIsland(v, withWaterfall, factoryStyle));
         }
 
+        /// <summary>The stream and waterfall of a real floating island, in the island's own space.</summary>
+        public static Mesh IslandFall(int variant)
+        {
+            int v = Mod(variant, 3);
+            return GetOrCreate("IslandFall_" + v, () => BuildIslandFall(v));
+        }
+
         public static Mesh HotAirBalloon(int variant) =>
             GetOrCreate("HotAirBalloon_" + Mod(variant, 4), () => BuildHotAirBalloon(Mod(variant, 4)));
 
@@ -4255,6 +4262,111 @@ namespace CartoonRacer
             return b.ToMesh((factoryStyle ? "SkyGateFact" : "SkyGateMdw") + (glowPass ? "Glow_" : "_") + variant);
         }
 
+        const int IslandSides = 12, IslandRings = 6;
+        static readonly Vector3 IslandCrown = new Vector3(0f, 1.88f, 0f);
+
+        static void IslandSize(int variant, out float rx, out float rz, out float depth)
+        {
+            rx = variant == 0 ? 11.5f : (variant == 1 ? 14.0f : 9.6f);
+            rz = variant == 0 ? 9.8f : (variant == 1 ? 11.8f : 9.2f);
+            depth = variant == 0 ? 16.5f : (variant == 1 ? 20.0f : 13.5f);
+        }
+
+        /// <summary>The rock rings of a real floating island from the bottom up; the last one is the edge of the meadow.</summary>
+        static Vector3[] RealIslandRock(int variant, int seed)
+        {
+            float rx, rz, depth;
+            IslandSize(variant, out rx, out rz, out depth);
+            var rPoly = new Vector2[IslandSides];
+            for (int j = 0; j < IslandSides; j++)
+            {
+                float a = (j / (float)IslandSides) * (Mathf.PI * 2f) + variant * 0.4f;
+                float lobe = 0.82f + 0.20f * Mathf.Sin(a * 3f + variant) + 0.22f * SceneryNoise.Hash(j, seed, 5);
+                rPoly[j] = new Vector2(Mathf.Cos(a) * rx * lobe, Mathf.Sin(a) * rz * lobe);
+            }
+
+            float[] rYV = { -depth, -depth * 0.62f, -depth * 0.28f, -1.25f, 0.05f, 1.00f };
+            float[] rRS = {  0.07f,  0.38f,          0.76f,          1.05f, 1.04f, 0.94f };
+            var rv = new Vector3[IslandRings * IslandSides];
+            for (int r = 0; r < IslandRings; r++)
+            {
+                for (int j = 0; j < IslandSides; j++)
+                {
+                    float jr = 0.84f + 0.30f * SceneryNoise.Hash(r * 13 + j, seed, 17);
+                    float yJ = (r > 0 && r < IslandRings - 1) ? (SceneryNoise.Hash(j, seed + r * 19, 23) - 0.5f) * 1.15f : 0f;
+                    rv[r * IslandSides + j] = new Vector3(rPoly[j].x * rRS[r] * jr, rYV[r] + yJ, rPoly[j].y * rRS[r] * jr);
+                }
+            }
+            return rv;
+        }
+
+        /// <summary>How far the rock ring reaches towards +Z between -halfW and halfW, and how high it is there.</summary>
+        static float IslandFront(Vector3[] rock, int ring, float halfW, out float y)
+        {
+            float best = float.MinValue;
+            y = 0f;
+            for (int k = -3; k <= 3; k++)
+            {
+                float x = halfW * k / 3f;
+                for (int j = 0; j < IslandSides; j++)
+                {
+                    Vector3 p = rock[ring * IslandSides + j], q = rock[ring * IslandSides + (j + 1) % IslandSides];
+                    if ((p.x > x) == (q.x > x)) continue;
+                    Vector3 at = Vector3.Lerp(p, q, (x - p.x) / (q.x - p.x));
+                    if (at.z <= best || at.z < 0f) continue;
+                    best = at.z;
+                    y = at.y;
+                }
+            }
+            return best;
+        }
+
+        /// <summary>Height of the meadow on a real island; past its edge the height of the edge.</summary>
+        static float IslandMeadow(Vector3[] rock, float x, float z)
+        {
+            int top = (IslandRings - 1) * IslandSides;
+            for (int j = 0; j < IslandSides; j++)
+            {
+                Vector3 p = rock[top + j], q = rock[top + (j + 1) % IslandSides];
+                float det = p.x * q.z - p.z * q.x;
+                if (Mathf.Abs(det) < 1e-5f) continue;
+                float u = (x * q.z - z * q.x) / det, w = (p.x * z - p.z * x) / det; // point = u * p + w * q
+                if (u < 0f || w < 0f) continue;
+                float sum = u + w;
+                if (sum > 1f) { u /= sum; w /= sum; sum = 1f; }
+                return IslandCrown.y * (1f - sum) + p.y * u + q.y * w;
+            }
+            return IslandCrown.y;
+        }
+
+        const float IslandStream = 1.45f; // half as wide as the stream
+
+        static Mesh BuildIslandFall(int variant)
+        {
+            int seed = 97100 + variant * 409;
+            Vector3[] rock = RealIslandRock(variant, seed);
+            float lipY, y;
+            float lipZ = IslandFront(rock, IslandRings - 1, IslandStream, out lipY);
+            // The water has to clear the rock that sticks out under the edge.
+            float speed = 1.8f;
+            for (int ring = IslandRings - 2; ring >= 2; ring--)
+            {
+                float z = IslandFront(rock, ring, IslandStream * 1.2f, out y);
+                float t = RealFalls.Seconds(lipY - y);
+                if (t > 0.05f) speed = Mathf.Max(speed, (z + 0.45f - lipZ) / Mathf.Max(0.05f, RealFalls.Reach(1f, t)));
+            }
+            return RealFalls.Build("IslandFall", new RealFalls.Shape
+            {
+                Lip = new Vector3(0f, lipY, lipZ),
+                HalfWidth = IslandStream,
+                Drop = 30f,
+                Throw = Mathf.Min(speed, 4.5f),
+                RunIn = lipZ * 0.52f,
+                Bed = (x, z) => IslandMeadow(rock, x, z),
+                Seed = seed + 71
+            });
+        }
+
         static Mesh BuildFloatingIsland(int variant, bool withWaterfall, bool factoryStyle)
         {
             var b = new SceneryMeshBuilder();
@@ -4268,9 +4380,8 @@ namespace CartoonRacer
             Color topSun   = factoryStyle ? new Color(0.56f, 0.60f, 0.66f) : new Color(0.52f, 0.76f, 0.36f);
 
             const int segs = 10;
-            float rx = variant == 0 ? 11.5f : (variant == 1 ? 14.0f : 9.6f);
-            float rz = variant == 0 ? 9.8f  : (variant == 1 ? 11.8f : 9.2f);
-            float depth = variant == 0 ? 16.5f : (variant == 1 ? 20.0f : 13.5f);
+            float rx, rz, depth;
+            IslandSize(variant, out rx, out rz, out depth);
 
             if (SceneryMeshBuilder.BakeSurfaces)
             {
@@ -4350,28 +4461,8 @@ namespace CartoonRacer
                 }
 
                 // Sky Meadow real floating island: craggy MossCliff/MossyRock underside + dangling Bark roots + Grass meadow cap + real leaf cards!
-                const int rSegs = 12;
-                var rPoly = new Vector2[rSegs];
-                for (int j = 0; j < rSegs; j++)
-                {
-                    float a = (j / (float)rSegs) * (Mathf.PI * 2f) + variant * 0.4f;
-                    float lobe = 0.82f + 0.20f * Mathf.Sin(a * 3f + variant) + 0.22f * SceneryNoise.Hash(j, seed, 5);
-                    rPoly[j] = new Vector2(Mathf.Cos(a) * rx * lobe, Mathf.Sin(a) * rz * lobe);
-                }
-
-                float[] rYV = { -depth, -depth * 0.62f, -depth * 0.28f, -1.25f, 0.05f, 1.00f };
-                float[] rRS = {  0.07f,  0.38f,          0.76f,          1.05f, 1.04f, 0.94f };
-                int rCount = rYV.Length;
-                var rv = new Vector3[rCount * rSegs];
-                for (int r = 0; r < rCount; r++)
-                {
-                    for (int j = 0; j < rSegs; j++)
-                    {
-                        float jr = 0.84f + 0.30f * SceneryNoise.Hash(r * 13 + j, seed, 17);
-                        float yJ = (r > 0 && r < rCount - 1) ? (SceneryNoise.Hash(j, seed + r * 19, 23) - 0.5f) * 1.15f : 0f;
-                        rv[r * rSegs + j] = new Vector3(rPoly[j].x * rRS[r] * jr, rYV[r] + yJ, rPoly[j].y * rRS[r] * jr);
-                    }
-                }
+                const int rSegs = IslandSides, rCount = IslandRings;
+                Vector3[] rv = RealIslandRock(variant, seed);
 
                 // Stratified craggy cliff belly (strong underside shade!) rising to overhanging grassy rim!
                 for (int s = 0; s < rCount - 1; s++)
@@ -4391,7 +4482,7 @@ namespace CartoonRacer
 
                 // Rolling meadow turf crown.
                 SetSurf(b, RealLook.Grass, 0.62f, false, 0.02f);
-                Vector3 capC = new Vector3(0f, 1.88f, 0f);
+                Vector3 capC = IslandCrown;
                 int topRing = (rCount - 1) * rSegs;
                 for (int j = 0; j < rSegs; j++)
                 {
@@ -4451,60 +4542,20 @@ namespace CartoonRacer
                     }
                 }
 
-                // Natural cascading waterfall with wet mossy stone lip & multi-lobe frothy spray cloud!
+                // Mossy stones on both sides of the stream, and the ones it springs from (the water is BuildIslandFall).
                 if (withWaterfall)
                 {
-                    Color waterTop  = new Color(0.26f, 0.62f, 0.78f);
-                    Color waterMid  = new Color(0.54f, 0.80f, 0.90f);
-                    Color waterFoam = new Color(0.92f, 0.96f, 0.99f);
-
-                    // Wet rocky spring lip around the water outflow.
-                    AddFracturedRock(b, new Vector3(-2.0f, 0.95f, rz * 0.82f), new Vector3(1.15f, 0.72f, 1.05f), seed + 501,
-                        RealLook.MossyRock, 0.68f, rockDeep, rockMid, topEdge, 2.0f);
-                    AddFracturedRock(b, new Vector3( 2.0f, 0.95f, rz * 0.82f), new Vector3(1.15f, 0.72f, 1.05f), seed + 509,
-                        RealLook.MossyRock, 0.68f, rockDeep, rockMid, topEdge, 2.0f);
-
-                    // Natural spring pool + braided plunging aerated waterfall sheet.
-                    SetSurf(b, RealLook.None, 0f, false, 0.06f);
-                    AddWrappedCylinder(b, new Vector3(0f, 0.88f, rz * 0.34f), new Vector3(0f, 1.32f, rz * 0.34f),
-                        rx * 0.32f, rx * 0.28f, 10, waterTop, waterMid, true, false);
-
-                    float wfHalfW = 1.60f;
-                    float wfZ = rz * 0.92f;
-                    const int wfSegs = 8;
-                    for (int w = 0; w < wfSegs; w++)
+                    float edgeY;
+                    float edgeZ = IslandFront(rv, IslandRings - 1, IslandStream, out edgeY);
+                    float[] sx = { -2.05f, 2.05f, -0.75f, 0.70f, 0.05f, -1.75f, 1.70f };
+                    float[] sz = { 0.86f, 0.88f, 0.45f, 0.44f, 0.39f, 0.66f, 0.62f };
+                    float[] size = { 1.00f, 1.05f, 0.80f, 0.72f, 0.95f, 0.46f, 0.52f };
+                    for (int k = 0; k < sx.Length; k++)
                     {
-                        float u0 = w / (float)wfSegs;
-                        float u1 = (w + 1) / (float)wfSegs;
-                        float y0 = Mathf.Lerp(1.15f, -30.0f, u0);
-                        float y1 = Mathf.Lerp(1.15f, -30.0f, u1);
-                        float z0 = wfZ + Mathf.Sqrt(u0) * 3.9f;
-                        float z1 = wfZ + Mathf.Sqrt(u1) * 3.9f;
-                        float hw0 = wfHalfW * Mathf.Lerp(1.0f, 1.52f, u0);
-                        float hw1 = wfHalfW * Mathf.Lerp(1.0f, 1.52f, u1);
-                        Color c0 = Color.Lerp(waterTop, waterFoam, Mathf.Pow(u0, 0.72f) * 0.90f);
-                        Color c1 = Color.Lerp(waterTop, waterFoam, Mathf.Pow(u1, 0.72f) * 0.90f);
-                        // Center stream slightly proud of edges so waterfall has 3D rounded curvature!
-                        Vector3 a0 = new Vector3(-hw0, y0, z0);
-                        Vector3 m0 = new Vector3(0f, y0, z0 + 0.32f);
-                        Vector3 b0 = new Vector3(hw0, y0, z0);
-                        Vector3 a1 = new Vector3(-hw1, y1, z1);
-                        Vector3 m1 = new Vector3(0f, y1, z1 + 0.38f);
-                        Vector3 b1 = new Vector3(hw1, y1, z1);
-                        b.AddFlatQuad(a1, a0, m0, m1, c1, c0, Palette.Lighter(c0, 0.08f), Palette.Lighter(c1, 0.08f), normalUpBias: 0.30f);
-                        b.AddFlatQuad(m1, m0, b0, b1, Palette.Lighter(c1, 0.08f), Palette.Lighter(c0, 0.08f), c0, c1, normalUpBias: 0.30f);
-                        b.AddFlatQuad(b1, b0, a0, a1, c1, c0, c0, c1, normalUpBias: 0.30f);
-                    }
-
-                    // Multi-lobe frothy mist cloud dispersing at the bottom of the cascade.
-                    SetSurf(b, RealLook.None, 0f, false, 0.18f);
-                    for (int m = 0; m < 4; m++)
-                    {
-                        float ma = m * 1.57f + 0.4f;
-                        Vector3 mp = new Vector3(Mathf.Cos(ma) * 2.1f, -30.4f + (m & 1) * 0.8f, wfZ + 4.2f + Mathf.Sin(ma) * 1.6f);
-                        FoliageMeshes.AddOrganicCanopyLobe(b, mp, new Vector3(2.8f, 1.6f, 2.4f),
-                            segs: 7, rings: 2, noiseAmp: 0.24f, seed: seed + 550 + m * 23, minY: -33f, maxY: -27f,
-                            new Color(0.62f, 0.74f, 0.86f), waterMid, waterFoam);
+                        float z = edgeZ * sz[k];
+                        AddFracturedRock(b, new Vector3(sx[k], IslandMeadow(rv, sx[k], z) + 0.10f * size[k], z),
+                            new Vector3(1.15f, 0.72f, 1.05f) * size[k], seed + 501 + k * 8,
+                            RealLook.MossyRock, 0.68f, rockDeep, rockMid, topEdge, 2.0f);
                     }
                 }
 

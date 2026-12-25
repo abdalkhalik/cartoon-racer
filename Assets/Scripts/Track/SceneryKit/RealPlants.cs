@@ -648,10 +648,10 @@ namespace CartoonRacer
                         }
                         : new[]
                         {
-                            new Color(1.00f, 0.78f, 0.86f),
                             new Color(1.00f, 0.84f, 0.90f),
-                            new Color(0.98f, 0.73f, 0.82f),
-                            new Color(1.00f, 0.80f, 0.88f)
+                            new Color(1.00f, 0.90f, 0.93f),
+                            new Color(0.99f, 0.78f, 0.86f),
+                            new Color(1.00f, 0.87f, 0.91f)
                         };
                     trunkH = 2.95f + variant * 0.25f;
                     trunkBaseR = 0.39f;
@@ -717,7 +717,7 @@ namespace CartoonRacer
             }
             AddFullCrown(b, crown, rx, ry, poplar ? 30 : lime ? 34 : blossom ? 26 : 34, poplar ? 1.75f : blossom ? 1.95f : 2.35f,
                 poplar ? CardSmallLeaves : blossom ? CardSmallLeaves : CardLargeLeaves, lime ? CardFeatherLeaves : blossom ? CardSmallLeaves : CardDenseLeaves,
-                clumpTints, blossom ? new Color(0.86f, 0.96f, 0.76f) : Color.clear, lime ? 0.30f : poplar ? 0.12f : 0f, seed + 900, rng);
+                clumpTints, blossom ? new Color(0.86f, 0.96f, 0.76f) : Color.clear, lime ? 0.30f : poplar ? 0.12f : 0f, seed + 900, rng, bloom: blossom);
 
             SetSurf(b, 0);
             return b.ToMesh("Broadleaf_" + species + "_" + variant);
@@ -726,13 +726,18 @@ namespace CartoonRacer
         /// <summary>
         /// Leaves of a whole crown: cards spread evenly over an egg (<paramref name="egg"/> &gt; 0 = wider low down),
         /// pushed in and out in lumps, one lying along the surface and one standing out of it, around a dark heart.
+        /// <paramref name="bloom"/>: a tree in flower, the accent being its first green leaves. <paramref name="far"/>: few big
+        /// cards, so the ones standing out are short (long ones look like spikes) and the heart is only shade, never a black ball.
         /// </summary>
         static void AddFullCrown(SceneryMeshBuilder b, Vector3 c, float rx, float ry, int sites, float cardSize,
-                                 int cardA, int cardB, Color[] tints, Color accent, float egg, int seed, System.Random rng)
+                                 int cardA, int cardB, Color[] tints, Color accent, float egg, int seed, System.Random rng,
+                                 bool bloom = false, bool far = false)
         {
             // Dark heart, well inside the leaves.
             const int hs = 7;
             float[] hy = { -0.62f, -0.18f, 0.30f, 0.62f }, hr = { 0.30f, 0.60f, 0.56f, 0.22f };
+            Color heartLow = bloom ? new Color(0.27f, 0.20f, 0.19f) : far ? new Color(0.080f, 0.115f, 0.050f) : new Color(0.045f, 0.065f, 0.030f);
+            Color heartTop = bloom ? new Color(0.50f, 0.40f, 0.40f) : far ? new Color(0.150f, 0.210f, 0.085f) : new Color(0.085f, 0.125f, 0.050f);
             var hv = new Vector3[hy.Length * hs];
             var hc = new Color[hv.Length];
             var ht = new List<int>(hs * 24);
@@ -742,7 +747,7 @@ namespace CartoonRacer
                     float a = j / (float)hs * Mathf.PI * 2f + r * 0.4f;
                     float w = hr[r] * rx * 0.94f * (0.88f + 0.24f * SceneryNoise.Hash(r, j, seed));
                     hv[r * hs + j] = c + new Vector3(Mathf.Cos(a) * w, hy[r] * ry, Mathf.Sin(a) * w);
-                    hc[r * hs + j] = Color.Lerp(new Color(0.045f, 0.065f, 0.030f), new Color(0.085f, 0.125f, 0.050f), (hy[r] + 0.6f) / 1.2f);
+                    hc[r * hs + j] = Color.Lerp(heartLow, heartTop, (hy[r] + 0.6f) / 1.2f);
                     if (r == hy.Length - 1) continue;
                     int jn = (j + 1) % hs, q = r * hs;
                     ht.Add(q + j); ht.Add(q + hs + j); ht.Add(q + hs + jn);
@@ -758,6 +763,7 @@ namespace CartoonRacer
             b.AddSmoothIndexed(hv, hc, ht.ToArray());
 
             float turn = SceneryNoise.Range(rng, 0f, Mathf.PI * 2f);
+            float outB = far ? 0.50f : 1f, sizeB = far ? 0.72f : 0.92f;
             for (int i = 0; i < sites; i++)
             {
                 float yv = Mathf.Lerp(0.96f, -0.80f, (i + 0.5f) / sites);
@@ -773,7 +779,8 @@ namespace CartoonRacer
                 float s = cardSize * SceneryNoise.Range(rng, 0.86f, 1.18f);
                 float sway = Mathf.Lerp(0.20f, 0.62f, h01);
                 Color tint = VaryLeafTint(ScaleRgb(tints[i % tints.Length], Mathf.Lerp(0.76f, 0.96f, h01)), 0.06f, rng);
-                if (accent.a > 0f && i % 5 == 0) tint = VaryLeafTint(accent, 0.05f, rng);
+                bool young = accent.a > 0f && i % 5 == 0;
+                Color tintB = young ? VaryLeafTint(accent, 0.05f, rng) : tint;
 
                 // A direction in the surface, turned at random so no two cards line up.
                 Vector3 t = Vector3.Cross(Vector3.up, n);
@@ -781,11 +788,11 @@ namespace CartoonRacer
                 Quaternion spin = Quaternion.AngleAxis(SceneryNoise.Range(rng, -40f, 40f), n);
                 Vector3 side = spin * t, up = spin * Vector3.Cross(n, t).normalized;
                 Vector3 upA = (up + n * SceneryNoise.Range(rng, -0.45f, 0.20f)).normalized * s;
-                b.AddLeafCard(p - upA * 0.5f, upA, side * s, cardA, tint, c, sway * 0.7f, sway, shade, bend: 0);
+                b.AddLeafCard(p - upA * 0.5f, upA, side * s, cardA, tint, c, sway * 0.7f, sway, shade, bend: 0, bloom: bloom ? 1f : 0f);
 
-                Vector3 upB = (up * 0.75f + n * SceneryNoise.Range(rng, 0.35f, 0.8f)).normalized * (s * 0.92f);
-                Vector3 sideB = (side * 0.45f + n * 0.75f + up * SceneryNoise.Range(rng, -0.4f, 0.4f)).normalized * (s * 0.92f);
-                b.AddLeafCard(p - upB * 0.42f, upB, sideB, cardB, tint, c, sway * 0.7f, sway, Mathf.Clamp01(shade + 0.06f), bend: 0);
+                Vector3 upB = (up * 0.75f + n * (SceneryNoise.Range(rng, 0.35f, 0.8f) * outB)).normalized * (s * sizeB);
+                Vector3 sideB = (side * 0.45f + n * (0.75f * outB) + up * SceneryNoise.Range(rng, -0.4f, 0.4f)).normalized * (s * sizeB);
+                b.AddLeafCard(p - upB * 0.42f, upB, sideB, cardB, tintB, c, sway * 0.7f, sway, Mathf.Clamp01(shade + 0.06f), bend: 0, bloom: bloom && !young ? 1f : 0f);
             }
             SetSurf(b, 0);
         }
@@ -1328,7 +1335,7 @@ namespace CartoonRacer
         }
 
         // =====================================================================================
-        //  4. REAL FAR TREES — 8 to 14 big crossed cards over a simple bark trunk
+        //  4. REAL FAR TREES — 11 to 24 big crossed cards over a simple bark trunk
         // =====================================================================================
 
         internal static Mesh BuildForestFarTree(bool conifer, int variant)
@@ -1355,7 +1362,7 @@ namespace CartoonRacer
             int seed = 56600 + variant * 367;
             bool blossom = (variant == 2);
             Color[] tints = blossom
-                ? new[] { new Color(1.00f, 0.80f, 0.87f), new Color(0.98f, 0.74f, 0.83f), new Color(0.88f, 0.96f, 0.78f) }
+                ? new[] { new Color(1.00f, 0.86f, 0.91f), new Color(0.99f, 0.80f, 0.87f), new Color(1.00f, 0.90f, 0.93f) }
                 : (variant == 1
                     ? new[] { new Color(0.90f, 0.98f, 0.80f), new Color(0.84f, 0.94f, 0.76f) }
                     : new[] { new Color(0.84f, 0.95f, 0.78f), new Color(0.78f, 0.90f, 0.74f) });
@@ -1446,10 +1453,10 @@ namespace CartoonRacer
                 new[] { 0.52f, 0.24f }, segs: 4, RealLook.Bark, barkLight, barkDark, seed,
                 rootFlareAmp: 0f, baseShade: 0.22f, topShade: 0.28f);
 
-            // The same full crown with seven big pairs of cards.
-            AddFullCrown(b, new Vector3(0.2f, trunkH + crownRY * 0.42f, 0.1f), crownRX * 0.86f, crownRY * 1.12f, 7, crownRX * 1.12f,
+            // The same full crown with twelve pairs of bigger cards. With fewer pairs the dark heart shows through the holes.
+            AddFullCrown(b, new Vector3(0.2f, trunkH + crownRY * 0.42f, 0.1f), crownRX * 0.86f, crownRY * 1.12f, 12, crownRX * 0.94f,
                 blossomPink ? CardSmallLeaves : CardDenseLeaves, CardDenseLeaves, tints, blossomPink ? new Color(0.86f, 0.96f, 0.76f) : Color.clear,
-                0.15f, seed + 900, rng);
+                0.15f, seed + 900, rng, bloom: blossomPink, far: true);
 
             SetSurf(b, 0);
             return b.ToMesh(meshName);

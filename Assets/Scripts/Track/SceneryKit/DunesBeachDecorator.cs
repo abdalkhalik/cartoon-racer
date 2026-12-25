@@ -156,8 +156,8 @@ namespace CartoonRacer
             // 8. Distant sweeping desert dune horizon ring.
             SceneryHorizon.Build(root, def, field, sceneryMat);
 
-            StaticBatchingUtility.Combine(shadowRoot.gameObject);
-            StaticBatchingUtility.Combine(detailRoot.gameObject);
+            RealGround.Combine(shadowRoot.gameObject);
+            RealGround.Combine(detailRoot.gameObject);
         }
 
         static void BuildDunesWalls(Transform root, Transform parent, TrackDefinition def,
@@ -763,7 +763,7 @@ namespace CartoonRacer
                         baker.Add(DunesBeachMeshes.DunesOchreOutcrop((k + ring) % 4),
                             new Vector3(px, py, pz),
                             Quaternion.Euler(0f, SceneryNoise.Hash(k, seed, 31) * 360f, 0f),
-                            new Vector3(sc * 1.24f, sc * 0.55f, sc * 1.18f), normalUpBias: 0.28f);
+                            new Vector3(sc * 1.24f, sc * 0.55f, sc * 1.18f), normalUpBias: 0.28f, fit: GroundFit.Rock);
                     }
                     else
                     {
@@ -774,7 +774,7 @@ namespace CartoonRacer
                         baker.Add(DunesBeachMeshes.SculptedDuneRidge((k + ring) % 3),
                             new Vector3(px, py, pz),
                             Quaternion.Euler(0f, yaw, 0f),
-                            new Vector3(sx, sy, sz), normalUpBias: 0.26f);
+                            new Vector3(sx, sy, sz), normalUpBias: 0.26f, fit: GroundFit.Drape);
                     }
                 }
             }
@@ -1004,8 +1004,8 @@ namespace CartoonRacer
             // 9. Open turquoise ocean horizon with hazy distant tropical palm islets.
             SceneryHorizon.Build(root, def, field, sceneryMat);
 
-            StaticBatchingUtility.Combine(shadowRoot.gameObject);
-            StaticBatchingUtility.Combine(detailRoot.gameObject);
+            RealGround.Combine(shadowRoot.gameObject);
+            RealGround.Combine(detailRoot.gameObject);
         }
 
         static void BuildBeachWalls(Transform root, Transform parent, TrackDefinition def,

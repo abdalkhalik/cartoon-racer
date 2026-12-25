@@ -141,6 +141,7 @@ namespace CartoonRacer
         float[] _lifetime;
         float[] _expandRate;
         sbyte[] _segKind;
+        Vector4[] _segNoise; // where the foam breaks up: patch and break noise at the older end (xy) and the newer end (zw)
         float[] _segSpeedPrev;
         float[] _segSpeed;
         float[] _segDriftPrev;
@@ -833,6 +834,7 @@ namespace CartoonRacer
             _lifetime = new float[MaxSegments];
             _expandRate = new float[MaxSegments];
             _segKind = new sbyte[MaxSegments];
+            _segNoise = new Vector4[MaxSegments];
             _segSpeedPrev = new float[MaxSegments];
             _segSpeed = new float[MaxSegments];
             _segDriftPrev = new float[MaxSegments];
@@ -1203,6 +1205,9 @@ namespace CartoonRacer
             _lifetime[seg] = Mathf.Max(0.5f, lifetime);
             _expandRate[seg] = expandRate;
             _segKind[seg] = segKind;
+            if (_realWakeActive)
+                _segNoise[seg] = new Vector4(PatchNoise(vStart, segKind), BreakNoise(vStart, segKind),
+                                             PatchNoise(vEnd, segKind), BreakNoise(vEnd, segKind));
             _segSpeedPrev[seg] = prevSpeed;
             _segSpeed[seg] = currSpeed;
             _segDriftPrev[seg] = prevDrift;
@@ -1221,12 +1226,15 @@ namespace CartoonRacer
             }
         }
 
-        static float EvalRealWakeFade(float vCoord, float age, float life, float speed, sbyte kind)
+        static float PatchNoise(float vCoord, sbyte kind) => SceneryNoise.Value2D(vCoord * 0.85f, kind * 13.7f + 4.1f, 73);
+
+        static float BreakNoise(float vCoord, sbyte kind) => SceneryNoise.Value2D(vCoord * 2.10f, kind * 29.3f + 9.7f, 131);
+
+        /// <summary>How much of the foam is left; it only ever gets less with age.</summary>
+        static float EvalRealWakeFade(float nPatch, float nBreak, float age, float life, float speed, sbyte kind)
         {
             float tLife = Mathf.Clamp01(age / life);
             float travel = Mathf.Max(speed, 8f) * age;
-            float nPatch = SceneryNoise.Value2D(vCoord * 0.85f, kind * 13.7f + 4.1f, 73);
-            float nBreak = SceneryNoise.Value2D(vCoord * 2.10f, kind * 29.3f + 9.7f, 131);
 
             if (kind == 0)
             {
@@ -1315,14 +1323,14 @@ namespace CartoonRacer
                     continue;
                 }
 
-                remainingAlive++;
                 float fadePrev;
                 float fadeCurr;
                 if (_realWakeActive)
                 {
                     sbyte kind = _segKind[s];
-                    fadePrev = EvalRealWakeFade(_uvs[v + 0].y, agePrev, life, _segSpeedPrev[s], kind);
-                    fadeCurr = EvalRealWakeFade(_uvs[v + 2].y, ageCurr, life, _segSpeed[s], kind);
+                    Vector4 noise = _segNoise[s];
+                    fadePrev = EvalRealWakeFade(noise.x, noise.y, agePrev, life, _segSpeedPrev[s], kind);
+                    fadeCurr = EvalRealWakeFade(noise.z, noise.w, ageCurr, life, _segSpeed[s], kind);
                 }
                 else
                 {
@@ -1336,6 +1344,14 @@ namespace CartoonRacer
                 _colors[v + 1].a = (byte)(_baseAlpha[v + 1] * fadePrev);
                 _colors[v + 2].a = (byte)(_baseAlpha[v + 2] * fadeCurr);
                 _colors[v + 3].a = (byte)(_baseAlpha[v + 3] * fadeCurr);
+
+                // Foam that can no longer be seen never comes back: no need to carry it on the waves any longer.
+                if ((_colors[v + 0].a | _colors[v + 1].a | _colors[v + 2].a | _colors[v + 3].a) == 0)
+                {
+                    _segAlive[s] = false;
+                    continue;
+                }
+                remainingAlive++;
 
                 float expRate = _expandRate[s];
                 Vector3 v0 = _baseVertices[v + 0];

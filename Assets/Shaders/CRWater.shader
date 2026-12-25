@@ -40,6 +40,7 @@ Shader "CartoonRacer/Water"
         _SeabedColor ("Shallow Seabed Color", Color) = (0.64, 0.58, 0.42, 1)
         _CreamColor ("Chocolate Cream Swirl Color", Color) = (0.85, 0.74, 0.55, 1)
         _BankMirror ("Banks And Trees Mirrored In Calm Water (alpha = height)", Color) = (0, 0, 0, 0)
+        _FallAmount ("Falling Water (1 = waterfall)", Range(0.0, 1.0)) = 0.0
     }
 
     SubShader
@@ -113,6 +114,7 @@ Shader "CartoonRacer/Water"
             half4  _SeabedColor;
             half4  _CreamColor;
             half4  _BankMirror;
+            half   _FallAmount;
         CBUFFER_END
 
         void EvalCRSingleWave(float4 w, float2 xz, float t, inout float h, inout float dhdx, inout float dhdz)
@@ -195,6 +197,7 @@ Shader "CartoonRacer/Water"
                 float4 positionOS : POSITION;
                 float3 normalOS   : NORMAL;
                 half4  color      : COLOR;
+                float2 flow       : TEXCOORD0; // waterfalls only: x = metres across, y = seconds since the edge
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -206,6 +209,7 @@ Shader "CartoonRacer/Water"
                 half4  color       : TEXCOORD2;
                 half   fogFactor   : TEXCOORD3;
                 half2  waveData    : TEXCOORD4; // x = crestNorm (0..1), y = slopeMag
+                float2 flow        : TEXCOORD6;
             #if defined(REQUIRES_VERTEX_SHADOW_COORD_INTERPOLATOR)
                 float4 shadowCoord : TEXCOORD5;
             #endif
@@ -559,12 +563,62 @@ Shader "CartoonRacer/Water"
                 output.color = input.color;
                 output.fogFactor = (half)ComputeFogFactor(posCS.z);
                 output.waveData = half2((half)crestNorm, (half)slopeMag);
+                output.flow = input.flow;
 
             #if defined(REQUIRES_VERTEX_SHADOW_COORD_INTERPOLATOR)
                 output.shadowCoord = TransformWorldToShadowCoord(posWS);
             #endif
 
                 return output;
+            }
+
+            // A waterfall: white threads that drop and grow longer while they fall, with clearer water between them.
+            // A thread keeps its place in the noise (seconds since the edge minus time), so it speeds up like water does.
+            half3 FallingWater(Varyings input, half3 viewDirWS, float camDist)
+            {
+                float x = input.flow.x;
+                float s = input.flow.y - _Time.y;
+                half full = saturate(input.color.r);
+                half white = saturate(input.color.g);
+
+                float3 broad = ValueNoiseGrad2D(float2(x * 0.95, s * 1.15));
+                float bent = x + (broad.x - 0.5) * 0.60;
+                float3 cord = ValueNoiseGrad2D(float2(bent * 2.9 + 7.3, s * 2.1));
+                float fineNear = 1.0 - smoothstep(22.0, 75.0, camDist);
+                float fine = lerp(0.5, ValueNoise2D(float2(bent * 9.5, s * 4.6 + 3.1)), fineNear);
+                half thread = (half)(broad.x * 0.30 + cord.x * 0.42 + fine * 0.28);
+                half foam = smoothstep(lerp(0.60h, 0.26h, white), lerp(0.86h, 0.62h, white), thread);
+
+                // Threads stand out a little and catch the light on one side.
+                half3 normalWS = normalize(input.normalWS);
+                half3 side = normalize(half3(normalWS.z + 0.0001h, 0.0h, -normalWS.x));
+                normalWS = normalize(normalWS - side * (half)(cord.y * 0.17 + broad.y * 0.08));
+
+            #if defined(REQUIRES_VERTEX_SHADOW_COORD_INTERPOLATOR)
+                float4 shadowCoord = input.shadowCoord;
+            #elif defined(MAIN_LIGHT_CALCULATE_SHADOWS)
+                float4 shadowCoord = TransformWorldToShadowCoord(input.positionWS);
+            #else
+                float4 shadowCoord = float4(0.0, 0.0, 0.0, 0.0);
+            #endif
+                Light mainLight = GetMainLight(shadowCoord);
+                half atten = mainLight.distanceAttenuation * mainLight.shadowAttenuation;
+                half wrapped = saturate((dot(normalWS, mainLight.direction) + 0.45h) / 1.45h);
+                half through = pow(saturate(dot(viewDirWS, -mainLight.direction)), 3.0h) * 0.40h; // sun behind the water
+                half3 direct = mainLight.color * ((wrapped + through) * atten);
+                half3 ambient = SampleSH(normalWS);
+
+                half3 clear = lerp(_ShallowColor.rgb, _DeepColor.rgb, full * 0.72h) * (0.72h + 0.50h * (half)broad.x);
+                half3 color = clear * (direct + ambient * 0.92h + 0.05h);
+                half ndotv = saturate(dot(normalWS, viewDirWS));
+                half rim = 1.0h - ndotv;
+                color = lerp(color, _SkyTintColor.rgb * (0.45h + 0.55h * atten), 0.04h + 0.46h * rim * rim * rim);
+
+                half3 halfVec = normalize(mainLight.direction + viewDirWS);
+                half glint = pow(saturate(dot(normalWS, halfVec)), 42.0h) * _GlintIntensity * atten * (1.0h - foam * 0.6h);
+                half3 foamLit = _FoamColor.rgb * (direct * 0.66h + ambient * 0.80h + 0.10h) * (0.84h + 0.24h * (half)fine);
+                color = lerp(color, foamLit, foam) + _SunGlintColor.rgb * mainLight.color * (glint * 0.55h);
+                return color;
             }
 
             half4 frag(Varyings input) : SV_Target
@@ -606,6 +660,10 @@ Shader "CartoonRacer/Water"
                 color = MixFog(color, input.fogFactor);
                 return half4(color, 1.0h);
             #else
+                UNITY_BRANCH
+                if (_FallAmount > 0.5h)
+                    return half4(MixFog(FallingWater(input, viewDirWS, camDist), input.fogFactor), 1.0h);
+
                 UNITY_BRANCH
                 if (_RealWater > 0.5h)
                 {

@@ -2849,7 +2849,7 @@ namespace CartoonRacer
                     float leeMask = SceneryNoise.SmoothStep(-0.04f, 0.24f, leeAlign);
                     c = Color.Lerp(c, spec.SteepCol, leeMask * 0.88f);
                     c = Color.Lerp(c, spec.ScreeCol, screeMask * 0.45f);
-                    extraOcc += leeMask * 0.15f;
+                    extraOcc += leeMask * 0.05f;
                     break;
                 }
 
@@ -2934,7 +2934,7 @@ namespace CartoonRacer
 
             // Keep base terrain albedo strictly within [0.10, 0.42] (except dark Mine walls).
             float minA = spec.Style == RealTerrainStyle.MineWall ? 0.07f : 0.10f;
-            c = ClampAlbedo(c, minA, spec.Style == RealTerrainStyle.Glacier ? 0.82f : 0.42f);
+            c = ClampAlbedo(c, minA, spec.Style == RealTerrainStyle.Glacier ? 0.82f : (spec.Style == RealTerrainStyle.Dunes ? 0.70f : 0.42f));
 
             // Mix middle (35%) and far (60%) rings toward haze color (fog * 0.75), never lighter than sky behind it.
             if (spec.HazeMix > 0.001f)
@@ -3506,12 +3506,12 @@ namespace CartoonRacer
                 RidgedWeight = 0.52f, FbmWeight = 0.48f, RidgedFreq = 0.0034f, FbmFreq = 0.0020f,
                 WarpAmp = 62f, WarpFreq = 0.0026f, GullyStrength = 0.05f, GullyBaseFreq = 0.0070f,
                 SurfaceId = RealLook.DuneSand, TileMetres = 24f,
-                FlatColA   = new Color(0.38f, 0.30f, 0.18f), // warm golden sunlit windward sand
-                FlatColB   = new Color(0.41f, 0.34f, 0.21f), // bright sand crest
-                SteepCol   = new Color(0.18f, 0.13f, 0.08f), // steep dark shadowed lee slipface
-                ScreeCol   = new Color(0.30f, 0.23f, 0.14f), // sandy trough
-                AccentColA = new Color(0.34f, 0.26f, 0.16f),
-                AccentColB = new Color(0.24f, 0.18f, 0.11f),
+                FlatColA   = new Color(0.61f, 0.48f, 0.29f), // warm golden sunlit windward sand
+                FlatColB   = new Color(0.66f, 0.55f, 0.34f), // bright sand crest
+                SteepCol   = new Color(0.54f, 0.42f, 0.25f), // the lee side is the same sand, only the sun leaves it
+                ScreeCol   = new Color(0.55f, 0.44f, 0.27f), // sandy trough
+                AccentColA = new Color(0.57f, 0.45f, 0.27f),
+                AccentColB = new Color(0.50f, 0.39f, 0.24f),
                 HazeColor = hazeCol, SkyHorizon = skyHor, HazeMix = 0.0f, BaseOcclusion = 0.04f, CapToSky = true
             };
             AddRealTerrainRing(acc, in nearSpec);

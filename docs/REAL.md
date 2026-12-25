@@ -389,6 +389,28 @@ a block, which leaves a V between every two barriers. An overhanging top course 
 through the slot. Avoid ledges narrower than about 3 cm: they break up into a dotted bright line. Whatever stands on a
 wall starts on top of it; hidden feet poke through the face.
 
+**Standing on the ground.** 1.3 places most things by the height under their middle, so on a slope one side hung in the
+air. `RealGround.cs` repairs that at the end of the layout, by object name (`MakeRules`) and by model name (`MakeModels`,
+which has the last word). Buildings, trunks and posts reach down into the ground (`Root`), boulders grow out of it
+(`Rock`), bales and logs lean with the slope (`Lean`), upright small things follow it (`Skew`), dunes, drifts and tracks
+lie on it (`Drape`). A thing with a collider keeps its transform, only its picture changes. A new thing needs a name in one
+of the two tables. The height is always `TrackTerrain.SampleHeight`, which is exactly the drawn triangles.
+On the water levels a thing may only change in height, never on the map: the sizes seen from above decide where the sea
+is calm, and boats feel that.
+
+**Boulders at cliffs.** They lie at the foot, half sunk. On the steep slope above it their dark undersides look like
+holes. The cliffs of Red Mesa are drawn about twice as high as wide, so boulders inside the model are flat and level.
+
+**Falling water.** `RealFalls.cs` builds every waterfall: a rounded sheet, loose strands and an end that frays out in
+the air or runs into a pool. `CRWater.shader` draws it with `_FallAmount` = 1. Water in the mine uses
+`RealFalls.CavePoolMaterial`. Never paint glowing bars on water as reflections.
+
+**Trees in flower.** The last value of `AddLeafCard` (`bloom`) turns green leaves into pale petals. Never tint green
+leaves pink, that gives brown. A far tree needs at least 12 pairs of cards, or its black heart shows.
+
+**Icing.** A drip is one solid tongue that starts on top of the cake and ends inside its side (`AddIcingDrip`).
+Open strips in front of the cake hang in the air as soon as somebody looks from the side.
+
 **Signs.** The corner sign carries one bent arrow and nothing else, as in 1.3.
 
 **Boats.** The body that takes part in the race still cuts through wave crests as in 1.3, and that used to put the sea
@@ -428,6 +450,11 @@ driving camera without buttons) when the real look is on, else the 1.3 card `l<n
 so the longer levers of a grown vehicle turned it too hard and a giant tank shook itself up into the sky.
 `CarController.SpringPushPoint` divides the lever by the square of the scale, and the springs grow with the
 vehicle so that its wheels stand on the road. At normal size nothing is different.
+
+**Checking the scenery.** Three checks found most of the faults that the race pictures did not show, so repeat them after
+a change to models or places: (1) for every thing the gap between its lowest points and the drawn ground, (2) for every
+model the parts that touch no other part, (3) close pictures of the worst places of both lists from two or three sides.
+Most entries of the second list are glow halves of models in two pieces or crumbs on the ground and are fine.
 
 **The race is that of 1.3.** Every collider of every level is the same in both looks: when the picture of a thing turns
 or grows, its collision box keeps the old place and direction on a child object (`CollisionPart`). Checked for all 28

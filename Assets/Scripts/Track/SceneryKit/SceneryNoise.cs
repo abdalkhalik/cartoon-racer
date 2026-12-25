@@ -317,10 +317,11 @@ namespace CartoonRacer
 
         /// <summary>
         /// Appends an alpha-cut leaf or grass card into submesh 1 (UV0.z = 100 + card).
+        /// With <paramref name="bloom"/> the card is in flower: the same clump drawn as pale petals in the colour of the tint.
         /// Does nothing when <see cref="BakeSurfaces"/> is off so Classic/non-real meshes stay identical.
         /// </summary>
         public void AddLeafCard(Vector3 foot, Vector3 up, Vector3 side, int card, Color tint,
-                                Vector3 normalCentre, float swayFoot, float swayTop, float shade = 0f, int bend = 0)
+                                Vector3 normalCentre, float swayFoot, float swayTop, float shade = 0f, int bend = 0, float bloom = 0f)
         {
             if (!BakeSurfaces || _uvs == null) return;
 
@@ -328,7 +329,7 @@ namespace CartoonRacer
                 _leafTris = new List<int>(256);
 
             int rows = Mathf.Max(1, bend + 1);
-            float cardZ = 100f + Mathf.Clamp(card, 0, 15);
+            float cardZ = 100f + Mathf.Clamp(card, 0, 15) + 0.25f * Mathf.Clamp01(bloom);
             float w = Mathf.Clamp01(shade + SurfaceShade);
 
             Vector3 halfSide = side * 0.5f;

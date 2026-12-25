@@ -143,8 +143,8 @@ namespace CartoonRacer
                 _pools = null;
             }
 
-            StaticBatchingUtility.Combine(shadowRoot.gameObject);
-            StaticBatchingUtility.Combine(detailRoot.gameObject);
+            RealGround.Combine(shadowRoot.gameObject);
+            RealGround.Combine(detailRoot.gameObject);
             StaticBatchingUtility.Combine(puddleRoot.gameObject);
             StaticBatchingUtility.Combine(glowCyanRoot.gameObject);
             StaticBatchingUtility.Combine(glowPinkRoot.gameObject);
@@ -550,15 +550,13 @@ namespace CartoonRacer
                                      FantasyWorldLayout.NeonLayoutData layout,
                                      Material puddleMat, Material glowCyanMat, Material glowPinkMat, Material glowWarmMat, int seed)
         {
-            if (layout.Puddles == null) return;
-            bool real = SceneryMeshBuilder.BakeSurfaces;
+            // The wet ground of the real look mirrors the city by itself; painted puddles would only cover that.
+            if (layout.Puddles == null || SceneryMeshBuilder.BakeSurfaces) return;
             for (int i = 0; i < layout.Puddles.Count; i++)
             {
                 var site = layout.Puddles[i];
                 site.SurfaceY = TrackTerrain.SampleHeight(site.Center.x, site.Center.z) + 0.045f;
-                Mesh puddleMesh = real
-                    ? NeonMineMeshes.BuildRealPuddleMesh(site, seed + i * 31, isMine: false)
-                    : DunesBeachMeshes.BuildBasinWaterMesh(site, seed + i * 31);
+                Mesh puddleMesh = DunesBeachMeshes.BuildBasinWaterMesh(site, seed + i * 31);
                 BiomePlaceUtil.PlaceSceneryMesh("NeonPuddle_" + i, puddleRoot, puddleMesh,
                     puddleMat, Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
 
@@ -567,8 +565,8 @@ namespace CartoonRacer
                 float cy = site.SurfaceY + 0.022f;
                 float cYaw = Mathf.Cos(site.YawRad);
                 float sYaw = Mathf.Sin(site.YawRad);
-                Color reflCol = real ? new Color(0.54f, 0.56f, 0.62f) : Color.white;
-                float barHalfW = real ? 0.075f : 0.14f;
+                Color reflCol = Color.white;
+                float barHalfW = 0.14f;
                 for (int r = -1; r <= 1; r++)
                 {
                     float lx0 = -site.RadiusX * (0.44f - Mathf.Abs(r) * 0.10f);
@@ -578,7 +576,7 @@ namespace CartoonRacer
                     Vector3 pb = new Vector3(site.Center.x + lx1 * cYaw - lz * sYaw, cy, site.Center.z + lx1 * sYaw + lz * cYaw);
                     GreenWorldMeshes.AddOrientedBeam(shimB, pa, pb, barHalfW, 0.014f, reflCol, reflCol, Vector3.up);
                 }
-                int mode = real ? (i % 3) : (i & 1);
+                int mode = i & 1;
                 Transform rRoot = mode == 1 ? glowPinkRoot : (mode == 2 ? glowWarmRoot : glowCyanRoot);
                 Material  rMat  = mode == 1 ? glowPinkMat  : (mode == 2 ? glowWarmMat  : glowCyanMat);
                 BiomePlaceUtil.PlaceSceneryMesh("NeonPuddleRefl_" + i, rRoot,
@@ -1139,7 +1137,7 @@ namespace CartoonRacer
 
                     if (real)
                     {
-                        rBodyBaker.Add(sk.Body, wPos, rot, scale, normalUpBias: 0.10f);
+                        rBodyBaker.Add(sk.Body, wPos, rot, scale, normalUpBias: 0.10f, fit: GroundFit.Root);
                         if (sk.WinWarm != null) rWarmBaker.Add(sk.WinWarm, wPos, rot, scale, normalUpBias: 0f);
                         if (sk.WinCool != null) rBlueBaker.Add(sk.WinCool, wPos, rot, scale, normalUpBias: 0f);
                         if (sk.AccentNeon != null)
@@ -1199,7 +1197,7 @@ namespace CartoonRacer
                 : FantasyWorldLayout.ComputeMineLayout(field, centers, rights, seed);
 
             Material sceneryMat    = MatFactory.Scenery(Color.white, 0f);
-            Material waterfallMat  = real ? sceneryMat : MatFactory.Solid(new Color(0.28f, 0.78f, 0.92f), smoothness: 0.90f, metallic: 0.08f);
+            Material waterfallMat  = real ? null : MatFactory.Solid(new Color(0.28f, 0.78f, 0.92f), smoothness: 0.90f, metallic: 0.08f);
             Material glowCyanMat   = real ? RealLook.Glow(new Color(0.10f, 0.74f, 1.00f), 3.0f) : MatFactory.Glow(MineCyanCol, MineCrystalIntensity);
             Material glowPurpleMat = real ? RealLook.Glow(new Color(0.58f, 0.18f, 1.00f), 3.2f) : MatFactory.Glow(MinePurpleCol, MineCrystalIntensity);
             Material glowAmberMat  = real ? RealLook.Glow(new Color(1.00f, 0.50f, 0.10f), 2.6f) : MatFactory.Glow(MineAmberCol, 2.65f);
@@ -1246,8 +1244,10 @@ namespace CartoonRacer
             // 6B. Real-only Deep Delve details: sagging work-lamp cables, warm rock light pools, puddles & dripstones!
             if (real)
             {
-                BuildMineRealDetails(detailRoot, crystalGlowRoots, workLampRoot, def, field, layout,
-                    centers, rights, placed, lampAnchors, sceneryMat, crystalGlowMats, workLampMat, seed + 541);
+                Transform puddleRoot = MakeChild(root, "Mine_Puddles");
+                BuildMineRealDetails(detailRoot, puddleRoot, workLampRoot, def, field, layout,
+                    centers, rights, placed, lampAnchors, sceneryMat, workLampMat, seed + 541);
+                RealGround.Combine(puddleRoot.gameObject);
             }
 
             // 7. 4x4 chunk-baked outer cavern ridges & distant glowing crystal clusters for aerial View 4!
@@ -1263,12 +1263,12 @@ namespace CartoonRacer
                 _pools = null;
             }
 
-            StaticBatchingUtility.Combine(shadowRoot.gameObject);
-            StaticBatchingUtility.Combine(detailRoot.gameObject);
+            RealGround.Combine(shadowRoot.gameObject);
+            RealGround.Combine(detailRoot.gameObject);
             StaticBatchingUtility.Combine(waterRoot.gameObject);
-            StaticBatchingUtility.Combine(glowCyanRoot.gameObject);
-            StaticBatchingUtility.Combine(glowPurpleRoot.gameObject);
-            StaticBatchingUtility.Combine(glowAmberRoot.gameObject);
+            RealGround.Combine(glowCyanRoot.gameObject);
+            RealGround.Combine(glowPurpleRoot.gameObject);
+            RealGround.Combine(glowAmberRoot.gameObject);
             if (real)
                 StaticBatchingUtility.Combine(workLampRoot.gameObject);
         }
@@ -1570,15 +1570,8 @@ namespace CartoonRacer
                 Vector3 poolRight = Vector3.Cross(Vector3.up, poolFwd).normalized;
                 Quaternion wfRot = Quaternion.LookRotation(poolFwd, Vector3.up);
 
-                // In real mode: wet dark reflective subterranean pool (sceneryMat) + soft reflected crystal shimmers;
-                // in stylized mode: original glowing cyan basin.
-                if (real)
-                {
-                    Mesh poolMesh = NeonMineMeshes.BuildRealPuddleMesh(wf, seed + 17, isMine: true);
-                    BiomePlaceUtil.PlaceSceneryMesh("MineWaterfallPool", waterRoot, poolMesh,
-                        sceneryMat, Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
-                }
-                else
+                // The real pool comes with its waterfall below; the 1.3 look has a glowing cyan basin.
+                if (!real)
                 {
                     Mesh poolMesh = DunesBeachMeshes.BuildBasinWaterMesh(wf, seed + 17);
                     BiomePlaceUtil.PlaceSceneryMesh("MineWaterfallPoolGlow", crystalGlowRoots[0], poolMesh,
@@ -1603,18 +1596,17 @@ namespace CartoonRacer
                     placed.Add(new BiomeFootprint(shPos.x, shPos.z, 8.8f));
                 }
 
-                // Cascading waterfall ribbons + aerated foam mist at plunge point!
                 Vector3 fallOrigin = cliffPos + poolFwd * 5.6f;
+                float fallH = 19.5f;
+                if (real) BuildRealMineFall(waterRoot, wf, fallOrigin, fallH, poolFwd, wfRot, seed);
+                else
+                {
+                // Cascading waterfall ribbons + aerated foam mist at plunge point!
                 var waterB = new SceneryMeshBuilder();
                 var splashB = new SceneryMeshBuilder();
-                float fallH = 19.5f;
                 const int steps = 8;
                 float[] ribbonOffs = { -2.4f, 0f, 2.3f };
                 float[] ribbonWids = {  1.3f, 2.2f, 1.15f };
-
-                if (real) SetSurf(waterB, 0, 0f, false, 0.12f);
-                Color waterDark = real ? new Color(0.14f, 0.26f, 0.32f) : Color.white;
-                Color waterFoam = real ? new Color(0.54f, 0.68f, 0.74f) : Color.white;
 
                 for (int rb = 0; rb < ribbonOffs.Length; rb++)
                 {
@@ -1626,39 +1618,24 @@ namespace CartoonRacer
                         float u1 = (s + 1) / (float)steps;
                         Vector3 p0 = fallOrigin + poolRight * rx + poolFwd * (u0 * u0 * 5.2f) + Vector3.up * ((1f - u0 * u0) * fallH);
                         Vector3 p1 = fallOrigin + poolRight * rx + poolFwd * (u1 * u1 * 5.2f) + Vector3.up * ((1f - u1 * u1) * fallH);
-                        Color cLow = real ? Color.Lerp(waterDark, waterFoam, u1 * 0.75f) : Color.white;
-                        Color cHi  = real ? Color.Lerp(waterDark, waterFoam, u0 * 0.55f + 0.2f) : Color.white;
-                        GreenWorldMeshes.AddOrientedBeam(waterB, p0, p1, rw * 0.5f, real ? 0.24f : 0.34f, cLow, cHi, poolFwd);
+                        GreenWorldMeshes.AddOrientedBeam(waterB, p0, p1, rw * 0.5f, 0.34f, Color.white, Color.white, poolFwd);
                     }
                 }
 
                 // Splash foam & soft reflected ripple streaks on the plunge pool!
                 Vector3 plungePt = fallOrigin + poolFwd * 5.1f + Vector3.up * 0.45f;
-                if (real)
+                for (int p = 0; p < 5; p++)
                 {
-                    Color foamRefl = new Color(0.52f, 0.66f, 0.72f);
-                    for (int p = 0; p < 6; p++)
-                    {
-                        float pa = (p / 6f) * Mathf.PI * 2f;
-                        Vector3 sp = plungePt + poolRight * (Mathf.Cos(pa) * 3.4f) + poolFwd * (Mathf.Sin(pa) * 2.2f);
-                        sp.y = wf.SurfaceY + 0.04f;
-                        GreenWorldMeshes.AddOrientedBeam(splashB, sp - poolRight * 1.1f, sp + poolRight * 1.1f, 0.16f, 0.02f, foamRefl, foamRefl, Vector3.up);
-                    }
-                }
-                else
-                {
-                    for (int p = 0; p < 5; p++)
-                    {
-                        float pa = (p / 5f) * Mathf.PI * 2f;
-                        Vector3 sp = plungePt + poolRight * (Mathf.Cos(pa) * 3.2f) + poolFwd * (Mathf.Sin(pa) * 2.1f);
-                        FoliageMeshes.AddDiamondPuff(splashB, sp, new Vector3(1.55f, 1.05f, 1.45f), Color.white, Color.white, Color.white);
-                    }
+                    float pa = (p / 5f) * Mathf.PI * 2f;
+                    Vector3 sp = plungePt + poolRight * (Mathf.Cos(pa) * 3.2f) + poolFwd * (Mathf.Sin(pa) * 2.1f);
+                    FoliageMeshes.AddDiamondPuff(splashB, sp, new Vector3(1.55f, 1.05f, 1.45f), Color.white, Color.white, Color.white);
                 }
 
-                BiomePlaceUtil.PlaceSceneryMesh("MineWaterfallSheet", waterRoot, waterB.ToMesh(real ? "MineWaterfallSheet|R" : "MineWaterfallSheet"),
+                BiomePlaceUtil.PlaceSceneryMesh("MineWaterfallSheet", waterRoot, waterB.ToMesh("MineWaterfallSheet"),
                     waterfallMat, Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
-                BiomePlaceUtil.PlaceSceneryMesh("MineWaterfallSplash", crystalGlowRoots[0], splashB.ToMesh(real ? "MineWaterfallSplash|R" : "MineWaterfallSplash"),
+                BiomePlaceUtil.PlaceSceneryMesh("MineWaterfallSplash", crystalGlowRoots[0], splashB.ToMesh("MineWaterfallSplash"),
                     crystalGlowMats[0], Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
+                }
 
                 // Giant glowing crystal clusters ringing the waterfall pool rim (cyan, violet, amber)!
                 for (int c = 0; c < 9; c++)
@@ -1693,21 +1670,9 @@ namespace CartoonRacer
                     int gc = (p & 1) == 0 ? 0 : 1; // Alternate cyan & violet!
                     if (real)
                     {
-                        Mesh pm = NeonMineMeshes.BuildRealPuddleMesh(site, seed + 83 + p * 29, isMine: true);
+                        Mesh pm = NeonMineMeshes.BuildCavePool(site, seed + 83 + p * 29, Vector3.zero, 0f);
                         BiomePlaceUtil.PlaceSceneryMesh("MinePool_" + p, waterRoot, pm,
-                            sceneryMat, Vector3.zero, Quaternion.identity, Vector3.one, false);
-                        // Soft subtle crystal reflection ripples on the dark cave pool surface.
-                        var rB = new SceneryMeshBuilder();
-                        Color rc = new Color(0.50f, 0.54f, 0.60f);
-                        float cy = site.SurfaceY + 0.028f;
-                        for (int r = -1; r <= 1; r++)
-                        {
-                            Vector3 pa = BiomeWorldLayout.BasinWorldPoint(site, -site.RadiusX * 0.36f, r * site.RadiusZ * 0.28f, cy);
-                            Vector3 pb = BiomeWorldLayout.BasinWorldPoint(site,  site.RadiusX * 0.36f, r * site.RadiusZ * 0.28f, cy);
-                            GreenWorldMeshes.AddOrientedBeam(rB, pa, pb, 0.09f, 0.012f, rc, rc, Vector3.up);
-                        }
-                        BiomePlaceUtil.PlaceSceneryMesh("MinePoolRefl_" + p, crystalGlowRoots[gc], rB.ToMesh("MinePoolRefl_" + p),
-                            crystalGlowMats[gc], Vector3.zero, Quaternion.identity, Vector3.one, false);
+                            RealFalls.CavePoolMaterial(), Vector3.zero, Quaternion.identity, Vector3.one, false);
                     }
                     else
                     {
@@ -1732,6 +1697,25 @@ namespace CartoonRacer
                     }
                 }
             }
+        }
+
+        /// <summary>The waterfall of the real look with the pool it falls into.</summary>
+        static void BuildRealMineFall(Transform waterRoot, BiomeWorldLayout.BasinSite pool, Vector3 origin, float height,
+                                      Vector3 forward, Quaternion facing, int seed)
+        {
+            Vector3 lip = origin + Vector3.up * height;
+            float drop = lip.y - pool.SurfaceY + 0.10f;
+            const float speed = 2.8f;
+            var shape = new RealFalls.Shape
+            {
+                HalfWidth = 2.5f, Drop = drop, Throw = speed, RunIn = 3.6f, IntoPool = true, Seed = seed + 71
+            };
+            BiomePlaceUtil.PlaceSceneryMesh("MineWaterfallSheet", waterRoot, RealFalls.Build("MineWaterfallSheet|R", shape),
+                RealFalls.FallMaterial(cave: true), lip, facing, Vector3.one, castShadows: false);
+
+            Vector3 plunge = lip + forward * RealFalls.Reach(speed, RealFalls.Seconds(drop));
+            BiomePlaceUtil.PlaceSceneryMesh("MineWaterfallPool", waterRoot, NeonMineMeshes.BuildCavePool(pool, seed + 17, plunge, 4.6f),
+                RealFalls.CavePoolMaterial(), Vector3.zero, Quaternion.identity, Vector3.one, castShadows: false);
         }
 
         static void BuildMineRailsAndCarts(Transform shadowRoot, Transform detailRoot, Transform[] crystalGlowRoots,
@@ -2062,11 +2046,11 @@ namespace CartoonRacer
             }
         }
 
-        static void BuildMineRealDetails(Transform detailRoot, Transform[] crystalGlowRoots, Transform workLampRoot,
+        static void BuildMineRealDetails(Transform detailRoot, Transform puddleRoot, Transform workLampRoot,
                                          TrackDefinition def, TrackField field, FantasyWorldLayout.MineLayoutData layout,
                                          List<Vector3> centers, List<Vector3> rights, List<BiomeFootprint> placed,
                                          List<Vector3> lampAnchors,
-                                         Material sceneryMat, Material[] crystalGlowMats, Material workLampMat, int seed)
+                                         Material sceneryMat, Material workLampMat, int seed)
         {
             var rng = new System.Random(seed ^ 0xDEE91);
             bool isBest = LookSettings.Current == LookTier.Best;
@@ -2163,9 +2147,8 @@ namespace CartoonRacer
                 Quaternion rot = Quaternion.Euler(0f, (float)(rng.NextDouble() * 360.0), 0f);
                 var pud = NeonMineMeshes.GetRealCaveFloorPuddle(rng.Next(3));
                 Vector3 wPos = new Vector3(pos.x, gy, pos.z);
-                BiomePlaceUtil.PlaceSceneryMesh("MineFloorPuddle_" + puddlesPlaced, detailRoot, pud.Body, sceneryMat, wPos, rot, Vector3.one, false);
-                int gc = rng.Next(3);
-                BiomePlaceUtil.PlaceSceneryMesh("MineFloorPuddleRefl_" + puddlesPlaced, crystalGlowRoots[gc], pud.Glow, crystalGlowMats[gc], wPos, rot, Vector3.one, false);
+                BiomePlaceUtil.PlaceSceneryMesh("MineFloorPuddle", puddleRoot, pud, RealFalls.CavePoolMaterial(), wPos, rot,
+                    Vector3.one * (0.85f + 0.15f * rng.Next(3)), false);
                 placed.Add(new BiomeFootprint(pos.x, pos.z, 1.4f));
                 puddlesPlaced++;
             }
@@ -2259,7 +2242,7 @@ namespace CartoonRacer
                     float sclY  = Mathf.Lerp(1.10f, 2.15f, SceneryNoise.Hash(cx, cz, seed + 79));
                     Vector3 rPos = new Vector3(px, gy - 1.2f, pz);
                     Vector3 rScl = new Vector3(sclXZ, sclY, sclXZ);
-                    if (real) rRockBaker.Add(NeonMineMeshes.GetCavernWall(rv), rPos, rot, rScl, normalUpBias: 0.14f);
+                    if (real) rRockBaker.Add(NeonMineMeshes.GetCavernWall(rv), rPos, rot, rScl, normalUpBias: 0.14f, fit: GroundFit.Root);
                     else      rockBaker.Add(NeonMineMeshes.GetCavernWall(rv), rPos, rot, rScl, normalUpBias: 0.14f);
 
                     if (SceneryNoise.Hash(cx, cz, seed + 97) > 0.42f)
@@ -2267,8 +2250,9 @@ namespace CartoonRacer
                         int gc = BiomePlaceUtil.ModHash(seed + cx * 13 + cz * 29, 3);
                         var cl = NeonMineMeshes.GetCrystalCluster(gc == 0 ? 0 : 2);
                         float cSc = Mathf.Lerp(1.45f, 2.35f, SceneryNoise.Hash(cx, cz, seed + 113));
-                        Vector3 cp = new Vector3(px + 6.5f, gy - (real ? cSc * 0.85f : 0.2f), pz - 4.5f);
-                        if (real) rCBakers[gc].Add(cl.Glow, cp, rot, Vector3.one * cSc, normalUpBias: 0f);
+                        Vector3 cp = new Vector3(px + 6.5f, gy - 0.2f, pz - 4.5f);
+                        if (real) cp.y = TrackTerrain.SampleHeight(cp.x, cp.z) - cSc * 0.85f;
+                        if (real) rCBakers[gc].Add(cl.Glow, cp, rot, Vector3.one * cSc, normalUpBias: 0f, fit: GroundFit.Root);
                         else      cBakers[gc].Add(cl.Glow, cp, rot, Vector3.one * cSc, normalUpBias: 0f);
                     }
                 }
@@ -2337,6 +2321,7 @@ namespace CartoonRacer
                 public Vector4[] Uvs;
                 public int[] Tris0;
                 public int[] Tris1;
+                public RealGround.Shape Shape;
             }
 
             sealed class LeafChunkBuffer
@@ -2423,7 +2408,8 @@ namespace CartoonRacer
                 _leafCells = new LeafChunkBuffer[_grid * _grid];
             }
 
-            public void Add(Mesh mesh, Vector3 pos, Quaternion rot, Vector3 scale, float normalUpBias = 0.20f)
+            public void Add(Mesh mesh, Vector3 pos, Quaternion rot, Vector3 scale, float normalUpBias = 0.20f,
+                            GroundFit fit = GroundFit.None)
             {
                 if (mesh == null) return;
                 UnpackedMesh data;
@@ -2456,7 +2442,14 @@ namespace CartoonRacer
                         b = new SceneryMeshBuilder();
                         _solidCells[cellIdx] = b;
                     }
-                    b.AddTransformedMesh(data.Verts, data.Norms, data.Colors, data.Tris0, pos, rot, scale, normalUpBias, data.Uvs);
+                    Vector3[] verts = data.Verts, norms = data.Norms;
+                    Vector4[] uvs = data.Uvs;
+                    if (fit != GroundFit.None)
+                    {
+                        if (data.Shape == null) data.Shape = RealGround.Describe(verts, norms, uvs, data.Tris0);
+                        RealGround.FitPiece(fit, data.Shape, ref pos, ref rot, scale, ref verts, ref norms, ref uvs);
+                    }
+                    b.AddTransformedMesh(verts, norms, data.Colors, data.Tris0, pos, rot, scale, normalUpBias, uvs);
                 }
 
                 if (data.Tris1 != null && data.Tris1.Length > 0)

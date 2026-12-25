@@ -220,8 +220,8 @@ namespace CartoonRacer
 
             // ---- 10. Horizon ring & static batching ----
             SceneryHorizon.Build(root, def, field, mat);
-            if (shadowTr.childCount > 0) StaticBatchingUtility.Combine(shadowRoot);
-            if (detailTr.childCount > 0) StaticBatchingUtility.Combine(detailRoot);
+            if (shadowTr.childCount > 0) RealGround.Combine(shadowRoot);
+            if (detailTr.childCount > 0) RealGround.Combine(detailRoot);
         }
 
         static void BuildMeadowWalls(Transform sceneryRoot, Transform shadowTr, Transform detailTr,
@@ -810,11 +810,11 @@ namespace CartoonRacer
             Mesh segMesh = FoliageMeshes.MeadowHedgerowBay(hashKey % 3);
 
             if (dist < 78f)
-                nearBaker.Add(segMesh, p, rot, new Vector3(1.0f, yScale, 1.0f), normalUpBias: 0.35f);
+                nearBaker.Add(segMesh, p, rot, new Vector3(1.0f, yScale, 1.0f), normalUpBias: 0.35f, fit: GroundFit.Drape);
             else if (!SceneryMeshBuilder.BakeSurfaces)
                 farBaker.Add(segMesh, p, rot, new Vector3(1.08f, yScale * 1.05f, 1.0f), normalUpBias: 0.35f);
             else if (dist <= 104f && (hashKey & 1) == 0)
-                farBaker.Add(segMesh, p, rot, new Vector3(1.08f, yScale * 1.05f, 1.85f), normalUpBias: 0.35f);
+                farBaker.Add(segMesh, p, rot, new Vector3(1.08f, yScale * 1.05f, 1.85f), normalUpBias: 0.35f, fit: GroundFit.Drape);
 
             // Punctuate meadow hedgerows with occasional hedgerow oak/blossom trees so they read lushly from the air!
             if ((hashKey % 5) == 0 && HasSpace(placed, pMid.x, pMid.z, 4.6f))
@@ -842,7 +842,8 @@ namespace CartoonRacer
                     if (!SceneryMeshBuilder.BakeSurfaces || (dist <= 104f && (hashKey & 1) == 0))
                     {
                         farBaker.Add(FoliageMeshes.MeadowFarBroadleaf(hashKey % 3), tp,
-                            Quaternion.Euler(0f, yaw, 0f), Vector3.one * (SceneryMeshBuilder.BakeSurfaces ? sc * 1.15f : sc), normalUpBias: 0.35f);
+                            Quaternion.Euler(0f, yaw, 0f), Vector3.one * (SceneryMeshBuilder.BakeSurfaces ? sc * 1.15f : sc), normalUpBias: 0.35f,
+                            fit: GroundFit.Root);
                     }
                     placed.Add(new PlacedFootprint(tp.x, tp.z, 4.5f));
                 }
@@ -1163,7 +1164,7 @@ namespace CartoonRacer
                     if (emit)
                     {
                         farBaker.Add(FoliageMeshes.MeadowFarBroadleaf(variant), p,
-                            Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, normalUpBias: 0.35f);
+                            Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, normalUpBias: 0.35f, fit: GroundFit.Root);
                     }
                     placed.Add(new PlacedFootprint(p.x, p.z, 5.2f));
                 }
@@ -1233,8 +1234,8 @@ namespace CartoonRacer
 
             // ---- 8. Serrated evergreen horizon ring & static batching ----
             SceneryHorizon.Build(root, def, field, mat);
-            if (shadowTr.childCount > 0) StaticBatchingUtility.Combine(shadowRoot);
-            if (detailTr.childCount > 0) StaticBatchingUtility.Combine(detailRoot);
+            if (shadowTr.childCount > 0) RealGround.Combine(shadowRoot);
+            if (detailTr.childCount > 0) RealGround.Combine(detailRoot);
         }
 
         static void BuildForestLogWalls(Transform sceneryRoot, Transform shadowTr, Material mat,
@@ -1828,9 +1829,9 @@ namespace CartoonRacer
 
                     Quaternion rot = Quaternion.Euler(0f, yaw, 0f);
                     if (dist < 56f)
-                        nearCanopyBaker.Add(treeMesh, p, rot, Vector3.one * sc, normalUpBias: 0.34f);
+                        nearCanopyBaker.Add(treeMesh, p, rot, Vector3.one * sc, normalUpBias: 0.34f, fit: GroundFit.Root);
                     else
-                        midCanopyBaker.Add(treeMesh, p, rot, Vector3.one * sc, normalUpBias: 0.34f);
+                        midCanopyBaker.Add(treeMesh, p, rot, Vector3.one * sc, normalUpBias: 0.34f, fit: GroundFit.Root);
                 }
             }
 
@@ -1878,7 +1879,7 @@ namespace CartoonRacer
                     float sc = (1.32f + rScale * 0.56f) * (SceneryMeshBuilder.BakeSurfaces && dist > 135f ? 1.14f : 1.0f);
                     float yaw = SceneryNoise.Hash(hx, hz, layoutSeed + 383) * 360f;
 
-                    farBaker.Add(farMesh, p, Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, normalUpBias: 0.35f);
+                    farBaker.Add(farMesh, p, Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, normalUpBias: 0.35f, fit: GroundFit.Root);
                 }
             }
 
@@ -1933,8 +1934,8 @@ namespace CartoonRacer
 
             // ---- 7. Rolling harvest-hill horizon ring & static batching ----
             SceneryHorizon.Build(root, def, field, mat);
-            if (shadowTr.childCount > 0) StaticBatchingUtility.Combine(shadowRoot);
-            if (detailTr.childCount > 0) StaticBatchingUtility.Combine(detailRoot);
+            if (shadowTr.childCount > 0) RealGround.Combine(shadowRoot);
+            if (detailTr.childCount > 0) RealGround.Combine(detailRoot);
         }
 
         static void BuildFarmBoundaryWalls(Transform sceneryRoot, Transform shadowTr, Material mat,
@@ -2452,8 +2453,8 @@ namespace CartoonRacer
 
             // ---- 8. Misty cypress-bayou horizon ring & static batching ----
             SceneryHorizon.Build(root, def, field, mat);
-            if (shadowTr.childCount > 0) StaticBatchingUtility.Combine(shadowRoot);
-            if (detailTr.childCount > 0) StaticBatchingUtility.Combine(detailRoot);
+            if (shadowTr.childCount > 0) RealGround.Combine(shadowRoot);
+            if (detailTr.childCount > 0) RealGround.Combine(detailRoot);
         }
 
         static void BuildSwampBoardwalkWalls(Transform sceneryRoot, Transform shadowTr, Transform detailTr,
@@ -2968,7 +2969,7 @@ namespace CartoonRacer
                             Mesh m = isSnag
                                 ? GreenWorldMeshes.DeadSnag(ModHash(hx + hz * 5, 3))
                                 : GreenWorldMeshes.MangroveTreeFar(ModHash(hx * 3 + hz * 7, 3));
-                            islandFarBaker.Add(m, p, Quaternion.Euler(0f, yaw, 0f), Vector3.one * (sc * 1.12f), normalUpBias: 0.32f);
+                            islandFarBaker.Add(m, p, Quaternion.Euler(0f, yaw, 0f), Vector3.one * (sc * 1.12f), normalUpBias: 0.32f, fit: GroundFit.Root);
                         }
 
                         // Bold shoreline reed & cattail bed ringing every green island margin!
@@ -3002,7 +3003,7 @@ namespace CartoonRacer
                             // Stark bleached dead snag standing alone in dark bayou water!
                             Vector3 sp = new Vector3(jx, waterY + 0.10f, jz);
                             islandFarBaker.Add(GreenWorldMeshes.DeadSnag(ModHash(hx + hz, 3)), sp,
-                                Quaternion.Euler(0f, yaw, 0f), Vector3.one * (0.98f + 0.36f * rPick), normalUpBias: 0.22f);
+                                Quaternion.Euler(0f, yaw, 0f), Vector3.one * (0.98f + 0.36f * rPick), normalUpBias: 0.22f, fit: GroundFit.Root);
                         }
                     }
                 }
@@ -3038,7 +3039,7 @@ namespace CartoonRacer
                     Mesh m = rPick < 0.20f
                         ? GreenWorldMeshes.DeadSnag(ModHash(hx + hz, 3))
                         : GreenWorldMeshes.MangroveTreeFar(ModHash(hx * 5 + hz * 11, 3));
-                    islandFarBaker.Add(m, p, Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, normalUpBias: 0.32f);
+                    islandFarBaker.Add(m, p, Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, normalUpBias: 0.32f, fit: GroundFit.Root);
                 }
             }
 
@@ -3216,6 +3217,8 @@ namespace CartoonRacer
             public Color32[] LeafColors;
             public Vector4[] LeafUvs;
             public int[] LeafTris;
+
+            public RealGround.Shape Shape;
         }
 
         sealed class LeafChunkAccum
@@ -3364,7 +3367,8 @@ namespace CartoonRacer
                     outT[i] = remap[srcT[i]];
             }
 
-            public void Add(Mesh mesh, Vector3 pos, Quaternion rot, Vector3 scale, float normalUpBias = 0.28f)
+            public void Add(Mesh mesh, Vector3 pos, Quaternion rot, Vector3 scale, float normalUpBias = 0.28f,
+                            GroundFit fit = GroundFit.None)
             {
                 if (mesh == null) return;
                 if (LightWorldHelper.IsLight)
@@ -3426,6 +3430,15 @@ namespace CartoonRacer
                 int cz = Mathf.Clamp(Mathf.FloorToInt((pos.z - _minZ) * _invSpanZ * _grid), 0, _grid - 1);
                 int cellIdx = cz * _grid + cx;
 
+                Vector3[] verts = data.Verts, norms = data.Norms, leafVerts = data.LeafVerts;
+                Vector4[] uvs = data.Uvs;
+                if (_real && fit != GroundFit.None)
+                {
+                    if (hasSolid && data.Shape == null) data.Shape = RealGround.Describe(verts, norms, uvs, data.Tris);
+                    if (hasLeaf && fit == GroundFit.Drape) leafVerts = RealGround.DrapeLeaves(leafVerts, pos, rot, scale);
+                    RealGround.FitPiece(fit, data.Shape, ref pos, ref rot, scale, ref verts, ref norms, ref uvs);
+                }
+
                 if (hasSolid)
                 {
                     SceneryMeshBuilder b = _cells[cellIdx];
@@ -3434,7 +3447,7 @@ namespace CartoonRacer
                         b = new SceneryMeshBuilder();
                         _cells[cellIdx] = b;
                     }
-                    b.AddTransformedMesh(data.Verts, data.Norms, data.Colors, data.Tris, pos, rot, scale, normalUpBias, data.Uvs);
+                    b.AddTransformedMesh(verts, norms, data.Colors, data.Tris, pos, rot, scale, normalUpBias, uvs);
                 }
 
                 if (hasLeaf)
@@ -3445,7 +3458,7 @@ namespace CartoonRacer
                         la = new LeafChunkAccum();
                         _leafCells[cellIdx] = la;
                     }
-                    la.AddTransformed(data.LeafVerts, data.LeafNorms, data.LeafColors, data.LeafUvs, data.LeafTris, pos, rot, scale);
+                    la.AddTransformed(leafVerts, data.LeafNorms, data.LeafColors, data.LeafUvs, data.LeafTris, pos, rot, scale);
                 }
             }
 
@@ -4152,7 +4165,7 @@ namespace CartoonRacer
                             p.y = field.SampleVisualY(p.x, p.z);
                             float yScale = 0.88f + 0.22f * SceneryNoise.Hash(lineIdx * 31 + segIdx, 13, layoutSeed);
                             hedgeJoinBaker.Add(FoliageMeshes.MeadowHedgerowBay((segIdx + lineIdx) % 3),
-                                p, rot, new Vector3(0.96f, yScale, 1.0f), normalUpBias: 0.35f);
+                                p, rot, new Vector3(0.96f, yScale, 1.0f), normalUpBias: 0.35f, fit: GroundFit.Drape);
                             if (dist < half + 7.2f)
                             {
                                 Vector3 bp = pMid;
@@ -5416,7 +5429,7 @@ namespace CartoonRacer
                         brPos.y = field.SampleVisualY(brPos.x, brPos.z) + 0.03f;
                         interTreeBaker.Add(GreenWorldMeshes.SwampDeadBranch(mIdx & 1), brPos,
                             Quaternion.Euler(SceneryNoise.Range(rng, -6f, 6f), SceneryNoise.Range(rng, 0f, 360f), SceneryNoise.Range(rng, -6f, 6f)),
-                            Vector3.one * SceneryNoise.Range(rng, 0.90f, 1.32f), normalUpBias: 0.16f);
+                            Vector3.one * SceneryNoise.Range(rng, 0.90f, 1.32f), normalUpBias: 0.16f, fit: GroundFit.Lean);
                     }
                 }
             }

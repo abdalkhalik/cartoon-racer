@@ -400,6 +400,7 @@ namespace CartoonRacer
 
             // ---- scenery ----------------------------------------------------------------------
             TrackDecorator.Decorate(result, centers, rights);
+            RealGround.Clear();
             CornerSigns.Build(result.Root, def, centers, rights);
 
             // ---- real water surface meshes & shared CPU/GPU wave field -----------------------

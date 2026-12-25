@@ -1313,14 +1313,14 @@ namespace CartoonRacer
             return res;
         }
 
-        public static PairedMesh GetRealCaveFloorPuddle(int variant)
+        public static Mesh GetRealCaveFloorPuddle(int variant)
         {
             int v = Mod(variant, 3);
             string k = Key("CaveFloorPuddle_" + v);
-            PairedMesh res;
-            if (_pairedCache.TryGetValue(k, out res) && res.Body != null) return res;
+            Mesh res;
+            if (_meshCache.TryGetValue(k, out res) && res != null) return res;
             res = BuildRealCaveFloorPuddle(v);
-            _pairedCache[k] = res;
+            _meshCache[k] = res;
             return res;
         }
 
@@ -2061,49 +2061,56 @@ namespace CartoonRacer
             }
         }
 
-        public static Mesh BuildRealPuddleMesh(BiomeWorldLayout.BasinSite site, int seed, bool isMine)
+        /// <summary>
+        /// A pool of the real mine for <see cref="RealFalls.CavePoolMaterial"/>: colour R = depth, G = foam, which only
+        /// lies where a waterfall lands (<paramref name="plunge"/>, 0 radius = no waterfall).
+        /// </summary>
+        public static Mesh BuildCavePool(BiomeWorldLayout.BasinSite site, int seed, Vector3 plunge, float plungeRadius)
         {
-            var b = new SceneryMeshBuilder();
-            const int segs = 18;
-            float rx = site.RadiusX * 1.16f;
-            float rz = site.RadiusZ * 1.16f;
-            float cosY = Mathf.Cos(site.YawRad);
-            float sinY = Mathf.Sin(site.YawRad);
-
-            // Wet dark mirror center grading to dark damp rim (no MatFactory.Solid!).
-            SetSurf(b, isMine ? RealLook.Rock : RealLook.SmoothAsphalt, isMine ? 0.16f : 0.18f, false, 0.22f);
-            Color deepCol = isMine ? new Color(0.06f, 0.11f, 0.15f) : new Color(0.05f, 0.06f, 0.10f);
-            Color midCol  = isMine ? new Color(0.09f, 0.14f, 0.18f) : new Color(0.07f, 0.08f, 0.12f);
-            Color rimCol  = isMine ? new Color(0.14f, 0.15f, 0.17f) : new Color(0.11f, 0.12f, 0.15f);
-
-            var inner = new Vector3[segs];
-            var outer = new Vector3[segs];
-            Vector3 ctr = new Vector3(site.Center.x, site.SurfaceY, site.Center.z);
-
+            int rings = plungeRadius > 0f ? 10 : 4;
+            int segs = plungeRadius > 0f ? 36 : 24;
+            var verts = new Vector3[1 + rings * segs];
+            var norms = new Vector3[verts.Length];
+            var cols = new Color[verts.Length];
+            var tris = new int[segs * 3 + (rings - 1) * segs * 6];
+            float cosY = Mathf.Cos(site.YawRad), sinY = Mathf.Sin(site.YawRad);
+            for (int i = 0; i < verts.Length; i++)
+            {
+                float f = i == 0 ? 0f : ((i - 1) / segs + 1) / (float)rings;
+                float ang = i == 0 ? 0f : (i - 1) % segs / (float)segs * (Mathf.PI * 2f);
+                float wobble = 1f + 0.11f * Mathf.Sin(ang * 3f + seed * 0.37f) + 0.065f * Mathf.Cos(ang * 5f - seed * 0.23f);
+                float lx = Mathf.Cos(ang) * site.RadiusX * 1.28f * f * wobble;
+                float lz = Mathf.Sin(ang) * site.RadiusZ * 1.28f * f * wobble;
+                verts[i] = new Vector3(site.Center.x + lx * cosY - lz * sinY, site.SurfaceY, site.Center.z + lx * sinY + lz * cosY);
+                norms[i] = Vector3.up;
+                float foam = 0f;
+                if (plungeRadius > 0f)
+                {
+                    float dx = verts[i].x - plunge.x, dz = verts[i].z - plunge.z;
+                    // Boiling where the water lands, then broken rings that run outwards.
+                    foam = 0.74f * (1f - Mathf.SmoothStep(0f, 1f, Mathf.Sqrt(dx * dx + dz * dz) / (plungeRadius * 1.7f)));
+                }
+                cols[i] = new Color(Mathf.Clamp01(1.15f * (1f - f * f)), Mathf.Clamp01(foam), 0f, 0f);
+            }
+            int t = 0;
             for (int j = 0; j < segs; j++)
             {
-                float ang = (j / (float)segs) * (Mathf.PI * 2f);
-                float wobble = 0.12f * Mathf.Sin(ang * 3f + seed * 0.37f)
-                             + 0.07f * Mathf.Cos(ang * 5f - seed * 0.23f);
-                float ca = Mathf.Cos(ang) * (1f + wobble);
-                float sa = Mathf.Sin(ang) * (1f + wobble);
-
-                float lxIn = ca * rx * 0.72f;
-                float lzIn = sa * rz * 0.72f;
-                inner[j] = new Vector3(site.Center.x + lxIn * cosY - lzIn * sinY, site.SurfaceY, site.Center.z + lxIn * sinY + lzIn * cosY);
-
-                float lxOut = ca * rx;
-                float lzOut = sa * rz;
-                outer[j] = new Vector3(site.Center.x + lxOut * cosY - lzOut * sinY, site.SurfaceY - 0.022f, site.Center.z + lxOut * sinY + lzOut * cosY);
+                int next = (j + 1) % segs;
+                tris[t++] = 0; tris[t++] = 1 + next; tris[t++] = 1 + j;
+                for (int r = 0; r < rings - 1; r++)
+                {
+                    int a = 1 + r * segs + j, b = 1 + r * segs + next, c = a + segs, d = b + segs;
+                    tris[t++] = a; tris[t++] = b; tris[t++] = d;
+                    tris[t++] = a; tris[t++] = d; tris[t++] = c;
+                }
             }
-
-            for (int j = 0; j < segs; j++)
-            {
-                int jn = (j + 1) % segs;
-                b.AddFlatTriangle(ctr, inner[jn], inner[j], deepCol, midCol, midCol);
-                b.AddFlatQuad(inner[j], inner[jn], outer[jn], outer[j], midCol, midCol, rimCol, rimCol);
-            }
-            return b.ToMesh(isMine ? "MineRealPool" : "NeonRealPuddle");
+            var mesh = new Mesh { name = "MineRealPool" };
+            mesh.vertices = verts;
+            mesh.normals = norms;
+            mesh.colors = cols;
+            mesh.triangles = tris;
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         // -------------------------------------------------------------------------------------
@@ -4972,50 +4979,42 @@ namespace CartoonRacer
             return b.ToMesh("MineDripstoneCluster_" + variant + "|R");
         }
 
-        static PairedMesh BuildRealCaveFloorPuddle(int variant)
+        /// <summary>A small puddle for <see cref="RealFalls.CavePoolMaterial"/>: colour R = depth.</summary>
+        static Mesh BuildRealCaveFloorPuddle(int variant)
         {
-            var body = new SceneryMeshBuilder();
-            var glow = new SceneryMeshBuilder();
+            const int segs = 14;
             int seed = 8423 + variant * 179;
-
             float rx = 1.65f + variant * 0.45f;
             float rz = 1.25f + (variant % 2) * 0.35f;
-            const int segs = 10;
 
-            SetSurf(body, RealLook.Rock, 0.15f, false, 0.24f);
-            Color deepC = new Color(0.05f, 0.07f, 0.10f);
-            Color midC  = new Color(0.08f, 0.10f, 0.13f);
-            Color rimC  = new Color(0.14f, 0.15f, 0.17f);
-
-            var inn = new Vector3[segs];
-            var outp = new Vector3[segs];
-            Vector3 ctr = new Vector3(0f, 0.032f, 0f);
-
-            for (int j = 0; j < segs; j++)
+            var verts = new Vector3[1 + segs * 2];
+            var norms = new Vector3[verts.Length];
+            var cols = new Color[verts.Length];
+            var tris = new int[segs * 9];
+            for (int i = 0; i < verts.Length; i++)
             {
-                float a = (j / (float)segs) * Mathf.PI * 2f;
+                float f = i == 0 ? 0f : (i <= segs ? 0.62f : 1f);
+                float a = i == 0 ? 0f : (i - 1) % segs / (float)segs * (Mathf.PI * 2f);
                 float wob = 1f + 0.16f * Mathf.Sin(a * 3f + seed * 0.3f) + 0.08f * Mathf.Cos(a * 5f - seed * 0.2f);
-                inn[j]  = new Vector3(Mathf.Cos(a) * rx * 0.68f * wob, 0.032f, Mathf.Sin(a) * rz * 0.68f * wob);
-                outp[j] = new Vector3(Mathf.Cos(a) * rx * wob, 0.008f, Mathf.Sin(a) * rz * wob);
+                verts[i] = new Vector3(Mathf.Cos(a) * rx * f * wob, 0.03f - 0.025f * f, Mathf.Sin(a) * rz * f * wob);
+                norms[i] = Vector3.up;
+                cols[i] = new Color(0.55f * (1f - f * f), 0f, 0f, 0f);
             }
-
+            int t = 0;
             for (int j = 0; j < segs; j++)
             {
-                int jn = (j + 1) % segs;
-                body.AddFlatTriangle(ctr, inn[jn], inn[j], deepC, midC, midC);
-                body.AddFlatQuad(inn[j], inn[jn], outp[jn], outp[j], midC, midC, rimC, rimC);
+                int a = 1 + j, b = 1 + (j + 1) % segs, c = a + segs, d = b + segs;
+                tris[t++] = 0; tris[t++] = b; tris[t++] = a;
+                tris[t++] = a; tris[t++] = b; tris[t++] = d;
+                tris[t++] = a; tris[t++] = d; tris[t++] = c;
             }
-
-            // Tiny broken reflected lamp/crystal shimmer sliver lying flat on the wet puddle surface!
-            Color glintCol = new Color(0.70f, 0.72f, 0.76f);
-            GreenWorldMeshes.AddOrientedBeam(glow, new Vector3(-rx * 0.30f, 0.044f, 0.08f),
-                new Vector3(rx * 0.28f, 0.044f, -0.06f), 0.06f, 0.008f, glintCol, glintCol, Vector3.up);
-
-            return new PairedMesh
-            {
-                Body = body.ToMesh("CaveFloorPuddleBody_" + variant + "|R"),
-                Glow = glow.ToMesh("CaveFloorPuddleGlow_" + variant + "|R")
-            };
+            var mesh = new Mesh { name = "MineRealPuddle_" + variant };
+            mesh.vertices = verts;
+            mesh.normals = norms;
+            mesh.colors = cols;
+            mesh.triangles = tris;
+            mesh.RecalculateBounds();
+            return mesh;
         }
     }
 }

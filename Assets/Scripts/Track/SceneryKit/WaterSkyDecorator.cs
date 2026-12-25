@@ -361,6 +361,7 @@ namespace CartoonRacer
 
             var foamSpots = new List<WaterFoamSpot>(256);
             var placed = new List<BiomeFootprint>(1024);
+            _shore = null;
 
             // Classify each wall waypoint on left/right into:
             //   0 = Sculpted Shore (pastel beach / rocky green headland)
@@ -426,9 +427,11 @@ namespace CartoonRacer
             // 6. TrackBuilder.BuildWaterSurfaceAndField builds the unified real-wave water surface
             //    directly using GetWaterMaterial(def), so skip building legacy WaterChannelSurface / OpenSeaSurface meshes.
 
-            StaticBatchingUtility.Combine(shadowRoot.gameObject);
+            if (_shore != null) RealGround.Combine(shadowRoot.gameObject, _shore.Height);
+            else StaticBatchingUtility.Combine(shadowRoot.gameObject);
             StaticBatchingUtility.Combine(detailRoot.gameObject);
             StaticBatchingUtility.Combine(glowRoot.gameObject);
+            _shore = null;
         }
 
         static int[] ClassifyShoreZones(List<Vector3> centers, int sideSign, int seed, bool isThunderBay, bool isChocoRapids)
@@ -863,6 +866,146 @@ namespace CartoonRacer
                 sceneryMat, Vector3.zero, Quaternion.identity, Vector3.one, castShadows: true);
         }
 
+        /// <summary>
+        /// The shore of the real look as it is drawn. The simple look has one flat beach, so everything there has a fixed
+        /// height; the real beach rises and falls, and whatever stands on it asks here for its height.
+        /// </summary>
+        sealed class ShoreGround
+        {
+            const float Cell = 3f;
+            const float BedDepth = 1.4f; // where nothing is drawn, feet end this far under the water
+
+            readonly List<Vector3> _pts = new List<Vector3>(48000);
+            readonly Dictionary<long, List<int>> _cells = new Dictionary<long, List<int>>(8192);
+            readonly List<Vector2> _stood = new List<Vector2>(128);
+            readonly List<Vector3> _centers;
+            readonly float _half;
+            readonly float _minY = float.MaxValue;
+
+            public ShoreGround(List<Vector3> centers, float half)
+            {
+                _centers = centers;
+                _half = half;
+                for (int i = 0; i < centers.Count; i++) _minY = Mathf.Min(_minY, centers[i].y);
+            }
+
+            static long Key(int cx, int cz) { return ((long)cx << 32) ^ (uint)cz; }
+
+            public void AddTriangle(Vector3 a, Vector3 b, Vector3 c)
+            {
+                int first = _pts.Count;
+                _pts.Add(a);
+                _pts.Add(b);
+                _pts.Add(c);
+                int x0 = Mathf.FloorToInt(Mathf.Min(a.x, Mathf.Min(b.x, c.x)) / Cell);
+                int x1 = Mathf.FloorToInt(Mathf.Max(a.x, Mathf.Max(b.x, c.x)) / Cell);
+                int z0 = Mathf.FloorToInt(Mathf.Min(a.z, Mathf.Min(b.z, c.z)) / Cell);
+                int z1 = Mathf.FloorToInt(Mathf.Max(a.z, Mathf.Max(b.z, c.z)) / Cell);
+                for (int cx = x0; cx <= x1; cx++)
+                {
+                    for (int cz = z0; cz <= z1; cz++)
+                    {
+                        List<int> list;
+                        long key = Key(cx, cz);
+                        if (!_cells.TryGetValue(key, out list)) _cells[key] = list = new List<int>(8);
+                        list.Add(first);
+                    }
+                }
+            }
+
+            /// <summary>Lets things stand on an islet or a headland too.</summary>
+            public void AddMesh(Mesh mesh, Vector3 pos, Quaternion rot, Vector3 scale)
+            {
+                Vector3[] v = mesh.vertices;
+                int[] t = mesh.GetTriangles(0);
+                for (int i = 0; i < v.Length; i++) v[i] = pos + rot * Vector3.Scale(v[i], scale);
+                for (int i = 0; i + 2 < t.Length; i += 3) AddTriangle(v[t[i]], v[t[i + 1]], v[t[i + 2]]);
+            }
+
+            public float Water(float x, float z)
+            {
+                float d;
+                return WaterSkyMeshes.SampleWaterHeight(_centers, _half, _minY, x, z, out d);
+            }
+
+            /// <summary>Height of the drawn ground, or of the hidden sea bed where there is none.</summary>
+            public float Height(float x, float z)
+            {
+                float best = float.MinValue;
+                List<int> list;
+                if (_cells.TryGetValue(Key(Mathf.FloorToInt(x / Cell), Mathf.FloorToInt(z / Cell)), out list))
+                {
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        Vector3 a = _pts[list[i]], b = _pts[list[i] + 1], c = _pts[list[i] + 2];
+                        float d = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
+                        if (Mathf.Abs(d) < 1e-6f) continue;
+                        float u = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / d;
+                        float v = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / d;
+                        if (u < -0.001f || v < -0.001f || u + v > 1.001f) continue;
+                        best = Mathf.Max(best, a.y * u + b.y * v + c.y * (1f - u - v));
+                    }
+                }
+                return best > _minY - 0.5f ? best : Mathf.Max(best, Water(x, z) - BedDepth);
+            }
+
+            /// <summary>
+            /// Puts something on dry ground. Where the beach is narrower than in the simple look the spot can be in the sea;
+            /// then it moves in towards the channel. False when there is no dry place on that way. Wide things also ask
+            /// for firm ground as far as they reach.
+            /// </summary>
+            public bool Stand(ref Vector3 p, Vector3 outDir, float room, float dry, float space, float sink, float reach = 0f)
+            {
+                for (float back = 0f; back <= Mathf.Max(0f, room); back += 0.8f)
+                {
+                    float x = p.x - outDir.x * back, z = p.z - outDir.z * back;
+                    float y = Height(x, z), sea = Water(x, z);
+                    if (y < sea + dry) continue;
+                    if (back > 0f && Taken(x, z, space)) continue;
+                    if (reach > 0f && !Firm(x, z, y, sea, reach)) continue;
+                    _stood.Add(new Vector2(x, z));
+                    p = new Vector3(x, y - sink, z);
+                    return true;
+                }
+                return false;
+            }
+
+            /// <summary>Is there dry and fairly level ground all around? A sun lounger may not hang over the water's edge.</summary>
+            bool Firm(float x, float z, float y, float sea, float reach)
+            {
+                for (int d = 0; d < 8; d++)
+                {
+                    float a = d * Mathf.PI * 0.25f;
+                    float around = Height(x + Mathf.Cos(a) * reach, z + Mathf.Sin(a) * reach);
+                    if (around < sea + 0.05f || Mathf.Abs(around - y) > 0.55f * reach) return false;
+                }
+                return true;
+            }
+
+            bool Taken(float x, float z, float space)
+            {
+                for (int i = 0; i < _stood.Count; i++)
+                    if ((_stood[i] - new Vector2(x, z)).sqrMagnitude < space * space) return true;
+                return false;
+            }
+
+            /// <summary>Big rocks may stand in the shallow water, but never above the ground.</summary>
+            public float RockFoot(Vector3 p, float sink)
+            {
+                return Mathf.Max(Height(p.x, p.z), Water(p.x, p.z) - 0.35f) - sink;
+            }
+
+            /// <summary>Floor height of a house: its front steps meet the ground, its middle is not buried.</summary>
+            public float ForHouse(Vector3 p, Quaternion rot, float stepAt, float stepDrop, float bury)
+            {
+                Vector3 s = p + rot * new Vector3(0f, 0f, stepAt);
+                float front = Mathf.Max(Height(s.x, s.z), Water(s.x, s.z));
+                return Mathf.Max(front - stepDrop, Height(p.x, p.z) - bury);
+            }
+        }
+
+        static ShoreGround _shore; // only while a water level of the real look is being built
+
         static void BuildWaterShoresReal(Transform shadowRoot, List<Vector3> centers, List<Vector3> rights,
                                          Vector3[] lineL, Vector3[] lineR, int[] zoneL, int[] zoneR,
                                          float half, float wallHeight, bool isCandy, Material sceneryMat,
@@ -870,6 +1013,7 @@ namespace CartoonRacer
         {
             int n = centers.Count;
             const int cols = 9; // 9 shared cross-section points (8 textured smooth-normal bands) across each shore
+            _shore = new ShoreGround(centers, half);
             var shoreBuilder = new SceneryMeshBuilder();
             var wallBuilder  = new SceneryMeshBuilder();
 
@@ -1147,6 +1291,9 @@ namespace CartoonRacer
                         {
                             q0 = idx00; q1 = idx01; q2 = idx11; q3 = idx10;
                         }
+
+                        _shore.AddTriangle(gridP[q0], gridP[q1], gridP[q2]);
+                        _shore.AddTriangle(gridP[q0], gridP[q2], gridP[q3]);
 
                         Vector3 nA = Vector3.Cross(gridP[q1] - gridP[q0], gridP[q2] - gridP[q0]);
                         Vector3 nB = Vector3.Cross(gridP[q2] - gridP[q0], gridP[q3] - gridP[q0]);
@@ -1704,6 +1851,8 @@ namespace CartoonRacer
         {
             int n = centers.Count;
             var detailBaker = new BiomeSpatialChunkBaker(trackMin.x - 240f, trackMax.x + 240f, trackMin.z - 240f, trackMax.z + 240f, 4);
+            ShoreGround shore = _shore; // null in the simple look
+            RealGround.HeightAt ground = shore != null ? shore.Height : (RealGround.HeightAt)null;
 
             // 1. Sugar Sprint: 3 dramatic overhead Candy-Cane Arches spanning fast straights!
             if (isSugarSprint)
@@ -1790,6 +1939,7 @@ namespace CartoonRacer
                             && BiomePlaceUtil.HasSpace(placed, hPos.x, hPos.z, 7.5f))
                         {
                             Quaternion hRot = Quaternion.LookRotation(-outDir, Vector3.up) * Quaternion.Euler(0f, (roll - 0.35f) * 30f, 0f);
+                            if (shore != null) hPos.y = shore.ForHouse(hPos, hRot, 5.0f, 0.12f, 1.50f);
                             BiomePlaceUtil.PlaceSceneryMesh("CandyBeachHut", shadowRoot,
                                 WaterSkyMeshes.CandyBeachHut(hutCount % 3), sceneryMat, hPos, hRot, Vector3.one, castShadows: true);
                             placed.Add(new BiomeFootprint(hPos.x, hPos.z, 6.5f));
@@ -1810,9 +1960,11 @@ namespace CartoonRacer
                         {
                             float yaw = Mathf.Atan2(-outDir.x, -outDir.z) * Mathf.Rad2Deg + (roll - 0.22f) * 90f;
                             float sc = 0.88f + SceneryNoise.Hash(i, seed, 29) * 0.42f;
-                            BiomePlaceUtil.PlaceSceneryMesh("LollipopPalm", shadowRoot,
-                                WaterSkyMeshes.LollipopPalm((i + side) % 4), sceneryMat, pPos,
-                                Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, castShadows: true);
+                            Vector3 stand = pPos;
+                            if (shore == null || shore.Stand(ref stand, outDir, push - (zones[i] == 1 ? 5.6f : 2.8f), 0.30f, 2.8f, 0.10f))
+                                BiomePlaceUtil.PlaceSceneryMesh("LollipopPalm", shadowRoot,
+                                    WaterSkyMeshes.LollipopPalm((i + side) % 4), sceneryMat, stand,
+                                    Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, castShadows: true);
                             placed.Add(new BiomeFootprint(pPos.x, pPos.z, 3.8f));
                             palmCount++;
                         }
@@ -1832,6 +1984,7 @@ namespace CartoonRacer
                                 : CandyFactoryMeshes.GumdropHill((i + side) % 4);
                             float sc = 0.85f + SceneryNoise.Hash(i, seed, 41) * 0.55f;
                             Quaternion rRot = Quaternion.Euler(0f, SceneryNoise.Hash(i, seed, 47) * 360f, 0f);
+                            if (shore != null) gPos.y = shore.RockFoot(gPos, 0.20f);
                             BiomePlaceUtil.PlaceSceneryMesh(useCookie ? "CookieRock" : "GumdropRock", shadowRoot,
                                 rockMesh, sceneryMat, gPos, rRot, Vector3.one * sc, castShadows: true);
                             placed.Add(new BiomeFootprint(gPos.x, gPos.z, 4.5f));
@@ -1857,7 +2010,12 @@ namespace CartoonRacer
                             else
                                 vMesh = CandyFactoryMeshes.CandyVergeProp((i + side) % 4);
 
-                            detailBaker.Add(vMesh, vPos, vRot, Vector3.one * 1.05f);
+                            Vector3 stand = vPos;
+                            bool isPost = roll < 0.84f && (roll >= 0.78f || isChocoRapids);
+                            float reach = isPost ? 0f : vMesh.bounds.size.x > 2.4f ? 1.9f : 0.7f;
+                            if (shore == null || shore.Stand(ref stand, outDir, push - 2.6f, 0.25f, 2.6f, 0.04f, reach))
+                                detailBaker.Add(vMesh, stand, vRot, Vector3.one * 1.05f,
+                                    fit: isPost ? GroundFit.Root : GroundFit.Skew, ground: ground);
                             placed.Add(new BiomeFootprint(vPos.x, vPos.z, 2.6f));
                         }
                     }
@@ -1902,8 +2060,11 @@ namespace CartoonRacer
                     popPos.y = waterH + 1.0f;
                     if (TrackDecorator.ClearOfRoad(centers, popPos, half + 11f) && BiomePlaceUtil.HasSpace(placed, popPos.x, popPos.z, 5f))
                     {
-                        detailBaker.Add(CandyFactoryMeshes.LollipopTree((i + side) % 4), popPos,
-                            Quaternion.Euler(0f, SceneryNoise.Hash(i, seed, 83) * 360f, 0f), Vector3.one * 1.15f);
+                        Vector3 stand = popPos;
+                        if (shore == null || shore.Stand(ref stand, outDir, dist - 9.5f, 0.50f, 5.0f, 0.15f))
+                            detailBaker.Add(CandyFactoryMeshes.LollipopTree((i + side) % 4), stand,
+                                Quaternion.Euler(0f, SceneryNoise.Hash(i, seed, 83) * 360f, 0f), Vector3.one * 1.15f,
+                                fit: GroundFit.Root, ground: ground);
                         placed.Add(new BiomeFootprint(popPos.x, popPos.z, 4.5f));
                     }
                 }
@@ -1935,6 +2096,8 @@ namespace CartoonRacer
         {
             int n = centers.Count;
             var detailBaker = new BiomeSpatialChunkBaker(trackMin.x - 360f, trackMax.x + 360f, trackMin.z - 360f, trackMax.z + 360f, 4);
+            ShoreGround shore = _shore; // null in the simple look
+            RealGround.HeightAt ground = shore != null ? shore.Height : (RealGround.HeightAt)null;
 
             // 1. Hero Striped Lighthouse perched on a prominent rocky headland overlooking Thunder Bay!
             bool lighthousePlaced = false;
@@ -1948,11 +2111,17 @@ namespace CartoonRacer
 
                 // Rocky headland pedestal rising out of the bay under the lighthouse.
                 Vector3 rockBase = new Vector3(lhPos.x, lhWaterY - 0.6f, lhPos.z);
+                Mesh headMesh = WaterSkyMeshes.TemperateHeadlandCliff(2, far: false);
                 BiomePlaceUtil.PlaceSceneryMesh("LighthouseHeadland", shadowRoot,
-                    WaterSkyMeshes.TemperateHeadlandCliff(2, far: false), sceneryMat,
+                    headMesh, sceneryMat,
                     rockBase, Quaternion.LookRotation(-outDir, Vector3.up), new Vector3(1.1f, 0.72f, 1.1f), castShadows: true);
 
                 Vector3 towerPos = new Vector3(lhPos.x, lhWaterY + 6.4f, lhPos.z);
+                if (shore != null)
+                {
+                    shore.AddMesh(headMesh, rockBase, Quaternion.LookRotation(-outDir, Vector3.up), new Vector3(1.1f, 0.72f, 1.1f));
+                    towerPos.y = shore.Height(lhPos.x, lhPos.z) - 0.15f;
+                }
                 Quaternion towerRot = Quaternion.LookRotation(-outDir, Vector3.up);
                 Mesh lhMesh = SceneryMeshBuilder.BakeSurfaces
                     ? WaterSkyMeshes.RealLighthouse()
@@ -2024,6 +2193,7 @@ namespace CartoonRacer
                         Vector3 cotPos = pierStart + sideTang * (hc * 11f) + outDir * 3.5f;
                         if (!TrackDecorator.ClearOfRoad(centers, cotPos, half + 8f)) continue;
                         cotPos.y = pWaterY + 1.8f;
+                        if (shore != null) cotPos.y = Mathf.Max(cotPos.y, shore.Height(cotPos.x, cotPos.z) - 0.5f);
                         BiomePlaceUtil.PlaceSceneryMesh("HarbourCottage", shadowRoot,
                             WaterSkyMeshes.HarbourCottage(hc < 0 ? 0 : 1), sceneryMat, cotPos,
                             Quaternion.LookRotation(-outDir, Vector3.up), Vector3.one * 1.08f, castShadows: true);
@@ -2133,8 +2303,10 @@ namespace CartoonRacer
                                 ? WaterSkyMeshes.CoastalPine((i + side) % 3)
                                 : FoliageMeshes.BroadleafTree(BroadleafSpecies.Oak, (i + side) % 3);
                             float sc = 0.85f + SceneryNoise.Hash(i, seed, 37) * 0.45f;
-                            BiomePlaceUtil.PlaceSceneryMesh("CoastalTree", shadowRoot, treeMesh, sceneryMat,
-                                tPos, Quaternion.Euler(0f, roll * 360f, 0f), Vector3.one * sc, castShadows: true);
+                            Vector3 stand = tPos;
+                            if (shore == null || shore.Stand(ref stand, outDir, push - (zones[i] == 1 ? 5.6f : 2.8f), 0.60f, 3.2f, 0.12f))
+                                BiomePlaceUtil.PlaceSceneryMesh("CoastalTree", shadowRoot, treeMesh, sceneryMat,
+                                    stand, Quaternion.Euler(0f, roll * 360f, 0f), Vector3.one * sc, castShadows: true);
                             placed.Add(new BiomeFootprint(tPos.x, tPos.z, 4.0f));
                             treeCount++;
                         }
@@ -2152,7 +2324,9 @@ namespace CartoonRacer
                                 ? ((i % 16 == 0) ? WaterSkyMeshes.CoastalRockGroyne((i + side) % 3) : WaterSkyMeshes.CoastalRockyPoint((i + side) % 3))
                                 : ((i % 16 == 0) ? DunesBeachMeshes.RockGroyne((i + side) % 2) : DunesBeachMeshes.BeachRockyPoint((i + side) % 3));
                             float sc = (i % 16 == 0) ? 0.72f : (0.65f + roll * 0.35f);
-                            detailBaker.Add(rm, rPos, Quaternion.LookRotation(outDir, Vector3.up), Vector3.one * sc);
+                            if (shore != null) rPos.y = shore.RockFoot(rPos, 0.15f);
+                            detailBaker.Add(rm, rPos, Quaternion.LookRotation(outDir, Vector3.up), Vector3.one * sc,
+                                fit: GroundFit.Rock, ground: ground);
                             placed.Add(new BiomeFootprint(rPos.x, rPos.z, 4.8f));
                         }
                     }
@@ -2163,9 +2337,11 @@ namespace CartoonRacer
                         if (TrackDecorator.ClearOfRoad(centers, hPos, half + 10f)
                             && BiomePlaceUtil.HasSpace(placed, hPos.x, hPos.z, 8.5f))
                         {
+                            Quaternion hRot = Quaternion.LookRotation(-outDir, Vector3.up);
+                            if (shore != null) hPos.y = shore.ForHouse(hPos, hRot, 4.2f, 0.15f, 0.70f);
                             BiomePlaceUtil.PlaceSceneryMesh("HarbourCottage", shadowRoot,
                                 WaterSkyMeshes.HarbourCottage(cottageCount % 2), sceneryMat, hPos,
-                                Quaternion.LookRotation(-outDir, Vector3.up), Vector3.one, castShadows: true);
+                                hRot, Vector3.one, castShadows: true);
                             placed.Add(new BiomeFootprint(hPos.x, hPos.z, 8.0f));
                             cottageCount++;
                         }
@@ -2180,7 +2356,8 @@ namespace CartoonRacer
                             Mesh gMesh = SceneryMeshBuilder.BakeSurfaces
                                 ? RealPlants.GrassTuft(((i + side) % 3) == 0 ? RealPlants.CardDryGrass : RealPlants.CardLongGrass, i + side)
                                 : DunesBeachMeshes.DuneGrassTuft((i + side) % 3);
-                            detailBaker.Add(gMesh, gPos, Quaternion.Euler(0f, roll * 360f, 0f), Vector3.one * 1.45f);
+                            if (shore == null || shore.Stand(ref gPos, outDir, 1.6f + roll * 6.5f, 0.35f, 0.6f, 0.05f))
+                                detailBaker.Add(gMesh, gPos, Quaternion.Euler(0f, roll * 360f, 0f), Vector3.one * 1.45f);
                         }
                     }
                 }
@@ -2211,14 +2388,17 @@ namespace CartoonRacer
                         }
                         else if (zones[i] == 0 && detailRng.NextDouble() < 0.55)
                         {
-                            Vector3 rPos = line[i] + outDir * (3.2f + (float)detailRng.NextDouble() * 5.2f);
+                            float push = 3.2f + (float)detailRng.NextDouble() * 5.2f;
+                            Vector3 rPos = line[i] + outDir * push;
                             rPos.y = centers[i].y + 1.65f;
                             if (TrackDecorator.ClearOfRoad(centers, rPos, half + 4.4f))
                             {
                                 int cardKind = detailRng.Next(3) == 0 ? RealPlants.CardReeds : RealPlants.CardLongGrass;
-                                detailBaker.Add(RealPlants.GrassTuft(cardKind, detailRng.Next(6)), rPos,
-                                    Quaternion.Euler(0f, (float)detailRng.NextDouble() * 360f, 0f),
-                                    Vector3.one * (1.25f + (float)detailRng.NextDouble() * 0.45f));
+                                Mesh tuft = RealPlants.GrassTuft(cardKind, detailRng.Next(6));
+                                Quaternion turn = Quaternion.Euler(0f, (float)detailRng.NextDouble() * 360f, 0f);
+                                Vector3 size = Vector3.one * (1.25f + (float)detailRng.NextDouble() * 0.45f);
+                                if (shore == null || shore.Stand(ref rPos, outDir, push - 1.6f, 0.15f, 0.6f, 0.05f))
+                                    detailBaker.Add(tuft, rPos, turn, size);
                             }
                         }
                     }
@@ -2287,26 +2467,37 @@ namespace CartoonRacer
 
                 // Crown each crafted islet with palms/candy or coastal pines & rocks!
                 float crownY = waterY + 2.15f * sc;
+                ShoreGround shore = _shore; // null in the simple look
+                RealGround.HeightAt ground = shore != null ? shore.Height : (RealGround.HeightAt)null;
+                if (shore != null) shore.AddMesh(baseMesh, pos, rot, Vector3.one * sc);
                 if (isCandy)
                 {
-                    isletPropBaker.Add(WaterSkyMeshes.LollipopPalm(isletCount % 4),
-                        new Vector3(pos.x + 1.2f * sc, crownY, pos.z - 0.8f * sc),
-                        Quaternion.Euler(0f, isletCount * 73f, 0f), Vector3.one * (0.85f + sc * 0.25f));
-                    isletPropBaker.Add(CandyFactoryMeshes.GumdropHill(isletCount % 4),
-                        new Vector3(pos.x - 1.5f * sc, crownY - 0.2f, pos.z + 1.1f * sc),
-                        rot, Vector3.one * (0.72f * sc));
+                    Vector3 palmAt = new Vector3(pos.x + 1.2f * sc, crownY, pos.z - 0.8f * sc);
+                    Vector3 gumAt = new Vector3(pos.x - 1.5f * sc, crownY - 0.2f, pos.z + 1.1f * sc);
+                    if (shore != null)
+                    {
+                        palmAt.y = shore.Height(palmAt.x, palmAt.z) - 0.10f;
+                        gumAt.y = shore.Height(gumAt.x, gumAt.z) - 0.10f;
+                    }
+                    isletPropBaker.Add(WaterSkyMeshes.LollipopPalm(isletCount % 4), palmAt,
+                        Quaternion.Euler(0f, isletCount * 73f, 0f), Vector3.one * (0.85f + sc * 0.25f),
+                        fit: GroundFit.Root, ground: ground);
+                    isletPropBaker.Add(CandyFactoryMeshes.GumdropHill(isletCount % 4), gumAt,
+                        rot, Vector3.one * (0.72f * sc), fit: GroundFit.Rock, ground: ground);
                 }
                 else
                 {
-                    isletPropBaker.Add(WaterSkyMeshes.CoastalPine(isletCount % 3),
-                        new Vector3(pos.x + 0.9f * sc, crownY, pos.z - 0.6f * sc),
-                        Quaternion.Euler(0f, isletCount * 61f, 0f), Vector3.one * (0.85f + sc * 0.22f));
+                    Vector3 pineAt = new Vector3(pos.x + 0.9f * sc, crownY, pos.z - 0.6f * sc);
+                    if (shore != null) pineAt.y = shore.Height(pineAt.x, pineAt.z) - 0.10f;
+                    isletPropBaker.Add(WaterSkyMeshes.CoastalPine(isletCount % 3), pineAt,
+                        Quaternion.Euler(0f, isletCount * 61f, 0f), Vector3.one * (0.85f + sc * 0.22f),
+                        fit: GroundFit.Root, ground: ground);
                     Mesh isletRock = SceneryMeshBuilder.BakeSurfaces
                         ? WaterSkyMeshes.CoastalRockyPoint(isletCount % 3)
                         : DunesBeachMeshes.BeachRockyPoint(isletCount % 3);
                     isletPropBaker.Add(isletRock,
                         new Vector3(pos.x - 1.8f * sc, waterY + 0.3f, pos.z + 1.4f * sc),
-                        rot, Vector3.one * (0.52f * sc));
+                        rot, Vector3.one * (0.52f * sc), fit: GroundFit.Rock, ground: ground);
                 }
 
                 placed.Add(new BiomeFootprint(pos.x, pos.z, 13f * sc));
@@ -2646,6 +2837,14 @@ namespace CartoonRacer
                                             List<BiomeFootprint> placed, int seed)
         {
             int n = centers.Count;
+            Transform fallRoot = null;
+            Material fallMat = null;
+            if (SceneryMeshBuilder.BakeSurfaces)
+            {
+                fallRoot = new GameObject("Sky_Falls").transform;
+                fallRoot.SetParent(shadowRoot.parent, false);
+                fallMat = RealFalls.FallMaterial(cave: false);
+            }
 
             // 1. Floating Islands with Waterfalls, Windmills, Trees & Cottages!
             int islandCount = 0;
@@ -2669,6 +2868,9 @@ namespace CartoonRacer
                 BiomePlaceUtil.PlaceSceneryMesh("FloatingIsland", shadowRoot,
                     WaterSkyMeshes.FloatingIsland(islandCount % 3, hasWaterfall, factoryStyle: false),
                     sceneryMat, pos, rot, Vector3.one * sc, castShadows: true);
+                if (hasWaterfall && fallRoot != null)
+                    BiomePlaceUtil.PlaceSceneryMesh("IslandFall", fallRoot, WaterSkyMeshes.IslandFall(islandCount % 3),
+                        fallMat, pos, rot, Vector3.one * sc, castShadows: false);
 
                 // Top floating islands with windmills, cozy stone cottages & broadleaf trees!
                 float deckY = pos.y + 1.45f * sc;
@@ -2712,6 +2914,9 @@ namespace CartoonRacer
                 BiomePlaceUtil.PlaceSceneryMesh("HeroFloatingIsland", shadowRoot,
                     WaterSkyMeshes.FloatingIsland(1, withWaterfall: true, factoryStyle: false),
                     sceneryMat, heroPos, Quaternion.Euler(0f, 160f, 0f), Vector3.one * 1.65f, castShadows: true);
+                if (fallRoot != null)
+                    BiomePlaceUtil.PlaceSceneryMesh("IslandFall", fallRoot, WaterSkyMeshes.IslandFall(1),
+                        fallMat, heroPos, Quaternion.Euler(0f, 160f, 0f), Vector3.one * 1.65f, castShadows: false);
                 BiomePlaceUtil.PlaceSceneryMesh("HeroSkyWindmill", shadowRoot,
                     GreenWorldMeshes.FarmWindmill(), sceneryMat, heroPos + Vector3.up * 2.4f,
                     Quaternion.Euler(0f, 15f, 0f), Vector3.one * 1.45f, castShadows: true);

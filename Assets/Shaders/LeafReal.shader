@@ -61,7 +61,7 @@ Shader "CartoonRacer/LeafReal"
             return positionWS;
         }
 
-        // Maps leaf card uv0 (xy = 0..1 local card, z = 100 + card 0..15) into the 4x4 RealLeaves atlas
+        // Maps leaf card uv0 (xy = 0..1 local card, z = 100 + card 0..15, up to 0.25 more = in flower) into the 4x4 RealLeaves atlas
         // (card 0 top-left, then left-to-right, then down; Unity V points up).
         float2 ComputeLeafAtlasUV(float4 uv0)
         {
@@ -205,6 +205,9 @@ Shader "CartoonRacer/LeafReal"
                 output.positionWS = posInputs.positionWS;
                 output.normalWS = half3(normInputs.normalWS);
                 output.color = input.color;
+                // The wind weight is used up; from here on alpha says how much of the card is in flower.
+                float cardNo = input.uv0.z - 100.0;
+                output.color.a = (half)saturate((cardNo - floor(cardNo + 0.5)) * 4.0);
                 output.atlasLocal = float4(ComputeLeafAtlasUV(input.uv0), saturate(input.uv0.y), saturate(input.uv0.w));
                 output.fogFactor = (half)ComputeFogFactor(posInputs.positionCS.z);
 
@@ -230,6 +233,14 @@ Shader "CartoonRacer/LeafReal"
             #else
                 half3 vertCol = input.color.rgb;
             #endif
+
+                // Blossom: the clump keeps its light and shade, but the petals are pale and take their colour from the tint.
+                half bloom = input.color.a;
+                if (bloom > 0.01h)
+                {
+                    half petal = saturate(sqrt(dot(leafTex.rgb, half3(0.30h, 0.59h, 0.11h))) * 1.9h);
+                    leafTex.rgb = lerp(leafTex.rgb, half3(petal, petal, petal), bloom);
+                }
 
                 half3 albedo = saturate(leafTex.rgb * vertCol * _BaseColor.rgb);
                 // Keep soft crown-centred / upward normals intact on both sides (do not flip for back faces).
@@ -301,7 +312,7 @@ Shader "CartoonRacer/LeafReal"
                 direct *= 1.0h - snowMask * smoothstep(0.0h, 0.75h, sunOpp) * 0.55h;
                 half transBack = pow(max(sunOpp, 1e-4h), 3.0h) * 0.52h + sunOpp * 0.20h;
                 half edgeRim = pow(max(1.0h - ndotv, 1e-4h), 2.0h);
-                half3 transAlbedo = albedo * half3(1.26h, 1.20h, 0.72h) + albedo * 0.08h;
+                half3 transAlbedo = albedo * lerp(half3(1.26h, 1.20h, 0.72h), half3(1.02h, 0.96h, 0.96h), bloom) + albedo * 0.08h;
                 half transWeight = (transBack + edgeRim * (0.14h + 0.24h * sunOpp))
                                  * (0.35h + 0.65h * atten)
                                  * (1.0h - snowMask);

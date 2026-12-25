@@ -1207,6 +1207,8 @@ namespace CartoonRacer
             public Color32[] LeafColors;
             public Vector4[] LeafUvs;
             public int[] LeafTris;
+
+            public RealGround.Shape Shape;
         }
 
         sealed class LeafChunkAccumulator
@@ -1342,7 +1344,8 @@ namespace CartoonRacer
                 outTris[i] = remap[subTris[i]];
         }
 
-        public void Add(Mesh mesh, Vector3 pos, Quaternion rot, Vector3 scale, float normalUpBias = 0.20f)
+        public void Add(Mesh mesh, Vector3 pos, Quaternion rot, Vector3 scale, float normalUpBias = 0.20f,
+                        GroundFit fit = GroundFit.None, RealGround.HeightAt ground = null)
         {
             if (mesh == null) return;
             if (LightWorldHelper.IsLight)
@@ -1425,6 +1428,15 @@ namespace CartoonRacer
             int cz = Mathf.Clamp(Mathf.FloorToInt((pos.z - _minZ) * _invSpanZ * _grid), 0, _grid - 1);
             int cellIdx = cz * _grid + cx;
 
+            Vector3[] pv = data.Verts, pn = data.Norms, leafVerts = data.LeafVerts;
+            Vector4[] pu = data.Uvs;
+            if (_bakeReal && fit != GroundFit.None)
+            {
+                if (hasSolid && data.Shape == null) data.Shape = RealGround.Describe(pv, pn, pu, data.Tris);
+                if (hasLeaf && fit == GroundFit.Drape) leafVerts = RealGround.DrapeLeaves(leafVerts, pos, rot, scale, ground);
+                RealGround.FitPiece(fit, data.Shape, ref pos, ref rot, scale, ref pv, ref pn, ref pu, ground);
+            }
+
             if (hasSolid)
             {
                 SceneryMeshBuilder b = _cells[cellIdx];
@@ -1434,7 +1446,7 @@ namespace CartoonRacer
                     _cells[cellIdx] = b;
                 }
                 if (_bakeReal)
-                    b.AddTransformedMesh(data.Verts, data.Norms, data.Colors, data.Tris, pos, rot, scale, normalUpBias, data.Uvs);
+                    b.AddTransformedMesh(pv, pn, data.Colors, data.Tris, pos, rot, scale, normalUpBias, pu);
                 else
                     b.AddTransformedMesh(data.Verts, data.Norms, data.Colors, data.Tris, pos, rot, scale, normalUpBias);
             }
@@ -1447,7 +1459,7 @@ namespace CartoonRacer
                     lb = new LeafChunkAccumulator();
                     _leafCells[cellIdx] = lb;
                 }
-                lb.AddTransformed(data.LeafVerts, data.LeafNorms, data.LeafColors, data.LeafUvs, data.LeafTris, pos, rot, scale);
+                lb.AddTransformed(leafVerts, data.LeafNorms, data.LeafColors, data.LeafUvs, data.LeafTris, pos, rot, scale);
             }
         }
 

@@ -79,8 +79,8 @@ namespace CartoonRacer
             // 8. Cotton-candy cloud horizon ring.
             SceneryHorizon.Build(root, def, field, sceneryMat);
 
-            StaticBatchingUtility.Combine(shadowRoot.gameObject);
-            StaticBatchingUtility.Combine(detailRoot.gameObject);
+            RealGround.Combine(shadowRoot.gameObject);
+            RealGround.Combine(detailRoot.gameObject);
             StaticBatchingUtility.Combine(chocoRoot.gameObject);
         }
 
@@ -846,7 +846,7 @@ namespace CartoonRacer
                             float segSc = baseSc * (bSeg == 0 ? 1.12f : 0.88f);
                             Mesh cliffM = CandyFactoryMeshes.LayeredCakeCliffFar((k + ring + (bSeg == 0 ? 0 : 1)) % 3);
                             Quaternion cliffRot = wallRot * Quaternion.Euler(0f, bSeg * 9f, 0f);
-                            if (real) realBaker.Add(cliffM, bp, cliffRot, Vector3.one * segSc);
+                            if (real) realBaker.Add(cliffM, bp, cliffRot, Vector3.one * segSc, GroundFit.Root);
                             else baker.Add(cliffM, bp, cliffRot, Vector3.one * segSc, normalUpBias: 0.12f);
                         }
                     }
@@ -858,7 +858,7 @@ namespace CartoonRacer
                         Mesh gumM = real
                             ? CandyFactoryMeshes.GumdropHillFar((k + ring) % 4)
                             : CandyFactoryMeshes.GumdropHill((k + ring) % 4);
-                        if (real) realBaker.Add(gumM, new Vector3(px, py, pz), Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc);
+                        if (real) realBaker.Add(gumM, new Vector3(px, py, pz), Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, GroundFit.Rock);
                         else baker.Add(gumM, new Vector3(px, py, pz), Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, normalUpBias: 0.16f);
                     }
                     else
@@ -867,7 +867,7 @@ namespace CartoonRacer
                         float yaw = SceneryNoise.Hash(ring * 43 + k, seed, 23) * 360f;
                         float sc = 1.35f + 0.85f * SceneryNoise.Hash(ring * 43 + k, seed, 37);
                         Mesh lolM = CandyFactoryMeshes.LollipopTreeFar((k + ring) % 3);
-                        if (real) realBaker.Add(lolM, new Vector3(px, py, pz), Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc);
+                        if (real) realBaker.Add(lolM, new Vector3(px, py, pz), Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, GroundFit.Root);
                         else baker.Add(lolM, new Vector3(px, py, pz), Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc, normalUpBias: 0.12f);
                     }
                 }
@@ -1003,8 +1003,8 @@ namespace CartoonRacer
             // 8. Distant hazy industrial skyline horizon.
             SceneryHorizon.Build(root, def, field, sceneryMat);
 
-            StaticBatchingUtility.Combine(shadowRoot.gameObject);
-            StaticBatchingUtility.Combine(detailRoot.gameObject);
+            RealGround.Combine(shadowRoot.gameObject);
+            RealGround.Combine(detailRoot.gameObject);
             StaticBatchingUtility.Combine(oilRoot.gameObject);
             StaticBatchingUtility.Combine(amberRoot.gameObject);
             if (winMidRoot != null) StaticBatchingUtility.Combine(winMidRoot.gameObject);
@@ -1796,7 +1796,7 @@ namespace CartoonRacer
                         if (!field.IsClearOfRoad(hp, half + 38f)) continue;
                         hp.y = TrackTerrain.SampleHeight(hp.x, hp.z) - 0.25f;
                         Mesh hallM = CandyFactoryMeshes.FactoryHallFar((k + hIdx) & 1);
-                        if (real) realBaker.Add(hallM, hp, blockRot, Vector3.one * bSc);
+                        if (real) realBaker.Add(hallM, hp, blockRot, Vector3.one * bSc, GroundFit.Root);
                         else baker.Add(hallM, hp, blockRot, Vector3.one * bSc, normalUpBias: 0.06f);
                     }
 
@@ -1808,7 +1808,7 @@ namespace CartoonRacer
                         int cv = (k + ring) & 1;
                         Mesh chimM = CandyFactoryMeshes.FactoryChimney(cv);
                         float cSc = 1.10f + 0.35f * SceneryNoise.Hash(ring * 41 + k, seed, 29);
-                        if (real) realBaker.Add(chimM, chimP, Quaternion.Euler(0f, 36f, 0f), Vector3.one * cSc);
+                        if (real) realBaker.Add(chimM, chimP, Quaternion.Euler(0f, 36f, 0f), Vector3.one * cSc, GroundFit.Root);
                         else baker.Add(chimM, chimP, Quaternion.Euler(0f, 36f, 0f), Vector3.one * cSc, normalUpBias: 0.08f);
 
                         if (real && ring == 0 && chimneys != null)
@@ -1836,7 +1836,7 @@ namespace CartoonRacer
                             contP.y = TrackTerrain.SampleHeight(contP.x, contP.z) - 0.20f;
                             Mesh contM = CandyFactoryMeshes.StackedContainers((k + ring) % 3);
                             float ctSc = 1.15f + 0.35f * SceneryNoise.Hash(ring * 41 + k, seed, 37);
-                            if (real) realBaker.Add(contM, contP, blockRot, Vector3.one * ctSc);
+                            if (real) realBaker.Add(contM, contP, blockRot, Vector3.one * ctSc, GroundFit.Root);
                             else baker.Add(contM, contP, blockRot, Vector3.one * ctSc, normalUpBias: 0.06f);
                         }
                     }
@@ -2395,6 +2395,7 @@ namespace CartoonRacer
                 public Color32[] Colors;
                 public Vector4[] Uvs;
                 public int[] Tris;
+                public RealGround.Shape Shape;
             }
 
             sealed class UnpackedRealMesh
@@ -2478,8 +2479,16 @@ namespace CartoonRacer
                 };
             }
 
-            static void AppendSub(ChunkBuf buf, SubData data, Vector3 pos, Quaternion rot, Vector3 scale)
+            static void AppendSub(ChunkBuf buf, SubData data, Vector3 pos, Quaternion rot, Vector3 scale,
+                                  GroundFit fit = GroundFit.None)
             {
+                Vector3[] verts = data.Verts, norms = data.Norms;
+                Vector4[] uvs = data.Uvs;
+                if (fit != GroundFit.None)
+                {
+                    if (data.Shape == null) data.Shape = RealGround.Describe(verts, norms, uvs, data.Tris);
+                    RealGround.FitPiece(fit, data.Shape, ref pos, ref rot, scale, ref verts, ref norms, ref uvs);
+                }
                 float invSx = Mathf.Abs(scale.x) > 1e-5f ? (1f / scale.x) : 1f;
                 float invSy = Mathf.Abs(scale.y) > 1e-5f ? (1f / scale.y) : 1f;
                 float invSz = Mathf.Abs(scale.z) > 1e-5f ? (1f / scale.z) : 1f;
@@ -2490,11 +2499,11 @@ namespace CartoonRacer
                 int vCount = data.Verts.Length;
                 for (int i = 0; i < vCount; i++)
                 {
-                    buf.Verts.Add(pos + rot * Vector3.Scale(data.Verts[i], scale));
-                    Vector3 n = rot * Vector3.Scale(data.Norms[i], invScale);
+                    buf.Verts.Add(pos + rot * Vector3.Scale(verts[i], scale));
+                    Vector3 n = rot * Vector3.Scale(norms[i], invScale);
                     buf.Norms.Add(n.sqrMagnitude > 1e-10f ? n.normalized : Vector3.up);
                     buf.Colors.Add(data.Colors[i]);
-                    buf.Uvs.Add(data.Uvs[i]);
+                    buf.Uvs.Add(uvs[i]);
                 }
 
                 int[] tris = data.Tris;
@@ -2514,7 +2523,7 @@ namespace CartoonRacer
                 }
             }
 
-            public void Add(Mesh mesh, Vector3 pos, Quaternion rot, Vector3 scale)
+            public void Add(Mesh mesh, Vector3 pos, Quaternion rot, Vector3 scale, GroundFit fit = GroundFit.None)
             {
                 if (mesh == null) return;
                 UnpackedRealMesh unpacked;
@@ -2546,7 +2555,7 @@ namespace CartoonRacer
                 {
                     ChunkBuf sb = _solidCells[cellIdx];
                     if (sb == null) { sb = new ChunkBuf(); _solidCells[cellIdx] = sb; }
-                    AppendSub(sb, unpacked.Solid, pos, rot, scale);
+                    AppendSub(sb, unpacked.Solid, pos, rot, scale, fit);
                 }
 
                 if (unpacked.Leaves != null)

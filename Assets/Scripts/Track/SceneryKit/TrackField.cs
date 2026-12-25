@@ -420,6 +420,57 @@ namespace CartoonRacer
             return h00 + (h10 - h00) * u + (h11 - h10) * v;
         }
 
+        /// <summary>
+        /// Heights of a small square of n by n points, row by row along x. The same as asking SampleVisualY for each of them,
+        /// but the search in the terrain grid is only done once per row and column. False when there is no terrain grid.
+        /// </summary>
+        public bool SampleVisualGrid(float xFrom, float zFrom, float step, int n, float[] into)
+        {
+            if (_terrainYs == null || _terrainNx < 2 || _terrainNz < 2) return false;
+            if (_gridSpan == null || _gridSpan.Length < n)
+            {
+                _gridSpan = new int[n];
+                _gridPart = new float[n];
+            }
+            for (int i = 0; i < n; i++)
+            {
+                float x = xFrom + i * step;
+                int ix = FindSpan(_terrainXs, x);
+                float x0 = _terrainXs[ix], x1 = _terrainXs[ix + 1];
+                _gridSpan[i] = ix;
+                _gridPart[i] = x1 > x0 ? Mathf.Clamp01((x - x0) / (x1 - x0)) : 0f;
+            }
+            int at = 0;
+            for (int k = 0; k < n; k++)
+            {
+                float z = zFrom + k * step;
+                int iz = FindSpan(_terrainZs, z);
+                float z0 = _terrainZs[iz], z1 = _terrainZs[iz + 1];
+                float v = z1 > z0 ? Mathf.Clamp01((z - z0) / (z1 - z0)) : 0f;
+                int row0 = iz * _terrainNx, row1 = row0 + _terrainNx;
+                for (int i = 0; i < n; i++, at++)
+                {
+                    int ix = _gridSpan[i];
+                    float u = _gridPart[i];
+                    float h00 = _terrainYs[row0 + ix], h11 = _terrainYs[row1 + ix + 1];
+                    if (v >= u)
+                    {
+                        float h01 = _terrainYs[row1 + ix];
+                        into[at] = h00 + (h01 - h00) * v + (h11 - h01) * u;
+                    }
+                    else
+                    {
+                        float h10 = _terrainYs[row0 + ix + 1];
+                        into[at] = h00 + (h10 - h00) * u + (h11 - h10) * v;
+                    }
+                }
+            }
+            return true;
+        }
+
+        int[] _gridSpan;
+        float[] _gridPart;
+
         static int FindSpan(float[] coords, float value)
         {
             int n = coords.Length;

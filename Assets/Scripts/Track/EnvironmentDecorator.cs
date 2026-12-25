@@ -168,8 +168,8 @@ namespace CartoonRacer
             SceneryHorizon.Build(root, def, field, mat);
 
             // ---- 7. STATIC BATCHING: collapse scenery props into minimal draw calls ----
-            if (shadowTr.childCount > 0) StaticBatchingUtility.Combine(shadowRoot);
-            if (detailTr.childCount > 0) StaticBatchingUtility.Combine(detailRoot);
+            if (shadowTr.childCount > 0) RealGround.Combine(shadowRoot);
+            if (detailTr.childCount > 0) RealGround.Combine(detailRoot);
         }
 
         // -----------------------------------------------------------------------------
@@ -2432,8 +2432,8 @@ namespace CartoonRacer
                 SceneryHorizon.Build(root, def, field, mat);
 
                 // ---- 10. STATIC BATCHING: collapse all shared SceneryLit props into minimal draw calls ----
-                if (shadowTr.childCount > 0) StaticBatchingUtility.Combine(shadowRoot);
-                if (detailTr.childCount > 0) StaticBatchingUtility.Combine(detailRoot);
+                if (shadowTr.childCount > 0) RealGround.Combine(shadowRoot);
+                if (detailTr.childCount > 0) RealGround.Combine(detailRoot);
 
                 // ---- 11. DYNAMIC STREET LIFE (loose market items & pigeon flocks, never static-batched) ----
                 if (real)

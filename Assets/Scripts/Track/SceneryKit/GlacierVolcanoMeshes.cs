@@ -3398,7 +3398,7 @@ namespace CartoonRacer
             SetSurf(b, RealLook.PineBark, 0.46f, false, 0.20f);
             AddSmoothWrappedCylinder(b, new Vector3(0f, -0.35f, 0f), new Vector3(0.04f, 2.75f, 0f),
                 0.13f, 0.10f, 5, woodDark, woodMid, true, false, 0f, RealLook.Planks, woodMid);
-            AddRealSnowCapPad(b, new Vector3(0.04f, 2.82f, 0f), new Vector3(0.17f, 0.11f, 0.17f), 75911);
+            AddRealSnowCapPad(b, new Vector3(0.04f, 2.76f, 0f), new Vector3(0.17f, 0.11f, 0.17f), 75911);
 
             // Cross arm + diagonal timber brace pointing toward +Z (toward the road).
             SetSurf(b, RealLook.Planks, 0.46f, false, 0.16f);
