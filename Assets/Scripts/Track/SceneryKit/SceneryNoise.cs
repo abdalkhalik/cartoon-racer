@@ -267,9 +267,21 @@ namespace CartoonRacer
             int idx = _verts.Count;
             _verts.Add(a); _verts.Add(b); _verts.Add(c);
             _norms.Add(na); _norms.Add(nb); _norms.Add(nc);
-            _colors.Add(BakeColor(ca)); _colors.Add(BakeColor(cb)); _colors.Add(BakeColor(cc));
+            AppendBakedColors(ca, cb, cc);
             AppendProjectedUVs(a, b, c, gn);
             _tris.Add(idx); _tris.Add(idx + 1); _tris.Add(idx + 2);
+        }
+
+        static bool SameColor(in Color a, in Color b) => a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+
+        /// <summary>Baked colours of a triangle. The corners mostly share one colour, which is then worked out only once.</summary>
+        void AppendBakedColors(Color ca, Color cb, Color cc)
+        {
+            Color32 a = BakeColor(ca);
+            Color32 b = SameColor(ca, cb) ? a : (Color32)BakeColor(cb);
+            _colors.Add(a);
+            _colors.Add(b);
+            _colors.Add(SameColor(cb, cc) ? b : (Color32)BakeColor(cc));
         }
 
         public void AddFlatTriangle(Vector3 a, Vector3 b, Vector3 c, Color ca, Color cb, Color cc,
@@ -285,7 +297,7 @@ namespace CartoonRacer
             _norms.Add(n); _norms.Add(n); _norms.Add(n);
             if (_uvs != null)
             {
-                _colors.Add(BakeColor(ca)); _colors.Add(BakeColor(cb)); _colors.Add(BakeColor(cc));
+                AppendBakedColors(ca, cb, cc);
                 AppendProjectedUVs(a, b, c, gn);
             }
             else
@@ -1105,6 +1117,17 @@ namespace CartoonRacer
                 }
             }
 
+            public int Hash => _hash;
+
+            public bool Same(in WeldKey other)
+            {
+                return _hash == other._hash
+                    && _px == other._px && _py == other._py && _pz == other._pz
+                    && _nx == other._nx && _ny == other._ny && _nz == other._nz
+                    && _col == other._col
+                    && _ux == other._ux && _uy == other._uy && _uz == other._uz && _uw == other._uw;
+            }
+
             public bool Equals(WeldKey other)
             {
                 return _px == other._px && _py == other._py && _pz == other._pz
@@ -1117,6 +1140,94 @@ namespace CartoonRacer
             public override int GetHashCode() => _hash;
         }
 
+        // Memory of the welding step. It is used again for every mesh of a level (main thread only) and given
+        // back by ReleaseWeldMemory, so that building a level does not leave heaps of rubbish behind.
+        static int[] _weldHead, _weldNext, _weldRemap, _weldTris;
+        static WeldKey[] _weldKeys;
+        static Vector3[] _weldVerts, _weldNorms;
+        static Color32[] _weldCols;
+        static Vector4[] _weldUvs;
+
+        /// <summary>Gives the memory of the welding step back once a level is built.</summary>
+        public static void ReleaseWeldMemory()
+        {
+            _weldHead = _weldNext = _weldRemap = _weldTris = null;
+            _weldKeys = null;
+            _weldVerts = _weldNorms = null;
+            _weldCols = null;
+            _weldUvs = null;
+        }
+
+        /// <summary>
+        /// Keeps one vertex of every group with equal place, normal, colour and photo coordinate (the first one, in
+        /// the order of adding) and notes the new number of every vertex. Returns how many vertices are left.
+        /// </summary>
+        int WeldVertices()
+        {
+            int count = _verts.Count;
+            int bits = 4;
+            while ((1 << bits) < count) bits++;
+            int buckets = 1 << bits;
+            if (_weldHead == null || _weldHead.Length < buckets) _weldHead = new int[buckets];
+            else System.Array.Clear(_weldHead, 0, buckets);
+            if (_weldNext == null || _weldNext.Length < count)
+            {
+                _weldNext = new int[buckets];
+                _weldRemap = new int[buckets];
+                _weldKeys = new WeldKey[buckets];
+                _weldVerts = new Vector3[buckets];
+                _weldNorms = new Vector3[buckets];
+                _weldCols = new Color32[buckets];
+                _weldUvs = new Vector4[buckets];
+            }
+
+            int shift = 32 - bits;
+            int kept = 0;
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 p = _verts[i];
+                Vector3 n = _norms[i];
+                Color32 c = _colors[i];
+                Vector4 uv = _uvs[i];
+                var key = new WeldKey(p, n, c, uv);
+                int slot = (int)(unchecked((uint)key.Hash * 2654435769u) >> shift);
+                int k = _weldHead[slot] - 1;   // 0 = empty, so numbers are stored one higher
+                while (k >= 0 && !_weldKeys[k].Same(in key)) k = _weldNext[k];
+                if (k < 0)
+                {
+                    k = kept++;
+                    _weldKeys[k] = key;
+                    _weldVerts[k] = p;
+                    _weldNorms[k] = n;
+                    _weldCols[k] = c;
+                    _weldUvs[k] = uv;
+                    _weldNext[k] = _weldHead[slot] - 1;
+                    _weldHead[slot] = k + 1;
+                }
+                _weldRemap[i] = k;
+            }
+            return kept;
+        }
+
+        /// <summary>Writes the triangles with the new vertex numbers to _weldTris, without collapsed ones. Returns the index count.</summary>
+        int WeldTriangles(List<int> source)
+        {
+            int count = source.Count;
+            if (_weldTris == null || _weldTris.Length < count) _weldTris = new int[Mathf.NextPowerOfTwo(Mathf.Max(count, 16))];
+            int o = 0;
+            for (int t = 0; t < count; t += 3)
+            {
+                int i0 = _weldRemap[source[t]];
+                int i1 = _weldRemap[source[t + 1]];
+                int i2 = _weldRemap[source[t + 2]];
+                if (i0 == i1 || i1 == i2 || i2 == i0) continue;
+                _weldTris[o++] = i0;
+                _weldTris[o++] = i1;
+                _weldTris[o++] = i2;
+            }
+            return o;
+        }
+
         public Mesh ToMesh(string name)
         {
             var mesh = new Mesh { name = name };
@@ -1124,74 +1235,20 @@ namespace CartoonRacer
 
             if (_uvs != null && _verts.Count > 3 && (_tris.Count >= 3 || hasLeaves))
             {
-                int srcCount = _verts.Count;
-                var map = new Dictionary<WeldKey, int>(srcCount);
-                var remap = new int[srcCount];
-                var wVerts = new List<Vector3>(srcCount);
-                var wNorms = new List<Vector3>(srcCount);
-                var wCols = new List<Color32>(srcCount);
-                var wUvs = new List<Vector4>(srcCount);
+                int kept = WeldVertices();
+                mesh.indexFormat = kept > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+                mesh.SetVertices(_weldVerts, 0, kept);
+                mesh.SetNormals(_weldNorms, 0, kept);
+                mesh.SetColors(_weldCols, 0, kept);
+                mesh.SetUVs(0, _weldUvs, 0, kept);
 
-                for (int i = 0; i < srcCount; i++)
-                {
-                    var key = new WeldKey(_verts[i], _norms[i], _colors[i], _uvs[i]);
-                    int newIdx;
-                    if (!map.TryGetValue(key, out newIdx))
-                    {
-                        newIdx = wVerts.Count;
-                        map[key] = newIdx;
-                        wVerts.Add(_verts[i]);
-                        wNorms.Add(_norms[i]);
-                        wCols.Add(_colors[i]);
-                        wUvs.Add(_uvs[i]);
-                    }
-                    remap[i] = newIdx;
-                }
-
-                int tCount = _tris.Count;
-                var wTris = new List<int>(tCount);
-                for (int t = 0; t < tCount; t += 3)
-                {
-                    int i0 = remap[_tris[t]];
-                    int i1 = remap[_tris[t + 1]];
-                    int i2 = remap[_tris[t + 2]];
-                    if (i0 == i1 || i1 == i2 || i2 == i0) continue;
-                    wTris.Add(i0);
-                    wTris.Add(i1);
-                    wTris.Add(i2);
-                }
-
-                List<int> wLeafTris = null;
-                if (hasLeaves)
-                {
-                    int lCount = _leafTris.Count;
-                    wLeafTris = new List<int>(lCount);
-                    for (int t = 0; t < lCount; t += 3)
-                    {
-                        int i0 = remap[_leafTris[t]];
-                        int i1 = remap[_leafTris[t + 1]];
-                        int i2 = remap[_leafTris[t + 2]];
-                        if (i0 == i1 || i1 == i2 || i2 == i0) continue;
-                        wLeafTris.Add(i0);
-                        wLeafTris.Add(i1);
-                        wLeafTris.Add(i2);
-                    }
-                }
-
-                mesh.indexFormat = wVerts.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
-                mesh.SetVertices(wVerts);
-                mesh.SetNormals(wNorms);
-                mesh.SetColors(wCols);
-                mesh.SetUVs(0, wUvs);
-                if (wLeafTris != null && wLeafTris.Count >= 3)
+                int solid = WeldTriangles(_tris);
+                mesh.SetTriangles(_weldTris, 0, solid, 0);
+                int leaves = hasLeaves ? WeldTriangles(_leafTris) : 0;
+                if (leaves >= 3)
                 {
                     mesh.subMeshCount = 2;
-                    mesh.SetTriangles(wTris, 0);
-                    mesh.SetTriangles(wLeafTris, 1);
-                }
-                else
-                {
-                    mesh.SetTriangles(wTris, 0);
+                    mesh.SetTriangles(_weldTris, 0, leaves, 1);
                 }
                 mesh.RecalculateBounds();
                 return mesh;

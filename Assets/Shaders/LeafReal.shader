@@ -311,12 +311,16 @@ Shader "CartoonRacer/LeafReal"
                 half3 color = direct + headLocalDiff + ambient + transmission;
 
                 // Sample 2 (only when wet): sky sheen & rain specular glint on damp leaves.
+                // The normals point away from the middle of the crown and are not flipped, so on the far side of the
+                // crown they face away from the eye: those leaves are seen from below and must not mirror the sky.
                 half activeWet = wetAmt * (1.0h - snowMask);
                 if (activeWet > 0.02h)
                 {
                     half3 reflectWS = reflect(-viewDirWS, normalWS);
                     half oneMinusV = 1.0h - ndotv;
-                    half fres = 0.04h + 0.38h * (oneMinusV * oneMinusV * oneMinusV);
+                    half facing = smoothstep(0.0h, 0.45h, dot(normalWS, viewDirWS));
+                    half leafTone = saturate(dot(leafTex.rgb, half3(0.299h, 0.587h, 0.114h)) * 4.0h);
+                    half fres = (0.04h + 0.24h * (oneMinusV * oneMinusV * oneMinusV)) * facing * lerp(0.30h, 1.0h, leafTone);
                     half3 skySheen = SampleGradedSky(reflectWS);
                     half3 halfDir = SafeNormalize(mainLight.direction + viewDirWS);
                     half wetSpec = pow(max(saturate(dot(normalWS, halfDir)), 1e-4h), 32.0h) * atten * directOcc;

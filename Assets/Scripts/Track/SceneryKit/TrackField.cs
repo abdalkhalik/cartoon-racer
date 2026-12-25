@@ -171,7 +171,7 @@ namespace CartoonRacer
             const int smoothIterations = 16;
             for (int iter = 0; iter < smoothIterations; iter++)
             {
-                for (int gz = 0; gz < _gridH; gz++)
+                RowWork.For(_gridH, gz =>
                 {
                     int row = gz * _gridW;
                     for (int gx = 0; gx < _gridW; gx++)
@@ -191,7 +191,7 @@ namespace CartoonRacer
                         if (gz < _gridH - 1) { sum += _smoothBaseY[cell + _gridW]; w += 1f; }
                         scratch[cell] = sum / w;
                     }
-                }
+                });
                 System.Array.Copy(scratch, _smoothBaseY, total);
             }
         }

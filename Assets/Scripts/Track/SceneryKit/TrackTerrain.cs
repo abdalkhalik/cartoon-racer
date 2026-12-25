@@ -186,7 +186,7 @@ namespace CartoonRacer
             float corridor = field.CorridorRadius; // halfWidth + 8 m
 
             // 1. Evaluate terrain height at every grid vertex.
-            for (int iz = 0; iz < nz; iz++)
+            RowWork.For(nz, iz =>
             {
                 float z = zs[iz];
                 int row = iz * nx;
@@ -531,13 +531,13 @@ namespace CartoonRacer
                     dists[idx] = d;
                     hills[idx] = h;
                 }
-            }
+            });
 
             field.AttachTerrainGrid(xs, zs, ys);
 
             // 2. Compute smooth normals across the entire grid BEFORE splitting so chunks have zero seams.
             var normals = new Vector3[total];
-            for (int iz = 0; iz < nz; iz++)
+            RowWork.For(nz, iz =>
             {
                 int izPrev = iz > 0 ? iz - 1 : 0;
                 int izNext = iz < nz - 1 ? iz + 1 : nz - 1;
@@ -558,7 +558,7 @@ namespace CartoonRacer
                     float dydz = (hU - hD) / dz;
                     normals[iz * nx + ix] = new Vector3(-dydx, 1f, -dydz).normalized;
                 }
-            }
+            });
 
             // 3. Bake rich vertex colours (world ground tones, dusty shoulder band, hollows vs crests, slopes)
             //    and optional GroundReal terrain weights (UV0 = nearRoad, patch, 0, shade) for ready worlds.
@@ -765,7 +765,7 @@ namespace CartoonRacer
                 Color dustyVerge    = new Color(0.886f, 0.800f, 0.655f); // #E2CCA7
                 Color wallCreaseCol = new Color(0.655f, 0.522f, 0.369f); // #A7855E
 
-                for (int iz = 0; iz < nz; iz++)
+                RowWork.For(nz, iz =>
                 {
                     float z = zs[iz];
                     int row = iz * nx;
@@ -841,7 +841,7 @@ namespace CartoonRacer
                             outUvs[idx] = new Vector4(Mathf.Clamp01(dustyStrip), redPatch, 0f, shade);
                         }
                     }
-                }
+                });
                 return;
             }
 
@@ -854,7 +854,7 @@ namespace CartoonRacer
                     Color realBankSilt = new Color(0.475f, 0.435f, 0.368f);
                     Color realRiverBed = new Color(0.240f, 0.250f, 0.185f);
 
-                    for (int iz = 0; iz < nz; iz++)
+                    RowWork.For(nz, iz =>
                     {
                         float z = zs[iz];
                         int row = iz * nx;
@@ -877,7 +877,7 @@ namespace CartoonRacer
                             }
                             outColors[idx] = col;
                         }
-                    }
+                    });
                     return;
                 }
 
@@ -893,7 +893,7 @@ namespace CartoonRacer
                 Color riverBed   = new Color(0.115f, 0.225f, 0.240f);
                 Color wallCrease = new Color(0.585f, 0.480f, 0.335f);
 
-                for (int iz = 0; iz < nz; iz++)
+                RowWork.For(nz, iz =>
                 {
                     float z = zs[iz];
                     int row = iz * nx;
@@ -951,7 +951,7 @@ namespace CartoonRacer
 
                         outColors[idx] = col;
                     }
-                }
+                });
                 return;
             }
 
@@ -1023,7 +1023,7 @@ namespace CartoonRacer
             Color shoulderDust = Color.Lerp(def.Road, Palette.Lighter(def.Ground, 0.15f), 0.55f);
             Color slopeRockOther = Palette.Darker(def.GroundAlt, 0.25f);
 
-            for (int iz = 0; iz < nz; iz++)
+            RowWork.For(nz, iz =>
             {
                 float z = zs[iz];
                 int row = iz * nx;
@@ -1060,7 +1060,7 @@ namespace CartoonRacer
                     if (outUvs != null)
                         outUvs[idx] = new Vector4(Mathf.Clamp01(shoulderBand), Mathf.Clamp01(hollowMask * 0.5f), 0f, Mathf.Clamp01(wallCrease * 0.24f));
                 }
-            }
+            });
         }
 
         static void PaintSunnyMeadowColors(float[] xs, float[] zs, float[] dists, float[] hills,
@@ -1091,7 +1091,7 @@ namespace CartoonRacer
             int nz = zs.Length;
             bool hasLane = CurrentMeadowLane.Points != null && CurrentMeadowLane.Points.Length >= 2;
 
-            for (int iz = 0; iz < nz; iz++)
+            RowWork.For(nz, iz =>
             {
                 float z = zs[iz];
                 int row = iz * nx;
@@ -1210,7 +1210,7 @@ namespace CartoonRacer
                         outUvs[idx] = new Vector4(nearW, dirtW, 0f, shade);
                     }
                 }
-            }
+            });
         }
 
         static void PaintForestColors(float[] xs, float[] zs, float[] dists, float[] hills,
@@ -1232,7 +1232,7 @@ namespace CartoonRacer
             int nx = xs.Length;
             int nz = zs.Length;
 
-            for (int iz = 0; iz < nz; iz++)
+            RowWork.For(nz, iz =>
             {
                 float z = zs[iz];
                 int row = iz * nx;
@@ -1303,7 +1303,7 @@ namespace CartoonRacer
                         outUvs[idx] = new Vector4(nearLeaves, gladeW, 0f, shade);
                     }
                 }
-            }
+            });
         }
 
         static void PaintFarmColors(float[] xs, float[] zs, float[] dists, float[] hills,
@@ -1328,7 +1328,7 @@ namespace CartoonRacer
             int nx = xs.Length;
             int nz = zs.Length;
 
-            for (int iz = 0; iz < nz; iz++)
+            RowWork.For(nz, iz =>
             {
                 float z = zs[iz];
                 int row = iz * nx;
@@ -1383,7 +1383,7 @@ namespace CartoonRacer
                         outUvs[idx] = new Vector4(soilW, grainW, 0f, Mathf.Clamp01(wallCrease * 0.26f));
                     }
                 }
-            }
+            });
         }
 
         static void PaintSwampColors(float[] xs, float[] zs, float[] dists, float[] hills,
@@ -1404,7 +1404,7 @@ namespace CartoonRacer
             int nx = xs.Length;
             int nz = zs.Length;
 
-            for (int iz = 0; iz < nz; iz++)
+            RowWork.For(nz, iz =>
             {
                 float z = zs[iz];
                 int row = iz * nx;
@@ -1470,7 +1470,7 @@ namespace CartoonRacer
                         outUvs[idx] = new Vector4(mudW, islandGrassW, 0f, shade);
                     }
                 }
-            }
+            });
         }
 
         static void PaintDunesColors(float[] xs, float[] zs, float[] dists, float[] hills,
@@ -1493,7 +1493,7 @@ namespace CartoonRacer
             int nx = xs.Length;
             int nz = zs.Length;
 
-            for (int iz = 0; iz < nz; iz++)
+            RowWork.For(nz, iz =>
             {
                 float z = zs[iz];
                 int row = iz * nx;
@@ -1562,7 +1562,7 @@ namespace CartoonRacer
                         outUvs[idx] = new Vector4(Mathf.Clamp01(vergeBand), Mathf.Clamp01(Mathf.Max(hardpanW, flatPan)), 0f, Mathf.Clamp01(crease * 0.22f + oasisShade));
                     }
                 }
-            }
+            });
         }
 
         static void PaintBeachColors(float[] xs, float[] zs, float[] dists, float[] hills,
@@ -1586,7 +1586,7 @@ namespace CartoonRacer
             int nz = zs.Length;
             var field = CurrentField;
 
-            for (int iz = 0; iz < nz; iz++)
+            RowWork.For(nz, iz =>
             {
                 float z = zs[iz];
                 int row = iz * nx;
@@ -1652,7 +1652,7 @@ namespace CartoonRacer
                     if (outUvs != null)
                         outUvs[idx] = new Vector4(Mathf.Clamp01(vergeBand), Mathf.Clamp01(inlandGrassW), 0f, Mathf.Clamp01(crease * 0.22f + shoreShade));
                 }
-            }
+            });
         }
 
         static void PaintGlacierColors(float[] xs, float[] zs, float[] dists, float[] hills,
@@ -1677,7 +1677,7 @@ namespace CartoonRacer
             int nx = xs.Length;
             int nz = zs.Length;
 
-            for (int iz = 0; iz < nz; iz++)
+            RowWork.For(nz, iz =>
             {
                 float z = zs[iz];
                 int row = iz * nx;
@@ -1749,7 +1749,7 @@ namespace CartoonRacer
                     if (outUvs != null)
                         outUvs[idx] = new Vector4(Mathf.Clamp01(vergeBand), Mathf.Clamp01(iceWeight), 0f, Mathf.Clamp01(crease * 0.24f + hollowMask * 0.14f));
                 }
-            }
+            });
         }
 
         static void PaintVolcanoColors(float[] xs, float[] zs, float[] dists, float[] hills,
@@ -1771,7 +1771,7 @@ namespace CartoonRacer
             int nx = xs.Length;
             int nz = zs.Length;
 
-            for (int iz = 0; iz < nz; iz++)
+            RowWork.For(nz, iz =>
             {
                 float z = zs[iz];
                 int row = iz * nx;
@@ -1843,7 +1843,7 @@ namespace CartoonRacer
                         outUvs[idx] = new Vector4(burntNear, Mathf.Clamp01(jf), 0f, Mathf.Clamp01(wallC * 0.30f));
                     }
                 }
-            }
+            });
         }
 
         static void PaintCandyCanyonColors(float[] xs, float[] zs, float[] dists, float[] hills,
@@ -1871,7 +1871,7 @@ namespace CartoonRacer
             int nx = xs.Length;
             int nz = zs.Length;
 
-            for (int iz = 0; iz < nz; iz++)
+            RowWork.For(nz, iz =>
             {
                 float z = zs[iz];
                 int row = iz * nx;
@@ -1944,7 +1944,7 @@ namespace CartoonRacer
                         outUvs[idx] = new Vector4(Mathf.Clamp01(vergeBand), icingPatch, 0f, Mathf.Clamp01(crease * 0.22f + chocoFactor * 0.20f));
                     }
                 }
-            }
+            });
         }
 
         static void PaintRobotFactoryColors(float[] xs, float[] zs, float[] dists, float[] hills,
@@ -1966,7 +1966,7 @@ namespace CartoonRacer
             int nx = xs.Length;
             int nz = zs.Length;
 
-            for (int iz = 0; iz < nz; iz++)
+            RowWork.For(nz, iz =>
             {
                 float z = zs[iz];
                 int row = iz * nx;
@@ -2021,7 +2021,7 @@ namespace CartoonRacer
                     if (outUvs != null)
                         outUvs[idx] = new Vector4(Mathf.Clamp01(vergeBand), Mathf.Clamp01(Mathf.Max(asphaltMask, oilBasinW)), 0f, Mathf.Clamp01(crease * 0.28f + stainMask * 0.16f + oilBasinW * 0.22f));
                 }
-            }
+            });
         }
 
         static void PaintNeonCityColors(float[] xs, float[] zs, float[] dists, float[] hills,
@@ -2044,7 +2044,7 @@ namespace CartoonRacer
             const float cosA = 0.9925f;
             const float sinA = 0.1219f;
 
-            for (int iz = 0; iz < nz; iz++)
+            RowWork.For(nz, iz =>
             {
                 float z = zs[iz];
                 int row = iz * nx;
@@ -2105,7 +2105,7 @@ namespace CartoonRacer
                         outUvs[idx] = new Vector4(Mathf.Clamp01(vergeBand), avenueAsphalt, 0f, Mathf.Clamp01(crease * 0.30f + neonPuddleW * 0.18f));
                     }
                 }
-            }
+            });
         }
 
         static void PaintMineColors(float[] xs, float[] zs, float[] dists, float[] hills,
@@ -2126,7 +2126,7 @@ namespace CartoonRacer
             int nx = xs.Length;
             int nz = zs.Length;
 
-            for (int iz = 0; iz < nz; iz++)
+            RowWork.For(nz, iz =>
             {
                 float z = zs[iz];
                 int row = iz * nx;
@@ -2183,7 +2183,7 @@ namespace CartoonRacer
                     if (outUvs != null)
                         outUvs[idx] = new Vector4(Mathf.Clamp01(vergeBand), Mathf.Clamp01(Mathf.Max(wallMask * 0.70f, poolInfluence)), 0f, Mathf.Clamp01(crease * 0.30f + poolInfluence * 0.20f));
                 }
-            }
+            });
         }
 
         static float HillAmplitudeFor(TrackTheme theme)

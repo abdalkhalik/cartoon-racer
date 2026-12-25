@@ -421,5 +421,14 @@ textures and 8 outputs). Positions, photo coordinates and time stay in `float`, 
 bits. Compared with 1.3 on the same PC, Balanced needs about the same processor time and 30 to 70 percent more graphics
 time. `DeviceTier` starts weak phones on Light and steps down when a phone gets slow.
 
+**Loading.** The real look builds more than 1.3 did, so the big calculations are shared among the processor cores with
+`RowWork.For` (`Core/RowWork.cs`): ground heights, normals and colours, the smoothed track field, the calm grid and the
+vertex colours of the water, and the far hills. A shared row reads what it likes but writes only to its own array places;
+it never touches Unity objects, `UnityEngine.Random`, `LightWorldHelper` counters or the `RiversideMeshes` cache. `ToMesh`
+joins equal corner points with a table that is used again for every mesh and given back after the level is built. On the
+same PC a level shows after 0.41 s the first time and 0.36 s later (1.3: 0.27 s; before this change 0.65 and 0.52 s).
+A change to these parts must leave every mesh bit for bit the same: compare a fingerprint of all meshes, places and
+materials of the 28 levels in both looks before and after.
+
 **Limits.** At most 1.2 million vertices in the scene of one level on Best (count of all mesh renderers),
 and no level slower than 1.3 on the Light tier, which never shows the real look.

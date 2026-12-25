@@ -417,6 +417,7 @@ namespace CartoonRacer
             for (int i = 0; i < n; i++) sum += centers[i];
             result.Center = sum / n;
 
+            SceneryMeshBuilder.ReleaseWeldMemory();
             return result;
         }
 
@@ -952,7 +953,7 @@ namespace CartoonRacer
             Vector3 startRight = rights[0];
             float startHalfSpan = half + 2.0f;
 
-            for (int gz = 0; gz < gridH; gz++)
+            RowWork.For(gridH, gz =>
             {
                 float wz = gridOriginZ + gz * WaterFieldCellSize;
                 int row = gz * gridW;
@@ -971,7 +972,7 @@ namespace CartoonRacer
                         centers, rights, lat, half, startCenter, startRight, startHalfSpan,
                         result.StartGrid, obstacles);
                 }
-            }
+            });
 
             Collider[] floorArray = floorColliders != null && floorColliders.Count > 0
                 ? floorColliders.ToArray()
@@ -1311,7 +1312,6 @@ namespace CartoonRacer
 
             var verts = new List<Vector3>(4096);
             var norms = new List<Vector3>(4096);
-            var cols = new List<Color>(4096);
             var tris = new List<int>(16384);
             var vertMap = new Dictionary<long, int>(4096);
             var ringLoop = new List<int>(32);
@@ -1328,7 +1328,6 @@ namespace CartoonRacer
 
                     verts.Clear();
                     norms.Clear();
-                    cols.Clear();
                     tris.Clear();
                     vertMap.Clear();
 
@@ -1346,10 +1345,10 @@ namespace CartoonRacer
                                 {
                                     for (int dx = 0; dx < subdiv; dx++)
                                     {
-                                        int i00 = GetOrAddWaterVertex(sxBase + dx,     szBase + dz,     minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap);
-                                        int i10 = GetOrAddWaterVertex(sxBase + dx + 1, szBase + dz,     minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap);
-                                        int i01 = GetOrAddWaterVertex(sxBase + dx,     szBase + dz + 1, minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap);
-                                        int i11 = GetOrAddWaterVertex(sxBase + dx + 1, szBase + dz + 1, minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap);
+                                        int i00 = GetOrAddWaterVertex(sxBase + dx,     szBase + dz,     minX, minZ, fineStep, verts, norms, vertMap);
+                                        int i10 = GetOrAddWaterVertex(sxBase + dx + 1, szBase + dz,     minX, minZ, fineStep, verts, norms, vertMap);
+                                        int i01 = GetOrAddWaterVertex(sxBase + dx,     szBase + dz + 1, minX, minZ, fineStep, verts, norms, vertMap);
+                                        int i11 = GetOrAddWaterVertex(sxBase + dx + 1, szBase + dz + 1, minX, minZ, fineStep, verts, norms, vertMap);
 
                                         AddUpwardTri(tris, verts, i00, i01, i11);
                                         AddUpwardTri(tris, verts, i00, i11, i10);
@@ -1365,10 +1364,10 @@ namespace CartoonRacer
 
                                 if (!fineS && !fineN && !fineW && !fineE)
                                 {
-                                    int i00 = GetOrAddWaterVertex(sxBase,          szBase,          minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap);
-                                    int i10 = GetOrAddWaterVertex(sxBase + subdiv, szBase,          minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap);
-                                    int i01 = GetOrAddWaterVertex(sxBase,          szBase + subdiv, minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap);
-                                    int i11 = GetOrAddWaterVertex(sxBase + subdiv, szBase + subdiv, minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap);
+                                    int i00 = GetOrAddWaterVertex(sxBase,          szBase,          minX, minZ, fineStep, verts, norms, vertMap);
+                                    int i10 = GetOrAddWaterVertex(sxBase + subdiv, szBase,          minX, minZ, fineStep, verts, norms, vertMap);
+                                    int i01 = GetOrAddWaterVertex(sxBase,          szBase + subdiv, minX, minZ, fineStep, verts, norms, vertMap);
+                                    int i11 = GetOrAddWaterVertex(sxBase + subdiv, szBase + subdiv, minX, minZ, fineStep, verts, norms, vertMap);
 
                                     AddUpwardTri(tris, verts, i00, i01, i11);
                                     AddUpwardTri(tris, verts, i00, i11, i10);
@@ -1378,25 +1377,25 @@ namespace CartoonRacer
                                     // Watertight center-fan transition eliminates T-junction cracks along fine/coarse borders.
                                     float centerX = minX + (mx + 0.5f) * macroSize;
                                     float centerZ = minZ + (mz + 0.5f) * macroSize;
-                                    int iCenter = AddStandaloneWaterVertex(centerX, centerZ, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols);
+                                    int iCenter = AddWaterVertex(centerX, centerZ, verts, norms);
 
                                     ringLoop.Clear();
                                     // South edge: west -> east
                                     int stepS = fineS ? 1 : subdiv;
                                     for (int s = 0; s < subdiv; s += stepS)
-                                        ringLoop.Add(GetOrAddWaterVertex(sxBase + s, szBase, minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap));
+                                        ringLoop.Add(GetOrAddWaterVertex(sxBase + s, szBase, minX, minZ, fineStep, verts, norms, vertMap));
                                     // East edge: south -> north
                                     int stepE = fineE ? 1 : subdiv;
                                     for (int s = 0; s < subdiv; s += stepE)
-                                        ringLoop.Add(GetOrAddWaterVertex(sxBase + subdiv, szBase + s, minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap));
+                                        ringLoop.Add(GetOrAddWaterVertex(sxBase + subdiv, szBase + s, minX, minZ, fineStep, verts, norms, vertMap));
                                     // North edge: east -> west
                                     int stepN = fineN ? 1 : subdiv;
                                     for (int s = subdiv; s > 0; s -= stepN)
-                                        ringLoop.Add(GetOrAddWaterVertex(sxBase + s, szBase + subdiv, minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap));
+                                        ringLoop.Add(GetOrAddWaterVertex(sxBase + s, szBase + subdiv, minX, minZ, fineStep, verts, norms, vertMap));
                                     // West edge: north -> south
                                     int stepW = fineW ? 1 : subdiv;
                                     for (int s = subdiv; s > 0; s -= stepW)
-                                        ringLoop.Add(GetOrAddWaterVertex(sxBase, szBase + s, minX, minZ, fineStep, field, centers, rights, lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols, vertMap));
+                                        ringLoop.Add(GetOrAddWaterVertex(sxBase, szBase + s, minX, minZ, fineStep, verts, norms, vertMap));
 
                                     int ringCount = ringLoop.Count;
                                     for (int r = 0; r < ringCount; r++)
@@ -1408,6 +1407,10 @@ namespace CartoonRacer
 
                     if (verts.Count == 0 || tris.Count == 0) continue;
                     totalVerticesBuilt += verts.Count;
+
+                    var cols = new Color[verts.Count];
+                    RowWork.For(cols.Length, i => cols[i] = WaterVertexColor(verts[i].x, verts[i].z, field, centers, rights,
+                        lat, half, obstacles, hasChocoMouth, chocoMouthXZ, chocoMouthRadius));
 
                     var mesh = new Mesh { name = "WaterChunk_" + cx + "_" + cz };
                     mesh.indexFormat = verts.Count > 65000
@@ -1528,12 +1531,7 @@ namespace CartoonRacer
         }
 
         static int GetOrAddWaterVertex(int sx, int sz, float minX, float minZ, float fineStep,
-                                       TrackField field, List<Vector3> centers, List<Vector3> rights,
-                                       System.Func<int, float, float> lat, float half,
-                                       List<WaterObstacleZone> obstacles,
-                                       bool hasChocoMouth, Vector2 chocoMouthXZ, float chocoMouthRadius,
-                                       List<Vector3> verts, List<Vector3> norms, List<Color> cols,
-                                       Dictionary<long, int> vertMap)
+                                       List<Vector3> verts, List<Vector3> norms, Dictionary<long, int> vertMap)
         {
             long key = ((long)sx << 32) | (uint)sz;
             int idx;
@@ -1542,20 +1540,26 @@ namespace CartoonRacer
 
             float wx = minX + sx * fineStep;
             float wz = minZ + sz * fineStep;
-            idx = AddStandaloneWaterVertex(wx, wz, field, centers, rights, lat, half, obstacles,
-                hasChocoMouth, chocoMouthXZ, chocoMouthRadius, verts, norms, cols);
+            idx = AddWaterVertex(wx, wz, verts, norms);
             vertMap[key] = idx;
             return idx;
         }
 
-        static int AddStandaloneWaterVertex(float wx, float wz, TrackField field,
-                                            List<Vector3> centers, List<Vector3> rights,
-                                            System.Func<int, float, float> lat, float half,
-                                            List<WaterObstacleZone> obstacles,
-                                            bool hasChocoMouth, Vector2 chocoMouthXZ, float chocoMouthRadius,
-                                            List<Vector3> verts, List<Vector3> norms, List<Color> cols)
+        static int AddWaterVertex(float wx, float wz, List<Vector3> verts, List<Vector3> norms)
         {
-            float wy = WaterSurface.BaseHeight(wx, wz);
+            int idx = verts.Count;
+            verts.Add(new Vector3(wx, WaterSurface.BaseHeight(wx, wz), wz));
+            norms.Add(Vector3.up);
+            return idx;
+        }
+
+        /// <summary>Vertex colour of the water: depth (R), shore foam (G), chocolate tint (B) and calm (A).</summary>
+        static Color WaterVertexColor(float wx, float wz, TrackField field,
+                                      List<Vector3> centers, List<Vector3> rights,
+                                      System.Func<int, float, float> lat, float half,
+                                      List<WaterObstacleZone> obstacles,
+                                      bool hasChocoMouth, Vector2 chocoMouthXZ, float chocoMouthRadius)
+        {
             float calm = WaterSurface.Calm(wx, wz);
 
             float distToCenter;
@@ -1610,11 +1614,7 @@ namespace CartoonRacer
                     chocoAccent = 0.72f * (1f - WaterSmoothStep(4f, chocoMouthRadius, md));
             }
 
-            int idx = verts.Count;
-            verts.Add(new Vector3(wx, wy, wz));
-            norms.Add(Vector3.up);
-            cols.Add(new Color(Mathf.Clamp01(depth), Mathf.Clamp01(foam), Mathf.Clamp01(chocoAccent), calm));
-            return idx;
+            return new Color(Mathf.Clamp01(depth), Mathf.Clamp01(foam), Mathf.Clamp01(chocoAccent), calm);
         }
 
         static void AddUpwardTri(List<int> tris, List<Vector3> verts, int i0, int i1, int i2)

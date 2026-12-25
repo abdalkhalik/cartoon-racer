@@ -2956,10 +2956,6 @@ namespace CartoonRacer
             var cosA = new float[stride];
             var sinA = new float[stride];
             var rFoot = new float[stride];
-            var sAccum = new float[stride];
-            var prevX = new float[stride];
-            var prevY = new float[stride];
-            var prevZ = new float[stride];
             var rowOff = new float[rows];
 
             for (int j = 0; j < stride; j++)
@@ -2998,38 +2994,34 @@ namespace CartoonRacer
             bool clipSubmerged = spec.Style == RealTerrainStyle.BeachIslands;
             float surfZ = spec.SurfaceId > 0 ? (float)spec.SurfaceId : 0f;
 
-            // Row caches for optional submerged-quad omission (Beach islands) or direct indexing.
-            var rowVertPos = clipSubmerged ? new Vector3[2, stride] : null;
-            var rowVertNrm = clipSubmerged ? new Vector3[2, stride] : null;
-            var rowVertCol = clipSubmerged ? new Color32[2, stride] : null;
-            var rowVertUv  = clipSubmerged ? new Vector4[2, stride] : null;
-            var rowIdxBuf  = clipSubmerged ? new int[2, stride] : null;
-            int baseVertIdx = acc.Verts.Count;
+            // Every column is worked out on its own (shared among the processor cores), then the vertices are added row by row.
+            var ringPos = new Vector3[rows * stride];
+            var ringNrm = new Vector3[rows * stride];
+            var ringCol = new Color32[rows * stride];
+            var ringUv = new Vector4[rows * stride];
+            TerrainRingSpec ring = spec;
 
-            for (int r = 0; r < rows; r++)
+            RowWork.For(stride, j =>
             {
-                float rO = rowOff[r];
-                int curSlot = r & 1;
-                int prevSlot = 1 - curSlot;
-
-                for (int j = 0; j < stride; j++)
+                float slopeLen = 0f, prevX = 0f, prevY = 0f, prevZ = 0f;
+                for (int r = 0; r < rows; r++)
                 {
-                    float rad = rFoot[j] + rO;
-                    float wx = spec.Center.x + cosA[j] * rad;
-                    float wz = spec.Center.z + sinA[j] * rad;
+                    float rad = rFoot[j] + rowOff[r];
+                    float wx = ring.Center.x + cosA[j] * rad;
+                    float wz = ring.Center.z + sinA[j] * rad;
 
                     // Compute 40-80 m world-space domain warp once per vertex and reuse for +-4 m normal taps.
-                    float warpX = (FastFbm2(wx * spec.WarpFreq + 13.7f, wz * spec.WarpFreq - 29.3f, spec.Seed + 11) - 0.5f) * (2f * spec.WarpAmp);
-                    float warpZ = (FastFbm2(wx * spec.WarpFreq - 41.2f, wz * spec.WarpFreq + 17.9f, spec.Seed + 23) - 0.5f) * (2f * spec.WarpAmp);
+                    float warpX = (FastFbm2(wx * ring.WarpFreq + 13.7f, wz * ring.WarpFreq - 29.3f, ring.Seed + 11) - 0.5f) * (2f * ring.WarpAmp);
+                    float warpZ = (FastFbm2(wx * ring.WarpFreq - 41.2f, wz * ring.WarpFreq + 17.9f, ring.Seed + 23) - 0.5f) * (2f * ring.WarpAmp);
 
-                    float gapRaw = spec.Style == RealTerrainStyle.BeachIslands
-                        ? FastFbm3(wx * 0.0023f + 43.1f, wz * 0.0023f - 19.7f, spec.Seed + 457)
-                        : FastFbm3(wx * 0.0017f + 71.3f, wz * 0.0017f - 53.1f, spec.Seed + 401);
+                    float gapRaw = ring.Style == RealTerrainStyle.BeachIslands
+                        ? FastFbm3(wx * 0.0023f + 43.1f, wz * 0.0023f - 19.7f, ring.Seed + 457)
+                        : FastFbm3(wx * 0.0017f + 71.3f, wz * 0.0017f - 53.1f, ring.Seed + 401);
 
                     float ridged, gully, frontT, islandMask;
-                    float h = EvalRingHeight(wx, wz, warpX, warpZ, gapRaw, false, gullyPeriod, in spec,
+                    float h = EvalRingHeight(wx, wz, warpX, warpZ, gapRaw, false, gullyPeriod, in ring,
                         out ridged, out gully, out frontT, out islandMask);
-                    float wy = spec.BaseY + h;
+                    float wy = ring.BaseY + h;
 
                     Vector3 normal;
                     if (clipSubmerged && islandMask <= 0.001f)
@@ -3039,13 +3031,13 @@ namespace CartoonRacer
                     else
                     {
                         float dummyR, dummyG, dummyF, dummyI;
-                        float hL = EvalRingHeight(wx - NormalDiffStep, wz, warpX, warpZ, gapRaw, liveGap, gullyPeriod, in spec,
+                        float hL = EvalRingHeight(wx - NormalDiffStep, wz, warpX, warpZ, gapRaw, liveGap, gullyPeriod, in ring,
                             out dummyR, out dummyG, out dummyF, out dummyI);
-                        float hR = EvalRingHeight(wx + NormalDiffStep, wz, warpX, warpZ, gapRaw, liveGap, gullyPeriod, in spec,
+                        float hR = EvalRingHeight(wx + NormalDiffStep, wz, warpX, warpZ, gapRaw, liveGap, gullyPeriod, in ring,
                             out dummyR, out dummyG, out dummyF, out dummyI);
-                        float hD = EvalRingHeight(wx, wz - NormalDiffStep, warpX, warpZ, gapRaw, liveGap, gullyPeriod, in spec,
+                        float hD = EvalRingHeight(wx, wz - NormalDiffStep, warpX, warpZ, gapRaw, liveGap, gullyPeriod, in ring,
                             out dummyR, out dummyG, out dummyF, out dummyI);
-                        float hU = EvalRingHeight(wx, wz + NormalDiffStep, warpX, warpZ, gapRaw, liveGap, gullyPeriod, in spec,
+                        float hU = EvalRingHeight(wx, wz + NormalDiffStep, warpX, warpZ, gapRaw, liveGap, gullyPeriod, in ring,
                             out dummyR, out dummyG, out dummyF, out dummyI);
 
                         float dhdx = (hR - hL) * (0.5f / NormalDiffStep);
@@ -3054,61 +3046,69 @@ namespace CartoonRacer
                         normal = new Vector3(-dhdx * invLen, invLen, -dhdz * invLen);
                     }
 
-                    if (r == 0)
+                    if (r > 0)
                     {
-                        sAccum[j] = 0f;
+                        float ddx = wx - prevX;
+                        float ddy = wy - prevY;
+                        float ddz = wz - prevZ;
+                        slopeLen += Mathf.Sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
                     }
-                    else
-                    {
-                        float ddx = wx - prevX[j];
-                        float ddy = wy - prevY[j];
-                        float ddz = wz - prevZ[j];
-                        sAccum[j] += Mathf.Sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
-                    }
-                    prevX[j] = wx;
-                    prevY[j] = wy;
-                    prevZ[j] = wz;
+                    prevX = wx;
+                    prevY = wy;
+                    prevZ = wz;
 
                     float occ;
-                    Color32 col32 = EvalTerrainColor(wx, wz, h, normal, ridged, gully, frontT, in spec, out occ);
+                    Color32 col32 = EvalTerrainColor(wx, wz, h, normal, ridged, gully, frontT, in ring, out occ);
                     float uCoord = (j / (float)cols) * uRings;
-                    float vCoord = sAccum[j] * invTile;
+                    float vCoord = slopeLen * invTile;
                     Vector4 uv = new Vector4(uCoord, vCoord, surfZ, occ);
 
-                    if (clipSubmerged)
-                    {
-                        rowVertPos[curSlot, j] = new Vector3(wx, wy, wz);
-                        rowVertNrm[curSlot, j] = normal;
-                        rowVertCol[curSlot, j] = col32;
-                        rowVertUv[curSlot, j] = uv;
-                        rowIdxBuf[curSlot, j] = -1;
-                    }
-                    else
-                    {
-                        acc.AddVertex(new Vector3(wx, wy, wz), normal, col32, uv);
-                    }
+                    int k = r * stride + j;
+                    ringPos[k] = new Vector3(wx, wy, wz);
+                    ringNrm[k] = normal;
+                    ringCol[k] = col32;
+                    ringUv[k] = uv;
                 }
+            });
 
-                if (r == 0) continue;
+            // Beach islands leave out quads that lie under water, so there a vertex is added when a quad first needs it.
+            int baseVertIdx = acc.Verts.Count;
+            var ringIdx = clipSubmerged ? new int[rows * stride] : null;
+            if (clipSubmerged)
+            {
+                for (int k = 0; k < ringIdx.Length; k++) ringIdx[k] = -1;
+            }
+            else
+            {
+                acc.Verts.AddRange(ringPos);
+                acc.Norms.AddRange(ringNrm);
+                acc.Colors.AddRange(ringCol);
+                acc.Uvs.AddRange(ringUv);
+            }
 
+            for (int r = 1; r < rows; r++)
+            {
                 if (clipSubmerged)
                 {
                     float clipY = spec.ClipY;
                     for (int j = 0; j < cols; j++)
                     {
-                        int jn = j + 1;
-                        if (rowVertPos[prevSlot, j].y <= clipY
-                            && rowVertPos[prevSlot, jn].y <= clipY
-                            && rowVertPos[curSlot, j].y <= clipY
-                            && rowVertPos[curSlot, jn].y <= clipY)
+                        int k00 = (r - 1) * stride + j;
+                        int k01 = k00 + 1;
+                        int k10 = k00 + stride;
+                        int k11 = k10 + 1;
+                        if (ringPos[k00].y <= clipY
+                            && ringPos[k01].y <= clipY
+                            && ringPos[k10].y <= clipY
+                            && ringPos[k11].y <= clipY)
                         {
                             continue;
                         }
 
-                        int a00 = EmitCachedRowVert(acc, rowIdxBuf, rowVertPos, rowVertNrm, rowVertCol, rowVertUv, prevSlot, j);
-                        int a01 = EmitCachedRowVert(acc, rowIdxBuf, rowVertPos, rowVertNrm, rowVertCol, rowVertUv, prevSlot, jn);
-                        int a10 = EmitCachedRowVert(acc, rowIdxBuf, rowVertPos, rowVertNrm, rowVertCol, rowVertUv, curSlot, j);
-                        int a11 = EmitCachedRowVert(acc, rowIdxBuf, rowVertPos, rowVertNrm, rowVertCol, rowVertUv, curSlot, jn);
+                        int a00 = EmitRingVert(acc, ringIdx, ringPos, ringNrm, ringCol, ringUv, k00);
+                        int a01 = EmitRingVert(acc, ringIdx, ringPos, ringNrm, ringCol, ringUv, k01);
+                        int a10 = EmitRingVert(acc, ringIdx, ringPos, ringNrm, ringCol, ringUv, k10);
+                        int a11 = EmitRingVert(acc, ringIdx, ringPos, ringNrm, ringCol, ringUv, k11);
                         acc.AddTri(a00, a01, a11);
                         acc.AddTri(a00, a11, a10);
                     }
@@ -3130,14 +3130,13 @@ namespace CartoonRacer
             }
         }
 
-        static int EmitCachedRowVert(HorizonMeshAccum acc, int[,] idxBuf,
-                                     Vector3[,] posBuf, Vector3[,] nrmBuf, Color32[,] colBuf, Vector4[,] uvBuf,
-                                     int slot, int j)
+        static int EmitRingVert(HorizonMeshAccum acc, int[] ringIdx,
+                                Vector3[] ringPos, Vector3[] ringNrm, Color32[] ringCol, Vector4[] ringUv, int k)
         {
-            int idx = idxBuf[slot, j];
+            int idx = ringIdx[k];
             if (idx >= 0) return idx;
-            idx = acc.AddVertex(posBuf[slot, j], nrmBuf[slot, j], colBuf[slot, j], uvBuf[slot, j]);
-            idxBuf[slot, j] = idx;
+            idx = acc.AddVertex(ringPos[k], ringNrm[k], ringCol[k], ringUv[k]);
+            ringIdx[k] = idx;
             return idx;
         }
 
