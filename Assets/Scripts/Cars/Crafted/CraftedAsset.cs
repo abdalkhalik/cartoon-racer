@@ -116,6 +116,7 @@ namespace CartoonRacer
             }
 
             byte[] bytes = textAsset.bytes;
+            Resources.UnloadAsset(textAsset);   // everything needed is in the copy; all files together are 60 MB
             CraftedAsset parsed = Parse(bytes, name);
             if (parsed != null)
                 AssetCache[name] = parsed;

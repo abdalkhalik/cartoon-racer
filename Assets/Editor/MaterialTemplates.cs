@@ -62,6 +62,22 @@ namespace CartoonRacerEditor
                 m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
             });
 
+            // Pins the variant that fades out right in front of the camera. Without it a shockwave ring
+            // or a puff of smoke lies over the whole screen as a flat sheet.
+            Make("CR_ParticleFade", particle, m =>
+            {
+                if (m.HasProperty("_Surface")) m.SetFloat("_Surface", 1f);
+                if (m.HasProperty("_Blend")) m.SetFloat("_Blend", 1f);
+                if (m.HasProperty("_SrcBlend")) m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                if (m.HasProperty("_DstBlend")) m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.One);
+                if (m.HasProperty("_ZWrite")) m.SetFloat("_ZWrite", 0f);
+                if (m.HasProperty("_CameraFadingEnabled")) m.SetFloat("_CameraFadingEnabled", 1f);
+                m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                m.EnableKeyword("_FADING_ON");
+                m.SetOverrideTag("RenderType", "Transparent");
+                m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            });
+
             Make("CR_Crafted", crafted, m =>
             {
                 if (m.HasProperty("_PaintColor")) m.SetColor("_PaintColor", Color.white);

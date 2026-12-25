@@ -83,6 +83,7 @@ Shader "CartoonRacer/Crafted"
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "HeadLights.hlsl"
+            #include "SunGlint.hlsl"
 
             TEXTURE2D(_SkinTex);
             SAMPLER(sampler_SkinTex);
@@ -316,18 +317,12 @@ Shader "CartoonRacer/Crafted"
                 half wrapDiff = saturate((rawNdotL + 0.14h) / 1.14h);
                 half diffTerm = lerp(ndotl, wrapDiff, (1.0h - metallic) * 0.42h);
 
-                half3 halfDir = SafeNormalize(lightDir + viewDirWS);
-                half ndoth = saturate(dot(normalWS, halfDir));
-                half ldoth = saturate(dot(lightDir, halfDir));
-
-                // Mobile-cheap GGX specular (URP normalization, half-precision safe) with
-                // a bloom-safe ceiling so sub-pixel chrome edges never spark white specks.
-                half d = ndoth * ndoth * (roughness2 - 1.0h) + 1.00001h;
-                half ldoth2 = max(0.1h, ldoth * ldoth);
-                half ggxSpec = roughness2 / (d * d * ldoth2 * (roughness * 4.0h + 2.0h));
-                ggxSpec = min(ggxSpec, 1.8h);
+                // Mobile-cheap GGX specular with a bloom-safe ceiling so sub-pixel chrome edges
+                // never spark white specks.
+                half ggxSpec = CRSunGlint(normalWS, lightDir, viewDirWS, roughness, roughness2, 1.8);
 
                 // Soft fabric sheen (smoothness < 0.35, metallic == 0) replaces sharp specular.
+                half ndoth = saturate(dot(normalWS, SafeNormalize(lightDir + viewDirWS)));
                 half graz = oneMinusNdotV * oneMinusNdotV;
                 half sheenFactor = graz * (0.28h + 0.32h * (1.0h - ndoth));
                 half3 sheenCol = lerp(albedo, half3(1.0h, 1.0h, 1.0h), 0.55h) * (sheenFactor * 0.45h);
@@ -368,14 +363,7 @@ Shader "CartoonRacer/Crafted"
                     diffTerm = lerp(diffTerm, skinDiff, skinLike * (1.0h - metallic));
                 }
 
-                half3 halfDir = SafeNormalize(lightDir + viewDirWS);
-                half ndoth = saturate(dot(normalWS, halfDir));
-                half ldoth = saturate(dot(lightDir, halfDir));
-
-                float d = (float)ndoth * (float)ndoth * ((float)roughness2 - 1.0) + 1.00001;
-                float ldoth2 = max(0.1, (float)ldoth * (float)ldoth);
-                float ggxF = (float)roughness2 / max(d * d * ldoth2 * ((float)roughness * 4.0 + 2.0), 1e-5);
-                half ggxSpec = (half)min(ggxF, 64.0);
+                half ggxSpec = CRSunGlint(normalWS, lightDir, viewDirWS, roughness, roughness2, 64.0);
 
                 // Matte cotton/nomex cloth cuts dielectric GGX specular to 0.15x to avoid broad latex glare.
                 half specScale = lerp(1.0h, 0.15h, clothMask);
@@ -399,18 +387,12 @@ Shader "CartoonRacer/Crafted"
                 if (clearCoatWeight > 0.01h)
                 {
                     half coatNdotL = saturate(dot(coatNormalWS, lightDir));
-                    half3 coatHalf = SafeNormalize(lightDir + viewDirWS);
-                    half coatNdotH = saturate(dot(coatNormalWS, coatHalf));
-                    half coatLdotH = saturate(dot(lightDir, coatHalf));
+                    half coatGgx = CRSunGlint(coatNormalWS, lightDir, viewDirWS, coatRough, coatRough2, 320.0);
 
-                    float cd = (float)coatNdotH * (float)coatNdotH * ((float)coatRough2 - 1.0) + 1.00001;
-                    float clh2 = max(0.1, (float)coatLdotH * (float)coatLdotH);
-                    float coatGgx = (float)coatRough2 / max(cd * cd * clh2 * ((float)coatRough * 4.0 + 2.0), 1e-5);
-
-                    half omL = 1.0h - coatLdotH;
+                    half omL = 1.0h - saturate(dot(lightDir, SafeNormalize(lightDir + viewDirWS)));
                     half omL2 = omL * omL;
                     half coatF = 0.05h + 0.95h * (omL2 * omL2 * omL);
-                    half3 coatSpec = min(lightCol * (coatF * (half)min(coatGgx, 320.0) * coatNdotL * clearCoatWeight),
+                    half3 coatSpec = min(lightCol * (coatF * coatGgx * coatNdotL * clearCoatWeight),
                                          half3(6.0h, 6.0h, 6.0h));
                     extra += coatSpec;
                 }

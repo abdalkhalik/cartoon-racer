@@ -422,8 +422,7 @@ namespace CartoonRacer
             if (real)
             {
                 ConfigureRealPuffsSheet(ps, 0, 7);
-                renderer.sharedMaterial = MatFactory.TransparentSurface(
-                    FXTextures.RealPuffs, Color.white, false, false, 0, 3.0f, 5.2f);
+                renderer.sharedMaterial = MatFactory.Puffs(Color.white);
                 renderer.maxParticleSize = 0.20f;
             }
             else
@@ -919,7 +918,7 @@ namespace CartoonRacer
             if (real)
             {
                 ConfigureRealPuffsSheet(entry.Puffs, 0, 7);
-                pRend.sharedMaterial = MatFactory.TransparentSurface(FXTextures.RealPuffs, Color.white, false, false, 0, 3.0f, 5.2f);
+                pRend.sharedMaterial = MatFactory.Puffs(Color.white);
                 pRend.maxParticleSize = 0.20f;
             }
             else
@@ -1176,7 +1175,7 @@ namespace CartoonRacer
             if (real)
             {
                 ConfigureRealPuffsSheet(entry.Smoke, 0, 7);
-                smRend.sharedMaterial = MatFactory.TransparentSurface(FXTextures.RealPuffs, Color.white, false, false, 0, 3.0f, 5.2f);
+                smRend.sharedMaterial = MatFactory.Puffs(Color.white);
                 smRend.maxParticleSize = 0.18f;
             }
             else
@@ -1543,7 +1542,7 @@ namespace CartoonRacer
             if (real)
             {
                 ConfigureRealPuffsSheet(ps, 0, 7);
-                renderer.sharedMaterial = MatFactory.TransparentSurface(FXTextures.RealPuffs, Color.white, false, false, 0, 2.8f, 4.8f);
+                renderer.sharedMaterial = MatFactory.Puffs(Color.white);
             }
             else
             {
@@ -1685,7 +1684,7 @@ namespace CartoonRacer
 
                 ConfigureRealPuffsSheet(haze, 0, 7);
                 var hRend = haze.GetComponent<ParticleSystemRenderer>();
-                hRend.sharedMaterial = MatFactory.TransparentSurface(FXTextures.RealPuffs, Color.white, false, false, 1, 3.0f, 5.2f);
+                hRend.sharedMaterial = MatFactory.Puffs(Color.white, false, 1);
                 hRend.renderMode = ParticleSystemRenderMode.Billboard;
                 hRend.alignment = ParticleSystemRenderSpace.View;
                 hRend.maxParticleSize = 0.14f;

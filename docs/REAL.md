@@ -465,12 +465,34 @@ little taller or lower than before, high above the road. Race results still diff
 rounds differently as soon as anything in the scene changes: the 1.3 look differs from itself just as much
 (65 of 308 result lines) when a few boxes are put far outside the track.
 
-**Phones.** The Android version draws with OpenGL ES 3 only. After a shader change, build the Windows test version with
-`GraphicsDeviceType.OpenGLCore` added and start it with `-force-glcore`: all 28 levels were checked this way in the
-Balanced quality on 2026-12-25. A phone allows 16 textures and 15 outputs per vertex in one shader (used: at most 5 own
-textures and 8 outputs). Positions, photo coordinates and time stay in `float`, because phones calculate `half` with 16
-bits. Compared with 1.3 on the same PC, Balanced needs about the same processor time and 30 to 70 percent more graphics
-time. `DeviceTier` starts weak phones on Light and steps down when a phone gets slow.
+**Phones.** The Android version draws with OpenGL ES 3 only and uses the quality level "Mobile". After a shader change,
+build a Windows test version with `GraphicsDeviceType.OpenGLES3` and with this quality level only (leave "PC" out of the
+build), then start it with `-force-gles`: it holds the same shader versions as the phone app, while a normal Windows build
+has more of them and hides a missing one. All 28 levels were checked this way in Light, Standard and Best on 2026-12-25, the
+garage and the five modern vehicles too. A phone allows 16 textures and 15 outputs per vertex in one shader, and 224 single
+values (vectors) per pixel shader; the most used are 9, 8 and 134. Positions, photo coordinates and time stay in `float`,
+because phones calculate `half` with 16 bits. The sun highlight of every lit shader comes from `SunGlint.hlsl` for the same
+reason: where a glossy surface shines, `half` has no digits left and the highlight would show rings; a PC never shows that.
+Compared with 1.3 on the same PC, Balanced needs about the same processor time and 30 to 70 percent more graphics time.
+`DeviceTier` starts weak phones on Light and steps down when a phone gets slow.
+
+**Right in front of the camera.** Smoke, dust, rings and shields are made from the template `CR_ParticleFade` and fade out
+there, otherwise a shockwave ring lies over the road as a flat sheet. A shader keyword that is only switched on while the
+game runs needs a template material like this one, or the build leaves its version out without a word. Smoke, dust and spray
+come from `MatFactory.Puffs`, which fades between 0.5 and 1.5 m only: at full speed the smoke of the player's own drift is
+seen about 2 m from the camera, and a longer fade makes it disappear. What surrounds a vehicle (shield, frost, magnet) fades
+between 0.8 and 2.0 m, because at a wall the camera comes close behind the vehicle. Fading against the ground ("soft
+particles") is not used: it needs a depth picture that phones do not make here.
+
+**Memory.** A mesh made with `new Mesh()` stays in memory when its level is destroyed, about 30 MB per level.
+`GameDirector.RebuildTrack` therefore calls `Resources.UnloadUnusedAssets()` once for every new level. Measured over one
+tour through all 28 levels (2026-12-25): the meshes grew from 63 to 906 MB of graphics memory without it and stay between
+41 and 103 MB with it.
+So everything that must outlive a level needs a C# field that holds it (a static store is fine); a shader global or a
+material property block alone does not count. Model files are given back as soon as they are read.
+
+**Size.** The phone app with the five modern vehicles has 188 MB (1.3: 62 MB); Google Play allows 200 MB. The five new paint
+pictures are about 12 MB of it, the new models about 7 MB. ASTC 8x8 instead of 6x6 for paint and surfaces would save about 40 MB.
 
 **Loading.** The real look builds more than 1.3 did, so the big calculations are shared among the processor cores with
 `RowWork.For` (`Core/RowWork.cs`): ground heights, normals and colours, the smoothed track field, the calm grid and the

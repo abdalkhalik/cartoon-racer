@@ -228,8 +228,6 @@ namespace CartoonRacer
 
             if (enableFading)
             {
-                const float softNear = 0.0f;
-                const float softFar = 0.6f;
                 float fadeSpan = Mathf.Max(0.1f, camFar - camNear);
 
                 if (m.HasProperty("_CameraFadingEnabled")) m.SetFloat("_CameraFadingEnabled", 1f);
@@ -238,27 +236,11 @@ namespace CartoonRacer
                 if (m.HasProperty("_CameraFadeParams"))
                     m.SetVector("_CameraFadeParams", new Vector4(camNear, 1f / fadeSpan, 0f, 0f));
                 m.EnableKeyword("_FADING_ON");
-
-                if (m.HasProperty("_SoftParticlesEnabled"))
-                {
-                    m.SetFloat("_SoftParticlesEnabled", 1f);
-                    if (m.HasProperty("_SoftParticlesNearFadeDistance")) m.SetFloat("_SoftParticlesNearFadeDistance", softNear);
-                    if (m.HasProperty("_SoftParticlesFarFadeDistance")) m.SetFloat("_SoftParticlesFarFadeDistance", softFar);
-                    if (m.HasProperty("_SoftParticleFadeParams"))
-                        m.SetVector("_SoftParticleFadeParams", new Vector4(softNear, 1f / (softFar - softNear), 0f, 0f));
-                    m.EnableKeyword("_SOFTPARTICLES_ON");
-                }
-                else
-                {
-                    m.DisableKeyword("_SOFTPARTICLES_ON");
-                }
             }
             else
             {
                 if (m.HasProperty("_CameraFadingEnabled")) m.SetFloat("_CameraFadingEnabled", 0f);
-                if (m.HasProperty("_SoftParticlesEnabled")) m.SetFloat("_SoftParticlesEnabled", 0f);
                 m.DisableKeyword("_FADING_ON");
-                m.DisableKeyword("_SOFTPARTICLES_ON");
             }
 
             m.SetOverrideTag("RenderType", "Transparent");
@@ -392,7 +374,7 @@ namespace CartoonRacer
             Material cached;
             if (Cache.TryGetValue(key, out cached) && cached != null) return cached;
 
-            var m = FromTemplate("CR_Particle", ParticleShader);
+            var m = FromTemplate("CR_ParticleFade", ParticleShader);
             m.name = "CR_ParticleAlpha";
             ConfigureParticleMaterial(m, texture, tint, false, doubleSided, queueOffset, true);
             Cache[key] = m;
@@ -414,7 +396,7 @@ namespace CartoonRacer
             Material cached;
             if (Cache.TryGetValue(key, out cached) && cached != null) return cached;
 
-            var m = FromTemplate("CR_Particle", ParticleShader);
+            var m = FromTemplate("CR_ParticleFade", ParticleShader);
             m.name = "CR_ParticleAdditive";
             ConfigureParticleMaterial(m, texture, tint, true, doubleSided, queueOffset, true);
             Cache[key] = m;
@@ -438,11 +420,21 @@ namespace CartoonRacer
             Material cached;
             if (Cache.TryGetValue(key, out cached) && cached != null) return cached;
 
-            var m = FromTemplate("CR_Particle", ParticleShader);
+            var m = FromTemplate("CR_ParticleFade", ParticleShader);
             m.name = additive ? "CR_TransparentAdd" : "CR_TransparentAlpha";
             ConfigureParticleMaterial(m, tex, tint, additive, doubleSided, queueOffset, true, camNear, camFar, cull);
             Cache[key] = m;
             return m;
+        }
+
+        /// <summary>
+        /// Real smoke, dust and spray. It fades out only right in front of the lens: at full speed the smoke of the
+        /// player's own drift is seen for a moment only, about 2 m from the camera, and has to stay visible there.
+        /// It cannot cover the picture, because every puff has a largest size on the screen (maxParticleSize).
+        /// </summary>
+        public static Material Puffs(Color tint, bool additive = false, int queueOffset = 0)
+        {
+            return TransparentSurface(FXTextures.RealPuffs, tint, additive, false, queueOffset, 0.5f, 1.5f);
         }
 
         /// <summary>Soft spectral translucent body material for Ghost mode in Balanced and Best.</summary>

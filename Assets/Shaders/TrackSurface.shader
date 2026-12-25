@@ -80,6 +80,7 @@ Shader "CartoonRacer/TrackSurface"
             #pragma multi_compile _ FOG_LINEAR
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "SunGlint.hlsl"
 
             struct Attributes
             {
@@ -187,14 +188,7 @@ Shader "CartoonRacer/TrackSurface"
                 half wrapDiff = saturate((rawNdotL + wrapAmt) / (1.0h + wrapAmt));
                 half diffTerm = lerp(ndotl, wrapDiff, 0.48h);
 
-                half3 halfDir = SafeNormalize(lightDir + viewDirWS);
-                half ndoth = saturate(dot(normalWS, halfDir));
-                half ldoth = saturate(dot(lightDir, halfDir));
-
-                half d = ndoth * ndoth * (roughness2 - 1.0h) + 1.00001h;
-                half ldoth2 = max(0.1h, ldoth * ldoth);
-                half ggxSpec = roughness2 / (d * d * ldoth2 * (roughness * 4.0h + 2.0h));
-                ggxSpec = min(ggxSpec, 18.0h);
+                half ggxSpec = CRSunGlint(normalWS, lightDir, viewDirWS, roughness, roughness2, 18.0);
 
                 return lightCol * (diffuseColor * diffTerm + f0 * (ggxSpec * ndotl));
             }

@@ -9,6 +9,10 @@ namespace CartoonRacer
     [RequireComponent(typeof(CarController))]
     public class CarStatusFX : MonoBehaviour
     {
+        // At a wall the camera comes close behind the vehicle. What surrounds the vehicle (shield, frost, magnet)
+        // stays whole there and fades only where it would touch the lens.
+        const float FadeNear = 0.8f, FadeFar = 2.0f;
+
         CarController _car;
         ParticleSystem _exhaustL, _exhaustR, _flamesL, _flamesR, _sparksL, _sparksR;
         Transform _shieldBubble;
@@ -120,19 +124,19 @@ namespace CartoonRacer
             _shieldBubble = shieldGo.transform;
 
             var hexGo = Build.MeshObject("HexDome", _shieldBubble, PowerUpMeshes.ShieldDome(),
-                MatFactory.TransparentSurface(FXTextures.HexGrid, Color.white, true, false, 4, 2.0f, 3.6f), false);
+                MatFactory.TransparentSurface(FXTextures.HexGrid, Color.white, true, false, 4, FadeNear, FadeFar), false);
             Build.NoShadowRecursive(hexGo);
             _shieldHexShell = hexGo.transform;
             _shieldHexRend = hexGo.GetComponent<MeshRenderer>();
 
             var rimGo = Build.MeshObject("FresnelRim", _shieldBubble, FX.QuadMesh(),
-                MatFactory.TransparentSurface(FXTextures.FresnelRim, Color.white, true, true, 5, 2.0f, 3.6f), false);
+                MatFactory.TransparentSurface(FXTextures.FresnelRim, Color.white, true, true, 5, FadeNear, FadeFar), false);
             Build.NoShadowRecursive(rimGo);
             _shieldRimQuad = rimGo.transform;
             _shieldRimRend = rimGo.GetComponent<MeshRenderer>();
 
             var rippleGo = Build.MeshObject("AbsorbRipple", _shieldBubble, PowerUpMeshes.ShieldRippleRing(),
-                MatFactory.TransparentSurface(Texture2D.whiteTexture, Color.white, true, true, 6, 2.0f, 3.6f), false);
+                MatFactory.TransparentSurface(Texture2D.whiteTexture, Color.white, true, true, 6, FadeNear, FadeFar), false);
             Build.NoShadowRecursive(rippleGo);
             _shieldRippleRing = rippleGo.transform;
             _shieldRippleRend = rippleGo.GetComponent<MeshRenderer>();
@@ -151,7 +155,7 @@ namespace CartoonRacer
             _iceGlassRend = crystalGo.GetComponent<MeshRenderer>();
 
             var frostEdgeGo = Build.MeshObject("FrostRim", _iceBlock, PowerUpMeshes.IceShell(),
-                MatFactory.TransparentSurface(FXTextures.HexGrid, Color.white, true, false, 4, 2.0f, 3.6f), false);
+                MatFactory.TransparentSurface(FXTextures.HexGrid, Color.white, true, false, 4, FadeNear, FadeFar), false);
             frostEdgeGo.transform.localScale = Vector3.one * 1.035f;
             Build.NoShadowRecursive(frostEdgeGo);
             _iceShimmerRend = frostEdgeGo.GetComponent<MeshRenderer>();
@@ -177,7 +181,7 @@ namespace CartoonRacer
             const int arcCount = 3;
             _magnetArcs = new Transform[arcCount];
             _magnetArcRends = new MeshRenderer[arcCount];
-            Material arcMat = MatFactory.TransparentSurface(Texture2D.whiteTexture, Color.white, true, true, 5, 1.6f, 3.2f);
+            Material arcMat = MatFactory.TransparentSurface(Texture2D.whiteTexture, Color.white, true, true, 5, FadeNear, FadeFar);
             Mesh arcMesh = PowerUpMeshes.MagnetFieldArc();
             for (int k = 0; k < arcCount; k++)
             {
@@ -208,7 +212,7 @@ namespace CartoonRacer
             _ghostOutlineObjs = new GameObject[valid];
             _ghostOutlineRends = new MeshRenderer[valid];
             Material outlineMat = MatFactory.TransparentSurface(
-                Texture2D.whiteTexture, Color.white, true, false, 4, 2.0f, 3.8f);
+                Texture2D.whiteTexture, Color.white, true, false, 4, FadeNear, FadeFar);
 
             int idx = 0;
             for (int i = 0; i < bodyRends.Length; i++)

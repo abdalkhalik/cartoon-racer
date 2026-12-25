@@ -2291,7 +2291,7 @@ namespace CartoonRacer
             if (real)
             {
                 Color air = glowing ? Color.white : AirTint();
-                mat = MatFactory.TransparentSurface(FXTextures.RealPuffs, air, glowing, false, glowing ? 5 : 0, 3.0f, 5.2f);
+                mat = MatFactory.Puffs(air, glowing, glowing ? 5 : 0);
             }
             else mat = glowing ? MatFactory.ParticleAdditive(FXTextures.SoftPuff) : MatFactory.ParticleAlpha(FXTextures.SoftPuff);
 

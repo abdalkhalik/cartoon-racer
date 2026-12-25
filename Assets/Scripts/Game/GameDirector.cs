@@ -258,6 +258,7 @@ namespace CartoonRacer
             CancelPresentation();
             Weather.End();
             ClearCars();
+            bool replaced = Track != null || Arena != null;
             if (Track != null && Track.Root != null) Build.SafeDestroy(Track.Root.gameObject);
             if (Arena != null && Arena.Root != null) Build.SafeDestroy(Arena.Root.gameObject);
             Track = null;
@@ -288,6 +289,10 @@ namespace CartoonRacer
 
             _currentDef = def;
             ApplyLook();
+
+            // The old level is gone, but Unity keeps the meshes made for it (road, ground, merged scenery,
+            // about 30 MB) until it is told to look for things nobody uses any more.
+            if (replaced) Resources.UnloadUnusedAssets();
         }
 
         void LoadLevelForMode(int index)
@@ -1369,6 +1374,30 @@ namespace CartoonRacer
             Camera cam = _camera != null ? _camera.GetComponent<Camera>() : null;
             if (cam == null) cam = Camera.main;
             _podium.ApplyToCamera(cam, _camera);
+        }
+
+        // ==============================================================================
+        //  THE PLAYER IS AWAY: a call, the notification shade, another app
+        // ==============================================================================
+        void OnApplicationPause(bool away)
+        {
+            if (away && Application.isMobilePlatform) PauseWhileAway();
+        }
+
+        void OnApplicationFocus(bool focused)
+        {
+            if (!focused && Application.isMobilePlatform) PauseWhileAway();
+        }
+
+        /// <summary>
+        /// The race waits behind the pause card until the player is back. The gas stays on by
+        /// itself, so the car would otherwise drive on with nobody at the stick.
+        /// </summary>
+        internal void PauseWhileAway()
+        {
+            if (Screen != GameScreen.Racing || _ui == null) return;
+            if (_replay != null && _replay.IsPlaying) return;
+            _ui.SetPaused(true);
         }
 
         // ==============================================================================

@@ -140,6 +140,7 @@ namespace CartoonRacer
         bool _stuntQueued;
         bool _reversing;
         bool _tiltActive;
+        bool _touchable = true;
 
         // Cached HUD item slot refs so settings/screen changes re-place them automatically.
         RectTransform _hudItemSlot;
@@ -161,6 +162,7 @@ namespace CartoonRacer
             ControlSettings.Changed -= HandleSettingsChanged;
             ReleaseAll();
             SetTilt(false);
+            EdgeSwipes.KeepForDriving(false);
         }
 
         void OnDestroy()
@@ -208,6 +210,7 @@ namespace CartoonRacer
             // Poll devices every frame so a touch brings screen controls back after controller use.
             ControlDevices.Poll();
             SyncTiltActive();
+            EdgeSwipes.KeepForDriving(Visible && _touchable);
         }
 
         /// <summary>Builds a child named exactly <c>"TouchControls"</c> inside <paramref name="hudPanel"/>.</summary>
@@ -265,6 +268,7 @@ namespace CartoonRacer
         /// <summary>False while a card lies on top (pause): the driving controls take no touches then.</summary>
         public void SetTouchable(bool on)
         {
+            _touchable = on;
             if (_panel != null) _panel.SetTouchable(on);
         }
 

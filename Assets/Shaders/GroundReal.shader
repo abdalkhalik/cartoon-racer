@@ -105,6 +105,7 @@ Shader "CartoonRacer/GroundReal"
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "HeadLights.hlsl"
+            #include "SunGlint.hlsl"
 
             TEXTURE2D_ARRAY(_CRRealColor);
             SAMPLER(sampler_CRRealColor);
@@ -1344,12 +1345,7 @@ Shader "CartoonRacer/GroundReal"
                 half perceptualRoughness = 1.0h - saturate(smoothness);
                 half roughness = max(perceptualRoughness * perceptualRoughness, 0.035h);
                 half roughness2 = roughness * roughness;
-                half3 halfDir = SafeNormalize(mainLight.direction + viewDirWS);
-                half ndoth = saturate(dot(normalWS, halfDir));
-                half ldoth = saturate(dot(mainLight.direction, halfDir));
-                half d = ndoth * ndoth * (roughness2 - 1.0h) + 1.00001h;
-                half ldoth2 = max(0.1h, ldoth * ldoth);
-                half ggxSpec = min(roughness2 / (d * d * ldoth2 * (roughness * 4.0h + 2.0h)), 16.0h);
+                half ggxSpec = CRSunGlint(normalWS, mainLight.direction, viewDirWS, roughness, roughness2, 16.0);
                 half f0 = lerp(0.04h, 0.02h, totalPuddleMask);
 
                 half3 directDiff = albedo * mainLight.color * (ndotl * atten * directOcc);

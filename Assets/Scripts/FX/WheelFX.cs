@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
-using UnityEngine.Rendering.Universal;
 
 namespace CartoonRacer
 {
@@ -1948,23 +1947,6 @@ namespace CartoonRacer
                 });
         }
 
-        static bool HasDepthTextureForSoftParticles()
-        {
-            var urp = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
-            if (urp == null) urp = QualitySettings.renderPipeline as UniversalRenderPipelineAsset;
-            return urp != null && urp.supportsCameraDepthTexture;
-        }
-
-        static void ConfigureSoftParticlesIfAvailable(Material mat, bool allowSoft)
-        {
-            if (mat == null) return;
-            bool soft = allowSoft && HasDepthTextureForSoftParticles();
-            if (mat.HasProperty("_SoftParticlesEnabled"))
-                mat.SetFloat("_SoftParticlesEnabled", soft ? 1f : 0f);
-            if (soft) mat.EnableKeyword("_SOFTPARTICLES_ON");
-            else mat.DisableKeyword("_SOFTPARTICLES_ON");
-        }
-
         void EnsureRealEmitters(LookTier tier)
         {
             EnsureEmitters(tier);
@@ -1972,10 +1954,8 @@ namespace CartoonRacer
             {
                 EnsureRealCurves();
 
-                // 1. Dust, smoke, snow powder & low water mist: RealPuffs tiles 0..7, fades out < 3 m from camera.
-                Material dustMat = MatFactory.TransparentSurface(
-                    FXTextures.RealPuffs, Color.white, false, false, 0, 3.0f, 5.4f);
-                ConfigureSoftParticlesIfAvailable(dustMat, true);
+                // 1. Dust, smoke, snow powder & low water mist: RealPuffs tiles 0..7.
+                Material dustMat = MatFactory.Puffs(Color.white);
 
                 _realDustPS = BuildEmitter("RealDust", dustMat, 0f, 1.85f,
                     _realDustSizeCurve, _realDustAlphaGrad, RealBestPlayerDustCap, 0.20f);
@@ -2018,9 +1998,7 @@ namespace CartoonRacer
                 gColl.radiusScale = 0.15f;
 
                 // 3. Standing upward water splashes (RealPuffs row 2 = tiles 8..11, foot 6% above tile bottom).
-                Material splashMat = MatFactory.TransparentSurface(
-                    FXTextures.RealPuffs, Color.white, false, false, 2, 2.6f, 4.8f);
-                ConfigureSoftParticlesIfAvailable(splashMat, true);
+                Material splashMat = MatFactory.Puffs(Color.white, false, 2);
 
                 _realWaterSplashPS = BuildEmitter("RealWaterSplashes", splashMat, 1.45f, 0.65f,
                     _realSplashFanSizeCurve, _realSplashFanAlphaGrad, 56, 0.24f);
@@ -2032,9 +2010,7 @@ namespace CartoonRacer
                 splashRend.pivot = new Vector3(0f, 0.44f, 0f);
 
                 // 4. Loose drop bursts & flying snow flakes (RealPuffs row 3 = tiles 12..15).
-                Material burstMat = MatFactory.TransparentSurface(
-                    FXTextures.RealPuffs, Color.white, false, false, 3, 2.5f, 4.6f);
-                ConfigureSoftParticlesIfAvailable(burstMat, false);
+                Material burstMat = MatFactory.Puffs(Color.white, false, 3);
 
                 _realWaterDropBurstPS = BuildEmitter("RealDropBursts", burstMat, 1.55f, 0.45f,
                     _realDropBurstSizeCurve, _realDropBurstAlphaGrad, 64, 0.18f);
@@ -3485,7 +3461,6 @@ namespace CartoonRacer
 
                 Material mat = MatFactory.TransparentSurface(
                     FXTextures.RealLensDrop, Color.white, false, true, 40, 0.0f, 0.01f);
-                ConfigureSoftParticlesIfAvailable(mat, false);
 
                 _renderer = gameObject.AddComponent<MeshRenderer>();
                 _renderer.sharedMaterial = mat;
