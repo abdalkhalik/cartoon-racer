@@ -34,6 +34,7 @@ namespace CartoonRacer
         static Gradient _gradSoftFade;
         static Gradient _gradSparkleFade;
         static Gradient _gradFireball;
+        static Gradient _gradRealFireball;
         static Gradient _gradSparkHot;
 
         // ---- pool structs -----------------------------------------------------------------
@@ -268,6 +269,25 @@ namespace CartoonRacer
                     new GradientAlphaKey(0.95f, 0f),
                     new GradientAlphaKey(0.85f, 0.42f),
                     new GradientAlphaKey(0.40f, 0.78f),
+                    new GradientAlphaKey(0f, 1f)
+                });
+
+            // Real look: the fire burns out before its puffs drift apart, so no red balls are left over.
+            _gradRealFireball = new Gradient();
+            _gradRealFireball.SetKeys(
+                new[]
+                {
+                    new GradientColorKey(new Color(1.00f, 0.96f, 0.76f), 0f),
+                    new GradientColorKey(new Color(1.00f, 0.58f, 0.18f), 0.22f),
+                    new GradientColorKey(new Color(0.86f, 0.30f, 0.08f), 0.50f),
+                    new GradientColorKey(new Color(0.40f, 0.14f, 0.06f), 1f)
+                },
+                new[]
+                {
+                    new GradientAlphaKey(0.95f, 0f),
+                    new GradientAlphaKey(0.72f, 0.26f),
+                    new GradientAlphaKey(0.16f, 0.52f),
+                    new GradientAlphaKey(0f, 0.72f),
                     new GradientAlphaKey(0f, 1f)
                 });
 
@@ -674,6 +694,8 @@ namespace CartoonRacer
             var fbEm = e.Fireball.emission;
             _singleBurst[0] = new ParticleSystem.Burst(0f, (short)(IsBest ? 16 : 11));
             fbEm.SetBursts(_singleBurst);
+            var fbCol = e.Fireball.colorOverLifetime;
+            fbCol.color = new ParticleSystem.MinMaxGradient(RealGroundPuffs ? _gradRealFireball : _gradFireball);
             DressPuffs(e.Fireball, true);
             e.Fireball.Play();
 
@@ -908,11 +930,16 @@ namespace CartoonRacer
             e.VerticalPulse.localScale = new Vector3(1.1f, 0.6f, 1.1f);
 
             e.DustRing.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            float dense = RealGroundPuffs ? 0.42f * FX.RealThin : 1f;
+            var dMain = e.DustRing.main;
+            dMain.startColor = new ParticleSystem.MinMaxGradient(
+                new Color(0.84f, 0.78f, 0.90f, 0.52f * dense),
+                new Color(0.92f, 0.88f, 0.84f, 0.60f * dense));
             var dEm = e.DustRing.emission;
             _singleBurst[0] = new ParticleSystem.Burst(0f, (short)(IsBest ? 28 : 18));
             dEm.SetBursts(_singleBurst);
             DressPuffs(e.DustRing);
-            SettleGroundPuffs(e.DustRing, 0.25f);
+            SettleGroundPuffs(e.DustRing, 0.25f, 0.55f, 1.05f);
             e.DustRing.Play();
 
             e.Sparks.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -1075,15 +1102,45 @@ namespace CartoonRacer
             e.Root.position = pos;
             e.Root.rotation = Quaternion.identity;
 
+            // Real look: more and smaller splinters of clear ice in the light of the place, and one thin cold mist
+            // around them. Set before every burst, because the pool outlives a level.
+            bool real = RealGroundPuffs;
+            var shMain = e.Shards.main;
+            shMain.startSize = real
+                ? new ParticleSystem.MinMaxCurve(0.30f, 0.95f)
+                : new ParticleSystem.MinMaxCurve(0.75f, 1.45f);
+            shMain.startColor = real
+                ? new ParticleSystem.MinMaxGradient(
+                    AirTint() * new Color(0.58f, 0.80f, 0.90f, 0.40f), AirTint() * new Color(0.88f, 0.96f, 1.00f, 0.62f))
+                : new ParticleSystem.MinMaxGradient(
+                    new Color(0.55f, 0.90f, 1.00f, 0.88f), new Color(0.88f, 0.98f, 1.00f, 0.94f));
+            var snMain = e.SnowPuffs.main;
+            float thin = real ? FX.RealThin : 1f;
+            snMain.startSize = real
+                ? new ParticleSystem.MinMaxCurve(0.95f, 1.50f)
+                : new ParticleSystem.MinMaxCurve(0.60f, 1.25f);
+            snMain.startSpeed = real
+                ? new ParticleSystem.MinMaxCurve(0.8f, 2.6f)
+                : new ParticleSystem.MinMaxCurve(1.8f, 4.6f);
+            snMain.startLifetime = real
+                ? new ParticleSystem.MinMaxCurve(0.65f, 1.10f)
+                : new ParticleSystem.MinMaxCurve(0.45f, 0.80f);
+            snMain.gravityModifier = real ? 0.04f : 0.35f;
+            snMain.startColor = real
+                ? new ParticleSystem.MinMaxGradient(
+                    new Color(0.86f, 0.93f, 0.98f, 0.18f * thin), new Color(0.96f, 0.98f, 1.00f, 0.27f * thin))
+                : new ParticleSystem.MinMaxGradient(
+                    new Color(0.84f, 0.96f, 1.00f, 0.62f), new Color(0.98f, 0.99f, 1.00f, 0.72f));
+
             e.Shards.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             var shEm = e.Shards.emission;
-            _singleBurst[0] = new ParticleSystem.Burst(0f, (short)(IsBest ? 24 : 16));
+            _singleBurst[0] = new ParticleSystem.Burst(0f, (short)(real ? (IsBest ? 28 : 20) : (IsBest ? 24 : 16)));
             shEm.SetBursts(_singleBurst);
             e.Shards.Play();
 
             e.SnowPuffs.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             var snEm = e.SnowPuffs.emission;
-            _singleBurst[0] = new ParticleSystem.Burst(0f, (short)(IsBest ? 16 : 10));
+            _singleBurst[0] = new ParticleSystem.Burst(0f, (short)(real ? (IsBest ? 11 : 8) : (IsBest ? 16 : 10)));
             snEm.SetBursts(_singleBurst);
             DressPuffs(e.SnowPuffs);
             e.SnowPuffs.Play();
@@ -1265,7 +1322,7 @@ namespace CartoonRacer
             if (RealGroundPuffs)
             {
                 ringColor.a *= 0.55f;
-                puffColor.a *= 0.55f;
+                puffColor.a *= 0.42f * FX.RealThin;
             }
 
             Vector3 safeNormal = normal.sqrMagnitude > 0.01f ? normal.normalized : Vector3.up;
@@ -1296,12 +1353,11 @@ namespace CartoonRacer
             var pMain = e.Puffs.main;
             pMain.startColor = new ParticleSystem.MinMaxGradient(Palette.Darker(puffColor, 0.14f), Palette.Lighter(puffColor, 0.14f));
             pMain.startSpeed = new ParticleSystem.MinMaxCurve(3.6f, 6.8f);
-            pMain.startSize = new ParticleSystem.MinMaxCurve(0.65f, 1.20f);
             var pEm = e.Puffs.emission;
             _singleBurst[0] = new ParticleSystem.Burst(0f, (short)(IsBest ? 24 : 16));
             pEm.SetBursts(_singleBurst);
             DressPuffs(e.Puffs);
-            SettleGroundPuffs(e.Puffs, 0.30f);
+            SettleGroundPuffs(e.Puffs, 0.30f, 0.65f, 1.20f);
             e.Puffs.Play();
 
             e.Sparkles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -1695,6 +1751,21 @@ namespace CartoonRacer
             shape.radius = 0.12f;
             shape.rotation = new Vector3(0f, 180f, 0f);
 
+            if (RealGroundPuffs)
+            {
+                // One soft trail laid down by distance, not a row of dots.
+                float thin = FX.RealThin;
+                main.startLifetime = new ParticleSystem.MinMaxCurve(0.50f, 0.85f);
+                main.startSpeed = new ParticleSystem.MinMaxCurve(0.3f, 0.9f);
+                main.startSize = new ParticleSystem.MinMaxCurve(0.85f, 1.25f);
+                main.startColor = new ParticleSystem.MinMaxGradient(
+                    new Color(0.78f, 0.76f, 0.74f, 0.17f * thin),
+                    new Color(0.92f, 0.90f, 0.88f, 0.25f * thin));
+                main.maxParticles = best ? 72 : 48;
+                em.rateOverTime = 0f;
+                em.rateOverDistance = best ? 2.6f : 1.8f;
+            }
+
             var size = ps.sizeOverLifetime;
             size.enabled = true;
             size.size = new ParticleSystem.MinMaxCurve(1f, _curvePuffGrow);
@@ -1791,6 +1862,15 @@ namespace CartoonRacer
             shape.radius = 1.35f;
             shape.radiusThickness = 0.45f;
             shape.rotation = new Vector3(90f, 0f, 0f);
+
+            if (RealGroundPuffs)
+            {
+                float thin = FX.RealThin;
+                main.startSize = new ParticleSystem.MinMaxCurve(0.95f, 1.50f);
+                main.startColor = new ParticleSystem.MinMaxGradient(
+                    new Color(0.74f, 0.71f, 0.66f, 0.18f * thin),
+                    new Color(0.86f, 0.84f, 0.80f, 0.27f * thin));
+            }
 
             // Consistent Constant curves across all velocity axes prevent Unity curve-mode warnings.
             var vel = ps.velocityOverLifetime;
@@ -2195,9 +2275,7 @@ namespace CartoonRacer
             Material mat;
             if (real)
             {
-                Color air = glowing ? Color.white : FX.RealAir();
-                // Rounded, so that lightning does not make a new material for every flash.
-                air = new Color(Mathf.Round(air.r * 10f) * 0.1f, Mathf.Round(air.g * 10f) * 0.1f, Mathf.Round(air.b * 10f) * 0.1f, 1f);
+                Color air = glowing ? Color.white : AirTint();
                 mat = MatFactory.TransparentSurface(FXTextures.RealPuffs, air, glowing, false, glowing ? 5 : 0, 3.0f, 5.2f);
             }
             else mat = glowing ? MatFactory.ParticleAdditive(FXTextures.SoftPuff) : MatFactory.ParticleAlpha(FXTextures.SoftPuff);
@@ -2213,6 +2291,17 @@ namespace CartoonRacer
             }
         }
 
+        /// <summary>
+        /// Light of the place for things that are drawn without lighting; white unless the real look is on. Rounded,
+        /// so that lightning does not make a new material for every flash.
+        /// </summary>
+        internal static Color AirTint()
+        {
+            if (!RealGroundPuffs) return Color.white;
+            Color air = FX.RealAir();
+            return new Color(Mathf.Round(air.r * 10f) * 0.1f, Mathf.Round(air.g * 10f) * 0.1f, Mathf.Round(air.b * 10f) * 0.1f, 1f);
+        }
+
         static bool RealGroundPuffs
         {
             get { return RealLook.Active && LookSettings.Current != LookTier.Classic && FXTextures.HasRealPuffs; }
@@ -2220,16 +2309,18 @@ namespace CartoonRacer
 
         /// <summary>
         /// Dust that rolls outward along the ground. In the real look it floats just above the road and does not sink,
-        /// so the road never cuts a straight edge through a puff; otherwise it moves as in 1.3. Called before every
-        /// burst, because the pool outlives a level.
+        /// so the road never cuts a straight edge through a puff, and its puffs are wide enough to join into one ring;
+        /// otherwise it moves as in 1.3. Called before every burst, because the pool outlives a level.
         /// </summary>
-        static void SettleGroundPuffs(ParticleSystem ps, float classicGravity)
+        static void SettleGroundPuffs(ParticleSystem ps, float classicGravity, float minSize, float maxSize)
         {
             bool real = RealGroundPuffs;
+            float wide = real ? 1.5f : 1f;
             var shape = ps.shape;
-            shape.position = new Vector3(0f, real ? 0.52f : 0.14f, 0f);
+            shape.position = new Vector3(0f, real ? 0.68f : 0.14f, 0f);
             var main = ps.main;
             main.gravityModifier = real ? -0.05f : classicGravity;
+            main.startSize = new ParticleSystem.MinMaxCurve(minSize * wide, maxSize * wide);
         }
 
         static void ConfigureParticleRenderer(ParticleSystem ps, Material mat, float maxParticleSize)

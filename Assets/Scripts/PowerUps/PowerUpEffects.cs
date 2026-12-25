@@ -362,9 +362,9 @@ namespace CartoonRacer
                 ringSpeeds = new float[count];
 
                 Material discMat = MatFactory.TransparentSurface(
-                    FXTextures.VortexRing, new Color(0.84f, 0.90f, 0.97f, 0.46f), false, true, 2, 2.2f, 4.2f);
+                    FXTextures.VortexRing, new Color(0.84f, 0.90f, 0.97f, 0.46f) * PowerUpVFX.AirTint(), false, true, 2, 2.2f, 4.2f);
                 Material bandMat = MatFactory.TransparentSurface(
-                    Texture2D.whiteTexture, new Color(0.82f, 0.88f, 0.96f, 0.22f), false, true, 1, 2.2f, 4.2f);
+                    Texture2D.whiteTexture, new Color(0.82f, 0.88f, 0.96f, 0.22f) * PowerUpVFX.AirTint(), false, true, 1, 2.2f, 4.2f);
                 Mesh bandMesh = PowerUpMeshes.TornadoBand();
                 Mesh quadMesh = FX.HorizontalQuadMesh();
 

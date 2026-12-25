@@ -328,6 +328,15 @@ namespace CartoonRacer
             return new ParticleSystem.MinMaxGradient(dark, light);
         }
 
+        /// <summary>
+        /// Like <see cref="MakeColorVariation"/>, but keeps an alpha below 0.20, which the thin clouds of the real
+        /// look need.
+        /// </summary>
+        static ParticleSystem.MinMaxGradient MakeThinVariation(Color c, float vary, float alpha)
+        {
+            return MakeColorVariation(new Color(c.r, c.g, c.b, 1f), vary, vary, alpha);
+        }
+
         /// <summary>Creates a configured, non-playing particle system attached to a parent.</summary>
         public static ParticleSystem Create(string name, Transform parent, Vector3 localPos, Color color,
                                             float startSize, float startSpeed, float lifetime,
@@ -475,6 +484,22 @@ namespace CartoonRacer
             main.stopAction = ParticleSystemStopAction.None;
             main.duration = safeLife * 1.25f + 0.1f;
             main.maxParticles = light ? 18 : (best ? 52 : 32);
+
+            if (!light && RealLook.Active)
+            {
+                // Real look: one soft cloud that hangs together in the light of the place, not many small balls.
+                tieredCount = Mathf.Max(3, Mathf.RoundToInt(tieredCount * 0.6f));
+                float lo = Mathf.Clamp(size * 1.9f, 0.55f, 1.50f);
+                main.startSize = new ParticleSystem.MinMaxCurve(lo, Mathf.Clamp(size * 2.8f, lo + 0.20f, 2.18f));
+                main.startSpeed = new ParticleSystem.MinMaxCurve(speed * 0.25f, speed * 0.75f);
+
+                // Dust is nearly grey, whatever colour the thing was painted.
+                float grey = color.r * 0.30f + color.g * 0.59f + color.b * 0.11f;
+                float vivid = Mathf.Max(color.r, Mathf.Max(color.g, color.b)) - Mathf.Min(color.r, Mathf.Min(color.g, color.b));
+                Color cloud = Color.Lerp(color, new Color(grey, grey, grey), Mathf.Clamp01((vivid - 0.25f) * 1.5f));
+                float density = Mathf.Clamp(color.a < 0.99f ? color.a * 0.44f : 0.25f, 0.12f, 0.32f);
+                main.startColor = MakeThinVariation(InRealAir(cloud), 0.10f, density * RealThin);
+            }
 
             var emission = ps.emission;
             emission.enabled = true;
@@ -830,10 +855,17 @@ namespace CartoonRacer
 
             bool best = IsBest;
 
+            float thin = 1f;
+            if (real)
+            {
+                dustColor = InRealAir(dustColor);
+                thin = RealThin;
+            }
+
             // Ground-hugging expanding ring.
             var ringMain = entry.Ring.main;
             Color ringCol = Palette.Lighter(dustColor, 0.12f);
-            ringCol.a = real ? 0.36f : 0.82f;
+            ringCol.a = real ? 0.36f * thin : 0.82f;
             ringMain.startColor = ringCol;
             ringMain.startSize = real ? (best ? 4.2f : 3.6f) : (best ? 5.2f : 4.4f);
             ringMain.startLifetime = best ? 0.48f : 0.40f;
@@ -846,8 +878,7 @@ namespace CartoonRacer
             var puffMain = entry.Puffs.main;
             if (real)
             {
-                Color realCol = new Color(dustColor.r, dustColor.g, dustColor.b, 0.20f);
-                puffMain.startColor = MakeColorVariation(realCol, 0.12f, 0.12f, 0.20f);
+                puffMain.startColor = MakeThinVariation(dustColor, 0.12f, 0.20f * thin);
                 puffMain.startLifetime = new ParticleSystem.MinMaxCurve(0.60f, best ? 0.95f : 0.78f);
                 puffMain.startSpeed = new ParticleSystem.MinMaxCurve(2.0f, best ? 3.8f : 3.0f);
                 puffMain.startSize = new ParticleSystem.MinMaxCurve(0.95f, best ? 1.85f : 1.55f);
@@ -1088,9 +1119,8 @@ namespace CartoonRacer
                 // Dust and smoke are grey, whatever colour the car is painted.
                 Color air = RealAir();
                 float lum = debrisColor.r * 0.30f + debrisColor.g * 0.59f + debrisColor.b * 0.11f;
-                Color smCol = Color.Lerp(new Color(0.62f, 0.60f, 0.57f), new Color(lum, lum, lum), 0.25f) * air;
-                smCol.a = 0.22f;
-                smMain.startColor = MakeColorVariation(smCol, 0.14f, 0.14f, 0.22f);
+                Color smCol = Color.Lerp(new Color(0.76f, 0.74f, 0.70f), new Color(lum, lum, lum), 0.25f) * air;
+                smMain.startColor = MakeThinVariation(smCol, 0.14f, 0.27f * RealThin);
                 smMain.startSize = new ParticleSystem.MinMaxCurve(0.70f, 1.25f + s * 0.45f);
                 smMain.startSpeed = new ParticleSystem.MinMaxCurve(1.4f, 2.8f + s * 1.1f);
             }
@@ -1423,6 +1453,22 @@ namespace CartoonRacer
             return _air;
         }
 
+        /// <summary>Colour of loose smoke, dust and snow in the light of the place. Real look only.</summary>
+        public static Color InRealAir(Color c)
+        {
+            Color a = RealAir();
+            return new Color(c.r * a.r, c.g * a.g, c.b * a.b, c.a);
+        }
+
+        /// <summary>
+        /// How dense loose smoke may be here. Over the dark, sunlit ground of the volcano the same cloud would stand
+        /// out as hard bright balls, so there it is thinner. Real look only.
+        /// </summary>
+        public static float RealThin
+        {
+            get { return WorldLook.CurrentTheme == TrackTheme.Volcano ? 0.45f : 1f; }
+        }
+
         /// <summary>Continuous exhaust puff attached behind a car.</summary>
         public static ParticleSystem Exhaust(Transform parent, Vector3 localPos)
         {
@@ -1554,6 +1600,15 @@ namespace CartoonRacer
                 jInherit.mode = ParticleSystemInheritVelocityMode.Initial;
                 jInherit.curveMultiplier = 0.25f;
 
+                if (warmRocket)
+                {
+                    // The rocket flies faster than its fire: kept at the nozzle, the streaks join into one tongue.
+                    jMain.simulationSpace = ParticleSystemSimulationSpace.Local;
+                    jMain.startSize = new ParticleSystem.MinMaxCurve(0.20f, 0.34f);
+                    jEm.rateOverTime = best ? 150f : 90f;
+                    jInherit.enabled = false;
+                }
+
                 var jSize = jet.sizeOverLifetime;
                 jSize.enabled = true;
                 jSize.size = new ParticleSystem.MinMaxCurve(1f, _curveSparkTaper);
@@ -1571,6 +1626,9 @@ namespace CartoonRacer
                 jRend.maxParticleSize = 0.12f;
                 jRend.shadowCastingMode = ShadowCastingMode.Off;
                 jRend.receiveShadows = false;
+
+                // The rocket lays its own trail of smoke.
+                if (warmRocket) return jet;
 
                 // Thin heat-haze exhaust smoke trailing the jet (RealPuffs tiles 0..7, alpha 0.08..0.13).
                 var haze = CreatePooledPS("FX_Flames_HeatHaze", jet.transform);
