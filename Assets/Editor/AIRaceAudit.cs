@@ -1120,16 +1120,19 @@ namespace CartoonRacerEditor
                 var rec = cars[c];
                 if (rec.NonFinite || rec.PrimaryBox == null) continue;
 
-                int idx = Mathf.Clamp(rec.Progress.NextCheckpointIndex, 0, count - 1);
-                var cp = track.Checkpoints[idx];
-                if (cp == null) continue;
+                int from, steps = RaceManager.FollowRoad(rec.Progress, track.Waypoints, out from);
+                for (int g = 0; g < count; g++)
+                {
+                    var cp = track.Checkpoints[Mathf.Clamp(rec.Progress.NextCheckpointIndex, 0, count - 1)];
+                    if (cp == null) break;
 
-                var col = cp.GetComponent<Collider>();
-                if (col == null || !OverlapsTrigger(rec.PrimaryBox, col)) continue;
+                    var col = cp.GetComponent<Collider>();
+                    if (!RaceManager.CameBy(track.Waypoints, from, steps, cp.WaypointIndex) && (col == null || !OverlapsTrigger(rec.PrimaryBox, col))) break;
 
-                rec.Progress.CheckpointsPassed++;
-                rec.Progress.NextCheckpointIndex = (cp.Index + 1) % count;
-                rec.Car.SetSafePoint(cp.transform.position - Vector3.up * 2.2f, cp.transform.rotation);
+                    rec.Progress.CheckpointsPassed++;
+                    rec.Progress.NextCheckpointIndex = (cp.Index + 1) % count;
+                    rec.Car.SetSafePoint(cp.transform.position - Vector3.up * 2.2f, cp.transform.rotation);
+                }
             }
         }
 
@@ -1139,59 +1142,7 @@ namespace CartoonRacerEditor
             {
                 var rec = cars[i];
                 if (rec.NonFinite) continue;
-                var r = rec.Progress;
-                var car = rec.Car;
-
-                // Mirror RaceManager.CheckForStalledRacers().
-                if (r.IsPlayer && Mathf.Abs(car.Input.Throttle) < 0.05f)
-                {
-                    r.StalledTime = 0f;
-                    r.StallAnchor = car.transform.position;
-                    continue;
-                }
-
-                r.StalledTime += step;
-                if (Vector3.Distance(car.transform.position, r.StallAnchor) > 25f)
-                {
-                    r.StalledTime = 0f;
-                    r.StallAnchor = car.transform.position;
-                    continue;
-                }
-
-                float stallLimit = car.Vehicle == VehicleType.Plane ? 3.5f
-                                 : car.Vehicle == VehicleType.Speedboat ? 5f : 8f;
-                if (r.StalledTime >= stallLimit)
-                {
-                    r.StalledTime = 0f;
-                    r.StallAnchor = car.transform.position;
-                    car.RespawnAtLastSafePoint();
-                }
-
-                // Mirror RaceManager.CheckOutOfBounds().
-                int nearest = wp.NearestIndex(car.transform.position);
-                Vector3 c = wp.Point(nearest);
-                float lateral = Mathf.Abs(Vector3.Dot(car.transform.position - c, wp.Right(nearest)));
-
-                bool plane = car.Vehicle == VehicleType.Plane;
-                bool fastHull = car.Vehicle == VehicleType.Speedboat;
-                bool tooFar = lateral > wp.Width * 0.5f + (plane ? 8f : fastHull ? 12f : 18f);
-                bool underground = (c.y - car.transform.position.y) > 3f;
-
-                if (!tooFar && !underground)
-                {
-                    r.OutOfBoundsTime = 0f;
-                    r.WarnedOutOfBounds = false;
-                    continue;
-                }
-
-                r.OutOfBoundsTime += step;
-                float limit = underground ? 1.5f : (plane ? 2f : 3.5f);
-                if (r.OutOfBoundsTime >= limit)
-                {
-                    r.OutOfBoundsTime = 0f;
-                    r.WarnedOutOfBounds = false;
-                    car.RespawnAtLastSafePoint();
-                }
+                RaceManager.WatchRacer(rec.Progress, wp, step, null);   // the same rescue rules as in the race
             }
         }
 

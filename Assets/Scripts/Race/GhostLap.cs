@@ -447,6 +447,7 @@ namespace CartoonRacer
                 _playElapsed = 0f;
                 _smoothedGhostSpeed = 0f;
                 HasLapDelta = true;
+                if (_ghostVisual != null) _ghostVisual.ResetBodyMotion();
                 ApplyGhostSampleImmediate(0, 0f);
                 UpdateGhostFadeAndVisibility();
             }
@@ -883,31 +884,8 @@ namespace CartoonRacer
                 DriverVisualBuilder.NextVehicleType = _vehicle;
 
                 Color color = playerCar != null ? playerCar.BodyColor : Palette.BodyColor(colorIndex);
-                CarArchetype archetype = CarArchetypes.ForIndex(colorIndex);
-
-                switch (_vehicle)
-                {
-                    case VehicleType.Plane:
-                        visual = PlaneVisualBuilder.Create(_ghostRoot.transform, color);
-                        break;
-                    case VehicleType.Boat:
-                        visual = BoatVisualBuilder.Create(_ghostRoot.transform, color);
-                        break;
-                    case VehicleType.Bike:
-                        visual = BikeVisualBuilder.Create(_ghostRoot.transform, color);
-                        break;
-                    case VehicleType.Speedboat:
-                        visual = SpeedboatVisualBuilder.Create(_ghostRoot.transform, color);
-                        break;
-                    case VehicleType.Tank:
-                        visual = TankVisualBuilder.Create(_ghostRoot.transform, color);
-                        break;
-                    default:
-                        visual = LookSettings.Current == LookTier.Classic
-                            ? CarVisualBuilder.Create(_ghostRoot.transform, color)
-                            : CarKitBuilder.Create(_ghostRoot.transform, color, archetype);
-                        break;
-                }
+                MachineId machine = playerCar != null ? playerCar.Machine : Machines.ForPlayer(_vehicle, colorIndex);
+                visual = MachineVisuals.Create(_ghostRoot.transform, color, _vehicle, machine);
             }
             finally
             {

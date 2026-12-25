@@ -405,6 +405,8 @@ namespace CartoonRacer
         /// so grime intensity and optional shader height uniforms adapt cleanly to bikes, tanks,
         /// boats, speedboats and planes rather than using roadster-only heights.
         /// </summary>
+        const float HydrofoilKeel = 0.27f;
+
         void MeasureVehicleBounds()
         {
             if (_car == null || _car.Visual == null) return;
@@ -419,6 +421,7 @@ namespace CartoonRacer
             {
                 MeshRenderer mr = body[i];
                 if (mr == null) continue;
+                if (_car.Visual.LandingGear != null && mr.transform.IsChildOf(_car.Visual.LandingGear)) continue;
                 var mf = mr.GetComponent<MeshFilter>();
                 if (mf == null || mf.sharedMesh == null) continue;
                 Bounds mb = mf.sharedMesh.bounds;
@@ -434,6 +437,7 @@ namespace CartoonRacer
             }
 
             if (!found) return;
+            if (_car.Visual.Foils) minY = Mathf.Max(minY, HydrofoilKeel);   // its wings hang far below the hull
             _measuredMinY = minY;
             _measuredMaxY = maxY;
             _measuredHeight = Mathf.Max(0.35f, maxY - minY);

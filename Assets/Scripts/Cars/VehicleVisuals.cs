@@ -20,7 +20,7 @@ namespace CartoonRacer
         }
     }
 
-    /// <summary>Sculpted crafted stuntplane for sky levels across all graphics tiers.</summary>
+    /// <summary>Sculpted crafted stuntplane or sport jet for sky levels across all graphics tiers.</summary>
     public static class PlaneVisualBuilder
     {
         public const float StuntplanePropDiscRadius = 0.90f;
@@ -30,20 +30,25 @@ namespace CartoonRacer
         public const float StuntplaneElevatorMaxDeg = 20f;
         public const float StuntplaneStickRollMaxDeg = 16f;
         public const float StuntplaneStickPitchMaxDeg = 14f;
+        public const float JetAileronMaxDeg = 15f;
+        public const float JetRudderMaxDeg = 18f;
+        public const float JetElevatorMaxDeg = 14f;
 
-        public static CarVisual Create(Transform parent, Color bodyColor, string name = "Visual")
+        public static CarVisual Create(Transform parent, Color bodyColor, string name = "Visual", bool jet = false)
         {
-            CarVisual stuntplane = CreateCraftedStuntplane(parent, bodyColor, name);
-            if (stuntplane != null)
-                return stuntplane;
+            CarVisual plane = CreateCrafted(parent, bodyColor, name, jet);
+            if (plane == null && jet) plane = CreateCrafted(parent, bodyColor, name, false);
+            if (plane != null)
+                return plane;
 
             return CreateMinimalFallback(parent, bodyColor, name);
         }
 
-        static CarVisual CreateCraftedStuntplane(Transform parent, Color bodyColor, string name)
+        static CarVisual CreateCrafted(Transform parent, Color bodyColor, string name, bool jet)
         {
+            string model = jet ? "jet" : "stuntplane";
             bool hi = DriverVisualBuilder.NextRiderHi && LookSettings.Current != LookTier.Classic;
-            CraftedAsset asset = MachineKit.LoadMachine("stuntplane", hi);
+            CraftedAsset asset = MachineKit.LoadMachine(model, hi);
             if (asset == null)
                 return null;
 
@@ -67,10 +72,13 @@ namespace CartoonRacer
             Transform elevator = built.Node("elevator");
             Transform stick = built.Node("stick");
 
-            MachineKit.BindVisualRenderers(visual, built, "stuntplane", bodyColor, hi);
+            MachineKit.BindVisualRenderers(visual, built, model, bodyColor, hi);
 
-            visual.Propeller = propNode;
-            if (propNode != null)
+            visual.LandingGear = built.Node("gear");
+            visual.ShowLandingGear(false);
+
+            visual.Propeller = propNode;     // the jet's fan turns inside its pipe and needs no blur disc
+            if (propNode != null && !jet)
             {
                 visual.PropSolidRenderers = MachineKit.RenderersOnNode(built, propNode);
                 Mesh discMesh = MeshKit.GetOrCreateShared("CraftedPropBlurDisc",
@@ -88,11 +96,11 @@ namespace CartoonRacer
 
             visual.AileronLeft = ailL;
             visual.AileronRight = ailR;
-            visual.AileronMaxDeg = StuntplaneAileronMaxDeg;
+            visual.AileronMaxDeg = jet ? JetAileronMaxDeg : StuntplaneAileronMaxDeg;
             visual.Rudder = rudder;
-            visual.RudderMaxDeg = StuntplaneRudderMaxDeg;
+            visual.RudderMaxDeg = jet ? JetRudderMaxDeg : StuntplaneRudderMaxDeg;
             visual.Elevator = elevator;
-            visual.ElevatorMaxDeg = StuntplaneElevatorMaxDeg;
+            visual.ElevatorMaxDeg = jet ? JetElevatorMaxDeg : StuntplaneElevatorMaxDeg;
             visual.ControlStick = stick;
             visual.StickRollMaxDeg = StuntplaneStickRollMaxDeg;
             visual.StickPitchMaxDeg = StuntplaneStickPitchMaxDeg;
@@ -113,13 +121,15 @@ namespace CartoonRacer
             Transform head;
             Transform[] arms;
             visual.Driver = DriverVisualBuilder.Create(
-                t, DriverVisualBuilder.PlaneHipsPos, DriverStyle.For(bodyColor), DriverPose.Yoke,
+                t, jet ? DriverVisualBuilder.JetHipsPos : DriverVisualBuilder.PlaneHipsPos,
+                DriverStyle.For(bodyColor), DriverPose.Yoke,
                 0.85f, out head, out arms);
             visual.DriverHead = head;
             visual.DriverArms = arms;
             visual.Rider = visual.Driver != null ? visual.Driver.GetComponent<RiderRig>() : null;
             if (visual.Rider != null)
-                visual.Rider.Seat(DriverVisualBuilder.SeatForStuntplane(t, stickGripR));
+                visual.Rider.Seat(jet ? DriverVisualBuilder.SeatForJet(t, stickGripR)
+                                      : DriverVisualBuilder.SeatForStuntplane(t, stickGripR));
 
             return visual;
         }
@@ -321,26 +331,31 @@ namespace CartoonRacer
         }
     }
 
-    /// <summary>Sculpted crafted offshore racing speedboat across all graphics tiers.</summary>
+    /// <summary>
+    /// Sculpted crafted offshore racing speedboat across all graphics tiers, or the hydrofoil, which has
+    /// the same seat and steering wheel and is driven on every water level.
+    /// </summary>
     public static class SpeedboatVisualBuilder
     {
         public const float SpeedboatSteerRadius = 0.18f;
         public const float SpeedboatSteerTiltDeg = 34f;
         public const float SpeedboatSteerMaxDeg = 110f;
 
-        public static CarVisual Create(Transform parent, Color bodyColor, string name = "Visual")
+        public static CarVisual Create(Transform parent, Color bodyColor, string name = "Visual", bool foils = false)
         {
-            CarVisual speedboat = CreateCraftedSpeedboat(parent, bodyColor, name);
-            if (speedboat != null)
-                return speedboat;
+            CarVisual boat = CreateCrafted(parent, bodyColor, name, foils);
+            if (boat == null && foils) boat = CreateCrafted(parent, bodyColor, name, false);
+            if (boat != null)
+                return boat;
 
             return CreateMinimalFallback(parent, bodyColor, name);
         }
 
-        static CarVisual CreateCraftedSpeedboat(Transform parent, Color bodyColor, string name)
+        static CarVisual CreateCrafted(Transform parent, Color bodyColor, string name, bool foils)
         {
+            string model = foils ? "hydrofoil" : "speedboat";
             bool hi = DriverVisualBuilder.NextRiderHi && LookSettings.Current != LookTier.Classic;
-            CraftedAsset asset = MachineKit.LoadMachine("speedboat", hi);
+            CraftedAsset asset = MachineKit.LoadMachine(model, hi);
             if (asset == null)
                 return null;
 
@@ -360,7 +375,8 @@ namespace CartoonRacer
             Transform steerNode = built.Node("steer");
             Transform propNode = built.Node("prop");
 
-            MachineKit.BindVisualRenderers(visual, built, "speedboat", bodyColor, hi);
+            MachineKit.BindVisualRenderers(visual, built, model, bodyColor, hi);
+            visual.Foils = foils;
 
             Transform gripL, gripR;
             Vector3 steerAxis;

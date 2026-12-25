@@ -280,20 +280,43 @@ namespace CartoonRacer
             _builtTier = LookSettings.Current;
             _aiFar = false;
 
-            _exhaustL = FX.Exhaust(visualRoot, new Vector3(-0.48f, 0.58f, -2.3f));
-            _exhaustR = FX.Exhaust(visualRoot, new Vector3(0.48f, 0.58f, -2.3f));
+            Vector3 exhaust = new Vector3(0.48f, 0.58f, -2.3f), flame = new Vector3(0.48f, 0.58f, -2.4f);
+            Vector3 spark = new Vector3(0.92f, 0.2f, -1.34f);
+            bool smokes = true, twoPipes = true;
+            Transform frame = visualRoot;
+            CarVisual visual = _car.Visual;
+            if (visual != null)
+            {
+                exhaust = visual.ExhaustAt;
+                flame = visual.FlameAt;
+                spark = visual.SparkAt;
+                smokes = visual.HasExhaust;
+                twoPipes = !visual.OnePipe;
+                frame = visual.EffectFrame;
+            }
 
-            _flamesL = FX.Flames(visualRoot, new Vector3(-0.48f, 0.58f, -2.4f), Palette.Boost);
-            _flamesR = FX.Flames(visualRoot, new Vector3(0.48f, 0.58f, -2.4f), Palette.Boost);
-            _flamesL.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+            if (smokes)
+            {
+                if (twoPipes) _exhaustL = FX.Exhaust(frame, Mirrored(exhaust));
+                _exhaustR = FX.Exhaust(frame, exhaust);
+            }
+
+            if (twoPipes)
+            {
+                _flamesL = FX.Flames(frame, Mirrored(flame), Palette.Boost);
+                _flamesL.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+            }
+            _flamesR = FX.Flames(frame, flame, Palette.Boost);
             _flamesR.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
 
-            _sparksL = FX.Sparks(visualRoot, new Vector3(-0.92f, 0.2f, -1.34f), new Color(1f, 0.8f, 0.3f));
-            _sparksR = FX.Sparks(visualRoot, new Vector3(0.92f, 0.2f, -1.34f), new Color(1f, 0.8f, 0.3f));
+            _sparksL = FX.Sparks(visualRoot, Mirrored(spark), new Color(1f, 0.8f, 0.3f));
+            _sparksR = FX.Sparks(visualRoot, spark, new Color(1f, 0.8f, 0.3f));
 
-            _exhaustBaseRate = _exhaustL != null ? _exhaustL.emission.rateOverTimeMultiplier : 14f;
+            _exhaustBaseRate = _exhaustR != null ? _exhaustR.emission.rateOverTimeMultiplier : 14f;
             _sparksBaseRate = _sparksL != null ? _sparksL.emission.rateOverTimeMultiplier : 55f;
         }
+
+        static Vector3 Mirrored(Vector3 p) { return new Vector3(-p.x, p.y, p.z); }
 
         void RebuildCarParticles()
         {
@@ -800,9 +823,10 @@ namespace CartoonRacer
 
         void SetupEngineAudio()
         {
-            if (_engineClip == null) _engineClip = BuildEngineClip();
+            AudioClip own = EngineSounds.For(_car.Machine);
+            if (own == null && _engineClip == null) _engineClip = BuildEngineClip();
             _engine = gameObject.AddComponent<AudioSource>();
-            _engine.clip = _engineClip;
+            _engine.clip = own != null ? own : _engineClip;
             _engine.loop = true;
             _engine.volume = 0.12f;
             _engine.spatialBlend = _car.IsPlayer ? 0f : 0.85f;

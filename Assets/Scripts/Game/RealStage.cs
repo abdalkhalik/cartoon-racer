@@ -1868,10 +1868,24 @@ namespace CartoonRacer
             }
         }
 
+        /// <summary>
+        /// Middle and height of the chocks under a parked boat, whose place is 4 cm above the floor. The top
+        /// stays at the hull; a boat that stands higher gets chocks that reach further down.
+        /// </summary>
+        public static void ChockHeight(float extraHeight, out float middle, out float height)
+        {
+            float top = extraHeight > 0f ? 0.37f : 0.35f;
+            float foot = -0.04f - extraHeight;
+            middle = (top + foot) * 0.5f;
+            height = top - foot;
+        }
+
         /// <summary>Real timber-and-steel hull chocks for parked boats on the real podium.</summary>
-        public static void BuildPodiumBoatChocks(Transform parent, List<Mesh> ownedMeshes)
+        public static void BuildPodiumBoatChocks(Transform parent, List<Mesh> ownedMeshes, float extraHeight = 0f)
         {
             if (parent == null) return;
+            float y, h;
+            ChockHeight(extraHeight, out y, out h);
             bool prevBake = SceneryMeshBuilder.BakeSurfaces;
             SceneryMeshBuilder.BakeSurfaces = true;
             try
@@ -1879,14 +1893,14 @@ namespace CartoonRacer
                 var b = new SceneryMeshBuilder();
                 SetSurf(b, RealLook.Planks, tint: 0.62f, turn: false, shade: 0.16f);
                 Color timber = new Color(0.36f, 0.28f, 0.20f);
-                AddBox(b, new Vector3(0f, 0.18f,  0.95f), new Vector3(1.28f, 0.34f, 0.24f), Vector3.zero, timber);
-                AddBox(b, new Vector3(0f, 0.18f, -1.05f), new Vector3(1.38f, 0.34f, 0.24f), Vector3.zero, timber);
+                AddBox(b, new Vector3(0f, y,  0.95f), new Vector3(1.28f, h, 0.24f), Vector3.zero, timber);
+                AddBox(b, new Vector3(0f, y, -1.05f), new Vector3(1.38f, h, 0.24f), Vector3.zero, timber);
                 SetSurf(b, RealLook.RustMetal, tint: 0.45f, turn: false, shade: 0.22f);
                 Color iron = new Color(0.24f, 0.25f, 0.26f);
-                AddBox(b, new Vector3(-0.62f, 0.18f,  0.95f), new Vector3(0.06f, 0.35f, 0.26f), Vector3.zero, iron);
-                AddBox(b, new Vector3( 0.62f, 0.18f,  0.95f), new Vector3(0.06f, 0.35f, 0.26f), Vector3.zero, iron);
-                AddBox(b, new Vector3(-0.67f, 0.18f, -1.05f), new Vector3(0.06f, 0.35f, 0.26f), Vector3.zero, iron);
-                AddBox(b, new Vector3( 0.67f, 0.18f, -1.05f), new Vector3(0.06f, 0.35f, 0.26f), Vector3.zero, iron);
+                AddBox(b, new Vector3(-0.62f, y,  0.95f), new Vector3(0.06f, h + 0.01f, 0.26f), Vector3.zero, iron);
+                AddBox(b, new Vector3( 0.62f, y,  0.95f), new Vector3(0.06f, h + 0.01f, 0.26f), Vector3.zero, iron);
+                AddBox(b, new Vector3(-0.67f, y, -1.05f), new Vector3(0.06f, h + 0.01f, 0.26f), Vector3.zero, iron);
+                AddBox(b, new Vector3( 0.67f, y, -1.05f), new Vector3(0.06f, h + 0.01f, 0.26f), Vector3.zero, iron);
 
                 Mesh m = b.ToMesh("RealPodium_BoatChocks");
                 ownedMeshes.Add(m);

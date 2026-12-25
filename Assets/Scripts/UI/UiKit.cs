@@ -1870,7 +1870,9 @@ namespace CartoonRacer
         public void Play(float distance)
         {
             if (_rt == null) _rt = (RectTransform)transform;
-            if (!enabled)
+            // A component that was just added is enabled already: without _hasRest the first shake
+            // forgot where the button belongs and left it in the wrong place.
+            if (!_hasRest || !enabled)
             {
                 _restPos = _rt.anchoredPosition;
                 _hasRest = true;

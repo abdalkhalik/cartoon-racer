@@ -156,10 +156,10 @@ namespace CartoonRacer
 
         static readonly Vector3[] TankFallbackLocal =
         {
-            new Vector3(-1.10f, 0f,  1.55f),
-            new Vector3( 1.10f, 0f,  1.55f),
-            new Vector3(-1.10f, 0f, -1.55f),
-            new Vector3( 1.10f, 0f, -1.55f)
+            new Vector3(-1.00f, 0f,  1.15f),
+            new Vector3( 1.00f, 0f,  1.15f),
+            new Vector3(-1.00f, 0f, -1.15f),
+            new Vector3( 1.00f, 0f, -1.15f)
         };
 
         static readonly Vector3[] BikeFallbackLocal =
@@ -890,7 +890,11 @@ namespace CartoonRacer
                                   float lodRateScale, int liveBudget,
                                   float fwd, float lat, float groundSpeed, float landedAfterAir)
         {
-            bool isSpeedboat = _car.Vehicle == VehicleType.Speedboat;
+            // The hydrofoil always counts as a fast boat. Up on its wings only thin struts cut the water:
+            // no bow spray and narrow foam lines.
+            bool foils = _car.Visual != null && _car.Visual.Foils;
+            bool isSpeedboat = _car.Vehicle == VehicleType.Speedboat || foils;
+            float hullIn = foils ? 1f - _car.Visual.FoilRise01 : 1f;
             float scaleX = Mathf.Max(0.5f, transform.lossyScale.x);
             float scaleY = Mathf.Max(0.5f, transform.lossyScale.y);
             float topSpeed = Mathf.Max(10f, _car.TopSpeed);
@@ -920,7 +924,7 @@ namespace CartoonRacer
             if (gCount > 0) waterY = sumY / gCount;
 
             Vector3 hullCenter = new Vector3(transform.position.x, waterY, transform.position.z);
-            float hullHalfW = (isSpeedboat ? 0.82f : 0.72f) * scaleX;
+            float hullHalfW = (isSpeedboat ? 0.82f : 0.72f) * scaleX * Mathf.Lerp(0.62f, 1f, hullIn);
             float sternBack = (isSpeedboat ? 2.05f : 1.78f) * scaleX;
             float bowFwd = (isSpeedboat ? 1.85f : 1.60f) * scaleX;
 
@@ -931,8 +935,8 @@ namespace CartoonRacer
             Vector3 stbdBow = hullCenter + flatFwd * bowFwd + flatRight * (hullHalfW * 0.82f);
 
             float wakeLife = isSpeedboat ? 4.2f : 3.4f;
-            float sideWakeHalfW = (isSpeedboat ? 0.44f : 0.36f) * scaleX;
-            float centerWakeHalfW = (isSpeedboat ? 0.78f : 0.62f) * scaleX;
+            float sideWakeHalfW = (isSpeedboat ? 0.44f : 0.36f) * scaleX * Mathf.Lerp(0.38f, 1f, hullIn);
+            float centerWakeHalfW = (isSpeedboat ? 0.78f : 0.62f) * scaleX * Mathf.Lerp(0.55f, 1f, hullIn);
             float sideExpand = isSpeedboat ? 0.56f : 0.40f;
             float centerExpand = isSpeedboat ? 0.32f : 0.24f;
 
@@ -977,7 +981,7 @@ namespace CartoonRacer
             float turnBias = Mathf.Clamp(lat / 8.5f, -1f, 1f);
 
             // ---- 3. Bow Spray (port & starboard hull bow sheets + droplets) ----
-            float bowIntensity = Mathf.Clamp01((groundSpeed - 2.2f) / (topSpeed * 0.72f)) * (isSpeedboat ? 1.25f : 0.92f);
+            float bowIntensity = Mathf.Clamp01((groundSpeed - 2.2f) / (topSpeed * 0.72f)) * (isSpeedboat ? 1.25f : 0.92f) * hullIn;
             float portBoost = 1f + Mathf.Max(0f, -turnBias) * 0.75f;
             float stbdBoost = 1f + Mathf.Max(0f,  turnBias) * 0.75f;
 
@@ -990,8 +994,10 @@ namespace CartoonRacer
 
             // ---- 4. Stern Rooster Tail (prominent on Speedboats, growing with speed!) ----
             liveCount = EmitSternRoosterTail(centerStern, flatFwd, flatRight,
-                fwd, speedNorm, tierScale, isBest, isSpeedboat, scaleY, liveCount, liveBudget);
+                fwd, speedNorm, tierScale * Mathf.Lerp(FoilSpray, 1f, hullIn), isBest, isSpeedboat, scaleY, liveCount, liveBudget);
         }
+
+        const float FoilSpray = 0.25f;   // what is left behind the stern while a hydrofoil flies on its wings
 
         int EmitBowSpraySide(ref float accum, Vector3 bowPos, Vector3 flatFwd, Vector3 outDir,
                              float forwardSpeed, float intensity, float speedNorm, float tierScale,
@@ -1219,8 +1225,10 @@ namespace CartoonRacer
 
         Vector3 ComputeContactPatch(int wheelIndex, Vector3 physicsPoint, Vector3 normal, float scaleY)
         {
+            // The rollers of a tank are pairs on one axle in the middle: its marks belong under the two tracks.
             Transform visualWheel = null;
-            if (_car.Visual != null && _car.Visual.Wheels != null && wheelIndex < _car.Visual.Wheels.Length)
+            if (_car.Vehicle != VehicleType.Tank && _car.Visual != null && _car.Visual.Wheels != null
+                && wheelIndex < _car.Visual.Wheels.Length)
                 visualWheel = _car.Visual.Wheels[wheelIndex];
 
             Vector3 anchor;
@@ -2117,7 +2125,11 @@ namespace CartoonRacer
         {
             EnsureRealEmitters(tier);
 
-            bool isSpeedboat = _car.Vehicle == VehicleType.Speedboat;
+            // The hydrofoil always counts as a fast boat. Up on its wings only thin struts cut the water:
+            // no bow spray and narrow foam lines.
+            bool foils = _car.Visual != null && _car.Visual.Foils;
+            bool isSpeedboat = _car.Vehicle == VehicleType.Speedboat || foils;
+            float hullIn = foils ? 1f - _car.Visual.FoilRise01 : 1f;
             float scaleX = Mathf.Max(0.5f, transform.lossyScale.x);
             float scaleY = Mathf.Clamp(transform.lossyScale.y, 0.6f, 1.25f);
             float topSpeed = Mathf.Max(10f, _car.TopSpeed);
@@ -2141,7 +2153,7 @@ namespace CartoonRacer
             if (gCount > 0) waterY = sumY / gCount;
 
             Vector3 hullCenter = new Vector3(transform.position.x, waterY, transform.position.z);
-            float hullHalfW = (isSpeedboat ? 0.82f : 0.72f) * scaleX;
+            float hullHalfW = (isSpeedboat ? 0.82f : 0.72f) * scaleX * Mathf.Lerp(0.62f, 1f, hullIn);
             float sternBack = (isSpeedboat ? 2.05f : 1.78f) * scaleX;
             float bowFwd = (isSpeedboat ? 1.85f : 1.60f) * scaleX;
 
@@ -2152,8 +2164,8 @@ namespace CartoonRacer
             Vector3 stbdBow = hullCenter + flatFwd * (bowFwd * 0.72f) + flatRight * (hullHalfW * 0.86f);
 
             float wakeLife = isSpeedboat ? 4.2f : 3.4f;
-            float sideWakeHalfW = (isSpeedboat ? 0.44f : 0.36f) * scaleX;
-            float centerWakeHalfW = (isSpeedboat ? 0.78f : 0.62f) * scaleX;
+            float sideWakeHalfW = (isSpeedboat ? 0.44f : 0.36f) * scaleX * Mathf.Lerp(0.38f, 1f, hullIn);
+            float centerWakeHalfW = (isSpeedboat ? 0.78f : 0.62f) * scaleX * Mathf.Lerp(0.55f, 1f, hullIn);
             float sideExpand = isSpeedboat ? 0.56f : 0.40f;
             float centerExpand = isSpeedboat ? 0.32f : 0.24f;
 
@@ -2205,7 +2217,7 @@ namespace CartoonRacer
             // Few enough splashes that boat and driver stay in view.
             float tierScale = (isBest ? 0.75f : 0.55f) * lodRateScale;
             float turnBias = Mathf.Clamp(lat / 7.5f, -1f, 1f);
-            float bowIntensity = Mathf.Clamp01((groundSpeed - 2.0f) / (topSpeed * 0.72f)) * (isSpeedboat ? 1.25f : 0.95f);
+            float bowIntensity = Mathf.Clamp01((groundSpeed - 2.0f) / (topSpeed * 0.72f)) * (isSpeedboat ? 1.25f : 0.95f) * hullIn;
 
             // 3. Two standing side splash sheets beside the bow, larger on the loaded outside hull in turns.
             float portTurn = Mathf.Max(0f, -turnBias);
@@ -2219,7 +2231,7 @@ namespace CartoonRacer
 
             // 4. Standing splashes + loose drop bursts + low 0.10 mist behind the stern.
             EmitRealBoatSternSplash(centerStern, flatFwd, flatRight, fwd, speedNorm,
-                tierScale, isSpeedboat, waterTint, scaleY, dt);
+                tierScale * Mathf.Lerp(FoilSpray, 1f, hullIn), isSpeedboat, waterTint, scaleY, dt);
         }
 
         void EmitRealBoatSideSheet(ref float accum, Vector3 bowPos, Vector3 flatFwd, Vector3 outDir,
@@ -2478,6 +2490,8 @@ namespace CartoonRacer
             if (track == null || track.Count < 4) return 4.0f;
 
             _wpHint = track.NearestIndex(worldPos, _wpHint, 20);
+            if ((track.Point(_wpHint) - worldPos).sqrMagnitude > 900f)
+                _wpHint = track.NearestIndex(worldPos);   // far rivals have no wheel effects, and meanwhile they drove on
             Vector3 c0 = track.Point(_wpHint);
             Vector3 c1 = track.Point(_wpHint + 1);
             Vector3 seg = c1 - c0;

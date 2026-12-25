@@ -152,71 +152,132 @@ namespace CartoonRacer
             }
         }
 
+        void FixedUpdate()
+        {
+            if (State != RaceState.Racing || Track == null || Track.Waypoints == null) return;
+            for (int i = 0; i < Racers.Count; i++)
+            {
+                var r = Racers[i];
+                if (r == null || r.Car == null) continue;
+                int from, steps = FollowRoad(r, Track.Waypoints, out from), passed;
+                do
+                {
+                    passed = r.CheckpointsPassed;
+                    Checkpoint next = Track.Checkpoints[Mathf.Clamp(r.NextCheckpointIndex, 0, Track.Checkpoints.Count - 1)];
+                    if (CameBy(Track.Waypoints, from, steps, next.WaypointIndex)) OnCheckpointPassed(r, next);
+                }
+                while (r.CheckpointsPassed != passed);
+                if (State != RaceState.Racing) return;   // that was the last one to finish
+            }
+        }
+
         /// <summary>
-        /// Safety net: nobody gets to be stranded forever. This measures distance actually covered
-        /// rather than instantaneous speed, because a car wedged against another one wiggles at a
-        /// few km/h forever and a speed threshold never catches it.
+        /// Moves the racer's place along the road; returns how many waypoints they came forward from
+        /// <paramref name="from"/>, 0 when they stand or go backwards.
+        ///
+        /// Laps count by this way. A gate is a box across the road, and mostly it is touched first. But whoever
+        /// warps past it, jumps over it, flies wide of it or is put back on the road behind it never touches it,
+        /// and the whole lap would not count.
         /// </summary>
+        public static int FollowRoad(RacerProgress r, WaypointTrack wp, out int from)
+        {
+            Vector3 position = r.Car.transform.position;
+            from = r.RoadIndex;
+            if (from < 0 || (position - wp.Point(from)).sqrMagnitude > 160f * 160f)
+            {
+                from = r.RoadIndex = wp.NearestIndex(position);   // race start, or moved by hand
+                return 0;
+            }
+
+            r.RoadIndex = r.PlaceOn(wp);
+            int forward = wp.Wrap(r.RoadIndex - from);
+            return forward <= RacerProgress.Reach ? forward : 0;
+        }
+
+        /// <summary>True when a racer who came <paramref name="steps"/> waypoints forward from <paramref name="from"/> passed this one.</summary>
+        public static bool CameBy(WaypointTrack wp, int from, int steps, int waypoint)
+        {
+            int to = wp.Wrap(waypoint - from);
+            return to > 0 && to <= steps;
+        }
+
         void CheckForStalledRacers(float step)
         {
             for (int i = 0; i < Racers.Count; i++)
             {
                 var r = Racers[i];
                 if (r == null || r.Finished || r.Car == null) continue;
-
-                // The player idling on purpose is not stuck.
-                if (r.IsPlayer && Mathf.Abs(r.Car.Input.Throttle) < 0.05f)
-                {
-                    r.StalledTime = 0f;
-                    r.StallAnchor = r.transform.position;
-                    continue;
-                }
-
-                r.StalledTime += step;
-                // The radius is generous on purpose: a car spinning in circles covers plenty of
-                // distance without ever getting anywhere, and a speed check misses that entirely.
-                if (Vector3.Distance(r.transform.position, r.StallAnchor) > 25f)
-                {
-                    r.StalledTime = 0f;
-                    r.StallAnchor = r.transform.position;
-                    continue;
-                }
-
-                // Less than 25 m of real progress means something has it pinned. Planes get a much
-                // shorter fuse — they auto-cruise, so a slow plane is always a wedged plane.
-                float stallLimit = r.Car.Vehicle == VehicleType.Plane ? 3.5f
-                                 : r.Car.Vehicle == VehicleType.Speedboat ? 5f : 8f;
-                if (r.StalledTime >= stallLimit)
-                {
-                    r.StalledTime = 0f;
-                    r.StallAnchor = r.transform.position;
-                    r.Car.RespawnAtLastSafePoint();
-                }
-
-                CheckOutOfBounds(r, step);
+                WatchRacer(r, Track.Waypoints, step, OnOutOfBounds);
             }
         }
 
         /// <summary>
-        /// The world extends far past the track, and parts of the track sit metres above the outer
-        /// ground — wander far enough out and drive back and you end up UNDER the elevated road,
-        /// moving freely but unrecoverable. Warn once, then pop the car back onto the racing line.
-        /// Being below the track is treated as urgent; being merely far away gets a grace period.
+        /// Safety net for one racer: nobody gets to be stranded forever. This measures distance
+        /// actually covered rather than instantaneous speed, because a car wedged against another one
+        /// wiggles at a few km/h forever and a speed threshold never catches it.
+        /// (The race audit in the editor uses the same rule.)
         /// </summary>
-        void CheckOutOfBounds(RacerProgress r, float step)
+        public static void WatchRacer(RacerProgress r, WaypointTrack wp, float step, Action<RacerProgress> onOutOfBounds)
         {
-            var wp = Track.Waypoints;
-            int nearest = wp.NearestIndex(r.transform.position);
-            Vector3 c = wp.Point(nearest);
-            float lateral = Mathf.Abs(Vector3.Dot(r.transform.position - c, wp.Right(nearest)));
-
-            // Planes get a shorter leash — there is nothing worth visiting outside the sky lane.
+            Vector3 position = r.Car.transform.position;
             bool plane = r.Car.Vehicle == VehicleType.Plane;
-            bool fastHull = r.Car.Vehicle == VehicleType.Speedboat;
-            bool tooFar = lateral > wp.Width * 0.5f + (plane ? 8f : fastHull ? 12f : 18f);
-            bool underground = (c.y - r.transform.position.y) > 3f;
 
-            if (!tooFar && !underground)
+            // The radius is generous on purpose: a car spinning in circles covers plenty of
+            // distance without ever getting anywhere, and a speed check misses that entirely.
+            // Less than 25 m of real progress means something has it pinned. Planes get a much
+            // shorter fuse: they auto-cruise, so a slow plane is always a wedged plane.
+            float stallLimit = plane ? 3.5f : r.Car.Vehicle == VehicleType.Speedboat ? 5f : 8f;
+
+            // The player idling on purpose is not stuck. (In a plane the "throttle" is climb and dive.)
+            bool idling = r.IsPlayer && !plane && Mathf.Abs(r.Car.Input.Throttle) < 0.05f;
+
+            r.StalledTime += step;
+            if (idling || Vector3.Distance(position, r.StallAnchor) > 25f)
+            {
+                r.StalledTime = 0f;
+                r.StallAnchor = position;
+            }
+            else if (r.StalledTime >= stallLimit)
+            {
+                PutBack(r);
+            }
+
+            CheckOutOfBounds(r, wp, step, onOutOfBounds);
+        }
+
+        /// <summary>Back on the road, and all clocks start anew: nobody is put back twice in a row.</summary>
+        static void PutBack(RacerProgress r)
+        {
+            r.Car.RespawnAtLastSafePoint();
+            r.StalledTime = 0f;
+            r.StallAnchor = r.Car.transform.position;
+            r.OutOfBoundsTime = 0f;
+            r.WarnedOutOfBounds = false;
+        }
+
+        /// <summary>Metres beside the road: the wall stands at 2, the middle of a vehicle in front of it never gets here.</summary>
+        const float BehindTheWall = 3f;
+
+        /// <summary>
+        /// The world extends far past the track, and parts of the track sit metres above the outer
+        /// ground: wander far enough out and drive back and you end up UNDER the elevated road,
+        /// moving freely but unrecoverable. Warn once, then pop the car back onto the racing line.
+        /// Being below the track is treated as urgent; being merely outside gets a grace period.
+        /// A closed wall runs 2 m beside every course: whoever was knocked over it finds no way back
+        /// alone, so that is where outside begins. (Planes fly freely, their sky lane is wider.)
+        /// </summary>
+        static void CheckOutOfBounds(RacerProgress r, WaypointTrack wp, float step, Action<RacerProgress> onOutOfBounds)
+        {
+            Vector3 position = r.Car.transform.position;
+            int nearest = r.PlaceOn(wp);
+            Vector3 c = wp.Point(nearest);
+            float lateral = Mathf.Abs(Vector3.Dot(position - c, wp.Right(nearest)));
+
+            bool plane = r.Car.Vehicle == VehicleType.Plane;
+            bool outside = lateral > wp.Width * 0.5f + (plane ? 8f : BehindTheWall);
+            bool underground = (c.y - position.y) > 3f;
+
+            if (!outside && !underground)
             {
                 r.OutOfBoundsTime = 0f;
                 r.WarnedOutOfBounds = false;
@@ -228,16 +289,11 @@ namespace CartoonRacer
             if (r.IsPlayer && !r.WarnedOutOfBounds && r.OutOfBoundsTime >= (underground ? 0.1f : 1.0f))
             {
                 r.WarnedOutOfBounds = true;
-                if (OnOutOfBounds != null) OnOutOfBounds(r);
+                if (onOutOfBounds != null) onOutOfBounds(r);
             }
 
-            float limit = underground ? 1.5f : (plane ? 2f : 3.5f);
-            if (r.OutOfBoundsTime >= limit)
-            {
-                r.OutOfBoundsTime = 0f;
-                r.WarnedOutOfBounds = false;
-                r.Car.RespawnAtLastSafePoint();
-            }
+            float limit = underground ? 1.5f : (plane ? 3.5f : 2.5f);
+            if (r.OutOfBoundsTime >= limit) PutBack(r);
         }
 
         // -------------------------------------------------------------------------------
@@ -380,6 +436,7 @@ namespace CartoonRacer
             }
 
             State = RaceState.Finished;
+            for (int i = 0; i < Racers.Count; i++) Racers[i].RoadIndex = -1;   // nobody follows them any more
             if (OnRaceEnded != null) OnRaceEnded();
         }
 

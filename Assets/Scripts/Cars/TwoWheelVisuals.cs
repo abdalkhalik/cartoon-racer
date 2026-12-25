@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace CartoonRacer
 {
-    /// <summary>Sculpted crafted motorbike with leaning rider, fork steering and swingarm suspension.</summary>
+    /// <summary>Sculpted crafted motorbikes (scrambler, superbike) with leaning rider, fork steering and swingarm suspension.</summary>
     public static class BikeVisualBuilder
     {
         public const float WheelRadius = 0.62f;
@@ -29,19 +29,69 @@ namespace CartoonRacer
         public const float ScramblerForkTravel     = 0.10f;
         public const float ScramblerSwingMaxDeg    = 7f;
 
-        public static CarVisual Create(Transform parent, Color bodyColor, string name = "Visual")
+        /// <summary>What differs between the bikes. Places are on the right side; the left is the mirror image.</summary>
+        sealed class BikeSpec
         {
-            CarVisual scrambler = CreateCraftedScrambler(parent, bodyColor, name);
-            if (scrambler != null)
-                return scrambler;
+            public string Model;
+            public Vector3 SteerAxis;
+            public float SteerMaxDeg, ForkTravel, SwingMaxDeg;
+            public Vector3 Hips, Hand, Foot, Knee;
+            public float HipsPitch, ChestPitch, GripPitch, GripBacksweep, FootPitch, ToeOut;
+        }
+
+        static readonly BikeSpec Scrambler = new BikeSpec
+        {
+            Model = "scrambler",
+            SteerAxis = ScramblerSteerAxis,
+            SteerMaxDeg = ScramblerSteerMaxDeg,
+            ForkTravel = ScramblerForkTravel,
+            SwingMaxDeg = ScramblerSwingMaxDeg,
+            Hips = RiderHipsPos,
+            Hand = RiderHandRightPos,
+            Foot = RiderFootRightPos,
+            Knee = new Vector3(0.32f, 0.08f, 1.00f),
+            HipsPitch = RiderHipsPitchDeg,
+            ChestPitch = RiderChestPitchDeg,
+            GripPitch = RiderGripPitchDeg,
+            GripBacksweep = RiderGripBacksweepDeg,
+            FootPitch = 0f,
+            ToeOut = RiderFootToeOutDeg
+        };
+
+        // Clip-on bars low in front, pegs high and far back: the rider lies forward over the tank.
+        static readonly BikeSpec Superbike = new BikeSpec
+        {
+            Model = "superbike",
+            SteerAxis = ScramblerSteerAxis,
+            SteerMaxDeg = 22f,
+            ForkTravel = 0.07f,
+            SwingMaxDeg = 5f,
+            Hips = new Vector3(0f, 1.50f, -0.50f),
+            Hand = new Vector3(0.45f, 1.540f, 0.640f),
+            Foot = new Vector3(0.29f, 0.710f, -0.32f),
+            Knee = new Vector3(0.30f, 0.02f, 1.00f),
+            HipsPitch = 30f,
+            ChestPitch = 24f,
+            GripPitch = 24f,
+            GripBacksweep = 24f,
+            FootPitch = 12f,
+            ToeOut = 8f
+        };
+
+        public static CarVisual Create(Transform parent, Color bodyColor, string name = "Visual", bool superbike = false)
+        {
+            CarVisual bike = CreateCrafted(parent, bodyColor, name, superbike ? Superbike : Scrambler);
+            if (bike == null && superbike) bike = CreateCrafted(parent, bodyColor, name, Scrambler);
+            if (bike != null)
+                return bike;
 
             return CreateMinimalFallback(parent, bodyColor, name);
         }
 
-        static CarVisual CreateCraftedScrambler(Transform parent, Color bodyColor, string name)
+        static CarVisual CreateCrafted(Transform parent, Color bodyColor, string name, BikeSpec spec)
         {
             bool hi = DriverVisualBuilder.NextRiderHi && LookSettings.Current != LookTier.Classic;
-            CraftedAsset machineAsset = MachineKit.LoadMachine("scrambler", hi);
+            CraftedAsset machineAsset = MachineKit.LoadMachine(spec.Model, hi);
             if (machineAsset == null)
                 return null;
 
@@ -73,34 +123,25 @@ namespace CartoonRacer
             visual.CraftedWheels = true;
             visual.CraftedWheelRadius = WheelRadius;
             visual.SteerFork = forkNode;
-            visual.SteerAxis = ScramblerSteerAxis;
-            visual.SteerMaxDeg = ScramblerSteerMaxDeg;
+            visual.SteerAxis = spec.SteerAxis;
+            visual.SteerMaxDeg = spec.SteerMaxDeg;
             visual.SteerMinDeg = ScramblerSteerMinDeg;
             visual.SteerWalkSpeed = ScramblerSteerWalkSpeed;
-            visual.ForkCompressionTravel = ScramblerForkTravel;
+            visual.ForkCompressionTravel = spec.ForkTravel;
             visual.RearSwing = swingNode;
-            visual.SwingCompressionMaxDeg = ScramblerSwingMaxDeg;
+            visual.SwingCompressionMaxDeg = spec.SwingMaxDeg;
             visual.CacheCraftedRestPose();
 
-            MachineKit.BindVisualRenderers(visual, built, "scrambler", bodyColor, hi);
+            MachineKit.BindVisualRenderers(visual, built, spec.Model, bodyColor, hi);
 
-            // Handlebar grips sit under the fork node so hands stay locked onto the bars while steering.
-            Transform gripParent = forkNode != null ? forkNode : t;
-            Vector3 gripLPos = gripParent.InverseTransformPoint(t.TransformPoint(RiderHandLeftPos));
-            Vector3 gripRPos = gripParent.InverseTransformPoint(t.TransformPoint(RiderHandRightPos));
-            var gripL = Build.Empty("RiderHand_L", gripParent, gripLPos).transform;
-            gripL.localRotation = Quaternion.Euler(RiderGripPitchDeg, -RiderGripBacksweepDeg, 0f);
-            var gripR = Build.Empty("RiderHand_R", gripParent, gripRPos).transform;
-            gripR.localRotation = Quaternion.Euler(RiderGripPitchDeg,  RiderGripBacksweepDeg, 0f);
-
-            // Foot pegs sit on the bike frame; toes point forward and 8 degrees out.
-            Transform pegParent = bodyNode != null ? bodyNode : t;
-            Vector3 pegLPos = pegParent.InverseTransformPoint(t.TransformPoint(RiderFootLeftPos));
-            Vector3 pegRPos = pegParent.InverseTransformPoint(t.TransformPoint(RiderFootRightPos));
-            var pegL = Build.Empty("RiderFoot_L", pegParent, pegLPos).transform;
-            pegL.localRotation = Quaternion.Euler(0f, -RiderFootToeOutDeg, 0f);
-            var pegR = Build.Empty("RiderFoot_R", pegParent, pegRPos).transform;
-            pegR.localRotation = Quaternion.Euler(0f,  RiderFootToeOutDeg, 0f);
+            // Handlebar grips sit under the fork node so hands stay locked onto the bars while steering;
+            // the foot pegs sit on the bike frame.
+            Transform bars = forkNode != null ? forkNode : t;
+            Transform frame = bodyNode != null ? bodyNode : t;
+            Transform gripL = Anchor("RiderHand_L", bars, t, Mirror(spec.Hand), Quaternion.Euler(spec.GripPitch, -spec.GripBacksweep, 0f));
+            Transform gripR = Anchor("RiderHand_R", bars, t, spec.Hand, Quaternion.Euler(spec.GripPitch, spec.GripBacksweep, 0f));
+            Transform pegL = Anchor("RiderFoot_L", frame, t, Mirror(spec.Foot), Quaternion.Euler(spec.FootPitch, -spec.ToeOut, 0f));
+            Transform pegR = Anchor("RiderFoot_R", frame, t, spec.Foot, Quaternion.Euler(spec.FootPitch, spec.ToeOut, 0f));
 
             if (!DriverVisualBuilder.NextVehicleType.HasValue)
                 DriverVisualBuilder.NextVehicleType = VehicleType.Bike;
@@ -110,48 +151,36 @@ namespace CartoonRacer
                 DriverStyle.For(bodyColor), DriverPose.Handlebars, 0.96f, out head, out arms);
             visual.DriverHead = head;
             visual.DriverArms = arms;
-            ConfigureBikeRider(visual, t, gripL, gripR, pegL, pegR);
+            ConfigureBikeRider(visual, t, spec, gripL, gripR, pegL, pegR);
 
             return visual;
         }
 
-        static void ConfigureBikeRider(CarVisual visual, Transform visualRoot,
-                                       Transform handL = null, Transform handR = null,
-                                       Transform footL = null, Transform footR = null)
+        static Vector3 Mirror(Vector3 p) { return new Vector3(-p.x, p.y, p.z); }
+
+        /// <summary>Empty transform under <paramref name="host"/> at a place given in vehicle space.</summary>
+        static Transform Anchor(string name, Transform host, Transform vehicle, Vector3 at, Quaternion rot)
+        {
+            Transform a = Build.Empty(name, host, host.InverseTransformPoint(vehicle.TransformPoint(at))).transform;
+            a.localRotation = rot;
+            return a;
+        }
+
+        static void ConfigureBikeRider(CarVisual visual, Transform visualRoot, BikeSpec spec,
+                                       Transform handL, Transform handR, Transform footL, Transform footR)
         {
             var rig = visual.Driver != null ? visual.Driver.GetComponent<RiderRig>() : null;
             if (rig == null) return;
 
             visual.Rider = rig;
 
-            if (handL == null)
-            {
-                handL = Build.Empty("RiderHand_L", visualRoot, RiderHandLeftPos).transform;
-                handL.localRotation = Quaternion.Euler(RiderGripPitchDeg, -RiderGripBacksweepDeg, 0f);
-            }
-            if (handR == null)
-            {
-                handR = Build.Empty("RiderHand_R", visualRoot, RiderHandRightPos).transform;
-                handR.localRotation = Quaternion.Euler(RiderGripPitchDeg,  RiderGripBacksweepDeg, 0f);
-            }
-            if (footL == null)
-            {
-                footL = Build.Empty("RiderFoot_L", visualRoot, RiderFootLeftPos).transform;
-                footL.localRotation = Quaternion.Euler(0f, -RiderFootToeOutDeg, 0f);
-            }
-            if (footR == null)
-            {
-                footR = Build.Empty("RiderFoot_R", visualRoot, RiderFootRightPos).transform;
-                footR.localRotation = Quaternion.Euler(0f,  RiderFootToeOutDeg, 0f);
-            }
-
             rig.Seat(new RiderSeat
             {
                 Space = visualRoot,
                 Scale = RiderScale,
-                HipsPos = RiderHipsPos,
-                HipsPitchDeg = RiderHipsPitchDeg,
-                ChestPitchDeg = RiderChestPitchDeg,
+                HipsPos = spec.Hips,
+                HipsPitchDeg = spec.HipsPitch,
+                ChestPitchDeg = spec.ChestPitch,
                 HandLeftTarget = handL,
                 HandLeftPos = Vector3.zero,
                 HandLeftRot = Quaternion.identity,
@@ -164,8 +193,8 @@ namespace CartoonRacer
                 FootRightTarget = footR,
                 FootRightPos = Vector3.zero,
                 FootRightRot = Quaternion.identity,
-                KneeLeftDir = new Vector3(-0.32f, 0.08f, 1.00f).normalized,
-                KneeRightDir = new Vector3(0.32f, 0.08f, 1.00f).normalized,
+                KneeLeftDir = Mirror(spec.Knee).normalized,
+                KneeRightDir = spec.Knee.normalized,
                 ElbowLeftDir = new Vector3(-0.78f, -0.58f, -0.24f).normalized,
                 ElbowRightDir = new Vector3(0.78f, -0.58f, -0.24f).normalized,
                 UseArmIK = true,

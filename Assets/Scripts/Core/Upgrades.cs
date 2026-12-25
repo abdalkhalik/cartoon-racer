@@ -97,8 +97,8 @@ namespace CartoonRacer
             // Engine,       Tyres,    Springs,        Body
             { "Engine",     "Tyres",  "Springs",      "Body" },           // Car
             { "Engine",     "Tyres",  "Forks",        "Frame" },          // Bike
-            { "Outboard",   "Hull",   "Trim Tabs",    "Reinforced Bow" }, // Boat / Speedboat
-            { "Propeller",  "Wings",  "Airframe",     "Fuselage" },       // Plane
+            { "Engine",     "Hull",   "Trim Tabs",    "Reinforced Bow" }, // Boat / Speedboat
+            { "Engine",     "Wings",  "Airframe",     "Fuselage" },       // Plane: the jet has no propeller
             { "Turbine",    "Tracks", "Torsion Bars", "Plating" }         // Tank
         };
 

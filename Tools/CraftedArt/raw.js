@@ -1,7 +1,7 @@
 // Direct meshes for turned parts, tubes and blocks: { P, N, F } with outward counter-clockwise faces.
 const sub = (a, b) => a.map((v, i) => v - b[i]), add = (a, b, k = 1) => a.map((v, i) => v + b[i] * k), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], nrm = (a) => { const l = Math.hypot(...a) || 1; return a.map((v) => v / l); };
 export const join = (...g) => { const o = { P: [], N: [], F: [] }; for (const q of g) { const b = o.P.length; for (const v of q.P) o.P.push(v); for (const v of q.N) o.N.push(v); for (const f of q.F) o.F.push(f.map((i) => i + b)); } return o; };
-export const move = (g, f, n = (v) => v) => ({ P: g.P.map(f), N: g.N.map(n), F: g.F });
+export const move = (g, f, n) => { const o = { P: g.P.map(f), N: n ? g.N.map(n) : g.N, F: g.F }; return n ? fix(o) : o; }; // fix: a mirrored part needs its triangles turned round again
 // profile [[x, r], ...] turned round the X axis through c
 export function lathe(c, prof, seg = 24, sharp = 38) {
   const o = { P: [], N: [], F: [] }, dirs = prof.slice(1).map((p, i) => { const d = [p[0] - prof[i][0], p[1] - prof[i][1]], l = Math.hypot(...d) || 1; return [-d[1] / l, d[0] / l]; });

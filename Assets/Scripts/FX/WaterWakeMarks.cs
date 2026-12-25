@@ -296,6 +296,7 @@ namespace CartoonRacer
             float speedFactor = Mathf.Clamp01((absSpeed - WakeMinBoatSpeed) / (WakeFullSpeed - WakeMinBoatSpeed));
             // Heavier displacement hulls push a slightly fuller wake at the same speed.
             float hullScale = owner.Vehicle == VehicleType.Boat ? 1.0f : 0.90f;
+            if (owner.Visual != null) hullScale *= 1f - 0.45f * owner.Visual.FoilRise01;   // wings leave little
             float strength = Mathf.Clamp01(speedFactor * Mathf.Clamp01(waterContact * 1.4f) * hullScale);
 
             trail.Samples[trail.Head] = new WakeTrailSample

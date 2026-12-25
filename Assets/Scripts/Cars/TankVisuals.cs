@@ -16,20 +16,24 @@ namespace CartoonRacer
         // Existing TankGun.Fire() spawn offset along Barrel.forward.
         public const float TankGunShellForwardOffset = 2.40f;
         public const float CraftedBarrelRecoilDist = 0.28f;
+        public const float RaceTankMuzzleOffsetZ = 1.10f;
+        public const float RaceTankRecoilDist = 0.20f;
 
-        public static CarVisual Create(Transform parent, Color bodyColor, string name = "Visual")
+        public static CarVisual Create(Transform parent, Color bodyColor, string name = "Visual", bool racing = false)
         {
-            CarVisual craftedTank = CreateCraftedTank(parent, bodyColor, name);
+            CarVisual craftedTank = CreateCraftedTank(parent, bodyColor, name, racing);
+            if (craftedTank == null && racing) craftedTank = CreateCraftedTank(parent, bodyColor, name, false);
             if (craftedTank != null)
                 return craftedTank;
 
             return CreateMinimalFallback(parent, bodyColor, name);
         }
 
-        static CarVisual CreateCraftedTank(Transform parent, Color bodyColor, string name)
+        static CarVisual CreateCraftedTank(Transform parent, Color bodyColor, string name, bool racing)
         {
+            string model = racing ? "racetank" : "tank";
             bool hi = DriverVisualBuilder.NextRiderHi && LookSettings.Current != LookTier.Classic;
-            CraftedAsset asset = MachineKit.LoadMachine("tank", hi);
+            CraftedAsset asset = MachineKit.LoadMachine(model, hi);
             if (asset == null)
                 return null;
 
@@ -67,18 +71,18 @@ namespace CartoonRacer
 
             visual.Turret = turretNode;
             visual.RecoilBarrel = barrelNode;
-            visual.BarrelRecoilDist = CraftedBarrelRecoilDist;
+            visual.BarrelRecoilDist = racing ? RaceTankRecoilDist : CraftedBarrelRecoilDist;
 
             // TankGun spawns shells at visual.Barrel.position + visual.Barrel.forward * 2.4f.
-            // Anchor a child under the barrel node so shells emerge cleanly at the crafted muzzle (0, 1.56, 1.93).
+            // Anchor a child under the barrel node so shells emerge cleanly at the crafted muzzle.
             Transform barrelHost = barrelNode != null ? barrelNode : (turretNode != null ? turretNode : t);
             float anchorLocalZ = barrelNode != null
-                ? (CraftedBarrelMuzzleOffsetZ - TankGunShellForwardOffset)
+                ? ((racing ? RaceTankMuzzleOffsetZ : CraftedBarrelMuzzleOffsetZ) - TankGunShellForwardOffset)
                 : 0f;
             var muzzleAnchor = Build.Empty("BarrelMuzzleAnchor", barrelHost, new Vector3(0f, 0f, anchorLocalZ)).transform;
             visual.Barrel = muzzleAnchor;
 
-            MachineKit.BindVisualRenderers(visual, built, "tank", bodyColor, hi);
+            MachineKit.BindVisualRenderers(visual, built, model, bodyColor, hi);
             visual.CacheCraftedRestPose();
 
             // Commander stands waist-up in the turret hatch and turns with the turret.
@@ -88,13 +92,15 @@ namespace CartoonRacer
             Transform head;
             Transform[] arms;
             visual.Driver = DriverVisualBuilder.Create(
-                driverParent, DriverVisualBuilder.TankHatchHipsLocal, DriverStyle.For(bodyColor),
+                driverParent, racing ? DriverVisualBuilder.RaceTankHipsLocal : DriverVisualBuilder.TankHatchHipsLocal,
+                DriverStyle.For(bodyColor),
                 DriverPose.Helm, 0.88f, out head, out arms);
             visual.DriverHead = head;
             visual.DriverArms = arms;
             visual.Rider = visual.Driver != null ? visual.Driver.GetComponent<RiderRig>() : null;
             if (visual.Rider != null)
-                visual.Rider.Seat(DriverVisualBuilder.SeatForTank(driverParent));
+                visual.Rider.Seat(racing ? DriverVisualBuilder.SeatForRaceTank(driverParent)
+                                         : DriverVisualBuilder.SeatForTank(driverParent));
 
             return visual;
         }
@@ -134,6 +140,7 @@ namespace CartoonRacer
         public float Reload = 1.6f;
         public float Range = 90f;
         public float ShellSpeed = 62f;
+        public float TurretSpeed = 1f;        // the racing tank turns its turret faster
 
         const float AutoTurretTurnRate = 130f;
         const float AimTurretTurnRate = 300f;
@@ -338,7 +345,7 @@ namespace CartoonRacer
             }
 
             float desired = Mathf.Atan2(localDir.x, localDir.z) * Mathf.Rad2Deg;
-            _turretYaw = Mathf.MoveTowardsAngle(_turretYaw, desired, AimTurretTurnRate * dt);
+            _turretYaw = Mathf.MoveTowardsAngle(_turretYaw, desired, AimTurretTurnRate * TurretSpeed * dt);
             _car.Visual.Turret.localRotation = Quaternion.Euler(0f, _turretYaw, 0f);
             UpdateBarrelPitch(target, dt);
 
@@ -357,7 +364,7 @@ namespace CartoonRacer
                 desired = Mathf.Atan2(local.x, local.z) * Mathf.Rad2Deg;
                 desired = Mathf.Clamp(desired, -100f, 100f);
             }
-            _turretYaw = Mathf.MoveTowardsAngle(_turretYaw, desired, AutoTurretTurnRate * dt);
+            _turretYaw = Mathf.MoveTowardsAngle(_turretYaw, desired, AutoTurretTurnRate * TurretSpeed * dt);
             _car.Visual.Turret.localRotation = Quaternion.Euler(0f, _turretYaw, 0f);
             UpdateBarrelPitch(target, dt);
         }

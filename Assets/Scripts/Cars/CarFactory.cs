@@ -38,37 +38,34 @@ namespace CartoonRacer
                                        AIPersonality personality, Pose pose, Transform parent,
                                        VehicleType vehicle = VehicleType.Car, string riderId = null,
                                        int engineUpgrade = 0, int tyresUpgrade = 0,
-                                       int springsUpgrade = 0, int bodyUpgrade = 0)
+                                       int springsUpgrade = 0, int bodyUpgrade = 0,
+                                       MachineId? machine = null)
         {
             var go = new GameObject((isPlayer ? "PlayerCar_" : "AICar_") + displayName.Replace(" ", ""));
             if (parent != null) go.transform.SetParent(parent, false);
             go.transform.SetPositionAndRotation(pose.position, pose.rotation);
 
             Color color = Palette.BodyColor(colorIndex);
+            MachineId drives = machine.HasValue && Machines.Fits(machine.Value, vehicle)
+                ? machine.Value
+                : Machines.DefaultFor(vehicle, colorIndex);
 
-            DriverVisualBuilder.NextRiderId = string.IsNullOrEmpty(riderId)
-                ? (isPlayer ? RiderCatalog.Selected : RiderCatalog.RivalFor(colorIndex))
-                : riderId;
-            DriverVisualBuilder.NextRiderHi = isPlayer && LookSettings.Current != LookTier.Classic;
-            DriverVisualBuilder.NextVehicleType = vehicle;
-
-            CarArchetype archetype = CarArchetypes.ForIndex(colorIndex);
             CarVisual visual;
-            switch (vehicle)
+            try
             {
-                case VehicleType.Plane: visual = PlaneVisualBuilder.Create(go.transform, color); break;
-                case VehicleType.Boat: visual = BoatVisualBuilder.Create(go.transform, color); break;
-                case VehicleType.Bike: visual = BikeVisualBuilder.Create(go.transform, color); break;
-                case VehicleType.Speedboat: visual = SpeedboatVisualBuilder.Create(go.transform, color); break;
-                case VehicleType.Tank: visual = TankVisualBuilder.Create(go.transform, color); break;
-                default:
-                    visual = CarKitBuilder.Create(go.transform, color, archetype);
-                    break;
+                DriverVisualBuilder.NextRiderId = string.IsNullOrEmpty(riderId)
+                    ? (isPlayer ? RiderCatalog.Selected : RiderCatalog.RivalFor(colorIndex))
+                    : riderId;
+                DriverVisualBuilder.NextRiderHi = isPlayer && LookSettings.Current != LookTier.Classic;
+                DriverVisualBuilder.NextVehicleType = vehicle;
+                visual = MachineVisuals.Create(go.transform, color, vehicle, drives);
             }
-
-            DriverVisualBuilder.NextRiderId = null;
-            DriverVisualBuilder.NextRiderHi = true;
-            DriverVisualBuilder.NextVehicleType = null;
+            finally
+            {
+                DriverVisualBuilder.NextRiderId = null;
+                DriverVisualBuilder.NextRiderHi = true;
+                DriverVisualBuilder.NextVehicleType = null;
+            }
 
             if (visual != null)
             {
@@ -122,9 +119,14 @@ namespace CartoonRacer
 
             var car = go.AddComponent<CarController>();
             car.Visual = visual;
+            car.Machine = drives;
             car.ConfigureVehicle(vehicle);
             if (vehicle == VehicleType.Car)
-                car.TyreDriveFront = CarArchetypes.TyreDriveFrontFor(archetype);
+            {
+                // A rival that shows the new car still drives like the car of its paint.
+                car.TyreDriveFront = CarArchetypes.TyreDriveFrontFor(
+                    isPlayer ? Machines.ArchetypeOf(drives) : CarArchetypes.ForIndex(colorIndex));
+            }
             car.DisplayName = displayName;
             car.BodyColor = color;
             car.IsPlayer = isPlayer;
@@ -138,7 +140,8 @@ namespace CartoonRacer
             go.AddComponent<PowerUpUser>();
 
             // Tanks carry a main gun that works during the race, not just in the arena.
-            if (vehicle == VehicleType.Tank) go.AddComponent<TankGun>();
+            if (vehicle == VehicleType.Tank)
+                go.AddComponent<TankGun>().TurretSpeed = isPlayer ? Machines.Info(drives).TurretSpeed : 1f;
 
             bool autopilot = AutoShot.Active;
 #if UNITY_STANDALONE || UNITY_EDITOR

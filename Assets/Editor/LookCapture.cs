@@ -559,7 +559,8 @@ namespace CartoonRacerEditor
                         AIPersonality.Speedy,
                         Pose.identity,
                         root.transform,
-                        VehicleType.Car);
+                        VehicleType.Car,
+                        machine: arch == CarArchetype.Hypercar ? MachineId.Hypercar : (MachineId?)null);
 
                     var controller = carGo.GetComponent<CarController>();
                     if (controller != null)

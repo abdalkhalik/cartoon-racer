@@ -118,6 +118,7 @@ namespace CartoonRacer
             BuildGarageVehicleTabs();
             BuildGarageRiders();
             BuildGaragePaintBar();
+            BuildGarageVehiclePlate();
             BuildGarageUpgrades();
 
             _garageSlide.Clear();
@@ -128,7 +129,9 @@ namespace CartoonRacer
             _garageSlide.Add(_garageRidersRt, new Vector2(-140f, 0f));
             _garageSlide.Add(_garageRiderNameRt, new Vector2(-100f, 0f));
             _garageSlide.Add(_garagePaintBarRt, new Vector2(0f, -120f));
+            _garageSlide.Add(_vehiclePlateRt, new Vector2(0f, -120f));
             _garageSlide.Add(_garageUpgradesRt, new Vector2(150f, 0f));
+            _garageSlide.Add(_garageUpgCaptionRt, new Vector2(150f, 0f));
         }
 
         void BuildGarageVehicleTabs()
@@ -247,7 +250,7 @@ namespace CartoonRacer
         void BuildGaragePaintBar()
         {
             int count = Palette.CarBody.Length;
-            _garagePaintBarRt = UiKit.Box("PaintBar", _garageRoot, new Vector2(0.5f, 0f), 0f, 24f, 560f, 102f);
+            _garagePaintBarRt = UiKit.Box("PaintBar", _garageRoot, new Vector2(0.5f, 0f), 0f, GarageBarY, 560f, GarageBarH);
             UiKit.Plate(_garagePaintBarRt, UiKit.White, 22f, true);
             var body = _garagePaintBarRt.Find("Body") as RectTransform;
 
@@ -358,6 +361,7 @@ namespace CartoonRacer
             int next = ResolveNextRaceLevel();
             if (Levels.All != null && next >= 0 && next < Levels.All.Length)
                 _garageFamily = Upgrades.FamilyOf(Levels.All[next].Vehicle);
+            ShowPickedGarageVehicle();
 
             _coinAnimActive = false;
             _coinAnimLastShown = Wallet.Points;
@@ -408,8 +412,8 @@ namespace CartoonRacer
 
             // Right upgrade cards column: text + pips end cleanly before the right-hand coin button.
             float cardGap = 12f;
-            float cardH = Mathf.Clamp(Mathf.Floor((height - 138f - 3f * cardGap) / 4f), 124f, 136f);
-            _garageUpgradesRt.anchoredPosition = new Vector2(-margin, -112f);
+            float cardH = Mathf.Clamp(Mathf.Floor((height - 144f - 3f * cardGap) / 4f), 124f, 136f);
+            _garageUpgradesRt.anchoredPosition = new Vector2(-margin, -118f);
             _garageUpgradesRt.sizeDelta = new Vector2(upgW, 4f * cardH + 3f * cardGap);
             float textColW = Mathf.Max(184f, upgW - 18f - 156f);
             float pipGap = 8f;
@@ -444,8 +448,9 @@ namespace CartoonRacer
             float freeW = Mathf.Max(320f, freeRight - freeLeft);
             float barW = Mathf.Min(580f, freeW - 12f);
             float barCenterOffset = ((freeLeft + freeRight) * 0.5f) - (width * 0.5f);
-            _garagePaintBarRt.sizeDelta = new Vector2(barW, 100f);
-            _garagePaintBarRt.anchoredPosition = new Vector2(barCenterOffset, 24f);
+            _garagePaintBarRt.sizeDelta = new Vector2(barW, GarageBarH);
+            _garagePaintBarRt.anchoredPosition = new Vector2(barCenterOffset, GarageBarY);
+            LayoutGarageVehiclePlate(barW, barCenterOffset, margin, upgW);
 
             LayoutGaragePaintSwatches(barW);
 
@@ -510,7 +515,9 @@ namespace CartoonRacer
         {
             if (_garageFamily == family) return;
             _garageFamily = family;
+            ShowPickedGarageVehicle();
             RefreshGarageTabs();
+            RefreshGarageVehicle();
             RefreshGarageUpgrades();
             ShowStage(GarageStage.Scene.Garage, RepresentativeVehicle(_garageFamily));
         }
@@ -559,7 +566,7 @@ namespace CartoonRacer
 
             SavePaintIndex(index);
             UiKit.Pop(_garagePaintRts[index], 0.12f);
-            RefreshGaragePaints();
+            RefreshGarageCoinsLeft();
             LayoutGaragePaintSwatches(_garagePaintBarRt.sizeDelta.x);
             ShowStage(GarageStage.Scene.Garage, RepresentativeVehicle(_garageFamily));
         }
@@ -585,7 +592,7 @@ namespace CartoonRacer
             AudioManager.Play(SfxId.Coin);
             StartCoinCountDown(have, Wallet.Points);
             ClearGarageNote();
-            RefreshGarageUpgrades();
+            RefreshGarageCoinsLeft();
 
             // Pop the newly filled bar pip and preview the live upgrade part on the 3D machine.
             if (newStep >= 1 && newStep <= Upgrades.MaxStep)
@@ -608,10 +615,12 @@ namespace CartoonRacer
                 return;
             }
 
-            _coinAnimFrom = fromCoins;
+            // Bought twice in a row: go on from the number that is on the screen.
+            int from = _coinAnimActive && _coinAnimLastShown >= 0 ? _coinAnimLastShown : fromCoins;
+            _coinAnimFrom = from;
             _coinAnimTo = toCoins;
             _coinAnimElapsed = 0f;
-            _coinAnimLastShown = fromCoins;
+            _coinAnimLastShown = from;
             _coinAnimActive = true;
             if (_garageCoinsPillRt != null) UiKit.Pop(_garageCoinsPillRt, 0.10f);
         }
@@ -647,6 +656,7 @@ namespace CartoonRacer
             RefreshGarageTabs();
             RefreshGarageRiders();
             RefreshGaragePaints();
+            RefreshGarageVehicle();
             RefreshGarageUpgrades();
         }
 

@@ -157,7 +157,7 @@ namespace CartoonRacer
         Scene _scene;
         VehicleType _vehicle;
         int _paintIndex;
-        CarArchetype _builtArchetype;
+        MachineId _machine;
         string _riderId;
         int _engine;
         int _tyres;
@@ -206,6 +206,7 @@ namespace CartoonRacer
         float _planeMainWheelZ = 0.65f;
         Vector3 _riderLocalPos = new Vector3(-2.10f, 0f, 0.65f);
         float _framedAspect = -1f;
+        float _framedSafeBottom = -1f;
         Matrix4x4 _cameraProjection = Matrix4x4.identity;
         bool _hasProjection;
         readonly Vector3[] _riderFitPoints = new Vector3[8];
@@ -352,10 +353,10 @@ namespace CartoonRacer
 
         /// <summary>
         /// Displays the stage behind the menu or garage. Calling again while visible only
-        /// rebuilds the pieces that actually changed (scene, vehicle, paint/archetype, rider,
+        /// rebuilds the pieces that actually changed (scene, vehicle, paint, rider,
         /// upgrades or look tier).
         /// </summary>
-        public void Show(Scene scene, VehicleType vehicle, int paintIndex, string riderId,
+        public void Show(Scene scene, VehicleType vehicle, MachineId machine, int paintIndex, string riderId,
                          int engine, int tyres, int springs, int body)
         {
             RealLook.BeginMenu();
@@ -367,16 +368,12 @@ namespace CartoonRacer
             int bod = Mathf.Clamp(body, 0, 3);
             LookTier tier = LookSettings.Current;
             bool realActive = RealLook.Active;
-            CarArchetype archetype = CarArchetypes.ForIndex(paintIndex);
 
             bool wasVisible = IsVisible && _hasState && _stageRoot != null;
             bool tierChanged = !wasVisible || tier != _builtTier || realActive != _builtReal;
             bool sceneChanged = !wasVisible || scene != _scene || tierChanged;
             bool vehicleChanged = !wasVisible || vehicle != _vehicle || tierChanged;
-            bool archetypeChanged = !vehicleChanged
-                                 && vehicle == VehicleType.Car
-                                 && archetype != _builtArchetype;
-            bool machineNeedsRebuild = vehicleChanged || archetypeChanged;
+            bool machineNeedsRebuild = vehicleChanged || machine != _machine;
             bool paintChanged = !wasVisible || paintIndex != _paintIndex;
             bool upgradesChanged = !wasVisible || eng != _engine || tyr != _tyres || spr != _springs || bod != _body;
             bool riderChanged = !wasVisible || tierChanged || !string.Equals(normRider, _riderId, StringComparison.Ordinal);
@@ -404,7 +401,7 @@ namespace CartoonRacer
             _scene = scene;
             _vehicle = vehicle;
             _paintIndex = paintIndex;
-            _builtArchetype = archetype;
+            _machine = machine;
             _riderId = normRider;
             _engine = eng;
             _tyres = tyr;
@@ -428,7 +425,7 @@ namespace CartoonRacer
             if (machineNeedsRebuild)
             {
                 FinishBounceImmediately();
-                RebuildMachine(vehicle, paintIndex, archetype, eng, tyr, spr, bod, tier);
+                RebuildMachine(vehicle, paintIndex, machine, eng, tyr, spr, bod, tier);
                 ResetTurntablePose();
                 boundsChanged = true;
             }
@@ -612,7 +609,7 @@ namespace CartoonRacer
                 RealLook.BeginMenu();
                 if (LookSettings.Current != _builtTier || RealLook.Active != _builtReal)
                 {
-                    Show(_scene, _vehicle, _paintIndex, _riderId, _engine, _tyres, _springs, _body);
+                    Show(_scene, _vehicle, _machine, _paintIndex, _riderId, _engine, _tyres, _springs, _body);
                     return;
                 }
                 bool envDrifted = _builtReal && _scene == Scene.Menu
@@ -645,6 +642,7 @@ namespace CartoonRacer
 
             Scene savedScene = _scene;
             VehicleType savedVehicle = _vehicle;
+            MachineId savedMachine = _machine;
             int savedPaint = _paintIndex;
             string savedRider = _riderId;
             int savedEng = _engine;
@@ -657,7 +655,7 @@ namespace CartoonRacer
             if (applyWorldLook != null) applyWorldLook();
             RealLook.BeginMenu();
 
-            Show(savedScene, savedVehicle, savedPaint, savedRider, savedEng, savedTyr, savedSpr, savedBod);
+            Show(savedScene, savedVehicle, savedMachine, savedPaint, savedRider, savedEng, savedTyr, savedSpr, savedBod);
             _turntableYaw = savedYaw;
             if (_turntableRoot != null)
                 _turntableRoot.localRotation = Quaternion.Euler(0f, _turntableYaw, 0f);
@@ -1621,7 +1619,7 @@ namespace CartoonRacer
         //  MACHINE, EXACT WHEEL/STAND GROUNDING, TRAILER & UPGRADES
         // ================================================================================
 
-        void RebuildMachine(VehicleType vehicle, int paintIndex, CarArchetype archetype,
+        void RebuildMachine(VehicleType vehicle, int paintIndex, MachineId machine,
                             int engine, int tyres, int springs, int body, LookTier tier)
         {
             if (_machineHolder != null)
@@ -1659,27 +1657,8 @@ namespace CartoonRacer
                 DriverVisualBuilder.NextRiderHi = tier != LookTier.Classic;
                 DriverVisualBuilder.NextVehicleType = vehicle;
 
-                switch (vehicle)
-                {
-                    case VehicleType.Plane:
-                        _machineVisual = PlaneVisualBuilder.Create(_machineHolder.transform, paint);
-                        break;
-                    case VehicleType.Boat:
-                        _machineVisual = BoatVisualBuilder.Create(_machineHolder.transform, paint);
-                        break;
-                    case VehicleType.Bike:
-                        _machineVisual = BikeVisualBuilder.Create(_machineHolder.transform, paint);
-                        break;
-                    case VehicleType.Speedboat:
-                        _machineVisual = SpeedboatVisualBuilder.Create(_machineHolder.transform, paint);
-                        break;
-                    case VehicleType.Tank:
-                        _machineVisual = TankVisualBuilder.Create(_machineHolder.transform, paint);
-                        break;
-                    default:
-                        _machineVisual = CarKitBuilder.Create(_machineHolder.transform, paint, archetype);
-                        break;
-                }
+                _machineVisual = MachineVisuals.Create(_machineHolder.transform, paint, vehicle, machine);
+                if (_machineVisual != null) _machineVisual.ShowLandingGear(true);
             }
             finally
             {
@@ -1797,6 +1776,7 @@ namespace CartoonRacer
             float cx = rawBounds.center.x;
             float cz = rawBounds.center.z;
 
+            bool foils = _machineVisual != null && _machineVisual.Foils;
             float yOffset;
             if (vehicle == VehicleType.Car || vehicle == VehicleType.Bike || vehicle == VehicleType.Tank)
             {
@@ -1818,6 +1798,11 @@ namespace CartoonRacer
             {
                 // Landing gear wheels rest directly on y = 0 (excluding propeller blades).
                 yOffset = -rawBounds.min.y;
+            }
+            else if (foils)
+            {
+                // The hydrofoil stands higher on its trailer: its wings hang free over the rails.
+                yOffset = FoilGroundClearance - rawBounds.min.y;
             }
             else
             {
@@ -1842,9 +1827,9 @@ namespace CartoonRacer
                 rawBounds.size);
 
             if (vehicle.IsWater())
-                BuildBoatTrailerAndStands(centeredMachine);
+                BuildBoatTrailerAndStands(centeredMachine, foils);
             else if (vehicle == VehicleType.Plane)
-                BuildPlaneStandAndChocks(centeredMachine);
+                BuildPlaneStandAndChocks(centeredMachine, StandsOnThreeWheels);
             else if (vehicle == VehicleType.Bike)
                 BuildBikePaddockStand(centeredMachine);
 
@@ -2064,6 +2049,9 @@ namespace CartoonRacer
             return bestY < float.MaxValue ? bestY : fallbackY;
         }
 
+        const float FoilGroundClearance = 0.30f;   // m: under the wings of the hydrofoil
+        const float FoilHullWidth = 1.60f;         // m: its hull, without the wings
+
         void BuildBikePaddockStand(Bounds bikeBounds)
         {
             // Locate rear wheel hub in turntable space so the rear paddock stand cradles the axle.
@@ -2114,10 +2102,10 @@ namespace CartoonRacer
             ConfigureRenderersForTier(_standRoot, _builtTier);
         }
 
-        void BuildBoatTrailerAndStands(Bounds boatBounds)
+        void BuildBoatTrailerAndStands(Bounds boatBounds, bool foils)
         {
             float length = Mathf.Clamp(boatBounds.size.z, 3.2f, 5.6f);
-            float width = Mathf.Clamp(boatBounds.size.x, 1.3f, 2.2f);
+            float width = foils ? FoilHullWidth : Mathf.Clamp(boatBounds.size.x, 1.3f, 2.2f);
 
             const float frameY = 0.20f;
             float halfRailX = width * 0.36f;
@@ -2132,8 +2120,8 @@ namespace CartoonRacer
             float rearKeelY = ComputeOpaqueMinYInZBand(
                 _machineHolder.transform, _turntableRoot,
                 rearBunkZ - 0.35f, rearBunkZ + 0.35f, 0.36f);
-            frontKeelY = Mathf.Clamp(frontKeelY, 0.30f, 0.68f);
-            rearKeelY = Mathf.Clamp(rearKeelY, 0.28f, 0.62f);
+            frontKeelY = Mathf.Clamp(frontKeelY, 0.30f, foils ? 1.40f : 0.68f);
+            rearKeelY = Mathf.Clamp(rearKeelY, 0.28f, foils ? 1.40f : 0.62f);
 
             Color steel = new Color(0.24f, 0.28f, 0.36f);
             Color padCol = new Color(0.14f, 0.24f, 0.44f);
@@ -2154,7 +2142,7 @@ namespace CartoonRacer
 
             // Axle + two small rubber trailer wheels sitting flush on y = 0.
             const float wheelR = 0.20f;
-            float axleZ = -length * 0.05f;
+            float axleZ = -length * (foils ? 0.14f : 0.05f);   // behind the front wing of the hydrofoil
             float wheelX = halfRailX + 0.18f;
             mb.AddCylinder(new Vector3(0f, wheelR, axleZ), 0.035f, wheelX * 2f, new Vector3(0f, 0f, 90f), 10, steel, 0.45f, 0.45f, 1f);
 
@@ -2193,7 +2181,10 @@ namespace CartoonRacer
             mb.AddBox(new Vector3( postX * 0.88f, topY + 0.05f, z), new Vector3(bunkW, 0.11f, 0.28f), new Vector3(0f, 0f,  22f), padCol, 0.18f, 0f, 1f);
         }
 
-        void BuildPlaneStandAndChocks(Bounds planeBounds)
+        /// <summary>The jet stands on its own three wheels; the stunt plane needs a jack under its tail.</summary>
+        bool StandsOnThreeWheels { get { return _machineVisual != null && _machineVisual.LandingGear != null; } }
+
+        void BuildPlaneStandAndChocks(Bounds planeBounds, bool threeWheels)
         {
             float length = Mathf.Clamp(planeBounds.size.z, 3.6f, 5.8f);
             float tailJackZ = -length * 0.34f;
@@ -2212,22 +2203,25 @@ namespace CartoonRacer
 
             var mb = new CraftedMeshBuilder(460);
 
-            mb.AddBox(new Vector3(0f, 0.035f, tailJackZ), new Vector3(0.76f, 0.07f, 0.12f), Vector3.zero, steel, 0.45f, 0.45f, 1f);
-            mb.AddBox(new Vector3(0f, 0.035f, tailJackZ), new Vector3(0.12f, 0.07f, 0.68f), Vector3.zero, steel, 0.45f, 0.45f, 1f);
-
-            float sleeveH = jackHeight * 0.60f;
-            mb.AddCylinder(new Vector3(0f, sleeveH * 0.5f + 0.04f, tailJackZ), 0.07f, sleeveH, Vector3.zero, 12, safetyYellow, 0.42f, 0.10f, 1f);
-            mb.AddCylinder(new Vector3(0f, jackHeight * 0.5f, tailJackZ), 0.0425f, jackHeight, Vector3.zero, 10, chrome, 0.82f, 0.72f, 1f);
-
-            for (int side = -1; side <= 1; side += 2)
+            if (!threeWheels)
             {
-                mb.AddBox(new Vector3(side * 0.18f, sleeveH * 0.42f, tailJackZ),
-                    new Vector3(0.06f, sleeveH * 0.88f, 0.06f), new Vector3(0f, 0f, side * 26f), steel, 0.45f, 0.45f, 1f);
-            }
+                mb.AddBox(new Vector3(0f, 0.035f, tailJackZ), new Vector3(0.76f, 0.07f, 0.12f), Vector3.zero, steel, 0.45f, 0.45f, 1f);
+                mb.AddBox(new Vector3(0f, 0.035f, tailJackZ), new Vector3(0.12f, 0.07f, 0.68f), Vector3.zero, steel, 0.45f, 0.45f, 1f);
 
-            mb.AddBox(new Vector3(0f, jackHeight, tailJackZ), new Vector3(0.32f, 0.07f, 0.24f), Vector3.zero, padCol, 0.16f, 0f, 1f);
-            mb.AddBox(new Vector3(-0.16f, jackHeight + 0.06f, tailJackZ), new Vector3(0.20f, 0.07f, 0.24f), new Vector3(0f, 0f, -32f), padCol, 0.16f, 0f, 1f);
-            mb.AddBox(new Vector3( 0.16f, jackHeight + 0.06f, tailJackZ), new Vector3(0.20f, 0.07f, 0.24f), new Vector3(0f, 0f,  32f), padCol, 0.16f, 0f, 1f);
+                float sleeveH = jackHeight * 0.60f;
+                mb.AddCylinder(new Vector3(0f, sleeveH * 0.5f + 0.04f, tailJackZ), 0.07f, sleeveH, Vector3.zero, 12, safetyYellow, 0.42f, 0.10f, 1f);
+                mb.AddCylinder(new Vector3(0f, jackHeight * 0.5f, tailJackZ), 0.0425f, jackHeight, Vector3.zero, 10, chrome, 0.82f, 0.72f, 1f);
+
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    mb.AddBox(new Vector3(side * 0.18f, sleeveH * 0.42f, tailJackZ),
+                        new Vector3(0.06f, sleeveH * 0.88f, 0.06f), new Vector3(0f, 0f, side * 26f), steel, 0.45f, 0.45f, 1f);
+                }
+
+                mb.AddBox(new Vector3(0f, jackHeight, tailJackZ), new Vector3(0.32f, 0.07f, 0.24f), Vector3.zero, padCol, 0.16f, 0f, 1f);
+                mb.AddBox(new Vector3(-0.16f, jackHeight + 0.06f, tailJackZ), new Vector3(0.20f, 0.07f, 0.24f), new Vector3(0f, 0f, -32f), padCol, 0.16f, 0f, 1f);
+                mb.AddBox(new Vector3( 0.16f, jackHeight + 0.06f, tailJackZ), new Vector3(0.20f, 0.07f, 0.24f), new Vector3(0f, 0f,  32f), padCol, 0.16f, 0f, 1f);
+            }
 
             // Yellow rubber wheel chocks flush on y = 0 hugging the measured main landing gear tyres.
             MeasurePlaneMainWheelXZ(_machineHolder.transform, _turntableRoot, planeBounds, out _planeMainWheelX, out _planeMainWheelZ);
@@ -2295,7 +2289,7 @@ namespace CartoonRacer
                         Mathf.Max(1.50f, b.size.x * 0.34f), b.size.z * 0.94f, 0.56f);
                     AddBlobQuad(verts, norms, uvs, cols, tris, -_planeMainWheelX, contactY, _planeMainWheelZ, 0.72f, 0.96f, 1.00f);
                     AddBlobQuad(verts, norms, uvs, cols, tris,  _planeMainWheelX, contactY, _planeMainWheelZ, 0.72f, 0.96f, 1.00f);
-                    AddBlobQuad(verts, norms, uvs, cols, tris, 0f, contactY, -len * 0.34f, 0.95f, 0.90f, 0.92f);
+                    AddBlobQuad(verts, norms, uvs, cols, tris, 0f, contactY, StandsOnThreeWheels ? len * 0.26f : -len * 0.34f, 0.95f, 0.90f, 0.92f);
                     break;
                 }
 
@@ -2303,11 +2297,12 @@ namespace CartoonRacer
                 case VehicleType.Speedboat:
                 {
                     float len = Mathf.Clamp(centeredMachine.size.z, 3.2f, 5.6f);
-                    float w = Mathf.Clamp(centeredMachine.size.x, 1.3f, 2.2f);
+                    bool foils = _machineVisual != null && _machineVisual.Foils;
+                    float w = foils ? FoilHullWidth : Mathf.Clamp(centeredMachine.size.x, 1.3f, 2.2f);
                     float halfRailX = w * 0.36f;
                     float railLen = len * 0.68f;
                     float rearBunkZ = -len * 0.24f;
-                    float axleZ = -len * 0.05f;
+                    float axleZ = -len * (foils ? 0.14f : 0.05f);
                     float wheelX = halfRailX + 0.18f;
                     float jockeyZ = railLen * 0.5f + 0.38f;
                     AddBlobQuad(verts, norms, uvs, cols, tris, b.center.x, bodyY, b.center.z,
@@ -2994,6 +2989,16 @@ namespace CartoonRacer
             return _turntableRoot.TransformPoint(local);
         }
 
+        /// <summary>A new vehicle was bought: sparks fly over it and the rider cheers.</summary>
+        public void Cheer()
+        {
+            if (!IsVisible || _turntableRoot == null) return;
+            Bounds b = _machineLocalBounds;
+            EmitUpgradeSparks(_turntableRoot.TransformPoint(new Vector3(b.center.x, b.max.y, b.center.z)));
+            _gesture = RiderGesture.FistPump;
+            _gestureTimer = 0f;
+        }
+
         void UpdateUpgradeBounce(float dt)
         {
             if (!_bounceActive) return;
@@ -3261,7 +3266,7 @@ namespace CartoonRacer
             if (_cameraBound && _boundCamera != null)
             {
                 float curAspect = ResolveCameraAspect(_boundCamera);
-                if (Mathf.Abs(curAspect - _framedAspect) > 0.004f)
+                if (Mathf.Abs(curAspect - _framedAspect) > 0.004f || Mathf.Abs(SafeBottom() - _framedSafeBottom) > 0.002f)
                 {
                     ComputeFraming(curAspect);
                     ApplyCameraPoseToBound();
@@ -3665,10 +3670,18 @@ namespace CartoonRacer
             uMax = Mathf.Clamp((cardsLeft - 32f) / canvasW, 0.560f, 0.720f);
         }
 
+        /// <summary>Height of the strip at the lower edge that belongs to the phone (home bar), as a part of the screen.</summary>
+        static float SafeBottom()
+        {
+            float h = UnityEngine.Screen.height;
+            return h > 0f ? Mathf.Clamp(UnityEngine.Screen.safeArea.yMin / h, 0f, 0.12f) : 0f;
+        }
+
         void ComputeFraming(float aspect)
         {
             float safeAspect = Mathf.Clamp(aspect, 0.8f, 3.0f);
             _framedAspect = safeAspect;
+            _framedSafeBottom = SafeBottom();
 
             bool isMenu = _scene == Scene.Menu;
             bool hasRider = _riderRoot != null;
@@ -3689,10 +3702,14 @@ namespace CartoonRacer
             float maxCombinedW = (uMax - uMin) * 2f;
             float maxMachineW = isMenu ? Mathf.Min(maxCombinedW, 0.455f * 2f) : maxCombinedW;
 
-            float vWheelTarget = isMenu ? 0.340f : 0.220f;
+            // The garage stands above its paint bar and vehicle plate (same canvas as in ComputeUiSafeCorridorX).
+            float canvasH = safeAspect >= (16f / 9f) ? 720f : (1280f / safeAspect);
+            // The plates stand on the lower edge of the safe area (home bar of an iPhone).
+            float plates = _framedSafeBottom + MenuScreens.GarageBottomUi / canvasH;
+            float vWheelTarget = isMenu ? 0.340f : plates + 0.045f;
             float vRiderHeadMax = isMenu ? 0.940f : 0.880f;
             float vMachineTopMax = isMenu ? 0.885f : 0.875f;
-            float vBottomMin = isMenu ? 0.275f : 0.195f;
+            float vBottomMin = isMenu ? 0.275f : plates + 0.020f;
 
             float ndcMinX = 2f * uMin - 1f;
             float ndcMaxX = 2f * uMax - 1f;
@@ -3782,7 +3799,7 @@ namespace CartoonRacer
                     : 0.5f * (minShiftX + maxShiftX);
             }
 
-            // Vertical lens shift: pin wheel floor contact to 78% (Garage) or 66% (Menu) from top,
+            // Vertical lens shift: pin wheel floor contact just above the plates (Garage) or to 66% (Menu) from top,
             // clamped so head/roof never clips top UI and feet/wheels never drop behind bottom UI.
             float shiftY = ndcWheelY - pyWheelAnchor;
             float maxShiftY = hasRider

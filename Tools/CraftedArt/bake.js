@@ -3,12 +3,12 @@ const segD = (p, [a, b]) => { const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
 const swap = (n) => (n.endsWith('R') ? n.slice(0, -1) + 'L' : n);
 const mir = (p) => [-p[0], p[1], p[2]];
 // Turns part descriptions into vertex buffers. detail 1 = hi, about 0.33 = lo. Skinned models group by section, machines by node.
-export function bake(model, detail = 1) {
+export function bake(model, detail = 1, only = null) {
   const names = model.nodes.map((n) => n.name), out = {}, lo = detail < 1, solid = model.parts.filter((p) => p.f && !p.noAO && !['vest', 'scarf', 'flycap'].includes(p.sec) && !p.mat.glass);
   const occl = (p, n, sec) => { let o = 0; const L = solid.filter((q) => { const m = 0.12; return (model.rigid || q.sec === sec || q.sec === 'body' || q.sec === 'face') && !(sec === 'body' && q.sec === 'helmet') && p[1] > q.lo[1] - m && p[1] < q.hi[1] + m && p[2] > q.lo[2] - m && p[2] < q.hi[2] + m && (q.mirror ? Math.abs(p[0]) : p[0]) < q.hi[0] + m && (q.mirror ? Math.abs(p[0]) : p[0]) > q.lo[0] - m; }); for (const [t, w] of [[0.012, 1], [0.03, 0.7], [0.065, 0.45], [0.12, 0.25]]) { const x = p[0] + n[0] * t, y = p[1] + n[1] * t, z = p[2] + n[2] * t; let d = t; for (const q of L) { const e = q.f(q.mirror ? Math.abs(x) : x, y, z); if (e < d) d = e; } o += w * clamp((t - d) / t); } return clamp(1 - o * 0.52, 0.28, 1); };
   const stats = {};
-  for (const q of model.parts) {
-    if (lo && q.hiOnly) continue; const sec = q.node ?? q.sec, key = sec + (q.mat?.glass ? '_glass' : ''), S = (out[key] ??= { name: sec, glass: q.mat?.glass ? 1 : 0, pos: [], nor: [], col: [], ext: [], ...(model.rigid ? { node: names.indexOf(sec) } : { bi: [], bw: [] }), idx: [] });
+  for (const [qi, q] of model.parts.entries()) {
+    if ((lo && q.hiOnly) || (only && !only.includes(qi))) continue; const sec = q.node ?? q.sec, key = sec + (q.mat?.glass ? '_glass' : ''), S = (out[key] ??= { name: sec, glass: q.mat?.glass ? 1 : 0, pos: [], nor: [], col: [], ext: [], ...(model.rigid ? { node: names.indexOf(sec) } : { bi: [], bw: [] }), idx: [] });
     if (q.eye) { eye(S, q, names, detail); continue; }
     const regs = q.regions ?? [], mats = [q.mat, ...regs.map((g) => g.m)], reg = (p) => { let r = 0; regs.forEach((g, i) => { if (g.g(...p) > 0) r = i + 1; }); return r; }; let d;
     if (q.raw) { const g = lo && q.rawLo ? q.rawLo : q.raw; d = { P: g.P, F: g.F, R: g.F.map((t) => (regs.length ? reg([0, 1, 2].map((i) => (g.P[t[0]][i] + g.P[t[1]][i] + g.P[t[2]][i]) / 3)) : 0)), N: g.N }; }
@@ -18,6 +18,11 @@ export function bake(model, detail = 1) {
       if (S.bi) { let w = bones.map((b) => [names.indexOf(b), 1 / (segD(p, model.seg[b]) + 0.012) ** (q.sharp ?? 4.5)]).sort((a, b) => b[1] - a[1]).slice(0, 4); const T = w.reduce((a, b) => a + b[1], 0); w = w.map(([b, x]) => [b, Math.round((x / T) * 255)]); w[0][1] += 255 - w.reduce((a, b) => a + b[1], 0); while (w.length < 4) w.push([0, 0]); S.bi.push(...w.map((x) => x[0])); S.bw.push(...w.map((x) => x[1])); } seen.set(k, id); return id; }); if (side < 0) S.idx.push(v[0], v[2], v[1]); else S.idx.push(...v); }); }
   }
   return { nodes: model.nodes, sections: Object.values(out), stats };
+}
+// joins bakes of the same model made with different part lists
+export function merge(list) {
+  const out = {}, stats = {}; for (const b of list) { for (const [k, v] of Object.entries(b.stats)) stats[k] = (stats[k] ?? 0) + v; for (const s of b.sections) { const o = (out[s.name + s.glass] ??= { ...s, pos: [], nor: [], col: [], ext: [], ...(s.bi ? { bi: [], bw: [] } : {}), idx: [] }), n = o.pos.length / 3; for (const k of ['pos', 'nor', 'col', 'ext', 'bi', 'bw']) if (s[k]) for (const v of s[k]) o[k].push(v); for (const i of s.idx) o.idx.push(i + n); } }
+  return { nodes: list[0].nodes, sections: Object.values(out), stats };
 }
 const hx = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 function eye(S, q, names, detail) { // rings round the forward axis: pupil, iris, white; then a small highlight

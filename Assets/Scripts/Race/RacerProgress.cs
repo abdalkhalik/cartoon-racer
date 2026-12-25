@@ -27,6 +27,27 @@ namespace CartoonRacer
         public float OutOfBoundsTime;
         public bool WarnedOutOfBounds;
 
+        /// <summary>
+        /// The waypoint this racer was at in the last physics step, followed along the road by
+        /// <see cref="RaceManager.FollowRoad"/>. -1 while no race runs.
+        /// </summary>
+        public int RoadIndex = -1;
+
+        /// <summary>
+        /// Waypoints both ways from the last place in which a racer is looked for: a plane that crosses the inside
+        /// of a bend comes out this much further on.
+        /// </summary>
+        public const int Reach = 40;
+
+        /// <summary>
+        /// The waypoint this racer is at now. While a race runs they are looked for round their last place, so another
+        /// part of the course that happens to be nearer is never taken for it.
+        /// </summary>
+        public int PlaceOn(WaypointTrack road)
+        {
+            return road.NearestIndex(transform.position, RoadIndex, Reach);
+        }
+
         public CarController Car { get; private set; }
 
         void Awake()
@@ -50,6 +71,7 @@ namespace CartoonRacer
             StallAnchor = transform.position;
             OutOfBoundsTime = 0f;
             WarnedOutOfBounds = false;
+            RoadIndex = -1;
         }
     }
 }

@@ -1153,6 +1153,7 @@ namespace CartoonRacer
                     s.Car.SetSafePoint(pos, rot);
                     s.Ai.Bind(wp, playerCar.transform);
                     SyncRivalCheckpoints(s.Progress, rm.PlayerProgress, director.Track, pos, fwd);
+                    s.Progress.RoadIndex = targetWp;
                     s.Progress.StalledTime = 0f;
                     s.Progress.StallAnchor = pos;
                     s.Progress.OutOfBoundsTime = 0f;
@@ -1344,7 +1345,8 @@ namespace CartoonRacer
             float lookAhead = 2.2f + speedFactor * 3.5f;
             float frontBlend = Mathf.InverseLerp(110f, 165f, Mathf.Abs(Mathf.DeltaAngle(0f, curAngle)));
             lookAhead = Mathf.Lerp(lookAhead, 0.8f, frontBlend);
-            Vector3 desiredLook = target.position + Vector3.up * 1.15f + flatFwd * lookAhead;
+            float lift = car.Visual != null ? car.Visual.FoilLift : 0f;
+            Vector3 desiredLook = target.position + Vector3.up * (1.15f + lift) + flatFwd * lookAhead;
 
             if (snap || !_promoCamInitialized || dt <= 0f)
             {

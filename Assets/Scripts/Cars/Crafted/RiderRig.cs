@@ -55,6 +55,7 @@ namespace CartoonRacer
         const float FootAnkleAboveSole = 0.088f;   // sole at ball of foot -> ankle +Y (before scale)
         const float FootAnkleBehindBall = 0.10f;   // sole at ball of foot -> ankle -Z (before scale)
         const float MaxReachFraction = 0.995f;
+        const float MaxPullDeg = 32f;   // how far the arms may pull the upper body back to the grips
         const float TumbleTotalDuration = 1.60f;
         const float TumbleHopDuration = 0.45f;
         const float TumbleHopStart = TumbleTotalDuration - TumbleHopDuration;
@@ -964,6 +965,10 @@ namespace CartoonRacer
                 _bones[_clavR].localRotation = Quaternion.Euler(clavSlump - celebrateBlend * 10f, 0f,
                     -clavBreath + clavSlump * 0.6f + celebrateBlend * 22f);
 
+            // Nobody lets go of the bars: an upper body that hangs too far off comes back until both hands reach.
+            if (_hasSeat && _seat.UseArmIK)
+                PullTorsoIntoReach(space, rigScale, 1f - Mathf.SmoothStep(0f, 1f, celebrateBlend * 4f));
+
             // 3. LOOK (neck + head, with horizon leveling on bikes/planes) -------------------
             ApplyLook(space, headYaw, headPitch, headRoll, horizonLevelWeight);
 
@@ -1565,6 +1570,68 @@ namespace CartoonRacer
             if (_neck >= 0)
                 _bones[_neck].rotation = Quaternion.Slerp(chestRot, desiredHead, 0.50f);
             _bones[_head].rotation = desiredHead;
+        }
+
+        /// <summary>
+        /// Turns the upper body about the waist, by as little as it takes, until both arms are long enough.
+        /// Both arms pull at the same time, each by what it is short of: two equally short arms bend the body
+        /// forward and do not twist it. <paramref name="rightHold"/> goes to 0 while the right hand leaves its grip.
+        /// </summary>
+        void PullTorsoIntoReach(Transform space, float rigScale, float rightHold)
+        {
+            int waist = _spine >= 0 ? _spine : _chest;
+            if (waist < 0) return;
+
+            Vector3 gripL, gripR;
+            Quaternion rotL, rotR;
+            ResolveTarget(_seat.HandLeftTarget, _seat.HandLeftPos, _seat.HandLeftRot, space, out gripL, out rotL);
+            ResolveTarget(_seat.HandRightTarget, _seat.HandRightPos, _seat.HandRightRot, space, out gripR, out rotR);
+
+            Transform pivot = _bones[waist];
+            float left = MaxPullDeg, letGo = 0f;
+            for (int i = 0; i < 8 && left > 0.05f; i++)
+            {
+                Vector3 shoulderL, dirL, shoulderR = Vector3.zero, dirR = Vector3.forward;
+                float missL = MissingReach(_upArmL, in _armBindL, gripL, rotL, rigScale, out shoulderL, out dirL), missR = 0f;
+                if (rightHold > 0.001f)
+                {
+                    missR = MissingReach(_upArmR, in _armBindR, gripR, rotR, rigScale, out shoulderR, out dirR);
+                    if (i == 0) letGo = missR * (1f - rightHold);
+                    missR = Mathf.Max(0f, missR - letGo);
+                }
+                if (missL < 0.002f && missR < 0.002f) return;
+
+                // Turning by a small angle t about u brings an arm t * dot(u, lever) nearer to its grip.
+                Vector3 leverL = Vector3.Cross(shoulderL - pivot.position, dirL);
+                Vector3 leverR = Vector3.Cross(shoulderR - pivot.position, dirR);
+                Vector3 axis = leverL * missL + leverR * missR;
+                float size = axis.magnitude;
+                if (size < 0.05f * rigScale * (missL + missR)) return;   // the grips are straight above or below the waist
+
+                Vector3 u = axis / size;
+                float nearL = Vector3.Dot(u, leverL), nearR = Vector3.Dot(u, leverR);
+                float gain = missL * missL * nearL + missR * missR * nearR;
+                float cost = missL * nearL * nearL + missR * nearR * nearR;
+                if (gain <= 0f || cost <= 1e-6f) return;
+
+                float turn = Mathf.Min(gain / cost * Mathf.Rad2Deg, left);
+                pivot.rotation = Quaternion.AngleAxis(turn, u) * pivot.rotation;
+                left -= turn;
+            }
+        }
+
+        /// <summary>How much an arm is too short for its grip (m, 0 = long enough), and which way the shoulder has to go.</summary>
+        float MissingReach(int upperIdx, in LimbBind bind, Vector3 grip, Quaternion gripRot, float rigScale, out Vector3 shoulder, out Vector3 dir)
+        {
+            shoulder = Vector3.zero;
+            dir = Vector3.forward;
+            if (!bind.Valid || upperIdx < 0) return 0f;
+            shoulder = _bones[upperIdx].position;
+            Vector3 way = grip - gripRot * (bind.JointToTargetCanonical * rigScale) - shoulder;
+            float dist = way.magnitude;
+            if (dist < 1e-4f) return 0f;
+            dir = way / dist;
+            return Mathf.Max(0f, dist - (bind.UpperLen + bind.LowerLen) * MaxReachFraction * rigScale);
         }
 
         void SolveTwoBoneIK(

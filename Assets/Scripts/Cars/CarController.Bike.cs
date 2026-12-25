@@ -1102,8 +1102,7 @@ namespace CartoonRacer
 
             if (wp != null && wp.Count > 0)
             {
-                int idx = wp.NearestIndex(transform.position, _wpHint, 30);
-                _wpHint = idx;
+                int idx = PlaceOn(wp);
 
                 Vector3 center = wp.Point(idx);
                 Vector3 right = wp.Right(idx);

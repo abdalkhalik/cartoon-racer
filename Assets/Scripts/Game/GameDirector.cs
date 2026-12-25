@@ -200,7 +200,8 @@ namespace CartoonRacer
             int spr = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Springs);
             int bod = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Body);
 
-            _stage.Show(scene, vehicle, _playerCarIndex, riderId, eng, tyr, spr, bod);
+            MachineId machine = Machines.ForPlayer(vehicle, _playerCarIndex);
+            _stage.Show(scene, vehicle, machine, _playerCarIndex, riderId, eng, tyr, spr, bod);
 
             Camera cam = _camera != null ? _camera.GetComponent<Camera>() : null;
             if (cam == null) cam = Camera.main;
@@ -498,7 +499,9 @@ namespace CartoonRacer
             _activePlayerRiderId = ResolveActivePlayerRiderId(automated);
             IReadOnlyList<string> rivalGrid = RivalProfiles.Grid(_activePlayerRiderId);
 
-            UpgradeEffects playerUpgrades = automated ? UpgradeEffects.Neutral : Upgrades.Effects(vehicle);
+            MachineId playerMachine = Machines.ForPlayer(vehicle, _playerCarIndex);
+            UpgradeEffects playerUpgrades = Machines.WithTraits(
+                automated ? UpgradeEffects.Neutral : Upgrades.Effects(vehicle), playerMachine, Track.Definition.Surface);
             UpgradeEffects rivalUpgrades = automated ? UpgradeEffects.Neutral : Upgrades.RivalEffects(skill);
             int pEng = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Engine);
             int pTyr = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Tyres);
@@ -533,7 +536,8 @@ namespace CartoonRacer
                     riderId = _activePlayerRiderId;
                     carGo = CarFactory.Spawn(_playerCarIndex, Palette.CarName(_playerCarIndex), true,
                         AIPersonality.Speedy, pose, _carRoot, vehicle, riderId,
-                        engineUpgrade: pEng, tyresUpgrade: pTyr, springsUpgrade: pSpr, bodyUpgrade: pBod);
+                        engineUpgrade: pEng, tyresUpgrade: pTyr, springsUpgrade: pSpr, bodyUpgrade: pBod,
+                        machine: playerMachine);
                     PlayerCar = carGo.GetComponent<CarController>();
                 }
                 else
@@ -550,7 +554,9 @@ namespace CartoonRacer
 
                     carGo = CarFactory.Spawn(colorIndex, prof.DisplayName, false, PersonalityFromProfile(prof),
                         pose, _carRoot, vehicle, riderId,
-                        engineUpgrade: rStep, tyresUpgrade: rStep, springsUpgrade: rStep, bodyUpgrade: rStep);
+                        engineUpgrade: rStep, tyresUpgrade: rStep, springsUpgrade: rStep, bodyUpgrade: rStep,
+                        machine: Machines.ForRival(vehicle, colorIndex, rivalIndex - 1,
+                            Mathf.Min(AICount, gridCount - 1), CurrentLevel));
                 }
 
                 _cars.Add(carGo);
@@ -757,7 +763,9 @@ namespace CartoonRacer
             _activePlayerRiderId = ResolveActivePlayerRiderId(automated);
             IReadOnlyList<string> rivalGrid = RivalProfiles.Grid(_activePlayerRiderId);
 
-            UpgradeEffects playerUpgrades = automated ? UpgradeEffects.Neutral : Upgrades.Effects(vehicle);
+            MachineId playerMachine = Machines.ForPlayer(vehicle, _playerCarIndex);
+            UpgradeEffects playerUpgrades = Machines.WithTraits(
+                automated ? UpgradeEffects.Neutral : Upgrades.Effects(vehicle), playerMachine, level.MakeDef().Surface);
             UpgradeEffects rivalUpgrades = automated ? UpgradeEffects.Neutral : Upgrades.RivalEffects(skill);
             int pEng = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Engine);
             int pTyr = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Tyres);
@@ -789,7 +797,8 @@ namespace CartoonRacer
                     riderId = _activePlayerRiderId;
                     carGo = CarFactory.Spawn(_playerCarIndex, Palette.CarName(_playerCarIndex), true,
                         AIPersonality.Speedy, pose, _carRoot, vehicle, riderId,
-                        engineUpgrade: pEng, tyresUpgrade: pTyr, springsUpgrade: pSpr, bodyUpgrade: pBod);
+                        engineUpgrade: pEng, tyresUpgrade: pTyr, springsUpgrade: pSpr, bodyUpgrade: pBod,
+                        machine: playerMachine);
                     PlayerCar = carGo.GetComponent<CarController>();
                 }
                 else

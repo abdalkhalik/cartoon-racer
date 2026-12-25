@@ -517,7 +517,7 @@ namespace CartoonRacer
             e.Root.gameObject.SetActive(true);
 
             e.FlashQuad.gameObject.SetActive(true);
-            e.FlashQuad.position = ct.position - ct.forward * 2.35f + ct.up * 0.62f;
+            e.FlashQuad.position = TurboPoint(car);
             e.FlashQuad.localScale = Vector3.one * 0.7f;
             SetRendererColor(e.FlashRend, new Color(0.75f, 0.96f, 1f, 0.85f));
 
@@ -529,12 +529,28 @@ namespace CartoonRacer
             e.SpeedLines.Play();
 
             e.ExhaustBurst.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            e.ExhaustBurst.transform.localPosition = IsModern(car)
+                ? e.Root.InverseTransformPoint(e.FlashQuad.position)
+                : new Vector3(0f, 0.60f, -2.35f);
             var exEm = e.ExhaustBurst.emission;
             _singleBurst[0] = new ParticleSystem.Burst(0f, (short)(IsBest ? 20 : 14));
             exEm.SetBursts(_singleBurst);
             e.ExhaustBurst.Play();
 
             _turboPool[slot] = e;
+        }
+
+        static bool IsModern(CarController car)
+        {
+            return car.Visual != null && Machines.Info(car.Visual.Machine).IsModern;
+        }
+
+        /// <summary>Where the turbo flash leaves the vehicle: its own nozzle on the modern ones, the tail on the rest.</summary>
+        static Vector3 TurboPoint(CarController car)
+        {
+            if (IsModern(car)) return car.Visual.EffectFrame.TransformPoint(car.Visual.BurstAt);
+            Transform ct = car.transform;
+            return ct.position - ct.forward * 2.35f + ct.up * 0.62f;
         }
 
         static int AcquireTurboSlot()
@@ -1994,8 +2010,7 @@ namespace CartoonRacer
                     e.Root.rotation = ct.rotation;
                     if (e.FlashQuad.gameObject.activeSelf)
                     {
-                        Vector3 tailPos = ct.position - ct.forward * 2.35f + ct.up * 0.62f;
-                        e.FlashQuad.position = tailPos;
+                        e.FlashQuad.position = TurboPoint(e.Car);
                         e.FlashQuad.rotation = camRot;
                     }
                 }

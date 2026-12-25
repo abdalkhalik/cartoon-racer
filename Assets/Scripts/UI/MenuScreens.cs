@@ -320,7 +320,11 @@ namespace CartoonRacer
             int spr = Upgrades.Level(vehicle, UpgradeKind.Springs);
             int bod = Upgrades.Level(vehicle, UpgradeKind.Body);
 
-            stage.Show(scene, vehicle, _paintIndex, RiderCatalog.Selected, eng, tyr, spr, bod);
+            // The garage may show a vehicle that is not bought yet; the menu shows the picked one.
+            MachineId machine = scene == GarageStage.Scene.Garage
+                ? _garageMachine
+                : Machines.ForPlayer(vehicle, _paintIndex);
+            stage.Show(scene, vehicle, machine, _paintIndex, RiderCatalog.Selected, eng, tyr, spr, bod);
 
             if (!_stageCameraApplied)
             {

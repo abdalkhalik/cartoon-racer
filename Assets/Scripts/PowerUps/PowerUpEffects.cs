@@ -433,8 +433,8 @@ namespace CartoonRacer
             if (manager == null || manager.Track == null || manager.Track.Waypoints == null) return;
 
             var track = manager.Track.Waypoints;
-            int nearest = track.NearestIndex(car.transform.position);
-            int destination = nearest + 9;
+            int here = progress != null ? progress.PlaceOn(track) : track.NearestIndex(car.transform.position);
+            int destination = here + 9;   // a gate that is skipped by this counts (RaceManager.FollowRoad)
 
             Vector3 startPos = car.transform.position;
             Vector3 startFwd = car.transform.forward;

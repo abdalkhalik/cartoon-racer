@@ -100,6 +100,16 @@ namespace CartoonRacer
         public const float PipFootPitchDeg = -28f;
         public const float PipFootToeOutDeg = 7f;
 
+        // Machine_hypercar: low cushion (0, 0.62, -0.44), dash over the feet, low screen
+        public const float HypercarRiderScale = 1.30f;
+        public static readonly Vector3 HypercarHipsPos = new Vector3(0f, 0.66f, -0.44f);
+        public const float HypercarHipsPitchDeg = -12f;
+        public const float HypercarChestPitchDeg = 13f;
+        public static readonly Vector3 HypercarFootLeftPos = new Vector3(-0.17f, 0.46f, 0.32f);
+        public static readonly Vector3 HypercarFootRightPos = new Vector3(0.17f, 0.46f, 0.32f);
+        public const float HypercarFootPitchDeg = -30f;
+        public const float HypercarFootToeOutDeg = 5f;
+
         // Crafted Speedboat (Machine_speedboat: cushion (0, 0.85, -0.72), waterline ~0.45)
         public static readonly Vector3 SpeedboatHipsPos = new Vector3(0f, 0.92f, -0.70f);
         public const float SpeedboatHipsPitchDeg = -10f;
@@ -128,6 +138,20 @@ namespace CartoonRacer
         public static readonly Vector3 PlaneFootRightPos = new Vector3(0.15f, 0.72f, 0.56f);
         public const float PlaneFootPitchDeg = -34f;
         public const float PlaneFootToeOutDeg = 5f;
+
+        // Machine_jet: narrow cockpit, cushion (0, 0.92, -0.22), floor 0.83, stick (0, 0.80, 0.06)
+        public const float JetRiderScale = 1.15f;
+        public static readonly Vector3 JetHipsPos = new Vector3(0f, 0.95f, -0.22f);
+        public const float JetHipsPitchDeg = -10f;
+        public const float JetChestPitchDeg = 10f;
+        public static readonly Vector3 JetThrottleHandPos = new Vector3(-0.26f, 1.16f, 0.085f);
+        public static readonly Vector3 JetFootLeftPos = new Vector3(-0.13f, 0.85f, 0.50f);
+        public static readonly Vector3 JetFootRightPos = new Vector3(0.13f, 0.85f, 0.50f);
+
+        // Machine_racetank: turret (0, 1.30, -0.12), hatch rim y 1.73 with radius 0.33 round z -0.42
+        public static readonly Vector3 RaceTankHipsLocal = new Vector3(0f, 0.26f, -0.30f);
+        public static readonly Vector3 RaceTankHandLeftLocal = new Vector3(-0.28f, 0.475f, -0.02f);
+        public static readonly Vector3 RaceTankHandRightLocal = new Vector3(0.28f, 0.475f, -0.02f);
 
         // Crafted Tank (Machine_tank: turret (0, 1.30, -0.12), hatch ring (0, 1.87, -0.42) = (0, 0.57, -0.30) turret-local)
         public static readonly Vector3 TankHatchHipsLocal = new Vector3(0f, 0.40f, -0.30f);
@@ -196,6 +220,15 @@ namespace CartoonRacer
                 new Vector3(-0.18f, 0.28f, 0.94f), new Vector3(0.18f, 0.28f, 0.94f));
         }
 
+        /// <summary>Builds the crafted seat for <c>Machine_hypercar</c> (<see cref="CarArchetype.Hypercar"/>).</summary>
+        public static RiderSeat SeatForHypercar(Transform space, Transform gripL, Transform gripR)
+        {
+            return BuildOpenCarSeat(space, gripL, gripR,
+                HypercarRiderScale, HypercarHipsPos, HypercarHipsPitchDeg, HypercarChestPitchDeg,
+                HypercarFootLeftPos, HypercarFootRightPos, HypercarFootPitchDeg, HypercarFootToeOutDeg,
+                new Vector3(-0.16f, 0.30f, 0.94f), new Vector3(0.16f, 0.30f, 0.94f));
+        }
+
         /// <summary>Selects the matching crafted car seat for <paramref name="archetype"/>.</summary>
         public static RiderSeat SeatForCraftedCar(Transform space, CarArchetype archetype,
                                                   Transform gripL, Transform gripR)
@@ -205,6 +238,7 @@ namespace CartoonRacer
                 case CarArchetype.RallyBuggy:  return SeatForBuggy(space, gripL, gripR);
                 case CarArchetype.MuscleCoupe: return SeatForCruiser(space, gripL, gripR);
                 case CarArchetype.CityHatch:   return SeatForPip(space, gripL, gripR);
+                case CarArchetype.Hypercar:    return SeatForHypercar(space, gripL, gripR);
                 default:                       return SeatForRoadster(space, gripL, gripR);
             }
         }
@@ -332,6 +366,30 @@ namespace CartoonRacer
                 Standing = false,
                 DefaultVehicle = VehicleType.Plane
             };
+        }
+
+        /// <summary>Builds the cockpit seat for <c>Machine_jet</c>: smaller pilot, left hand on the throttle lever.</summary>
+        public static RiderSeat SeatForJet(Transform space, Transform stickGripR)
+        {
+            RiderSeat seat = SeatForStuntplane(space, stickGripR);
+            seat.Scale = JetRiderScale;
+            seat.HipsPos = JetHipsPos;
+            seat.HipsPitchDeg = JetHipsPitchDeg;
+            seat.ChestPitchDeg = JetChestPitchDeg;
+            seat.HandLeftPos = JetThrottleHandPos;
+            seat.FootLeftPos = JetFootLeftPos;
+            seat.FootRightPos = JetFootRightPos;
+            return seat;
+        }
+
+        /// <summary>Builds the hatch seat for <c>Machine_racetank</c>, whose rim is lower than on the paint tank.</summary>
+        public static RiderSeat SeatForRaceTank(Transform turretSpace)
+        {
+            RiderSeat seat = SeatForTank(turretSpace);
+            seat.HipsPos = RaceTankHipsLocal;
+            seat.HandLeftPos = RaceTankHandLeftLocal;
+            seat.HandRightPos = RaceTankHandRightLocal;
+            return seat;
         }
 
         /// <summary>Builds the turret-hatch commander seat for <c>Machine_tank</c> in turret local space.</summary>

@@ -494,14 +494,17 @@ namespace CartoonRacer
             }
         }
 
+        const float FoilStandHeight = 0.56f;   // m: wings of the hydrofoil just above the floor
+
         void BuildParkedMachine(Transform root, VehicleType vehicleType, Color paint, int paintIndex, bool richLook, bool isLight)
         {
+            MachineId machine = Machines.ForPlayer(vehicleType, paintIndex);
             Vector3 parkPos;
             Vector3 parkEuler;
             switch (vehicleType)
             {
                 case VehicleType.Plane:
-                    parkPos = new Vector3(0f, 0.04f, -4.25f);
+                    parkPos = new Vector3(0f, machine == MachineId.SportJet ? 0f : 0.04f, -4.25f);   // the jet stands on its wheels
                     parkEuler = new Vector3(0f, 22f, 0f);
                     break;
                 case VehicleType.Bike:
@@ -510,7 +513,7 @@ namespace CartoonRacer
                     break;
                 case VehicleType.Boat:
                 case VehicleType.Speedboat:
-                    parkPos = new Vector3(0f, 0.04f, -3.75f);
+                    parkPos = new Vector3(0f, 0.04f + (machine == MachineId.Hydrofoil ? FoilStandHeight : 0f), -3.75f);
                     parkEuler = new Vector3(0f, 26f, 0f);
                     break;
                 default:
@@ -522,20 +525,24 @@ namespace CartoonRacer
             var machineRoot = Build.Empty("ParkedMachine", root, parkPos);
             machineRoot.transform.localRotation = Quaternion.Euler(parkEuler);
 
-            // Boats sit cleanly on low cradle chocks so the V-hull never floats in mid-air.
+            // Boats sit cleanly on low cradle chocks so the V-hull never floats in mid-air. The hydrofoil
+            // needs high ones: its wings hang 0.8 m below the hull.
             if (vehicleType.IsWater())
             {
+                float extra = machine == MachineId.Hydrofoil ? FoilStandHeight : 0f;
                 if (_builtReal)
                 {
-                    RealStage.BuildPodiumBoatChocks(machineRoot.transform, _realOwnedMeshes);
+                    RealStage.BuildPodiumBoatChocks(machineRoot.transform, _realOwnedMeshes, extra);
                 }
                 else
                 {
                     Material chockMat = MatFactory.Solid(PlaqueBgColor, 0.25f, 0.1f);
+                    float y, h;
+                    RealStage.ChockHeight(extra, out y, out h);
                     Build.Part("Cradle_F", PrimitiveType.Cube, machineRoot.transform,
-                        new Vector3(0f, 0.18f, 0.95f), new Vector3(1.25f, 0.34f, 0.22f), chockMat);
+                        new Vector3(0f, y, 0.95f), new Vector3(1.25f, h, 0.22f), chockMat);
                     Build.Part("Cradle_R", PrimitiveType.Cube, machineRoot.transform,
-                        new Vector3(0f, 0.18f, -1.05f), new Vector3(1.35f, 0.34f, 0.22f), chockMat);
+                        new Vector3(0f, y, -1.05f), new Vector3(1.35f, h, 0.22f), chockMat);
                 }
             }
 
@@ -550,28 +557,8 @@ namespace CartoonRacer
                 DriverVisualBuilder.NextRiderHi = false;
                 DriverVisualBuilder.NextVehicleType = vehicleType;
 
-                CarArchetype archetype = CarArchetypes.ForIndex(paintIndex);
-                switch (vehicleType)
-                {
-                    case VehicleType.Plane:
-                        visual = PlaneVisualBuilder.Create(machineRoot.transform, paint);
-                        break;
-                    case VehicleType.Boat:
-                        visual = BoatVisualBuilder.Create(machineRoot.transform, paint);
-                        break;
-                    case VehicleType.Bike:
-                        visual = BikeVisualBuilder.Create(machineRoot.transform, paint);
-                        break;
-                    case VehicleType.Speedboat:
-                        visual = SpeedboatVisualBuilder.Create(machineRoot.transform, paint);
-                        break;
-                    case VehicleType.Tank:
-                        visual = TankVisualBuilder.Create(machineRoot.transform, paint);
-                        break;
-                    default:
-                        visual = CarKitBuilder.Create(machineRoot.transform, paint, archetype);
-                        break;
-                }
+                visual = MachineVisuals.Create(machineRoot.transform, paint, vehicleType, machine);
+                if (visual != null) visual.ShowLandingGear(true);
             }
             finally
             {

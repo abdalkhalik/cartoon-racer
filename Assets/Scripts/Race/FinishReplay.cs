@@ -871,7 +871,8 @@ namespace CartoonRacer
 
         Vector3 GetAimPoint()
         {
-            return _target.position + Vector3.up * (_isPlaneLevel ? 1.0f : 1.15f);
+            float lift = _targetCar != null && _targetCar.Visual != null ? _targetCar.Visual.FoilLift : 0f;
+            return _target.position + Vector3.up * ((_isPlaneLevel ? 1.0f : 1.15f) + lift);
         }
 
         void ResolveTrackFrame(Vector3 pos, out Vector3 fwd, out Vector3 right, out Vector3 courseCenter, out float halfWidth)

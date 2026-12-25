@@ -6,7 +6,7 @@ using UnityEngine.Rendering;
 namespace CartoonRacer
 {
     /// <summary>
-    /// Attaches visible bought upgrade parts from <c>Resources/Crafted/Machine_&lt;name&gt;_up.bytes</c>
+    /// Attaches visible bought upgrade parts from <c>Resources/Crafted/Machine_&lt;name&gt;_up_hi/_up_lo.bytes</c>
     /// onto a crafted machine's live node hierarchy. Safe to call repeatedly (e.g. in the garage
     /// preview): replaces previous upgrade parts cleanly, preserves paint, ghosting and shadows
     /// (hi-res player machines only), and does nothing when the asset is missing or look is Classic.
@@ -24,8 +24,9 @@ namespace CartoonRacer
 
         /// <summary>
         /// Applies cumulative upgrade levels (0..3) to <paramref name="visual"/>: step 2 shows
-        /// both step 1 and step 2 parts. On Light tier loads <c>_up_lo</c> (falling back to <c>_up</c>)
-        /// with dark opaque glass and shadows off; does nothing if upgrade files are absent.
+        /// both step 1 and step 2 parts. The parts come in the detail of the machine they sit on
+        /// (<c>_up_hi</c> for the player's, <c>_up_lo</c> for rivals and the Light tier, which also gets
+        /// dark opaque glass and no shadows); does nothing if upgrade files are absent.
         /// </summary>
         public static void Apply(CarVisual visual, int engine, int tyres, int springs, int body)
         {
@@ -33,26 +34,25 @@ namespace CartoonRacer
             if (!visual.CraftedBody || visual.CraftedMachine == null || string.IsNullOrEmpty(visual.CraftedMachineName))
                 return;
 
-            bool isLight = LookSettings.Current == LookTier.Classic;
-            CraftedAsset upAsset = null;
-            if (isLight)
-                upAsset = CraftedAsset.Load("Machine_" + visual.CraftedMachineName + "_up_lo");
-            if (upAsset == null)
-                upAsset = CraftedAsset.Load("Machine_" + visual.CraftedMachineName + "_up");
-
-            if (upAsset == null || upAsset.Nodes == null || upAsset.Nodes.Length == 0 || upAsset.Sections == null)
-            {
-                visual.ClearUpgradeParts();
-                return;
-            }
-
             int lvlEngine = Mathf.Clamp(engine, 0, 3);
             int lvlTyres = Mathf.Clamp(tyres, 0, 3);
             int lvlSprings = Mathf.Clamp(springs, 0, 3);
             int lvlBody = Mathf.Clamp(body, 0, 3);
 
-            // Fast path: all upgrades at level 0 simply removes any previously mounted parts.
+            // Nothing bought: only takes off what was mounted before, without reading the parts file.
             if (lvlEngine == 0 && lvlTyres == 0 && lvlSprings == 0 && lvlBody == 0)
+            {
+                visual.ClearUpgradeParts();
+                return;
+            }
+
+            bool isLight = LookSettings.Current == LookTier.Classic;
+            bool hiParts = !isLight && visual.CraftedHi;
+            string partsName = "Machine_" + visual.CraftedMachineName + "_up";
+            CraftedAsset upAsset = CraftedAsset.Load(partsName + (hiParts ? "_hi" : "_lo"))
+                                ?? CraftedAsset.Load(partsName + (hiParts ? "_lo" : "_hi"));
+
+            if (upAsset == null || upAsset.Nodes == null || upAsset.Nodes.Length == 0 || upAsset.Sections == null)
             {
                 visual.ClearUpgradeParts();
                 return;
@@ -82,9 +82,9 @@ namespace CartoonRacer
             var opaqueRenderers = new List<MeshRenderer>(16);
             var glassRenderers = new List<MeshRenderer>(2);
 
-            Material opaqueMat = MatFactory.Crafted(visual.CurrentPaintColor);
+            Material opaqueMat = MatFactory.Crafted(visual.CurrentPaintColor, visual.CraftedMachine.Asset);
             Material glassMat = null;
-            bool castOpaqueShadows = !isLight && visual.CraftedHi;
+            bool castOpaqueShadows = hiParts;
 
             for (int s = 0; s < upAsset.Sections.Length; s++)
             {

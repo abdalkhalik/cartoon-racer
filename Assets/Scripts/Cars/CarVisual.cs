@@ -73,6 +73,21 @@ namespace CartoonRacer
         public float BarrelRecoilDist = 0.28f;
         public float BarrelRecoilReturnRate = 7f;
 
+        // Which vehicle this is, and where its smoke, flames and sparks come out. The places are on the
+        // right side and mirrored to the left, unless the vehicle has only one pipe.
+        public MachineId Machine;
+        public bool HasExhaust = true;        // electric cars have none
+        public bool OnePipe;
+        public Vector3 ExhaustAt = new Vector3(0.48f, 0.58f, -2.3f);
+        public Vector3 FlameAt = new Vector3(0.48f, 0.58f, -2.4f);
+        public Vector3 SparkAt = new Vector3(0.92f, 0.2f, -1.34f);
+        public Vector3 BurstAt = new Vector3(0f, 0.60f, -2.35f);
+
+        /// <summary>Modern vehicles carry smoke and flames on the body that leans and rises, the others on the upright frame.</summary>
+        public Transform EffectFrame { get { return Root != null && Machines.Info(Machine).IsModern ? Root : transform; } }
+        public Transform LandingGear;         // the jet's wheels: out on the ground, away in the air
+        public bool Foils;                    // hydrofoil: the hull rises out of the water at speed
+
         // The character at the controls. Kept out of BodyRenderers on purpose: repainting or
         // ghosting the vehicle must never recolour the driver's face.
         public Transform Driver;
@@ -199,6 +214,8 @@ namespace CartoonRacer
         public void ResetBodyMotion()
         {
             if (_bodyMotion != null) _bodyMotion.Reset();
+            _foilRise01 = 0f;
+            _floatLift = 0f;
             _frontBrakeLock = 0f;
             _rearBrakeLock = 0f;
             if (_wheelVertOffset != null)
@@ -212,12 +229,16 @@ namespace CartoonRacer
                     if (_wheelFloorRemainders != null && i < _wheelFloorRemainders.Length) _wheelFloorRemainders[i] = 0f;
                 }
             }
-            if (_bodyMotionApplied && Root != null && _rootRestCached)
+            if (Root != null)
             {
-                Root.localPosition = _rootRestPos;
-                Root.localRotation = _rootRestRot;
-                _bodyMotionApplied = false;
+                // The lean of a bike, boat or plane and the lift of a hull belong to the place before.
+                if (_rootRestCached) Root.localPosition = _rootRestPos;
+                if (_bodyMotionApplied && _rootRestCached) Root.localRotation = _rootRestRot;
+                else if (_bankRoll != 0f || _bankPitch != 0f) Root.localRotation = Quaternion.identity;
             }
+            _bodyMotionApplied = false;
+            _bankRoll = 0f;
+            _bankPitch = 0f;
         }
 
         float _bankRoll;
@@ -392,7 +413,33 @@ namespace CartoonRacer
             new Vector3(0.05f, 1.40f, 2.38f)
         };
 
+        // Edge of the hydrofoil's flat deck.
+        static readonly Vector3[] HydrofoilRim =
+        {
+            new Vector3(0.56f, 0.90f, -2.18f), new Vector3(0.76f, 0.90f, -0.50f),
+            new Vector3(0.53f, 0.90f, 1.14f), new Vector3(0.25f, 0.90f, 2.05f)
+        };
+
         const float RimClearance = 0.30f;       // m: the water stays this far below the rim
+        const float FoilRise = 0.45f;           // m: the hydrofoil flies this high at full lift
+        const float FoilRiseFrom = 6f;          // m/s
+        const float FoilRiseFull = 16f;         // m/s
+        const float FoilRiseTime = 0.5f;        // s
+        float _foilRise01;
+
+        /// <summary>0 = the hydrofoil swims on its hull, 1 = it flies on its wings.</summary>
+        public float FoilRise01 { get { return Foils ? _foilRise01 : 0f; } }
+
+        /// <summary>How far the hull stands above its usual place, for cameras that look at the driver.</summary>
+        public float FoilLift { get { return FoilRise01 * FoilRise * (Root != null ? Root.lossyScale.y : 1f); } }
+
+        float StepFoils(float speed, float dt)
+        {
+            float want = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(FoilRiseFrom, FoilRiseFull, speed));
+            _foilRise01 = Mathf.Lerp(_foilRise01, want, 1f - Mathf.Exp(-dt / FoilRiseTime));
+            return FoilLift;
+        }
+
         const float MaxFloatLift = 0.90f;       // m
         static Mesh _hullLidMesh;
         static Material _hullLidMat;
@@ -404,13 +451,13 @@ namespace CartoonRacer
             CacheRootRestPose();
             Root.localPosition = _rootRestPos;
 
-            bool openBoat = _controller.Vehicle == VehicleType.Boat;
+            bool openBoat = _controller.Vehicle == VehicleType.Boat && !Foils;
             if (openBoat && _hullLid == null) AddHullLid();
 
             float need = 0f;
             if (WaterSurface.HasTrackField && Root.up.y > 0.35f)
             {
-                Vector3[] rim = openBoat ? RiverboatRim : SpeedboatRim;
+                Vector3[] rim = Foils ? HydrofoilRim : openBoat ? RiverboatRim : SpeedboatRim;
                 float clear = RimClearance * Root.lossyScale.y;
                 float time = WaterSurface.Now;
                 for (int i = 0; i < rim.Length; i++)
@@ -427,7 +474,9 @@ namespace CartoonRacer
 
             // Quick up, slow down, so that the boat rides the wave instead of twitching.
             _floatLift = Mathf.Lerp(_floatLift, need, 1f - Mathf.Exp(-(need > _floatLift ? 16f : 4f) * dt));
-            if (_floatLift > 0.001f) Root.position += Vector3.up * _floatLift;
+            float wings = Foils ? StepFoils(Root.up.y > 0.35f ? _controller.ForwardSpeed : 0f, dt) : 0f;   // not upside down
+            float lift = Mathf.Max(_floatLift, wings);
+            if (lift > 0.001f) Root.position += Vector3.up * lift;
         }
 
         /// <summary>Lid that only writes depth: drawn after the boat and before the sea, it hides the water inside the hull.</summary>
@@ -605,6 +654,12 @@ namespace CartoonRacer
             return merged;
         }
 
+        /// <summary>Wheels of the jet: shown in the garage and on the podium, folded away in the air.</summary>
+        public void ShowLandingGear(bool on)
+        {
+            if (LandingGear != null) LandingGear.gameObject.SetActive(on);
+        }
+
         /// <summary>Kicks the crafted tank barrel backwards along its bore on firing.</summary>
         public void TriggerBarrelRecoil()
         {
@@ -646,6 +701,18 @@ namespace CartoonRacer
             {
                 Propeller.Rotate(0f, 0f, safeDt * (700f + Mathf.Abs(forwardSpeed) * 90f), Space.Self);
                 UpdatePropBlurDisc(forwardSpeed);
+            }
+
+            // The ghost of a hydrofoil has no controller; its wings lift by its own speed.
+            if (Foils && Root != null)
+            {
+                EnsureController();
+                if (_controller == null)
+                {
+                    CacheRootRestPose();
+                    Root.localPosition = _rootRestPos;
+                    Root.position += Vector3.up * StepFoils(forwardSpeed, safeDt);
+                }
             }
 
             if (RecoilBarrel != null && _barrelRecoil > 0f)

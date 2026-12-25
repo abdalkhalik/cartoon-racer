@@ -7,6 +7,7 @@ Painted by agy's image generator over real captures of the new garage and the tr
 ## Pictures
 - `cars-and-bikes.jpg`, `boats-planes-tanks.jpg`: 15 ideas, three for each type.
 - `on-the-tracks.jpg`: the first pick of each type in a race.
+- `built-five-vehicles.jpg`: what came of it, real game pictures of the five built vehicles in the garage and in races (plan and rules in `docs/VEHICLES.md`).
 
 ## What makes each one different
 | Type | Build first | Next |

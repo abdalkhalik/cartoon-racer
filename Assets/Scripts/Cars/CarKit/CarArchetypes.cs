@@ -1,12 +1,13 @@
 namespace CartoonRacer
 {
-    /// <summary>The four procedural cartoon car designs in the car kit.</summary>
+    /// <summary>The car bodies. A paint maps to one of the first four; the hypercar is only picked in the garage.</summary>
     public enum CarArchetype
     {
         ClassicGT = 0,
         CityHatch = 1,
         MuscleCoupe = 2,
-        RallyBuggy = 3
+        RallyBuggy = 3,
+        Hypercar = 4
     }
 
     /// <summary>Maps garage/AI colour indexes to car shapes and tyre-model drive split.</summary>
@@ -41,7 +42,8 @@ namespace CartoonRacer
 
         /// <summary>
         /// Front/rear drive torque split for the tyre model (Classic handling ignores this field):
-        /// CityHatch feels front-driven, MuscleCoupe rear-driven and tail-happy, RallyBuggy 50/50 AWD.
+        /// CityHatch feels front-driven, MuscleCoupe rear-driven and tail-happy, RallyBuggy 50/50 AWD,
+        /// Hypercar has a motor at each axle.
         /// </summary>
         public static float TyreDriveFrontFor(CarArchetype archetype)
         {
@@ -50,6 +52,7 @@ namespace CartoonRacer
                 case CarArchetype.CityHatch:   return 0.75f;
                 case CarArchetype.MuscleCoupe: return 0.10f;
                 case CarArchetype.RallyBuggy:  return 0.50f;
+                case CarArchetype.Hypercar:    return 0.45f;
                 default:                       return 0.35f; // ClassicGT
             }
         }

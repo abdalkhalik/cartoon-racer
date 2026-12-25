@@ -4,8 +4,8 @@ using UnityEngine;
 namespace CartoonRacer
 {
     /// <summary>
-    /// Builds the four sculpted crafted car archetypes (ClassicGT -> roadster, CityHatch -> pip,
-    /// MuscleCoupe -> cruiser, RallyBuggy -> buggy) for all graphics tiers via <see cref="MachineKit"/>.
+    /// Builds the sculpted crafted car archetypes (ClassicGT -> roadster, CityHatch -> pip,
+    /// MuscleCoupe -> cruiser, RallyBuggy -> buggy, Hypercar -> hypercar) for all graphics tiers via <see cref="MachineKit"/>.
     /// Forces <c>_lo</c> meshes and skips crash damage on Light tier.
     /// </summary>
     public static class CarKitBuilder
@@ -23,6 +23,7 @@ namespace CartoonRacer
         public const float CraftedBuggySuspensionTravel = 0.16f;
         public const float CraftedOpenCarSuspensionTravel = 0.10f;
         public const float StreetCarSuspensionTravel = 0.11f;
+        public const float HypercarSuspensionTravel = 0.07f;   // low car, tight wheel arches
 
         public static CarVisual Create(Transform parent, Color bodyColor, CarArchetype archetype, string name = "Visual")
         {
@@ -30,6 +31,8 @@ namespace CartoonRacer
             bool hi = DriverVisualBuilder.NextRiderHi && !isLight;
 
             CarVisual craftedCar = CreateCraftedCar(parent, bodyColor, archetype, hi, isLight, name);
+            if (craftedCar == null && archetype == CarArchetype.Hypercar)
+                craftedCar = CreateCraftedCar(parent, bodyColor, CarArchetype.ClassicGT, hi, isLight, name);
             if (craftedCar != null)
                 return craftedCar;
 
@@ -43,6 +46,7 @@ namespace CartoonRacer
                 case CarArchetype.RallyBuggy:  return "buggy";
                 case CarArchetype.MuscleCoupe: return "cruiser";
                 case CarArchetype.CityHatch:   return "pip";
+                case CarArchetype.Hypercar:    return "hypercar";
                 default:                       return "roadster"; // ClassicGT
             }
         }
@@ -69,10 +73,12 @@ namespace CartoonRacer
             }
 
             bool isBuggy = archetype == CarArchetype.RallyBuggy;
+            bool isHypercar = archetype == CarArchetype.Hypercar;
             float steerRadius = isBuggy ? CraftedBuggySteerRadius : CraftedOpenCarSteerRadius;
             float steerTiltDeg = isBuggy ? CraftedBuggySteerTiltDeg : CraftedOpenCarSteerTiltDeg;
             float steerMaxDeg = isBuggy ? CraftedBuggySteerMaxDeg : CraftedOpenCarSteerMaxDeg;
-            float suspensionTravel = isBuggy ? CraftedBuggySuspensionTravel : CraftedOpenCarSuspensionTravel;
+            float suspensionTravel = isBuggy ? CraftedBuggySuspensionTravel
+                                   : isHypercar ? HypercarSuspensionTravel : CraftedOpenCarSuspensionTravel;
 
             Transform steerNode = built.Node("steer");
             Transform wheelFL = built.Node("wheelFL");
@@ -125,6 +131,7 @@ namespace CartoonRacer
             {
                 Vector3 smokeAnchor = isBuggy
                     ? new Vector3(0.12f, 1.18f, 1.12f)
+                    : isHypercar ? new Vector3(0f, 1.12f, -1.55f)   // no engine under the front lid
                     : new Vector3(0.12f, 1.05f, 1.15f);
                 var damage = root.AddComponent<CarDamage>();
                 damage.Configure(null, null, null, null, null, smokeAnchor);

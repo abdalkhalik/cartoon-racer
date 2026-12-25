@@ -51,6 +51,7 @@ namespace CartoonRacer
         public Color BodyColor = Color.red;
         public bool IsPlayer;
         public VehicleType Vehicle = VehicleType.Car;
+        public MachineId Machine;       // which vehicle of the family; only for looks and sounds
 
         [Header("Drive")]
         public float TopSpeed = 29f;
@@ -2030,6 +2031,8 @@ namespace CartoonRacer
             transform.SetPositionAndRotation(pos, rot);
             Body.position = pos;
             Body.rotation = rot;
+            _wpHint = TrackRef != null ? TrackRef.NearestIndex(pos) : -1;   // boats and planes look for their lane near this
+            if (Visual != null) Visual.ResetBodyMotion();   // a hydrofoil starts on its hull again
         }
 
         /// <summary>
@@ -2042,6 +2045,13 @@ namespace CartoonRacer
             Body.angularVelocity = Vector3.zero;
             Body.AddForce(-Body.GetAccumulatedForce(), ForceMode.Force);
             Body.AddTorque(-Body.GetAccumulatedTorque(), ForceMode.Force);
+        }
+
+        /// <summary>The waypoint this vehicle is at now (<see cref="RacerProgress.PlaceOn"/>).</summary>
+        int PlaceOn(WaypointTrack road)
+        {
+            var progress = GetComponent<RacerProgress>();
+            return progress != null ? progress.PlaceOn(road) : road.NearestIndex(transform.position);
         }
 
         public void RespawnAtLastSafePoint()
@@ -2060,7 +2070,7 @@ namespace CartoonRacer
             if (manager != null && manager.Track != null && manager.Track.Waypoints != null)
             {
                 var track = manager.Track.Waypoints;
-                int ahead = track.NearestIndex(transform.position) + 3;
+                int ahead = PlaceOn(track) + 3;
                 position = track.Point(ahead);
                 rotation = Quaternion.LookRotation(track.Forward(ahead), Vector3.up);
             }
@@ -2191,7 +2201,10 @@ namespace CartoonRacer
             float effForce = force * knockScale;
             direction.y = Mathf.Max(direction.y, 0.25f);
             Vector3 normDir = direction.normalized;
-            Body.AddForce(normDir * effForce, ForceMode.VelocityChange);
+            Vector3 push = normDir * effForce;
+            // A light vehicle is pushed further, not thrown higher: hits must not lift it over the walls.
+            if (knockScale > 1f) push.y = normDir.y * force;
+            Body.AddForce(push, ForceMode.VelocityChange);
             if (spin) SpinTimer = 1.1f;
             float strength = Mathf.Clamp01(effForce / 14f);
             RecordHitLocal(normDir, strength);
