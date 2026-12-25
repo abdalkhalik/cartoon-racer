@@ -642,28 +642,6 @@ namespace CartoonRacer
             return poly;
         }
 
-        // Height of a loft of rings (the highest side face over the point), or of the ground (0) around it.
-        static float SlopeHeight(Vector3[] ring, int rings, int segs, float x, float z)
-        {
-            float best = 0f;
-            for (int r = 0; r + 1 < rings; r++)
-                for (int j = 0; j < segs; j++)
-                {
-                    int jn = (j + 1) % segs;
-                    Vector3 a = ring[r * segs + j], b = ring[r * segs + jn], c = ring[(r + 1) * segs + jn], d = ring[(r + 1) * segs + j];
-                    best = Mathf.Max(best, Mathf.Max(HeightOver(a, b, c, x, z), HeightOver(a, c, d, x, z)));
-                }
-            return best;
-        }
-
-        static float HeightOver(Vector3 a, Vector3 b, Vector3 c, float x, float z)
-        {
-            float d = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
-            if (Mathf.Abs(d) < 1e-9f) return float.MinValue;
-            float u = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / d, v = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / d;
-            return u < 0f || v < 0f || u + v > 1f ? float.MinValue : u * a.y + v * b.y + (1f - u - v) * c.y;
-        }
-
         static Mesh BuildMesa(int variant, bool isSmallButte)
         {
             var b = new SceneryMeshBuilder();
@@ -967,20 +945,12 @@ namespace CartoonRacer
                 Vector3 bScale = new Vector3(bs * 1.35f, bs * (isSmallButte ? 0.50f : 0.40f), bs * 1.25f);
                 if (real)
                 {
-                    // Fallen boulders gather at the foot, half sunk in the ground: on the steep slope above it their undersides
-                    // look like holes. The cliffs are drawn about twice as high as wide, so the boulders are low and level here.
+                    // Fallen boulders gather at the foot: on the steep slope above it their undersides look like holes. The cliffs
+                    // are drawn about twice as high as wide, so the boulders are low and level here. RealGround sinks each of
+                    // them into the sand.
                     float foot = strips[0].TopR * Mathf.Lerp(1.07f, 0.96f, slopeU / 0.55f);
-                    pos.x = poly[jIdx].x * foot;
-                    pos.z = poly[jIdx].y * foot;
-                    pos.y = 0.04f * heightScale;
-                    bScale = new Vector3(bs * 1.28f, bs * 0.39f, bs * 1.10f);
-                    float low = float.MaxValue;
-                    for (int a = 0; a < 8; a++)
-                    {
-                        float ang = a * Mathf.PI * 0.25f;
-                        low = Mathf.Min(low, SlopeHeight(ringVerts, rings, segs, pos.x + Mathf.Cos(ang) * bScale.x * 0.85f, pos.z + Mathf.Sin(ang) * bScale.x * 0.85f));
-                    }
-                    pos.y = Mathf.Min(pos.y, low + 0.02f);
+                    pos = new Vector3(poly[jIdx].x * foot, 0.02f, poly[jIdx].y * foot);
+                    bScale = new Vector3(bs * 1.28f, bs * 0.56f, bs * 1.10f);
                 }
                 float tilt = real ? 5f : 15f;
                 Quaternion bRot = Quaternion.Euler(

@@ -2429,8 +2429,9 @@ namespace CartoonRacer
         /// <param name="top">The ring it runs over.</param>
         /// <param name="q">Place on that ring (see <see cref="RingAt"/>).</param>
         /// <param name="rise">How much higher the top of the cake is 0.42 m in from the edge.</param>
+        /// <param name="far">Half the points, for cakes that are only seen from far away.</param>
         static void AddIcingDrip(SceneryMeshBuilder b, Vector3[][] rings, int top, float q, float halfW, float dropLen, float thick, float rise,
-                                 Color colTop, Color colMid, Color colDark, int surface, float surfTint)
+                                 Color colTop, Color colMid, Color colDark, int surface, float surfTint, bool far = false)
         {
             Vector3[] rim = rings[top];
             float edgeR = Mathf.Floor(q), edgeL = Mathf.Ceil(q) - 1f;
@@ -2442,12 +2443,19 @@ namespace CartoonRacer
             Vector3 outDir = new Vector3(along.z, 0f, -along.x).normalized;
             if (Vector3.Dot(outDir, RingAt(rim, q) - mid) < 0f) outDir = -outDir;
 
-            const int rows = 6, cols = 5;
             float edgeY = rim[0].y;
             float[] y = { rise + 0.05f, 0.03f, -0.22f, -0.52f * dropLen, -0.86f * dropLen, -dropLen };
             float[] front = { -0.42f, 0.18f, 0.10f + thick * 0.88f, 0.10f + thick * 0.96f, 0.10f + thick * 1.18f, 0f };
             float[] wide = { 0.96f, 1.00f, 0.98f, 0.72f, 0.84f, 0.26f };
             float[] u = { -1f, -0.62f, 0f, 0.62f, 1f };
+            if (far)
+            {
+                y = new[] { y[0], y[1], y[3], y[4], y[5] };
+                front = new[] { front[0], 0.10f + thick * 0.70f, front[3], front[4], front[5] };
+                wide = new[] { wide[0], wide[1], 0.80f, wide[4], wide[5] };
+                u = new[] { -1f, 0f, 1f };
+            }
+            int rows = y.Length, cols = u.Length, centre = cols / 2;
             var p = new Vector3[rows * cols];
             for (int r = 0; r < rows; r++)
                 for (int k = 0; k < cols; k++)
@@ -2456,7 +2464,7 @@ namespace CartoonRacer
                     float qk = q + (m >= 0f ? m / lenR : m / lenL);
                     bool side = k == 0 || k == cols - 1;
                     Vector3 at = RingAt(rim, qk);
-                    float reach = k == 2 ? front[r] : 0.10f + (front[r] - 0.10f) * 0.74f;
+                    float reach = k == centre ? front[r] : 0.10f + (front[r] - 0.10f) * 0.74f;
                     if (r == 0) { reach = front[0]; if (side) h -= 0.14f; }
                     else if (r == 1) { if (side) { reach = -0.04f; h = edgeY - 0.05f; } }
                     else if (side || r == rows - 1)
@@ -2478,15 +2486,16 @@ namespace CartoonRacer
                     Vector3 c = Vector3.Cross(p[i + cols + 1] - p[i], p[i + cols] - p[i + 1]);
                     n[i] += c; n[i + 1] += c; n[i + cols] += c; n[i + cols + 1] += c;
                 }
-            float turn = Vector3.Dot(n[2 * cols + 2], outDir) < 0f ? -1f : 1f;
+            float turn = Vector3.Dot(n[2 * cols + centre], outDir) < 0f ? -1f : 1f;
             var run = new float[rows];
-            for (int r = 1; r < rows; r++) run[r] = run[r - 1] - Vector3.Distance(p[r * cols + 2], p[(r - 1) * cols + 2]);
+            for (int r = 1; r < rows; r++) run[r] = run[r - 1] - Vector3.Distance(p[r * cols + centre], p[(r - 1) * cols + centre]);
             for (int i = 0; i < n.Length; i++) n[i] = (n[i] * turn).normalized;
 
             SetSurf(b, surface, surfTint, false, 0.03f);
             for (int r = 0; r + 1 < rows; r++)
             {
-                Color ca = r < 2 ? colTop : r < 4 ? colMid : colDark, cb = r + 1 < 2 ? colTop : r + 1 < 4 ? colMid : colDark;
+                int dark = rows - 2;
+                Color ca = r < 2 ? colTop : r < dark ? colMid : colDark, cb = r + 1 < 2 ? colTop : r + 1 < dark ? colMid : colDark;
                 for (int k = 0; k + 1 < cols; k++)
                 {
                     int i = r * cols + k, j = i + cols;
@@ -2656,11 +2665,11 @@ namespace CartoonRacer
                     : Mathf.Lerp(1.4f, 3.2f, hRoll);
 
                 float tongueHalfW = segW * Mathf.Lerp(0.30f, 0.46f, SceneryNoise.Hash(j, seed, 53)) * (far ? 0.78f : 1f);
-                AddIcingDrip(b, rings, 9, j + 0.5f, tongueHalfW, tongueLen, 0.48f, 0.65f / new Vector2(rimMid.x, rimMid.z).magnitude, chocoTop, chocoMid, chocoDark, glaze, glazeTint);
+                AddIcingDrip(b, rings, 9, j + 0.5f, tongueHalfW, tongueLen, 0.48f, 0.65f / new Vector2(rimMid.x, rimMid.z).magnitude, chocoTop, chocoMid, chocoDark, glaze, glazeTint, far);
 
                 // Companion secondary chocolate drip hanging at the rim vertex between main tongues!
                 float secLen = Mathf.Lerp(1.1f, 3.4f, SceneryNoise.Hash(j, seed, 59));
-                AddIcingDrip(b, rings, 9, j, segW * 0.22f, secLen, 0.36f, 0.65f / new Vector2(rim0.x, rim0.z).magnitude - 0.03f, chocoTop, chocoMid, chocoDark, glaze, glazeTint);
+                AddIcingDrip(b, rings, 9, j, segW * 0.22f, secLen, 0.36f, 0.65f / new Vector2(rim0.x, rim0.z).magnitude - 0.03f, chocoTop, chocoMid, chocoDark, glaze, glazeTint, far);
 
                 if (!far)
                 {

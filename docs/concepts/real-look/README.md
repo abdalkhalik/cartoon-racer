@@ -1,7 +1,12 @@
 # Real look: concept paintings (2026-12-24)
 
 Targets for the look and feel, not game pictures. Painted by agy's image generator, partly over real 1.3 captures. Never use them in the app, the store page or adverts.
-The first step is built (2026-12-24): `built-1-race-and-driver.jpg` and `built-2-car-and-street.jpg` are real game pictures, 1.3 on the left and the new look on the right. Other levels, vehicles, drivers and the garage wait for the owner's word. Spec: `docs/REAL.md`.
+The look is built for all 28 levels, all nine vehicles, the five drivers, the garage and the level cards (2026-12-25). These are real game pictures, 1.3 on the left and the new look on the right:
+- `built-all-1.jpg` to `built-all-7.jpg`: every level, four on each sheet.
+- `built-garage.jpg`: the vehicles and drivers in the garage.
+- `built-1-race-and-driver.jpg`, `built-2-car-and-street.jpg`: the first step, old Baghdad (2026-12-24).
+
+Spec and rules: `docs/REAL.md`.
 
 ## Why 1.3 still looks like a toy
 Checked in the project: no surface textures on vehicles, riders or world (only menu pictures), no animation clips, no imported 3D models. Every surface is one flat vertex colour, so metal, skin, cloth and stone all look like plastic.
@@ -17,7 +22,7 @@ Grounded realism: real proportions, real materials, real light and weight, with 
 5. Driver's-eye camera.
 
 ## First step
-One slice to judge in the real game before anything else: old Baghdad, the red car, Layla. Then roll out world by world.
+One slice to judge in the real game before anything else: old Baghdad, the red car, Layla. Then roll out world by world. Both are done.
 
 ## Pictures
 - `compare-*.jpg`: today's capture against the target, same camera.

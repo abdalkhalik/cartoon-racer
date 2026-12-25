@@ -41,6 +41,7 @@ namespace CartoonRacer
             public float Low, High;
             public float Reach;      // how far the model stretches from its middle on the map
             public int[] Foot;       // points at or under the ground line of the model
+            public List<Stone> Stones; // loose stones around a cliff, not part of its foot; null = none
 
             internal GroundFit Kind; // what the model itself asks for
             internal Mesh Source;    // normals and photo are read from here when they are needed
@@ -49,6 +50,13 @@ namespace CartoonRacer
             internal Vector2[] Photo; // how the photo moves when a point goes up by one unit
             internal Vector3[] Rim;   // outermost low points
             internal float Wide = float.NaN; // height of the widest part
+        }
+
+        /// <summary>A stone that belongs to the model of a cliff but touches nothing: it moves as a whole.</summary>
+        public sealed class Stone
+        {
+            public int[] Points;
+            public float Line;       // everything under this height belongs into the ground
         }
 
         struct Rule
@@ -65,6 +73,7 @@ namespace CartoonRacer
         static readonly HeightAt Terrain = TrackTerrain.SampleHeight;
         static readonly Dictionary<string, Rule> Rules = MakeRules();
         static readonly Dictionary<string, GroundFit> Models = MakeModels();
+        static readonly HashSet<string> WithStones = new HashSet<string> { "Scenery_Mesa", "Scenery_Butte", "CandyFactory_CakeCliff" };
         static readonly Dictionary<Mesh, Shape> Shapes = new Dictionary<Mesh, Shape>();
         static readonly List<MeshFilter> Filters = new List<MeshFilter>(1024);
         static readonly List<KeyValuePair<MeshFilter, Mesh>> Made = new List<KeyValuePair<MeshFilter, Mesh>>(256);
@@ -285,8 +294,11 @@ namespace CartoonRacer
             if (foot.Length == 0 || s.Low * scale.y > 0.45f) return false; // hangs on a wall or a cable
             var f = new Frame(pos, rot, scale);
             float worst = WorstGap(s, ref f, h);
-            if (worst <= Visible) return false;
-            if (free && worst < 0.08f)
+            bool stones = false;
+            if (s.Stones != null)
+                foreach (Stone one in s.Stones) stones |= StoneGap(one, s, ref f, h) > Visible;
+            if (worst <= Visible && !stones) return false;
+            if (free && !stones && worst < 0.08f)
             {
                 pos.y -= worst + 0.02f; // too little to see on the thing itself
                 return true;
@@ -309,7 +321,26 @@ namespace CartoonRacer
                 float down = Mathf.Min(f.Y(a) - h(f.X(a), f.Z(a)) + FootDepth, most);
                 if (down > 0f) PullDown(i, f.Up * -down, flow, verts, uvs);
             }
+            if (stones)
+                foreach (Stone one in s.Stones)
+                {
+                    float down = Mathf.Min(StoneGap(one, s, ref f, h), most);
+                    if (down <= 0f) continue;
+                    foreach (int i in one.Points) verts[i] -= f.Up * down;
+                }
             return true;
+        }
+
+        /// <summary>How far a loose stone has to go down until its lower part is in the ground all round.</summary>
+        static float StoneGap(Stone one, Shape s, ref Frame f, HeightAt h)
+        {
+            float worst = float.MinValue;
+            foreach (int i in one.Points)
+            {
+                Vector3 a = s.Verts[i];
+                if (a.y <= one.Line) worst = Mathf.Max(worst, f.Y(a) - h(f.X(a), f.Z(a)));
+            }
+            return worst;
         }
 
         /// <summary>
@@ -643,8 +674,10 @@ namespace CartoonRacer
             if (v.Length > 0 && mesh.subMeshCount > 0) s = Describe(v, null, null, mesh.GetTriangles(0));
             if (s != null)
             {
+                string name = ModelName(mesh.name);
                 s.Source = mesh;
-                Models.TryGetValue(ModelName(mesh.name), out s.Kind);
+                Models.TryGetValue(name, out s.Kind);
+                if (WithStones.Contains(name)) FindStones(s);
             }
             Shapes[mesh] = s;
             return s;
@@ -685,6 +718,54 @@ namespace CartoonRacer
                 if (used[i] && verts[i].y <= line) foot.Add(i);
             s.Foot = foot.ToArray();
             return s;
+        }
+
+        /// <summary>Small parts on the ground that share no corner with the rest of the model are loose stones.</summary>
+        static void FindStones(Shape s)
+        {
+            var first = new Dictionary<Vector3, int>(s.Verts.Length);
+            var next = new int[s.Verts.Length]; // each point leads to another one of its part, the last one to itself
+            for (int i = 0; i < next.Length; i++)
+            {
+                int same;
+                if (first.TryGetValue(s.Verts[i], out same)) next[i] = same;
+                else first[s.Verts[i]] = next[i] = i;
+            }
+            int Last(int i)
+            {
+                while (next[i] != i) i = next[i] = next[next[i]];
+                return i;
+            }
+            for (int t = 0; t + 2 < s.Tris.Length; t += 3)
+            {
+                next[Last(s.Tris[t + 1])] = Last(s.Tris[t]);
+                next[Last(s.Tris[t + 2])] = Last(s.Tris[t]);
+            }
+
+            var parts = new Dictionary<int, List<int>>();
+            var seen = new bool[next.Length];
+            foreach (int i in s.Tris)
+            {
+                if (seen[i]) continue;
+                seen[i] = true;
+                int part = Last(i);
+                List<int> points;
+                if (!parts.TryGetValue(part, out points)) parts[part] = points = new List<int>();
+                points.Add(i);
+            }
+
+            var loose = new HashSet<int>();
+            foreach (List<int> points in parts.Values)
+            {
+                var box = new Bounds(s.Verts[points[0]], Vector3.zero);
+                foreach (int i in points) box.Encapsulate(s.Verts[i]);
+                bool small = Mathf.Max(box.size.x, box.size.z) < 0.36f * s.Reach && box.max.y - s.Low < 0.30f * (s.High - s.Low);
+                if (!small || box.min.y > Mathf.Max(s.Low, 0f) + 0.06f) continue;
+                if (s.Stones == null) s.Stones = new List<Stone>();
+                s.Stones.Add(new Stone { Points = points.ToArray(), Line = box.min.y + 0.35f * box.size.y });
+                loose.UnionWith(points);
+            }
+            if (s.Stones != null) s.Foot = System.Array.FindAll(s.Foot, i => !loose.Contains(i));
         }
 
         static Vector3[] NormsOf(Shape s)
