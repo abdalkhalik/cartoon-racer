@@ -1280,11 +1280,12 @@ namespace CartoonRacer
                 b.SurfaceTint = 0.22f;
                 b.SurfaceShade = 0.34f;
                 AddBevelBox(b, new Vector3(0f, -0.49f, 0f), new Vector3(0.84f, 0.12f, 0.84f), 0.04f, rubberBase, 0.14f);
-                // Subtle dusty sand rim clinging around the base perimeter.
+                // Subtle dusty sand rim clinging around the base perimeter. It ends above the underside of the rubber,
+                // which shows when the cone is knocked over.
                 b.Surface = RealLook.SandyGround;
                 b.SurfaceTint = 0.45f;
                 b.SurfaceShade = 0.28f;
-                AddBox(b, new Vector3(0f, -0.535f, 0f), new Vector3(0.86f, 0.032f, 0.86f), dustyFoot, 0.08f);
+                AddBox(b, new Vector3(0f, -0.531f, 0f), new Vector3(0.86f, 0.024f, 0.86f), dustyFoot, 0.08f);
 
                 // Tapered weathered rubber cone with 2 chalky scuffed collar bands & hollow top bore.
                 b.Surface = RealLook.WornPlaster;
@@ -3401,7 +3402,8 @@ namespace CartoonRacer
                 b.Surface = ts.Dirt;
                 b.SurfaceTint = 0.44f;
                 b.SurfaceShade = 0.28f;
-                AddBox(b, new Vector3(0f, -0.535f, 0f), new Vector3(0.86f, 0.032f, 0.86f), ts.FootTint, 0.08f);
+                // Dusty rim; it ends above the underside of the rubber, which shows when the cone is knocked over.
+                AddBox(b, new Vector3(0f, -0.531f, 0f), new Vector3(0.86f, 0.024f, 0.86f), ts.FootTint, 0.08f);
 
                 b.Surface = isSteel ? RealLook.PaintedSteel : RealLook.WornPlaster;
                 b.SurfaceTint = 0.16f;

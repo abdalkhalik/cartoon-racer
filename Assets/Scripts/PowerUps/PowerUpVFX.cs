@@ -912,6 +912,7 @@ namespace CartoonRacer
             _singleBurst[0] = new ParticleSystem.Burst(0f, (short)(IsBest ? 28 : 18));
             dEm.SetBursts(_singleBurst);
             DressPuffs(e.DustRing);
+            SettleGroundPuffs(e.DustRing, 0.25f);
             e.DustRing.Play();
 
             e.Sparks.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -1238,10 +1239,12 @@ namespace CartoonRacer
         //  6. GIANT — grow pop shockwave puff & landing thud dust rings
         // =====================================================================================
 
-        public static void GiantGrowPop(Vector3 pos, Vector3 normal)
+        /// <param name="realDust">Dust colour of the ground below the car; only the real look uses it.</param>
+        public static void GiantGrowPop(Vector3 pos, Vector3 normal, Color realDust)
         {
-            PlayGiantRing(pos, normal, new Color(0.65f, 1.00f, 0.48f, 0.85f),
-                new Color(0.84f, 0.94f, 0.72f, 0.65f), 8.2f, 0.48f, true);
+            Color puffCol = new Color(0.84f, 0.94f, 0.72f, 0.65f);
+            if (RealGroundPuffs) puffCol = new Color(realDust.r, realDust.g, realDust.b, 0.65f);
+            PlayGiantRing(pos, normal, new Color(0.65f, 1.00f, 0.48f, 0.85f), puffCol, 8.2f, 0.48f, true);
         }
 
         public static void GiantThud(Vector3 pos, Vector3 normal, Color dustColor, float scale = 1f)
@@ -1258,6 +1261,12 @@ namespace CartoonRacer
             EnsurePoolRoot();
             int slot = AcquireGiantSlot();
             GiantEntry e = _giantPool[slot];
+
+            if (RealGroundPuffs)
+            {
+                ringColor.a *= 0.55f;
+                puffColor.a *= 0.55f;
+            }
 
             Vector3 safeNormal = normal.sqrMagnitude > 0.01f ? normal.normalized : Vector3.up;
             Vector3 groundPos = pos + safeNormal * 0.08f;
@@ -1292,6 +1301,7 @@ namespace CartoonRacer
             _singleBurst[0] = new ParticleSystem.Burst(0f, (short)(IsBest ? 24 : 16));
             pEm.SetBursts(_singleBurst);
             DressPuffs(e.Puffs);
+            SettleGroundPuffs(e.Puffs, 0.30f);
             e.Puffs.Play();
 
             e.Sparkles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -2201,6 +2211,25 @@ namespace CartoonRacer
                 var sheet = ps.textureSheetAnimation;
                 sheet.enabled = false;
             }
+        }
+
+        static bool RealGroundPuffs
+        {
+            get { return RealLook.Active && LookSettings.Current != LookTier.Classic && FXTextures.HasRealPuffs; }
+        }
+
+        /// <summary>
+        /// Dust that rolls outward along the ground. In the real look it floats just above the road and does not sink,
+        /// so the road never cuts a straight edge through a puff; otherwise it moves as in 1.3. Called before every
+        /// burst, because the pool outlives a level.
+        /// </summary>
+        static void SettleGroundPuffs(ParticleSystem ps, float classicGravity)
+        {
+            bool real = RealGroundPuffs;
+            var shape = ps.shape;
+            shape.position = new Vector3(0f, real ? 0.52f : 0.14f, 0f);
+            var main = ps.main;
+            main.gravityModifier = real ? -0.05f : classicGravity;
         }
 
         static void ConfigureParticleRenderer(ParticleSystem ps, Material mat, float maxParticleSize)

@@ -613,7 +613,8 @@ namespace CartoonRacer
                 _giantPopT = 0f;
                 _giantStompPending = true;
                 _giantStompDelay = 0.26f;
-                PowerUpVFX.GiantGrowPop(transform.position, _car.GroundNormal);
+                PowerUpVFX.GiantGrowPop(transform.position, _car.GroundNormal,
+                    RealLook.Active ? WheelFX.GetLandingDustColor(_car) : Color.white);
                 if (_car.IsPlayer) ShakeCamera(0.32f);
             }
             _wasGiant = giant;

@@ -374,7 +374,7 @@ namespace CartoonRacer
             }
             main.startRotation3D = false;
             main.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
-            main.gravityModifier = gravity <= 0f ? (real ? 0.18f : 0.35f) : gravity;
+            main.gravityModifier = gravity <= 0f ? (real ? 0.18f : 0.35f) : (real ? gravity * 0.4f : gravity);
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.playOnAwake = false;
             main.maxParticles = light ? 28 : (IsBest ? 120 : 64);
@@ -879,6 +879,11 @@ namespace CartoonRacer
             pCol.color = new ParticleSystem.MinMaxGradient(real ? _gradRealPuffSoft : _gradSoftFade);
             var pRot = entry.Puffs.rotationOverLifetime;
             pRot.z = real ? new ParticleSystem.MinMaxCurve(-0.55f, 0.55f) : new ParticleSystem.MinMaxCurve(-2.5f, 2.5f);
+            // Real dust floats just above the road and does not sink, so the road never cuts a straight edge through it.
+            var pShape = entry.Puffs.shape;
+            pShape.position = new Vector3(0f, real ? 0.55f : 0.10f, 0f);
+            var pMain = entry.Puffs.main;
+            pMain.gravityModifier = real ? -0.04f : 0.35f;
             var pRend = entry.Puffs.GetComponent<ParticleSystemRenderer>();
             if (real)
             {

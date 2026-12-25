@@ -343,7 +343,8 @@ level's own sun (`CloudReal.shader`). Nothing may reach into the flying lane. Th
 picture per sky level (`RealBelow_Valley`, `RealBelow_Works`, made by `Tools/CraftedArt/real/below.py`).
 
 **Air.** Spray, dust, smoke and exhaust are drawn without lighting. Every such effect multiplies its colour by
-`FX.RealAir()`, the brightness of the sun and sky with a little of their colour, so it is dark at night.
+`FX.RealAir()`, the brightness of the sun and sky with a little of their colour, so it is dark at night. Puffs are flat pictures, so the road cuts a straight edge through one that sits in it: dust that rolls along the
+ground starts about half a metre up and does not sink (`SettleGroundPuffs`, landing ring in `FX.cs`).
 
 **Things on the road.** `RealHazardMeshes`: `BrassCoin(theme)`, `ItemBox()`, `CrateLifter(theme)` (a patched
 balloon, or a cargo drone in the factory and the city). They only change the picture; colliders, places and

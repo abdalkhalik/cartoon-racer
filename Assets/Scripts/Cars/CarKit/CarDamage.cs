@@ -181,6 +181,7 @@ namespace CartoonRacer
 
             var main = ps.main;
             main.maxParticles = 24;
+            if (RealLook.Active) main.gravityModifier = -0.05f; // real smoke rises
 
             var shape = ps.shape;
             shape.shapeType = ParticleSystemShapeType.Cone;
