@@ -63,12 +63,28 @@ def tuft(parts, n, lo, hi, sp, w, tints=((1, 1, 1),)):
     for i in range(n): x = .5 + U(-w, w); put(C, pk(parts), x, 1.03, U(lo, hi), (x - .5) / w * sp + U(-9, 9), pk(tints), rng.random() < .5, .60 + .5 * i / n)
     return C
 C = tuft(TG, 16, .22, .40, 14, .34, gr); D = tuft(BG, 26, .30, .62, 30, .30, gr); a = C[..., 3:]; cards.append(np.dstack([C[..., :3] + D[..., :3] * (1 - a), a + D[..., 3:] * (1 - a)]))
-cards.append(tuft(BG, 46, .55, .97, 24, .30, gr)); cards.append(tuft(BD + TD, 40, .35, .80, 26, .32, [(1.05, 1, .85), (.95, .88, .72), (1.1, 1.02, .8)]))
+cards.append(tuft(BG, 46, .55, .97, 24, .30, gr)); tuft(BD + TD, 40, .35, .80, 26, .32, [(1.05, 1, .85), (.95, .88, .72), (1.1, 1.02, .8)])      # the old dry card only keeps the random row for the later cards
+def dry():                                                              # one loose tuft: thin bleached blades that fan out from a single root and stay clear of the card edges (a card filled from side to side looks like a box)
+    thin = [cv2.resize(p, (max(8, int(min(p.shape[1] * .5, p.shape[0] * .05))), p.shape[0]), interpolation=cv2.INTER_AREA) for p in BD]; C = new(); N = 118
+    for i in range(N):
+        f = i / N; a = U(-1, 1) * (74 - 30 * f); r = abs(np.sin(np.deg2rad(a))); L_ = min(U(.58, .97), .40 / max(r, .05)) * U(.72, 1.0); x = .5 + a / 74 * .09 + U(-.02, .02); d = .58 + .52 * f
+        if i % 3: put(C, pk(thin), x, 1.02, L_, a, pk([(1.10, 1.03, .84), (1.0, .92, .72), (1.16, 1.10, .92)]), rng.random() < .5, d)
+        else:                                                           # wiry stalk that bends over
+            t = np.linspace(0, 1, 14); b = np.deg2rad(a); dr = np.sign(a) * U(.02, .10); m = np.zeros((Z, Z), np.uint8); q = [(int(np.clip(x + np.sin(b) * L_ * u + dr * u * u, .04, .96) * Z), int((1.01 - np.cos(b) * L_ * u + abs(dr) * .7 * u * u) * Z)) for u in t]
+            for k in range(13): cv2.line(m, q[k], q[k + 1], 255, 7 if k < 6 else 5, cv2.LINE_AA)
+            al = m[..., None] / 255.; C[..., :3] = C[..., :3] * (1 - al) + np.array(pk([(.84, .72, .48), (.76, .63, .41), (.90, .80, .57)]))[::-1] * d * al; C[..., 3:] = np.maximum(C[..., 3:], al)
+    return C
+state = rng.bit_generator.state; rng = np.random.default_rng(21); U = rng.uniform; C = dry(); rng = np.random.default_rng(5); rng.bit_generator.state = state; U = rng.uniform; cards.append(C)
 # 10 fern, 11 broad weed, 12 flowers in clover, 13 reeds, 14 ripe grain, 15 bare twigs
 C = new()
 for i, a in enumerate(np.concatenate([np.linspace(-78, 78, 11), np.linspace(-46, 46, 7)])): put(C, pk(FN), .5, .99, U(.60, .86) * (1 - .15 * abs(a) / 78), a + U(-5, 5), pk(gr), dark=.62 + .5 * i / 18)
 cards.append(C); C = new()
-for i, a in enumerate(np.concatenate([np.linspace(-84, 84, 11), np.linspace(-50, 50, 8), [-15, 12]])): put(C, pk(WD[1:]), .5 + a / 700, .99, U(.42, .66), a, pk(gr), dark=.62 + .5 * i / 21)
+for i, a in enumerate(np.concatenate([np.linspace(-84, 84, 11), np.linspace(-50, 50, 8), [-15, 12]])): put(C, pk(WD[1:]), .5 + a / 700, .99, U(.42, .66), a, pk(gr), dark=.62 + .5 * i / 21)                          # (the old weed card only keeps the random row)
+def weedy():                                                            # a low rosette: leaves fan out of one root and stay clear of the card's sides
+    C = new(); A = np.concatenate([np.linspace(-84, 84, 11), np.linspace(-62, 62, 9), np.linspace(-36, 36, 6)]); slim = [cv2.resize(p, (int(p.shape[1] * .55), p.shape[0]), interpolation=cv2.INTER_AREA) for p in WD[1:]]
+    for i, a in enumerate(A): r = abs(np.sin(np.deg2rad(a))); put(C, pk(slim), .5 + a / 84 * .03, 1.0, min(U(.46, .78), .42 / max(r, .05)) * U(.85, 1), a + U(-6, 6), pk([(1.42, 1.30, 1.10), (1.55, 1.36, 1.05), (1.30, 1.26, 1.12)]), rng.random() < .5, .62 + .5 * i / len(A))
+    return C
+state = rng.bit_generator.state; rng = np.random.default_rng(33); U = rng.uniform; C = weedy(); rng = np.random.default_rng(5); rng.bit_generator.state = state; U = rng.uniform
 cards.append(C); C = tuft(TG, 10, .16, .26, 14, .36, gr)
 for i in range(26): x, y = U(.14, .86), U(.62, .95); stem(C, [(x * .8 + .1, 1), (x, y)], 4, 3, (.36, .47, .16)); put(C, pk(SR), x, y + .06, U(.11, .17), U(-40, 40), pk(gr), dark=U(.75, 1.1))
 for i in range(17):

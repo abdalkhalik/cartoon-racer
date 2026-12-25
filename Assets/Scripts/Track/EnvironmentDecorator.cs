@@ -160,7 +160,7 @@ namespace CartoonRacer
                 ApplyRealLeafMaterials(shadowTr, mat);
                 ApplyRealLeafMaterials(detailTr, mat);
                 RealPlants.Scatter(root, def, centers, rights, 2.2f, 12.5f,
-                    new[] { RealPlants.CardDryGrass }, 0.42f, new Color(0.86f, 0.78f, 0.56f),
+                    new[] { RealPlants.CardDryGrass }, 0.42f, new Color(0.98f, 0.92f, 0.76f),
                     p => field.SampleVisualY(p.x, p.z) - 0.04f);
             }
 

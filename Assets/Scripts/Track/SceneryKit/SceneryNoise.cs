@@ -346,13 +346,14 @@ namespace CartoonRacer
             }
             float bendAmp = bend > 0 ? up.magnitude * 0.20f : 0f;
 
-            // The photos of long and dry grass are bleached: greener and darker at the foot, straw only at the tips.
+            // The photo of long grass is bleached: make it greener and darker at the foot, straw only at the tips.
+            // Dry grass is straw all over, only a little darker at the root.
             Color footTint = tint;
             if (card == RealPlants.CardLongGrass || card == RealPlants.CardDryGrass)
             {
                 bool dry = card == RealPlants.CardDryGrass;
-                footTint = new Color(tint.r * (dry ? 0.52f : 0.40f), tint.g * (dry ? 0.52f : 0.56f), tint.b * (dry ? 0.36f : 0.30f));
-                tint = new Color(tint.r * (dry ? 0.82f : 0.68f), tint.g * (dry ? 0.78f : 0.80f), tint.b * (dry ? 0.66f : 0.54f));
+                footTint = new Color(tint.r * (dry ? 0.70f : 0.40f), tint.g * (dry ? 0.72f : 0.56f), tint.b * (dry ? 0.68f : 0.30f));
+                tint = new Color(tint.r * (dry ? 0.92f : 0.68f), tint.g * (dry ? 0.97f : 0.80f), tint.b * (dry ? 1.02f : 0.54f));
             }
             int baseIdx = _verts.Count;
             for (int r = 0; r <= rows; r++)

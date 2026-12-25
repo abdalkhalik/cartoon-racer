@@ -2349,7 +2349,8 @@ namespace CartoonRacer
                     rootFlareAmp: 0f, baseShade: 0.28f, topShade: 0.14f);
             }
 
-            // 14 dusty sagebrush leaf cards + 4 dry twig cards poking through.
+            // 14 cards: feathery sage leaves with dry straw between them (broad green leaves look like a hedge
+            // in the desert) + 4 dry twig cards poking through.
             for (int i = 0; i < 14; i++)
             {
                 float a = i * 2.39996f + variant;
@@ -2360,8 +2361,10 @@ namespace CartoonRacer
                 Vector3 up = (Vector3.up * SceneryNoise.Range(rng, 0.62f, 0.92f) + outDir * SceneryNoise.Range(rng, 0.30f, 0.65f)).normalized
                            * SceneryNoise.Range(rng, 0.58f, 0.88f);
                 Vector3 foot = outDir * dist + Vector3.up * Mathf.Lerp(0.18f, -0.02f, u);
-                int card = (i % 3 == 0) ? CardDenseLeaves : CardSmallLeaves;
-                b.AddLeafCard(foot, up, side, card, VaryLeafTint(baseTint, 0.07f, rng),
+                bool straw = i % 5 == 2;
+                Color leafTint = VaryLeafTint(baseTint, 0.07f, rng);
+                if (!straw) leafTint = new Color(Mathf.Min(1f, leafTint.r * 1.12f), Mathf.Min(1f, leafTint.g * 1.02f), Mathf.Min(1f, leafTint.b * 1.32f));
+                b.AddLeafCard(foot, up, side, straw ? CardDryGrass : CardFeatherLeaves, leafTint,
                     bushCenter, 0.02f, 0.40f, shade: Mathf.Lerp(0.32f, 0.10f, u), bend: 0);
             }
             for (int t = 0; t < 4; t++)

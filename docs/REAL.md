@@ -343,8 +343,13 @@ level's own sun (`CloudReal.shader`). Nothing may reach into the flying lane. Th
 picture per sky level (`RealBelow_Valley`, `RealBelow_Works`, made by `Tools/CraftedArt/real/below.py`).
 
 **Air.** Spray, dust, smoke and exhaust are drawn without lighting. Every such effect multiplies its colour by
-`FX.RealAir()`, the brightness of the sun and sky with a little of their colour, so it is dark at night. Puffs are flat pictures, so the road cuts a straight edge through one that sits in it: dust that rolls along the
-ground starts about half a metre up and does not sink (`SettleGroundPuffs`, landing ring in `FX.cs`).
+`FX.RealAir()`, the brightness of the sun and sky with a little of their colour, so it is dark at night. Puffs
+are flat pictures, so the road cuts a straight edge through one that sits in it: dust that rolls along the
+ground starts about 0.7 m up and does not sink (`SettleGroundPuffs`, landing ring in `FX.cs`).
+Loose smoke, dust and snow are few, wide and thin puffs that melt into one cloud. The many small dense ones of
+1.3 look like popcorn with the real smoke picture, most of all over dark ground, so everything is thinner over
+the volcano (`FX.RealThin`). Smoke trails are laid by distance, not by time. The effect pools outlive a level:
+set both the real and the 1.3 values before every burst.
 
 **Things on the road.** `RealHazardMeshes`: `BrassCoin(theme)`, `ItemBox()`, `CrateLifter(theme)` (a patched
 balloon, or a cargo drone in the factory and the city). They only change the picture; colliders, places and
@@ -352,6 +357,10 @@ timing are those of 1.3.
 
 **Trees.** `RealPlants.AddFullCrown` makes every broad-leaved crown: a dark heart and leaf cards spread evenly
 over an uneven egg. Do not build crowns from separate clumps at branch ends; they look like umbrellas.
+
+**Grass and weeds.** Every picture in `RealLeaves.png` fans out from one root and stays clear of the left and right
+edge of its card. A picture that fills the card from side to side looks like a box on open ground (that was the dry
+grass until 2026-12-25). Desert bushes are feathery leaves with straw between them, not broad green leaves.
 
 **Coast.** `WaterSkyMeshes.BuildRealHeadland` makes the islands of the storm bay. Ask
 `RealHeadlandHeight(variant, x, z)` for the ground height when something stands on one.
