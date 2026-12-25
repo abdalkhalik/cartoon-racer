@@ -135,6 +135,7 @@ namespace CartoonRacer
 
             _shownReport = report;
             if (_menus != null) _menus.HideAll();
+            if (_touch != null) _touch.ReleaseAll();
             Toggle(_hudPanel, false);
             Toggle(_resultsPanel, true);
 

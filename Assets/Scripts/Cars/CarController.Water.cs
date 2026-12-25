@@ -54,6 +54,26 @@ namespace CartoonRacer
         const float BoatMaxLaunchUpSpeed = 3.5f;        // m/s: vertical launch cap (~0.70 s max air, clears no walls)
         const float SpeedboatMaxLaunchUpSpeed = 4.5f;   // m/s: vertical launch cap (~0.90 s max air, clears no walls)
 
+        // ---- Stick wave-hop & lean launch constants (player UseLean only) ---------------
+        const float BoatPullMaxLaunchScale = 0.45f;     // unitless: Boat max launch speed boost at full pull back
+        const float SpeedboatPullMaxLaunchScale = 0.15f;// unitless: Speedboat max launch speed boost at full pull back
+        const float WaterPushMaxLaunchScale = 0.45f;    // unitless: max launch speed reduction at full push forward
+        const float WaterPullRampScale = 0.45f;         // unitless: wave ramp force boost at full pull back
+        const float WaterPushRampScale = 0.75f;         // unitless: wave ramp force reduction at full push forward
+        const float WaterHopRiseClamp = 4.0f;           // m/s: clamp on filtered wave vertical rise speed
+        const float WaterHopRiseSmooth = 14.0f;         // 1/s: low-pass smoothing rate on hull wave rise speed
+        const float WaterHopPeakResetRise = -0.1f;      // m/s: downward wave speed clearing tracked crest peak
+        const float WaterHopMinPeak = 0.18f;            // m/s: minimum wave rise peak to count as a crest
+        const float WaterHopCrestFrac = 0.4f;           // unitless: crest trigger fraction of recent peak rise
+        const float WaterHopMinLean = 0.3f;             // unitless: minimum pull-back lean required to hop a crest
+        const float WaterHopMinContact = 0.2f;          // unitless: minimum hull water contact required to push off
+        const float WaterHopMinUpDot = 0.75f;           // unitless: minimum hull uprightness for a clean wave hop
+        const float WaterHopMinSpeedFrac = 0.45f;       // unitless: minimum forward speed share of TopSpeed to hop
+        const float BoatHopSpeed = 5.0f;                // m/s: Boat crest-hop upward speed at full pull back
+        const float SpeedboatHopSpeed = 4.6f;           // m/s: Speedboat crest-hop upward speed at full pull back
+        const float WaterHopPeakScaleMin = 0.65f;       // unitless: minimum hop scale on small waves
+        const float WaterHopCooldown = 0.9f;            // s: minimum interval between wave crest hops
+
         // ---- Stern thrust, drag & top-speed governor (within 6% of classic lap times) ---
         const float SternWetFullDepth = 0.12f;          // m: aft/stern submersion giving 100% prop bite
         const float WaterLinearDrag = 0.08f;            // 1/s: linear wetted-hull skin drag
@@ -211,6 +231,11 @@ namespace CartoonRacer
         BoxCollider _waterBoxCollider;
         bool _waterHumanChecked;
         bool _waterIsHumanPlayer;
+        float _hopLastH;
+        float _hopRise;
+        float _hopPeak;
+        float _hopWait;
+        bool _hopPrimed;
 
         bool WaterOwnsSuspension()
         {
@@ -579,6 +604,18 @@ namespace CartoonRacer
             // 5. Hydrodynamic wave-crest & wake-crossing ramp lift for genuine open-sea jumps.
             // Uses wave+wake elevation only (excluding smooth course grade) so uphill tracks never spuriously jump.
             float maxUp = isSpeedboat ? SpeedboatMaxLaunchUpSpeed : BoatMaxLaunchUpSpeed;
+            bool useWaterLean = _waterIsHumanPlayer && Input.UseLean && ControlsEnabled && !Frozen;
+            float waterLean = useWaterLean ? Mathf.Clamp(Input.Lean, -1f, 1f) : 0f;
+            if (useWaterLean)
+            {
+                float pullScale = isSpeedboat ? SpeedboatPullMaxLaunchScale : BoatPullMaxLaunchScale;
+                float maxUpScale = waterLean >= 0f ? (1f + pullScale * waterLean) : (1f + WaterPushMaxLaunchScale * waterLean);
+                maxUp *= maxUpScale;
+            }
+            else
+            {
+                _hopPrimed = false;
+            }
             if (wetPoints > 0 && ForwardSpeed > WaveRampMinSpeed && upDot > 0.55f)
             {
                 float hullSlopeFwd = (bowWaveWakeH - sternWaveWakeH) / hullLen;
@@ -592,10 +629,46 @@ namespace CartoonRacer
                     float wetRampScale = Mathf.Clamp01(WaterContact * 1.6f);
                     float rampAccel = Mathf.Min(WaveRampMaxAccel,
                         (upslope - WaveRampMinSlope) * ForwardSpeed * rampGain * wetRampScale);
+                    if (useWaterLean)
+                    {
+                        float rampScale = waterLean >= 0f ? (1f + WaterPullRampScale * waterLean) : (1f + WaterPushRampScale * waterLean);
+                        rampAccel = Mathf.Min(WaveRampMaxAccel, rampAccel * rampScale);
+                    }
 
                     // Apply slightly ahead of CoM so the bow lifts cleanly off crests and wakes.
                     Vector3 rampPt = Body.worldCenterOfMass + flatFwd * (hullLen * 0.14f);
                     Body.AddForceAtPosition(Vector3.up * rampAccel, rampPt, ForceMode.Acceleration);
+                }
+            }
+
+            if (useWaterLean)
+            {
+                float hopH = 0.5f * (bowWaveWakeH + sternWaveWakeH);
+                float rise = _hopPrimed ? (hopH - _hopLastH) / dt : 0f;
+                _hopLastH = hopH;
+                _hopPrimed = true;
+                _hopRise = Mathf.Lerp(_hopRise, Mathf.Clamp(rise, -WaterHopRiseClamp, WaterHopRiseClamp),
+                    Mathf.Clamp01(WaterHopRiseSmooth * dt));
+                if (_hopWait > 0f) _hopWait -= dt;
+                if (_hopRise > _hopPeak) _hopPeak = _hopRise;
+                else if (_hopRise < WaterHopPeakResetRise) _hopPeak = 0f;
+
+                if (_hopPeak > WaterHopMinPeak && _hopRise < WaterHopCrestFrac * _hopPeak) // the top of a wave
+                {
+                    if (waterLean > WaterHopMinLean && _hopWait <= 0f && WaterContact > WaterHopMinContact
+                        && upDot > WaterHopMinUpDot && ForwardSpeed > WaterHopMinSpeedFrac * TopSpeed)
+                    {
+                        float hop = waterLean * (isSpeedboat ? SpeedboatHopSpeed : BoatHopSpeed)
+                                  * Mathf.Lerp(WaterHopPeakScaleMin, 1f, Mathf.Clamp01(_hopPeak));
+                        Vector3 hopVel = Body.linearVelocity;
+                        if (hopVel.y < hop)
+                        {
+                            hopVel.y = hop;
+                            Body.linearVelocity = hopVel;
+                        }
+                        _hopWait = WaterHopCooldown;
+                    }
+                    _hopPeak = 0f;
                 }
             }
 
@@ -1045,8 +1118,11 @@ namespace CartoonRacer
             // ---- Angular velocity guards: outward roll-rate cap, wall yaw cap, anti-stuffing ----
             bool stuntSpinReq = _waterIsHumanPlayer && canSteer && Input.Handbrake
                                 && WaterContact <= 0.04f && Mathf.Abs(steer) > 0.35f;
+            float flipAxis = throttle;
+            if (_waterIsHumanPlayer && Input.UseLean)
+                flipAxis = Mathf.Clamp(Input.Lean, -1f, 1f);
             bool stuntFlipReq = _waterIsHumanPlayer && canSteer && WaterContact <= 0.04f
-                                && ((Input.Handbrake && Mathf.Abs(throttle) > 0.35f) || Input.Loop);
+                                && ((Input.Handbrake && Mathf.Abs(flipAxis) > 0.35f) || Input.Loop);
 
             ApplyWaterAngularRateGuards(fwd, right, leanRad, upDot, inBoatContact, stuntFlipReq);
 
@@ -1120,6 +1196,8 @@ namespace CartoonRacer
 
                 rollTorque += ComputeSelfRightingRollAccel(leanRad, upDot, rollRate);
                 pitchTorque += ComputeSelfRightingPitchAccel(pitchRad, pitchRate);
+                if (_waterIsHumanPlayer && Input.UseLean && canSteer && ForwardSpeed > 5f)
+                    pitchTorque += -Mathf.Clamp(Input.Lean, -1f, 1f) * 2.6f;
 
                 Body.AddTorque(fwd * Mathf.Clamp(rollTorque, -rollAngClamp, rollAngClamp),
                     ForceMode.Acceleration);
@@ -1165,7 +1243,7 @@ namespace CartoonRacer
                 if (stuntFlipReq)
                 {
                     // Player-requested aerial flip stays possible.
-                    float flipInput = Input.Loop ? 1f : throttle;
+                    float flipInput = Input.Loop ? 1f : flipAxis;
                     pitchTorque = -flipInput * AirStuntFlipAccel - pitchRate * 0.8f;
                 }
                 else
@@ -1176,7 +1254,10 @@ namespace CartoonRacer
                         : 0f;
                     float minPitchRad = Mathf.Lerp(AirPitchMinDeg, 0.5f, assist * 0.5f) * Mathf.Deg2Rad;
                     float maxPitchRad = AirPitchMaxDeg * Mathf.Deg2Rad;
-                    float targetPitchRad = Mathf.Clamp(pathPitchRad * AirPitchPathFollow, minPitchRad, maxPitchRad);
+                    float wantedPitchRad = pathPitchRad * AirPitchPathFollow;
+                    if (_waterIsHumanPlayer && Input.UseLean && canSteer)
+                        wantedPitchRad += Mathf.Clamp(Input.Lean, -1f, 1f) * (7f * Mathf.Deg2Rad);
+                    float targetPitchRad = Mathf.Clamp(wantedPitchRad, minPitchRad, maxPitchRad);
 
                     // Negative torque around +right pitches nose UP.
                     pitchTorque = -(targetPitchRad - pitchRad) * (AirPitchTrackGain * (0.60f + 0.40f * assist))
@@ -1428,6 +1509,11 @@ namespace CartoonRacer
             _wasCapsized = false;
             _capsizeSavedSpeed = 0f;
             _waterFloorRev = -1;
+            _hopLastH = 0f;
+            _hopRise = 0f;
+            _hopPeak = 0f;
+            _hopWait = 0f;
+            _hopPrimed = false;
             IsPlaning = false;
             WaterContact = 0f;
             LeanDeg = 0f;

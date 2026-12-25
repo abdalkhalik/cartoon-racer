@@ -6,59 +6,91 @@ namespace CartoonRacer
 {
     public partial class UIManager
     {
-        // HUD widgets
-        RectTransform _posBadge;
-        Image _posFill;
+        // Top-left glass plate (position, lap, three live stars and race progress bar)
+        RectTransform _topLeftPlate;
+        RectTransform _posPunchRt;
         Text _posNumLabel, _posSuffixLabel, _posTotalLabel;
-
-        RectTransform _lapPlate;
         Text _lapHeaderLabel, _lapLabel;
-        Image[] _lapPips;
 
-        // Three small live star goals under the lap plate
         RectTransform _liveStarsRoot;
         RectTransform[] _liveStarSlots;
         Image[] _liveStarOn;
         Image[] _liveStarOff;
-        readonly int[] _liveStarStates = new int[3]; // 0 = pending, 1 = earned for good, 2 = missed/grey
+        readonly int[] _liveStarStates = new int[3]; // 0 = pending, 1 = earned, 2 = missed
         LevelGoal _liveGoal;
         bool _liveStarsEnabled;
 
-        RectTransform _timerPlate, _timeValRt, _lastLapRt, _coinsPlate, _coinNumRt;
+        RectTransform _battleHeartRt;
+        Image _battleHeartIcon;
+
+        RectTransform _raceProgressFillRt;
+        Image _raceProgressFill;
+        float _raceProgressShown;
+
+        // Top-right glass plate (coins + clock + optional last lap) & pause button
+        RectTransform _timerPlate, _timeValRt, _lastLapRt, _coinNumRt;
         Text _timeLabel, _lastLapLabel, _coinLabel;
         RectTransform _coinIconRt;
         Image _coinIcon;
+        RectTransform _pauseButtonRt;
         bool _timerExpanded;
 
-        // Ghost delta pill directly under the time
+        // Ghost delta glass pill under the top-right plate
         RectTransform _ghostDeltaPlate;
         Text _ghostDeltaLabel;
         bool _ghostDeltaVisible;
         int _lastGhostDeltaCentis = int.MinValue;
         bool _lastGhostAhead;
 
-        // Speedometer & boost dial (speed digits + boost/gun icon; zero sub-18 text)
-        RectTransform _speedGauge, _dialModeIconRt;
-        Image _speedFill, _boostFill, _dialModeIcon;
+        // Speedometer & optional desktop inner boost/reload arc
+        RectTransform _speedGauge;
+        RectTransform _innerArcRoot;
+        Image _speedFill, _boostFill;
         Text _speedLabel;
 
         // Primary & secondary held power-up slots + promotion slide proxy
         RectTransform _powerSlot, _powerIconRt, _powerNamePlate, _powerKeyHintPlate, _powerAmmoBadge;
-        Image _powerShadow, _powerSwatch, _powerRim, _powerIcon;
-        Text _powerLabel, _powerKeyHintLabel, _powerAmmoLabel;
+        CanvasGroup _powerNameGroup;
+        Image _powerTint, _powerSmile, _powerEmptyIcon, _powerIcon;
+        Text _powerCaption, _powerLabel, _powerKeyHintLabel, _powerAmmoLabel;
+        RectTransform _powerKeyDotsRoot;
+        Image[] _powerKeyDots;
+        Vector3 _powerSlotBaseScale = Vector3.one;
+        float _powerNameTimer;
 
         RectTransform _nextPowerSlot, _nextPowerIconRt, _nextPowerAmmoBadge;
-        Image _nextPowerSwatch, _nextPowerIcon;
+        Image _nextPowerTint, _nextPowerIcon;
         Text _nextPowerAmmoLabel;
 
         RectTransform _promoteProxy, _promoteIconRt;
-        Image _promoteSwatch, _promoteIcon;
+        Image _promoteTint, _promoteIcon;
         bool _promoteActive;
         float _promoteElapsed;
         PowerUpType _promoteTarget = PowerUpType.None;
         Vector2 _promoteFromPos;
         Vector2 _promoteToPos;
-        float _promoteFromScale = 84f / 116f;
+        float _promoteFromScale = SecondaryPowerSize / PrimaryPowerSize;
+        float _promoteToScale = 1f;
+
+        // Desktop-only Boost / Fire indicator sign beside the item slot
+        RectTransform _desktopActionSign;
+        Image _signTint, _signFill, _signSmile, _signMeterTrack, _signMeterFill, _signFireRing;
+        Image _signFlameIcon, _signFireIcon;
+        Text _signCaption;
+        Shadow _signCaptionShadow;
+        RectTransform _signKeyHintPlate;
+        Text _signKeyHintLabel;
+        RectTransform _signKeyDotsRoot;
+        Image[] _signKeyDots;
+
+        // Tank target frame (four amber corners around TankGun.Target)
+        RectTransform _tankTargetFrame;
+        RectTransform[] _tankCorners;
+        CarController _lastTargetCar;
+        Collider _lastTargetCollider;
+        bool _tankTargetVisible;
+        Vector2 _tankTargetPos;
+        Vector2 _tankTargetSize;
 
         // Pre-race Duel & Cup card (left side during countdown, gone 1 s after GO)
         RectTransform _preRaceRoot;
@@ -81,11 +113,11 @@ namespace CartoonRacer
         RectTransform _stuntPlate;
         CanvasGroup _stuntGroup;
         Image _stuntMultFill, _stuntChainBar;
+        RectTransform _stuntChainBarRt;
         Text _stuntNameLabel, _stuntPointsLabel, _stuntMultLabel;
+        Shadow _stuntMultShadow;
 
-        // Top-right Pause & Restart buttons + coaching hint
-        RectTransform _restartButtonRt;
-        RectTransform _pauseButtonRt;
+        // Coaching hint pill (top-centre during countdown)
         RectTransform _hintPlate;
         Text _hintLabel;
 
@@ -99,7 +131,10 @@ namespace CartoonRacer
         RacerProgress _playerProgress;
 
         // Cached HUD values & animation timers (zero per-frame allocations)
+        VehicleType _currentVehicle = VehicleType.Car;
+        ControlDevice _lastHintDevice = ControlDevice.Keyboard;
         bool _usingTouchLayout;
+        bool _itemPressShown;
         bool _battleMode;
         bool _finalLapShown;
         int _lastPos = -1;
@@ -114,11 +149,8 @@ namespace CartoonRacer
         int _lastBattleAlive = -1;
         int _lastBattleCentis = -1;
         bool _lastTankMode;
-        bool _lastTankReady;
-        bool _lastCanFireBoost;
 
         float _posPunchTimer;
-        bool _posPunchGain;
         float _coinPopTimer;
         float _speedArcDisplay;
         float _boostArcDisplay;
@@ -142,25 +174,40 @@ namespace CartoonRacer
         float _wrongWayTimer;
         bool _wrongWayVisible;
 
-        const int MaxLapPips = 8;
-        const float PosBadgeTilt = -4f;
-        const float PosPunchDuration = 0.40f;
+        const float PosPunchDuration = 0.36f;
         const float CoinPopDuration = 0.22f;
         const float RouletteDuration = 0.65f;
         const float PowerLandPopDuration = 0.22f;
         const float PromoteSlideDuration = 0.22f;
-        const float PrimaryPowerSize = 116f;
-        const float SecondaryPowerSize = 84f;
-        const float SecondaryOffsetX = -68f;
-        const float SecondaryOffsetY = 68f;
-        const float TimerCompactHeight = 58f;
-        const float TimerExpandedHeight = 88f;
+        const float PowerNameHoldDuration = 2.0f;
+        const float PowerNameFadeDuration = 0.30f;
 
-        static readonly Color DialFaceDark = new Color32(0x1B, 0x21, 0x30, 0xFF);
-        static readonly Color DialTrackDark = new Color32(0x2F, 0x38, 0x4E, 0xFF);
-        static readonly Color StarMissedTint = new Color(0.55f, 0.58f, 0.64f, 0.36f);
-        static readonly Color EmptyRingInk = new Color(0.078f, 0.094f, 0.129f, 0.45f);
-        static readonly Color LapPipEmpty = new Color32(0xD8, 0xDF, 0xEA, 0xFF);
+        const float PrimaryPowerSize = 98f;    // radius 49
+        const float SecondaryPowerSize = 54f;  // radius 27
+        const float SecondaryOffsetX = -50f;
+        const float SecondaryOffsetY = 44f;
+        const float TintScalePrimary = 49f / 78f;
+        const float TintScaleSecondary = 27f / 78f;
+        const float SmileScaleSecondary = 27f / 49f;
+        const float TinyScaleSecondary = 27f / 31f;
+
+        const float TimerPlateWidth = 268f;
+        const float TimerCompactHeight = 54f;
+        const float TimerExpandedHeight = 78f;
+        const float SpeedArcSweep = 136f / 360f;
+        const float SpeedArcStartRotZ = -22f;
+
+        static readonly Color SoftWhiteHi = new Color(1f, 1f, 1f, 0.90f);
+        static readonly Color SoftWhiteMid = new Color(1f, 1f, 1f, 0.72f);
+        static readonly Color SoftWhiteLo = new Color(1f, 1f, 1f, 0.60f);
+        static readonly Color EmptyBoxTint = new Color(1f, 1f, 1f, 0.45f);
+        static readonly Color DotDimTint = new Color(1f, 1f, 1f, 0.34f);
+        static readonly Color DividerWhite = new Color(1f, 1f, 1f, 0.18f);
+        static readonly Color ProgressTrackColor = new Color(1f, 1f, 1f, 0.20f);
+        static readonly Color StarPendingTint = new Color(1f, 1f, 1f, 0.72f);
+        static readonly Color StarMissedTint = new Color(1f, 1f, 1f, 0.24f);
+        static readonly Color IconShadowColor = new Color(0f, 0f, 0f, 0.45f);
+        static readonly Color StuntNeutralPill = new Color(1f, 1f, 1f, 0.18f);
 
         static readonly PowerUpType[] RoulettePool =
         {
@@ -174,155 +221,139 @@ namespace CartoonRacer
         {
             _hudPanel = UIFactory.Rect("HUD", root, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
 
-            // 1. Top-left: tilted POSITION badge.
-            _posBadge = UIFactory.Rect("PositionBadge", _hudPanel, new Vector2(0f, 1f), new Vector2(0f, 1f),
-                Vector2.zero, Vector2.zero);
-            _posBadge.pivot = new Vector2(0.5f, 0.5f);
-            _posBadge.anchoredPosition = new Vector2(82f, -62f);
-            _posBadge.sizeDelta = new Vector2(124f, 88f);
-            _posBadge.localEulerAngles = new Vector3(0f, 0f, PosBadgeTilt);
-            _posFill = UiKit.Plate(_posBadge, UiKit.Yellow, 20f, true);
+            // Tank targeting corners sit behind every HUD plate and control.
+            BuildTankTargetFrame(_hudPanel);
 
-            var posNumRt = UIFactory.Rect("Num", _posBadge, new Vector2(0.04f, 0.04f), new Vector2(0.58f, 0.96f),
-                Vector2.zero, Vector2.zero);
-            _posNumLabel = UiKit.Label("Text", posNumRt, "1", 58, UiKit.Ink, TextAnchor.MiddleRight);
+            // 1. Top-left dark glass plate (292x66 at 26, 22): place, lap, stars, race progress line.
+            BuildTopLeftPlate(_hudPanel);
 
-            var posSufRt = UIFactory.Rect("Suffix", _posBadge, new Vector2(0.60f, 0.48f), new Vector2(0.96f, 0.90f),
-                Vector2.zero, Vector2.zero);
-            _posSuffixLabel = UiKit.Label("Text", posSufRt, "st", 24, UiKit.Ink, TextAnchor.LowerLeft);
+            // 2. Top-right cluster: pause button (radius 31 at -58, -55), 268x54 plate (-102, 28),
+            //    ghost delta pill and plateless minimap below.
+            BuildTopRightCluster(_hudPanel);
 
-            var posTotRt = UIFactory.Rect("Total", _posBadge, new Vector2(0.60f, 0.08f), new Vector2(0.96f, 0.48f),
-                Vector2.zero, Vector2.zero);
-            _posTotalLabel = UiKit.Label("Text", posTotRt, "/5", 20, UiKit.Ink, TextAnchor.UpperLeft, true);
-
-            // 2. Top-left (beside position): LAP plate + three small level stars beneath it.
-            _lapPlate = UiKit.Box("LapPlate", _hudPanel, new Vector2(0f, 1f), 158f, 18f, 132f, 92f);
-            UiKit.Plate(_lapPlate, UiKit.White, 18f, true);
-
-            var lapHeadRt = UIFactory.Rect("Header", _lapPlate, new Vector2(0.06f, 0.66f), new Vector2(0.94f, 0.96f),
-                Vector2.zero, Vector2.zero);
-            _lapHeaderLabel = UiKit.Label("Text", lapHeadRt, "Lap", 18, UiKit.Muted, TextAnchor.MiddleCenter, true);
-
-            var lapValRt = UIFactory.Rect("Value", _lapPlate, new Vector2(0.06f, 0.22f), new Vector2(0.94f, 0.70f),
-                Vector2.zero, Vector2.zero);
-            _lapLabel = UiKit.Label("Text", lapValRt, "1/3", 34, UiKit.Ink, TextAnchor.MiddleCenter);
-
-            var pipRowRt = UIFactory.Rect("Pips", _lapPlate, new Vector2(0.10f, 0.07f), new Vector2(0.90f, 0.20f),
-                Vector2.zero, Vector2.zero);
-            _lapPips = new Image[MaxLapPips];
-            for (int i = 0; i < MaxLapPips; i++)
-            {
-                var pipRt = UIFactory.Rect("Pip" + i, pipRowRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                    Vector2.zero, Vector2.zero);
-                var pipImg = pipRt.gameObject.AddComponent<Image>();
-                pipImg.sprite = UiSprites.HudPillFill();
-                pipImg.type = Image.Type.Sliced;
-                pipImg.color = LapPipEmpty;
-                pipImg.raycastTarget = false;
-                pipRt.gameObject.SetActive(false);
-                _lapPips[i] = pipImg;
-            }
-
-            BuildLiveStars(_hudPanel);
-
-            // 3. Top-right: TIMER plate (centred; grows only when a last-lap line exists),
-            //    GHOST DELTA underneath, COINS pill beside it, MINIMAP below.
-            _timerPlate = UiKit.Box("TimerPlate", _hudPanel, new Vector2(1f, 1f), 18f, 18f, 186f, TimerCompactHeight);
-            UiKit.Plate(_timerPlate, UiKit.White, 18f, true);
-
-            _timeValRt = UIFactory.Rect("Clock", _timerPlate, new Vector2(0.06f, 0.06f), new Vector2(0.94f, 0.94f),
-                Vector2.zero, Vector2.zero);
-            _timeLabel = UiKit.Label("Text", _timeValRt, "0:00.00", 30, UiKit.Ink, TextAnchor.MiddleCenter);
-
-            _lastLapRt = UIFactory.Rect("LastLap", _timerPlate, new Vector2(0.06f, 0.06f), new Vector2(0.94f, 0.40f),
-                Vector2.zero, Vector2.zero);
-            _lastLapLabel = UiKit.Label("Text", _lastLapRt, "", 18, UiKit.Muted,
-                TextAnchor.MiddleCenter, true);
-            _lastLapRt.gameObject.SetActive(false);
-            _timerExpanded = false;
-
-            // Ghost difference pill under the timer ("-0.42" green, "+0.42" red) while HasLapDelta.
-            _ghostDeltaPlate = UiKit.Box("GhostDelta", _hudPanel, new Vector2(1f, 1f), 18f, 84f, 122f, 36f);
-            UiKit.Plate(_ghostDeltaPlate, UiKit.White, 14f, true);
-            _ghostDeltaLabel = UiKit.Label("Text", _ghostDeltaPlate, "-0.00", 20, UiKit.GoodText, TextAnchor.MiddleCenter);
-            _ghostDeltaPlate.gameObject.SetActive(false);
-
-            _coinsPlate = UiKit.Box("CoinsPlate", _hudPanel, new Vector2(1f, 1f), 216f, 18f, 118f, 54f);
-            UiKit.Plate(_coinsPlate, UiKit.Ink, 27f, true);
-
-            _coinIconRt = UIFactory.Rect("CoinIcon", _coinsPlate, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
-                Vector2.zero, Vector2.zero);
-            _coinIconRt.pivot = new Vector2(0f, 0.5f);
-            _coinIconRt.sizeDelta = new Vector2(28f, 28f);
-            _coinIconRt.anchoredPosition = new Vector2(14f, 0f);
-            _coinIcon = UiKit.Coin(_coinIconRt);
-
-            _coinNumRt = UIFactory.Rect("CoinCount", _coinsPlate, Vector2.zero, Vector2.one,
-                new Vector2(50f, 0f), new Vector2(-12f, 0f));
-            _coinLabel = UiKit.Label("Text", _coinNumRt, "0", 26, UiKit.White, TextAnchor.MiddleLeft);
-
-            _minimap = gameObject.AddComponent<HudMinimap>();
-            _minimap.Build(_hudPanel, new Vector2(-18f, -86f), new Vector2(156f, 134f));
-
-            // 4. Pause & Restart buttons (64 x 64 touch targets, top-right next to coins).
-            BuildTopActionButtons(_hudPanel);
-
-            // 5. Speedometer & boost dial (132 units right of steering arrows on touch; 152 bottom-right desktop).
+            // 3. Bottom-centre speed arc (radius 74, middle 16 above bottom edge) + desktop inner boost arc.
             BuildSpeedGauge(_hudPanel);
 
-            // 6. Primary + secondary held power-up slots + promotion slide proxy.
+            // 4. Primary + secondary held power-up slots + slide proxy + desktop boost/fire sign.
             BuildPowerSlots(_hudPanel);
+            BuildDesktopActionSign(_hudPanel);
 
-            // 7. Stunt messages under the map-free middle top (380 <= 420 units wide).
+            // 5. Stunt messages under the top-centre (<= 420 units wide).
             BuildStuntFeed(_hudPanel);
 
-            // 8. Pre-race Duel rival + Cup card at the left (shown during countdown, gone 1 s after GO).
+            // 6. Pre-race Duel rival + Cup card on the left during countdown.
             BuildPreRaceCard(_hudPanel);
 
-            // 9. Coaching hint pill (top-centre during countdown only; never enters bottom middle third).
-            _hintPlate = UIFactory.Rect("HintPlate", _hudPanel, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
-                Vector2.zero, Vector2.zero);
-            _hintPlate.pivot = new Vector2(0.5f, 1f);
-            _hintPlate.anchoredPosition = new Vector2(0f, -96f);
-            _hintPlate.sizeDelta = new Vector2(540f, 42f);
-            UiKit.Plate(_hintPlate, UiKit.Ink, 16f, true);
-            var hintTextRt = UIFactory.Rect("HintText", _hintPlate, Vector2.zero, Vector2.one,
-                new Vector2(18f, 4f), new Vector2(-18f, -4f));
-            _hintLabel = UiKit.Label("Text", hintTextRt, "", 18, UiKit.White, TextAnchor.MiddleCenter, true);
-            _hintPlate.gameObject.SetActive(false);
+            // 7. Coaching hint glass pill (top-centre during countdown only).
+            BuildHintPlate(_hudPanel);
 
-            // 10. Touch driving controls (exact child name "TouchControls" under HUD).
+            // 8. Touch driving controls (exact child name "TouchControls" under HUD).
             _touch = gameObject.AddComponent<TouchControls>();
             _touch.BuildUI(_hudPanel);
+            _touch.ItemPlaced = AfterItemPlaced;
         }
 
-        void BuildLiveStars(Transform parent)
+        void BuildTankTargetFrame(Transform parent)
         {
-            _liveStarsRoot = UiKit.Box("LiveStars", parent, new Vector2(0f, 1f), 158f, 118f, 132f, 38f);
-            UiKit.Plate(_liveStarsRoot, UiKit.Ink, 14f, true);
+            _tankTargetFrame = UIFactory.Rect("TankTargetFrame", parent, new Vector2(0.5f, 0.5f),
+                new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            _tankTargetFrame.pivot = new Vector2(0.5f, 0.5f);
+            _tankTargetFrame.sizeDelta = new Vector2(120f, 88f);
+
+            _tankCorners = new RectTransform[4];
+            Vector2[] anchors =
+            {
+                new Vector2(0f, 1f), // top-left
+                new Vector2(1f, 1f), // top-right
+                new Vector2(1f, 0f), // bottom-right
+                new Vector2(0f, 0f)  // bottom-left
+            };
+            float[] rots = { 0f, -90f, 180f, 90f };
+
+            for (int i = 0; i < 4; i++)
+            {
+                Image img = ControlArt.Image("Corner" + i, _tankTargetFrame, "corner", ControlArt.Amber);
+                RectTransform rt = img.rectTransform;
+                rt.anchorMin = anchors[i];
+                rt.anchorMax = anchors[i];
+                rt.pivot = new Vector2(0f, 1f);
+                rt.anchoredPosition = Vector2.zero;
+                rt.localEulerAngles = new Vector3(0f, 0f, rots[i]);
+                _tankCorners[i] = rt;
+            }
+
+            _tankTargetFrame.gameObject.SetActive(false);
+            _tankTargetVisible = false;
+        }
+
+        void BuildTopLeftPlate(Transform parent)
+        {
+            _topLeftPlate = UIFactory.Rect("TopLeftPlate", parent, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                Vector2.zero, Vector2.zero);
+            _topLeftPlate.pivot = new Vector2(0f, 1f);
+            _topLeftPlate.anchoredPosition = new Vector2(26f, -22f);
+            _topLeftPlate.sizeDelta = new Vector2(292f, 66f);
+            Glass.Plate(_topLeftPlate, false);
+
+            // Place number (56, middle at x = 40) + suffix & /total next to it.
+            _posPunchRt = UIFactory.Rect("PositionNum", _topLeftPlate, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
+                Vector2.zero, Vector2.zero);
+            _posPunchRt.pivot = new Vector2(0.5f, 0.5f);
+            _posPunchRt.anchoredPosition = new Vector2(40f, 0f);
+            _posPunchRt.sizeDelta = new Vector2(68f, 66f);
+            _posNumLabel = Glass.Label("Text", _posPunchRt, "1", 56, Color.white, TextAnchor.MiddleCenter);
+
+            var posSufRt = UIFactory.Rect("Suffix", _topLeftPlate, new Vector2(0f, 0f), new Vector2(0f, 0f),
+                Vector2.zero, Vector2.zero);
+            posSufRt.pivot = new Vector2(0f, 0f);
+            posSufRt.anchoredPosition = new Vector2(68f, 32f);
+            posSufRt.sizeDelta = new Vector2(34f, 26f);
+            _posSuffixLabel = Glass.Label("Text", posSufRt, "st", 19, SoftWhiteHi, TextAnchor.LowerLeft);
+
+            var posTotRt = UIFactory.Rect("Total", _topLeftPlate, new Vector2(0f, 0f), new Vector2(0f, 0f),
+                Vector2.zero, Vector2.zero);
+            posTotRt.pivot = new Vector2(0f, 0f);
+            posTotRt.anchoredPosition = new Vector2(68f, 8f);
+            posTotRt.sizeDelta = new Vector2(34f, 24f);
+            _posTotalLabel = Glass.Label("Text", posTotRt, "/5", 18, SoftWhiteLo, TextAnchor.UpperLeft, true);
+
+            // Thin vertical divider.
+            BuildDivider(_topLeftPlate, new Vector2(102f, -33f), 38f);
+
+            // Lap header + value.
+            var lapHeadRt = UIFactory.Rect("LapHeader", _topLeftPlate, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                Vector2.zero, Vector2.zero);
+            lapHeadRt.pivot = new Vector2(0f, 1f);
+            lapHeadRt.anchoredPosition = new Vector2(108f, -7f);
+            lapHeadRt.sizeDelta = new Vector2(64f, 22f);
+            _lapHeaderLabel = Glass.Label("Text", lapHeadRt, "Lap", 17, SoftWhiteLo, TextAnchor.MiddleCenter, true);
+
+            var lapValRt = UIFactory.Rect("LapValue", _topLeftPlate, new Vector2(0f, 0f), new Vector2(0f, 0f),
+                Vector2.zero, Vector2.zero);
+            lapValRt.pivot = new Vector2(0f, 0f);
+            lapValRt.anchoredPosition = new Vector2(108f, 8f);
+            lapValRt.sizeDelta = new Vector2(64f, 32f);
+            _lapLabel = Glass.Label("Text", lapValRt, "1/2", 24, Color.white, TextAnchor.MiddleCenter);
+
+            // Three live stars in upper-right area of the plate.
+            _liveStarsRoot = UIFactory.Rect("LiveStars", _topLeftPlate, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                Vector2.zero, Vector2.zero);
+            _liveStarsRoot.pivot = new Vector2(0f, 1f);
+            _liveStarsRoot.anchoredPosition = new Vector2(180f, -10f);
+            _liveStarsRoot.sizeDelta = new Vector2(96f, 28f);
 
             _liveStarSlots = new RectTransform[3];
             _liveStarOn = new Image[3];
             _liveStarOff = new Image[3];
-
             for (int i = 0; i < 3; i++)
             {
                 var slot = UIFactory.Rect("StarSlot" + i, _liveStarsRoot, new Vector2(0.5f, 0.5f),
                     new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
-                slot.sizeDelta = new Vector2(26f, 26f);
-                slot.anchoredPosition = new Vector2((i - 1) * 36f, 0f);
+                slot.sizeDelta = new Vector2(24f, 24f);
+                slot.anchoredPosition = new Vector2((i - 1) * 30f, 0f);
 
-                // Before earned: dark star interior with a crisp thin outline.
-                var offRt = UIFactory.Rect("Off", slot, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-                var offImg = offRt.gameObject.AddComponent<Image>();
-                offImg.sprite = UiKit.StarOutlineSprite();
-                offImg.color = Color.white;
-                offImg.preserveAspect = true;
-                offImg.raycastTarget = false;
-
-                // Earned for good: solid bright yellow star.
-                var onRt = UIFactory.Rect("On", slot, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-                var onImg = UiKit.Star(onRt, true);
+                Image offImg = Glass.Icon("Off", slot, "star_off", 24f, StarPendingTint);
+                Image onImg = Glass.Icon("On", slot, "star", 24f, Color.white);
                 onImg.enabled = false;
 
                 _liveStarSlots[i] = slot;
@@ -330,269 +361,376 @@ namespace CartoonRacer
                 _liveStarOff[i] = offImg;
                 _liveStarStates[i] = 0;
             }
-        }
 
-        void BuildTopActionButtons(Transform parent)
-        {
-            // Exact name "RestartBtn" directly under HUD (required by PromoShot).
-            _restartButtonRt = BuildCircleIconButton("RestartBtn", parent, new Vector2(-346f, -18f),
-                UiIcons.Restart(), () =>
-                {
-                    if (GameDirector.Instance != null && !GameDirector.Instance.CanRestartCurrentRace) return;
-                    if (OnRestart != null) OnRestart();
-                });
-
-            _pauseButtonRt = BuildCircleIconButton("PauseBtn", parent, new Vector2(-420f, -18f),
-                UiIcons.Pause(), TogglePause);
-        }
-
-        RectTransform BuildCircleIconButton(string name, Transform parent, Vector2 anchoredPos,
-                                            Sprite icon, Action onClick)
-        {
-            var rt = UIFactory.Rect(name, parent, new Vector2(1f, 1f), new Vector2(1f, 1f),
+            // Battle mode heart icon sits in place of the three stars.
+            _battleHeartRt = UIFactory.Rect("BattleHeart", _topLeftPlate, new Vector2(0f, 1f), new Vector2(0f, 1f),
                 Vector2.zero, Vector2.zero);
-            rt.pivot = new Vector2(1f, 1f);
-            rt.anchoredPosition = anchoredPos;
-            rt.sizeDelta = new Vector2(64f, 64f);
+            _battleHeartRt.pivot = new Vector2(0.5f, 0.5f);
+            _battleHeartRt.anchoredPosition = new Vector2(228f, -24f);
+            _battleHeartRt.sizeDelta = new Vector2(26f, 26f);
+            _battleHeartIcon = Glass.Icon("Icon", _battleHeartRt, "heart", 24f, ControlArt.Green);
+            _battleHeartRt.gameObject.SetActive(false);
 
-            UiKit.PlateButton(rt, "", 18, UiKit.White, UiKit.Ink, onClick);
-            var iconRt = UIFactory.Rect("Icon", rt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            // Thin race progress line in amber under the three stars (doubles as HP bar in Battle).
+            var progRt = UIFactory.Rect("RaceProgress", _topLeftPlate, new Vector2(0f, 0f), new Vector2(0f, 0f),
                 Vector2.zero, Vector2.zero);
-            iconRt.sizeDelta = new Vector2(30f, 30f);
-            var iconImg = iconRt.gameObject.AddComponent<Image>();
-            iconImg.sprite = icon;
-            iconImg.color = UiKit.Ink;
-            iconImg.preserveAspect = true;
-            iconImg.raycastTarget = false;
+            progRt.pivot = new Vector2(0f, 0.5f);
+            progRt.anchoredPosition = new Vector2(186f, 15f);
+            progRt.sizeDelta = new Vector2(84f, 5f);
 
-            Transform body = rt.Find("Body");
-            if (body != null) iconRt.SetParent(body, false);
+            Image trackImg = ControlArt.Image("Track", progRt, "bar", ProgressTrackColor);
+            StretchFill(trackImg.rectTransform);
 
-            return rt;
+            _raceProgressFill = ControlArt.Image("Fill", progRt, "bar", ControlArt.Amber);
+            _raceProgressFillRt = _raceProgressFill.rectTransform;
+            StretchFill(_raceProgressFillRt);
+            _raceProgressFillRt.anchorMax = new Vector2(0f, 1f);
+            _raceProgressFill.enabled = false;
         }
 
-        void RefreshRestartButtonState()
+        void BuildTopRightCluster(Transform parent)
         {
-            if (_restartButtonRt == null) return;
-            bool canRestart = GameDirector.Instance == null || GameDirector.Instance.CanRestartCurrentRace;
-            if (_restartButtonRt.gameObject.activeSelf != canRestart)
-                _restartButtonRt.gameObject.SetActive(canRestart);
+            // Pause glass round button (radius 31, middle at -58, -55).
+            Button pauseBtn = Glass.RoundButton("PauseBtn", parent, new Vector2(1f, 1f),
+                new Vector2(-58f, -55f), 31f, "pause", TogglePause);
+            _pauseButtonRt = pauseBtn != null ? (RectTransform)pauseBtn.transform : null;
+
+            // Coins + clock plate (268x54, right edge at -102, top at 28; expands to 78 for Last lap).
+            _timerPlate = UIFactory.Rect("TimerPlate", parent, new Vector2(1f, 1f), new Vector2(1f, 1f),
+                Vector2.zero, Vector2.zero);
+            _timerPlate.pivot = new Vector2(1f, 1f);
+            _timerPlate.anchoredPosition = new Vector2(-102f, -28f);
+            _timerPlate.sizeDelta = new Vector2(TimerPlateWidth, TimerCompactHeight);
+            Glass.Plate(_timerPlate, false);
+
+            _coinIconRt = UIFactory.Rect("CoinIcon", _timerPlate, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                Vector2.zero, Vector2.zero);
+            _coinIconRt.pivot = new Vector2(0.5f, 0.5f);
+            _coinIconRt.anchoredPosition = new Vector2(28f, -27f);
+            _coinIconRt.sizeDelta = new Vector2(26f, 26f);
+            _coinIcon = Glass.Icon("Icon", _coinIconRt, "coin", 26f, Color.white);
+
+            _coinNumRt = UIFactory.Rect("CoinCount", _timerPlate, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                Vector2.zero, Vector2.zero);
+            _coinNumRt.pivot = new Vector2(0f, 0.5f);
+            _coinNumRt.anchoredPosition = new Vector2(46f, -27f);
+            _coinNumRt.sizeDelta = new Vector2(58f, 40f);
+            _coinLabel = Glass.Label("Text", _coinNumRt, "0", 24, Color.white, TextAnchor.MiddleLeft);
+
+            BuildDivider(_timerPlate, new Vector2(108f, -27f), 30f);
+
+            _timeValRt = UIFactory.Rect("Clock", _timerPlate, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                Vector2.zero, Vector2.zero);
+            _timeValRt.pivot = new Vector2(0f, 0.5f);
+            _timeValRt.anchoredPosition = new Vector2(116f, -27f);
+            _timeValRt.sizeDelta = new Vector2(138f, 40f);
+            _timeLabel = Glass.Label("Text", _timeValRt, "0:00.00", 26, Color.white, TextAnchor.MiddleRight);
+
+            _lastLapRt = UIFactory.Rect("LastLap", _timerPlate, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                Vector2.zero, Vector2.zero);
+            _lastLapRt.pivot = new Vector2(0f, 0.5f);
+            _lastLapRt.anchoredPosition = new Vector2(116f, -60f);
+            _lastLapRt.sizeDelta = new Vector2(138f, 22f);
+            _lastLapLabel = Glass.Label("Text", _lastLapRt, "", 17, SoftWhiteLo, TextAnchor.MiddleRight, true);
+            _lastLapRt.gameObject.SetActive(false);
+            _timerExpanded = false;
+
+            // Ghost difference glass pill under the time plate.
+            _ghostDeltaPlate = UIFactory.Rect("GhostDelta", parent, new Vector2(1f, 1f), new Vector2(1f, 1f),
+                Vector2.zero, Vector2.zero);
+            _ghostDeltaPlate.pivot = new Vector2(1f, 1f);
+            _ghostDeltaPlate.anchoredPosition = new Vector2(-102f, -90f);
+            _ghostDeltaPlate.sizeDelta = new Vector2(116f, 34f);
+            Glass.Plate(_ghostDeltaPlate, true);
+            _ghostDeltaLabel = Glass.Label("Text", _ghostDeltaPlate, "-0.00", 19, ControlArt.Green, TextAnchor.MiddleCenter);
+            _ghostDeltaPlate.gameObject.SetActive(false);
+
+            // Plateless minimap under the top-right cluster.
+            _minimap = gameObject.AddComponent<HudMinimap>();
+            _minimap.Build(parent, new Vector2(-26f, -98f), new Vector2(168f, 136f));
+        }
+
+        static void BuildDivider(Transform parent, Vector2 topLeftPos, float height)
+        {
+            var divRt = UIFactory.Rect("Divider", parent, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                Vector2.zero, Vector2.zero);
+            divRt.pivot = new Vector2(0.5f, 0.5f);
+            divRt.anchoredPosition = topLeftPos;
+            divRt.sizeDelta = new Vector2(1.5f, height);
+            var img = divRt.gameObject.AddComponent<Image>();
+            img.color = DividerWhite;
+            img.raycastTarget = false;
+        }
+
+        static void StretchFill(RectTransform rt)
+        {
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
         }
 
         void BuildSpeedGauge(Transform parent)
         {
-            _speedGauge = UIFactory.Rect("SpeedGauge", parent, new Vector2(1f, 0f), new Vector2(1f, 0f),
+            // Middle bottom, arc centre 16 units over the bottom edge.
+            _speedGauge = UIFactory.Rect("SpeedGauge", parent, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
                 Vector2.zero, Vector2.zero);
-            _speedGauge.pivot = new Vector2(1f, 0f);
-            _speedGauge.sizeDelta = new Vector2(152f, 152f);
-            _speedGauge.anchoredPosition = new Vector2(-24f, 24f);
+            _speedGauge.pivot = new Vector2(0.5f, 0.5f);
+            _speedGauge.anchoredPosition = new Vector2(0f, 16f);
+            _speedGauge.sizeDelta = ControlArt.Size("speed_track");
 
-            var dialShadowRt = UIFactory.Rect("Shadow", _speedGauge, Vector2.zero, Vector2.one,
-                new Vector2(0f, -6f), new Vector2(0f, -6f));
-            var dialShadow = dialShadowRt.gameObject.AddComponent<Image>();
-            dialShadow.sprite = UiSprites.CircleFilled();
-            dialShadow.color = UiKit.Ink;
-            dialShadow.raycastTarget = false;
+            CreateSpeedArc("SpeedTrack", _speedGauge, "speed_track", Color.white, SpeedArcSweep, 1f);
+            _speedFill = CreateSpeedArc("SpeedFill", _speedGauge, "speed_fill", Color.white, 0f, 1f);
+            CreateSpeedArc("SpeedRail", _speedGauge, "speed_rail", Color.white, SpeedArcSweep, 1f);
 
-            var dialBackRt = UIFactory.Rect("Back", _speedGauge, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            var dialBack = dialBackRt.gameObject.AddComponent<Image>();
-            dialBack.sprite = UiSprites.CircleFilled();
-            dialBack.color = DialFaceDark;
-            dialBack.raycastTarget = false;
-
-            // Outer 270-degree speedometer track & fill (7:30 CW to 4:30).
-            CreateArcImage("SpeedTrack", _speedGauge, UiSprites.ArcRingThick(), DialTrackDark, 0.75f);
-            _speedFill = CreateArcImage("SpeedFill", _speedGauge, UiSprites.ArcRingThick(), UiKit.White, 0f);
-
-            // Inner 270-degree boost / tank reload arc.
-            CreateArcImage("BoostTrack", _speedGauge, UiSprites.ArcRingThin(), DialTrackDark, 0.75f);
-            _boostFill = CreateArcImage("BoostFill", _speedGauge, UiSprites.ArcRingThin(), UiKit.Sky, 0f);
-
-            var dialRimRt = UIFactory.Rect("Rim", _speedGauge, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            var dialRim = dialRimRt.gameObject.AddComponent<Image>();
-            dialRim.sprite = UiSprites.RingRim();
-            dialRim.color = UiKit.Ink;
-            dialRim.raycastTarget = false;
-
-            var spdNumRt = UIFactory.Rect("SpeedNum", _speedGauge, new Vector2(0.14f, 0.34f), new Vector2(0.86f, 0.80f),
+            // Second thin inner arc for boost (or tank reload) when screen buttons are hidden.
+            _innerArcRoot = UIFactory.Rect("InnerArc", _speedGauge, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
                 Vector2.zero, Vector2.zero);
-            _speedLabel = UiKit.Label("Text", spdNumRt, "0", 40, UiKit.White, TextAnchor.MiddleCenter);
+            _innerArcRoot.sizeDelta = ControlArt.Size("meter_track");
+            CreateSpeedArc("InnerTrack", _innerArcRoot, "meter_track", Color.white, SpeedArcSweep, 1.04f);
+            _boostFill = CreateSpeedArc("InnerFill", _innerArcRoot, "meter_fill", Color.white, 0f, 1.04f);
 
-            // Boost / cannon icon below the speed digits (no tiny sub-18 text inside the dial).
-            _dialModeIconRt = UIFactory.Rect("ModeIcon", _speedGauge, new Vector2(0.5f, 0.22f), new Vector2(0.5f, 0.22f),
+            var spdNumRt = UIFactory.Rect("SpeedNum", _speedGauge, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
                 Vector2.zero, Vector2.zero);
-            _dialModeIconRt.sizeDelta = new Vector2(24f, 24f);
-            _dialModeIcon = _dialModeIconRt.gameObject.AddComponent<Image>();
-            _dialModeIcon.sprite = UiIcons.Flame();
-            _dialModeIcon.color = UiKit.Sky;
-            _dialModeIcon.preserveAspect = true;
-            _dialModeIcon.raycastTarget = false;
+            spdNumRt.pivot = new Vector2(0.5f, 0.5f);
+            spdNumRt.anchoredPosition = new Vector2(0f, 26f);
+            spdNumRt.sizeDelta = new Vector2(124f, 56f);
+            _speedLabel = Glass.Label("Text", spdNumRt, "0", 47, Color.white, TextAnchor.MiddleCenter);
         }
 
-        static Image CreateArcImage(string name, Transform parent, Sprite sprite, Color color, float fillAmount)
+        static Image CreateSpeedArc(string name, Transform parent, string spriteName, Color color,
+                                    float fillAmount, float scale)
         {
-            var rt = UIFactory.Rect(name, parent, Vector2.zero, Vector2.one, new Vector2(4f, 4f), new Vector2(-4f, -4f));
-            rt.localEulerAngles = new Vector3(0f, 0f, -45f);
-            var img = rt.gameObject.AddComponent<Image>();
-            img.sprite = sprite;
-            img.color = color;
+            Image img = ControlArt.Image(name, parent, spriteName, color);
+            img.rectTransform.localEulerAngles = new Vector3(0f, 0f, SpeedArcStartRotZ);
+            if (Mathf.Abs(scale - 1f) > 0.001f)
+                img.rectTransform.localScale = new Vector3(scale, scale, 1f);
             img.type = Image.Type.Filled;
             img.fillMethod = Image.FillMethod.Radial360;
-            img.fillOrigin = (int)Image.Origin360.Bottom;
+            img.fillOrigin = (int)Image.Origin360.Left;
             img.fillClockwise = true;
             img.fillAmount = fillAmount;
-            img.raycastTarget = false;
             return img;
         }
 
         void BuildPowerSlots(Transform parent)
         {
-            // Secondary held slot (84 units, touching upper-left of primary slot).
+            // Secondary held slot (radius 27, small glass disc).
             _nextPowerSlot = UIFactory.Rect("NextPowerSlot", parent, new Vector2(1f, 0f), new Vector2(1f, 0f),
                 Vector2.zero, Vector2.zero);
             _nextPowerSlot.pivot = new Vector2(0.5f, 0.5f);
             _nextPowerSlot.sizeDelta = new Vector2(SecondaryPowerSize, SecondaryPowerSize);
-            _nextPowerSlot.anchoredPosition = new Vector2(-332f, 318f);
+            _nextPowerSlot.anchoredPosition = new Vector2(-134f, 128f);
 
-            var nextShadowRt = UIFactory.Rect("Shadow", _nextPowerSlot, Vector2.zero, Vector2.one,
-                new Vector2(0f, -5f), new Vector2(0f, -5f));
-            var nextShadow = nextShadowRt.gameObject.AddComponent<Image>();
-            nextShadow.sprite = UiSprites.CircleFilled();
-            nextShadow.color = UiKit.Ink;
-            nextShadow.raycastTarget = false;
+            Image nextBase = ControlArt.Image("Base", _nextPowerSlot, "btn_tiny", Color.white);
+            nextBase.rectTransform.localScale = new Vector3(TinyScaleSecondary, TinyScaleSecondary, 1f);
 
-            var nextFillRt = UIFactory.Rect("Fill", _nextPowerSlot, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            _nextPowerSwatch = nextFillRt.gameObject.AddComponent<Image>();
-            _nextPowerSwatch.sprite = UiSprites.CircleFilled();
-            _nextPowerSwatch.color = DialFaceDark;
-            _nextPowerSwatch.raycastTarget = false;
+            _nextPowerTint = ControlArt.Image("Tint", _nextPowerSlot, "tint", ControlArt.Violet);
+            _nextPowerTint.rectTransform.localScale = new Vector3(TintScaleSecondary, TintScaleSecondary, 1f);
 
-            var nextRimRt = UIFactory.Rect("Rim", _nextPowerSlot, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            var nextRim = nextRimRt.gameObject.AddComponent<Image>();
-            nextRim.sprite = UiSprites.RingRim();
-            nextRim.color = UiKit.Ink;
-            nextRim.raycastTarget = false;
+            Image nextSmile = ControlArt.Image("Smile", _nextPowerSlot, "smile_small", ControlArt.Violet);
+            nextSmile.rectTransform.localScale = new Vector3(SmileScaleSecondary, SmileScaleSecondary, 1f);
 
             _nextPowerIconRt = UIFactory.Rect("Icon", _nextPowerSlot, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
                 Vector2.zero, Vector2.zero);
-            _nextPowerIconRt.sizeDelta = new Vector2(46f, 46f);
+            _nextPowerIconRt.sizeDelta = new Vector2(28f, 28f);
             _nextPowerIcon = _nextPowerIconRt.gameObject.AddComponent<Image>();
             _nextPowerIcon.preserveAspect = true;
             _nextPowerIcon.raycastTarget = false;
-            var nextOut = _nextPowerIconRt.gameObject.AddComponent<Outline>();
-            nextOut.effectColor = UiKit.Ink;
-            nextOut.effectDistance = new Vector2(1.8f, -1.8f);
+            var nextSh = _nextPowerIconRt.gameObject.AddComponent<Shadow>();
+            nextSh.effectColor = IconShadowColor;
+            nextSh.effectDistance = new Vector2(0f, -1.5f);
 
-            _nextPowerAmmoBadge = UIFactory.Rect("AmmoBadge", _nextPowerSlot, new Vector2(1f, 1f), new Vector2(1f, 1f),
-                Vector2.zero, Vector2.zero);
-            _nextPowerAmmoBadge.pivot = new Vector2(0.5f, 0.5f);
-            _nextPowerAmmoBadge.anchoredPosition = new Vector2(-8f, -8f);
-            _nextPowerAmmoBadge.sizeDelta = new Vector2(44f, 28f);
-            UiKit.Plate(_nextPowerAmmoBadge, UiKit.Red, 10f, false);
-            _nextPowerAmmoLabel = UiKit.Label("Text", _nextPowerAmmoBadge, "x5", 18, UiKit.White, TextAnchor.MiddleCenter);
-            _nextPowerAmmoBadge.gameObject.SetActive(false);
-
+            _nextPowerAmmoBadge = BuildRoundsBadge("AmmoBadge", _nextPowerSlot, new Vector2(18f, 18f),
+                new Vector2(38f, 24f), 16, out _nextPowerAmmoLabel);
             _nextPowerSlot.gameObject.SetActive(false);
 
             // Primary slot (exact name "PowerSlot" directly under HUD, child "KeyHint" for PromoShot).
-            // Drawn at 45% opacity with only the ring when nothing is held so scenery stays clear.
-            _powerSlot = UIFactory.Rect("PowerSlot", parent, new Vector2(0f, 0f), new Vector2(0f, 0f),
+            _powerSlot = UIFactory.Rect("PowerSlot", parent, new Vector2(1f, 0f), new Vector2(1f, 0f),
                 Vector2.zero, Vector2.zero);
             _powerSlot.pivot = new Vector2(0.5f, 0.5f);
             _powerSlot.sizeDelta = new Vector2(PrimaryPowerSize, PrimaryPowerSize);
-            _powerSlot.anchoredPosition = new Vector2(126f, 86f);
+            _powerSlot.anchoredPosition = new Vector2(-84f, 84f);
 
-            var shadowRt = UIFactory.Rect("Shadow", _powerSlot, Vector2.zero, Vector2.one,
-                new Vector2(0f, -6f), new Vector2(0f, -6f));
-            _powerShadow = shadowRt.gameObject.AddComponent<Image>();
-            _powerShadow.sprite = UiSprites.CircleFilled();
-            _powerShadow.color = UiKit.Ink;
-            _powerShadow.raycastTarget = false;
-            _powerShadow.enabled = false;
+            ControlArt.Image("Base", _powerSlot, "btn_small", Color.white);
 
-            var swatchRt = UIFactory.Rect("Fill", _powerSlot, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            _powerSwatch = swatchRt.gameObject.AddComponent<Image>();
-            _powerSwatch.sprite = UiSprites.CircleFilled();
-            _powerSwatch.color = DialFaceDark;
-            _powerSwatch.raycastTarget = false;
-            _powerSwatch.enabled = false;
+            _powerTint = ControlArt.Image("Tint", _powerSlot, "tint", ControlArt.Violet);
+            _powerTint.rectTransform.localScale = new Vector3(TintScalePrimary, TintScalePrimary, 1f);
+            _powerTint.enabled = false;
 
-            var rimRt = UIFactory.Rect("Rim", _powerSlot, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            _powerRim = rimRt.gameObject.AddComponent<Image>();
-            _powerRim.sprite = UiSprites.RingRim();
-            _powerRim.color = EmptyRingInk;
-            _powerRim.raycastTarget = false;
+            _powerSmile = ControlArt.Image("Smile", _powerSlot, "smile_small", ControlArt.Violet);
 
+            // Dimmed empty box icon (45% alpha).
+            var emptyHost = UIFactory.Rect("EmptyBoxHost", _powerSlot, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                Vector2.zero, Vector2.zero);
+            emptyHost.anchoredPosition = new Vector2(0f, 10f);
+            emptyHost.sizeDelta = new Vector2(44f, 44f);
+            _powerEmptyIcon = Glass.Icon("EmptyBox", emptyHost, "box", 40f, EmptyBoxTint);
+
+            // Held item picture (52 units).
             _powerIconRt = UIFactory.Rect("PowerIcon", _powerSlot, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
                 Vector2.zero, Vector2.zero);
-            _powerIconRt.sizeDelta = new Vector2(66f, 66f);
+            _powerIconRt.anchoredPosition = new Vector2(0f, 10f);
+            _powerIconRt.sizeDelta = new Vector2(52f, 52f);
             _powerIcon = _powerIconRt.gameObject.AddComponent<Image>();
             _powerIcon.raycastTarget = false;
             _powerIcon.preserveAspect = true;
             _powerIcon.enabled = false;
-            var iconOutline = _powerIconRt.gameObject.AddComponent<Outline>();
-            iconOutline.effectColor = UiKit.Ink;
-            iconOutline.effectDistance = new Vector2(2f, -2f);
+            var iconShadow = _powerIconRt.gameObject.AddComponent<Shadow>();
+            iconShadow.effectColor = IconShadowColor;
+            iconShadow.effectDistance = new Vector2(0f, -2f);
 
-            _powerAmmoBadge = UIFactory.Rect("AmmoBadge", _powerSlot, new Vector2(1f, 1f), new Vector2(1f, 1f),
+            // Word "Item" in Baloo (19, 60% alpha when empty).
+            var capHost = UIFactory.Rect("CaptionHost", _powerSlot, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
                 Vector2.zero, Vector2.zero);
-            _powerAmmoBadge.pivot = new Vector2(0.5f, 0.5f);
-            _powerAmmoBadge.anchoredPosition = new Vector2(-10f, -10f);
-            _powerAmmoBadge.sizeDelta = new Vector2(48f, 30f);
-            UiKit.Plate(_powerAmmoBadge, UiKit.Red, 12f, false);
-            _powerAmmoLabel = UiKit.Label("Text", _powerAmmoBadge, "x5", 18, UiKit.White, TextAnchor.MiddleCenter);
-            _powerAmmoBadge.gameObject.SetActive(false);
+            capHost.anchoredPosition = new Vector2(0f, -25f);
+            capHost.sizeDelta = new Vector2(88f, 24f);
+            _powerCaption = Glass.Label("Caption", capHost, "Item", 19, SoftWhiteLo, TextAnchor.MiddleCenter);
+
+            _powerAmmoBadge = BuildRoundsBadge("AmmoBadge", _powerSlot, new Vector2(34f, 34f),
+                new Vector2(44f, 26f), 18, out _powerAmmoLabel);
 
             // Exact child name "KeyHint" under "PowerSlot" (required by PromoShot).
-            _powerKeyHintPlate = UIFactory.Rect("KeyHint", _powerSlot, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
-                Vector2.zero, Vector2.zero);
-            _powerKeyHintPlate.pivot = new Vector2(0.5f, 0.5f);
-            _powerKeyHintPlate.anchoredPosition = new Vector2(0f, 2f);
-            _powerKeyHintPlate.sizeDelta = new Vector2(84f, 30f);
-            UiKit.Plate(_powerKeyHintPlate, UiKit.Ink, 12f, false);
-            _powerKeyHintLabel = UiKit.Label("Text", _powerKeyHintPlate, "Shift", 18, UiKit.White,
-                TextAnchor.MiddleCenter, true);
+            _powerKeyHintPlate = BuildKeyHintPill("KeyHint", _powerSlot, "Shift",
+                out _powerKeyHintLabel, out _powerKeyDotsRoot, out _powerKeyDots);
 
-            // Compact item name pill.
-            _powerNamePlate = UIFactory.Rect("PowerName", _powerSlot, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f),
+            // Item name glass pill (shows for 2 s after landing, then fades in 0.3 s).
+            _powerNamePlate = UIFactory.Rect("PowerName", _powerSlot, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
                 Vector2.zero, Vector2.zero);
-            _powerNamePlate.pivot = new Vector2(0f, 0.5f);
-            _powerNamePlate.anchoredPosition = new Vector2(12f, 0f);
-            _powerNamePlate.sizeDelta = new Vector2(142f, 34f);
-            UiKit.Plate(_powerNamePlate, UiKit.White, 14f, true);
-            _powerLabel = UiKit.Label("Text", _powerNamePlate, "", 18, UiKit.Ink, TextAnchor.MiddleCenter);
+            _powerNamePlate.pivot = new Vector2(1f, 0.5f);
+            _powerNamePlate.anchoredPosition = new Vector2(-10f, 0f);
+            _powerNamePlate.sizeDelta = new Vector2(124f, 32f);
+            Glass.Plate(_powerNamePlate, true);
+            _powerNameGroup = _powerNamePlate.gameObject.AddComponent<CanvasGroup>();
+            _powerNameGroup.blocksRaycasts = false;
+            _powerNameGroup.interactable = false;
+            _powerLabel = Glass.Label("Text", _powerNamePlate, "", 18, Color.white, TextAnchor.MiddleCenter);
             _powerNamePlate.gameObject.SetActive(false);
 
-            // Transparent hit area so tapping the round slot fires the held power on touchscreens.
-            var tapRt = UIFactory.Rect("TapTarget", _powerSlot, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            var tapImg = tapRt.gameObject.AddComponent<Image>();
-            tapImg.sprite = UiSprites.CircleFilled();
-            tapImg.color = new Color(1f, 1f, 1f, 0f);
-            tapImg.raycastTarget = true;
-            var powerTap = tapRt.gameObject.AddComponent<HoldButton>();
-            powerTap.OnPressed = () => { if (_touch != null) _touch.QueuePowerPress(); };
-
-            // Promotion slide proxy: slides visually from _nextPowerSlot into _powerSlot when slot 1 fires.
+            // Promotion slide proxy: glides visually from _nextPowerSlot into _powerSlot.
             _promoteProxy = UIFactory.Rect("PowerPromoteProxy", parent, new Vector2(1f, 0f), new Vector2(1f, 0f),
                 Vector2.zero, Vector2.zero);
             _promoteProxy.pivot = new Vector2(0.5f, 0.5f);
             _promoteProxy.sizeDelta = new Vector2(PrimaryPowerSize, PrimaryPowerSize);
-            var pFillRt = UIFactory.Rect("Fill", _promoteProxy, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            _promoteSwatch = pFillRt.gameObject.AddComponent<Image>();
-            _promoteSwatch.sprite = UiSprites.CircleFilled();
-            _promoteSwatch.raycastTarget = false;
-            var pRimRt = UIFactory.Rect("Rim", _promoteProxy, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            var pRim = pRimRt.gameObject.AddComponent<Image>();
-            pRim.sprite = UiSprites.RingRim();
-            pRim.color = UiKit.Ink;
-            pRim.raycastTarget = false;
+            ControlArt.Image("Base", _promoteProxy, "btn_small", Color.white);
+            _promoteTint = ControlArt.Image("Tint", _promoteProxy, "tint", ControlArt.Violet);
+            _promoteTint.rectTransform.localScale = new Vector3(TintScalePrimary, TintScalePrimary, 1f);
+            ControlArt.Image("Smile", _promoteProxy, "smile_small", ControlArt.Violet);
             _promoteIconRt = UIFactory.Rect("Icon", _promoteProxy, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
                 Vector2.zero, Vector2.zero);
-            _promoteIconRt.sizeDelta = new Vector2(66f, 66f);
+            _promoteIconRt.anchoredPosition = new Vector2(0f, 10f);
+            _promoteIconRt.sizeDelta = new Vector2(52f, 52f);
             _promoteIcon = _promoteIconRt.gameObject.AddComponent<Image>();
             _promoteIcon.preserveAspect = true;
             _promoteIcon.raycastTarget = false;
             _promoteProxy.gameObject.SetActive(false);
+        }
+
+        static RectTransform BuildRoundsBadge(string name, Transform parent, Vector2 pos, Vector2 size,
+                                              int fontSize, out Text label)
+        {
+            var rt = UIFactory.Rect(name, parent, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                Vector2.zero, Vector2.zero);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = size;
+            Image bg = ControlArt.Image("Bg", rt, "slab", ControlArt.Red);
+            StretchFill(bg.rectTransform);
+            label = Glass.Label("Text", rt, "x5", fontSize, Color.white, TextAnchor.MiddleCenter);
+            rt.gameObject.SetActive(false);
+            return rt;
+        }
+
+        static RectTransform BuildKeyHintPill(string name, Transform parent, string defaultKey,
+                                              out Text label, out RectTransform dotsRoot, out Image[] dots)
+        {
+            var pill = UIFactory.Rect(name, parent, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+                Vector2.zero, Vector2.zero);
+            pill.pivot = new Vector2(0.5f, 1f);
+            pill.anchoredPosition = new Vector2(0f, -6f);
+            pill.sizeDelta = new Vector2(74f, 26f);
+            Glass.Plate(pill, true);
+
+            label = Glass.Label("Text", pill, defaultKey, 16, Color.white, TextAnchor.MiddleCenter, true);
+
+            // Controller face-button diamond: 0 = top, 1 = right, 2 = bottom, 3 = left.
+            dotsRoot = UIFactory.Rect("PadDots", pill, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                Vector2.zero, Vector2.zero);
+            dotsRoot.sizeDelta = new Vector2(28f, 22f);
+
+            dots = new Image[4];
+            Vector2[] offsets =
+            {
+                new Vector2(0f, 6.5f),   // top (North)
+                new Vector2(7.5f, 0f),   // right (East)
+                new Vector2(0f, -6.5f),  // bottom (South)
+                new Vector2(-7.5f, 0f)   // left (West)
+            };
+            for (int i = 0; i < 4; i++)
+            {
+                Image d = ControlArt.Image("Dot" + i, dotsRoot, "disc", DotDimTint);
+                d.rectTransform.anchoredPosition = offsets[i];
+                d.rectTransform.localScale = new Vector3(0.20f, 0.20f, 1f);
+                dots[i] = d;
+            }
+            dotsRoot.gameObject.SetActive(false);
+            return pill;
+        }
+
+        void BuildDesktopActionSign(Transform parent)
+        {
+            // Shown only when screen buttons are hidden: Boost sign (or Tank Fire with reload ring) at (-196, 76).
+            _desktopActionSign = UIFactory.Rect("DesktopActionSign", parent, new Vector2(1f, 0f), new Vector2(1f, 0f),
+                Vector2.zero, Vector2.zero);
+            _desktopActionSign.pivot = new Vector2(0.5f, 0.5f);
+            _desktopActionSign.anchoredPosition = new Vector2(-196f, 76f);
+            _desktopActionSign.sizeDelta = new Vector2(PrimaryPowerSize, PrimaryPowerSize);
+
+            ControlArt.Image("Base", _desktopActionSign, "btn_small", Color.white);
+
+            _signTint = ControlArt.Image("Tint", _desktopActionSign, "tint", ControlArt.Amber);
+            _signTint.rectTransform.localScale = new Vector3(TintScalePrimary, TintScalePrimary, 1f);
+
+            _signFill = ControlArt.Image("Fill", _desktopActionSign, "fill", ControlArt.Amber);
+            _signFill.rectTransform.localScale = new Vector3(TintScalePrimary, TintScalePrimary, 1f);
+            _signFill.enabled = false;
+
+            _signSmile = ControlArt.Image("Smile", _desktopActionSign, "smile_small", ControlArt.Amber);
+
+            _signMeterTrack = ControlArt.Image("MeterTrack", _desktopActionSign, "meter_track", Color.white);
+            _signMeterFill = ControlArt.Image("MeterFill", _desktopActionSign, "meter_fill", ControlArt.Amber);
+            _signMeterFill.type = Image.Type.Filled;
+            _signMeterFill.fillMethod = Image.FillMethod.Radial360;
+            _signMeterFill.fillOrigin = (int)Image.Origin360.Top;
+            _signMeterFill.fillClockwise = true;
+            _signMeterFill.fillAmount = 0f;
+
+            _signFireRing = ControlArt.Image("FireRing", _desktopActionSign, "fire_ring", ControlArt.Amber);
+            _signFireRing.rectTransform.localScale = new Vector3(55f / 78f, 55f / 78f, 1f);
+            _signFireRing.type = Image.Type.Filled;
+            _signFireRing.fillMethod = Image.FillMethod.Radial360;
+            _signFireRing.fillOrigin = (int)Image.Origin360.Top;
+            _signFireRing.fillClockwise = true;
+            _signFireRing.fillAmount = 1f;
+            _signFireRing.enabled = false;
+
+            var iconHost = UIFactory.Rect("IconHost", _desktopActionSign, new Vector2(0.5f, 0.5f),
+                new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            iconHost.anchoredPosition = new Vector2(0f, 10f);
+            iconHost.sizeDelta = new Vector2(44f, 44f);
+            _signFlameIcon = Glass.Icon("Flame", iconHost, "flame", 38f, Color.white);
+            _signFireIcon = Glass.Icon("Fire", iconHost, "fire", 40f, Color.white);
+            _signFireIcon.enabled = false;
+
+            var capHost = UIFactory.Rect("CaptionHost", _desktopActionSign, new Vector2(0.5f, 0.5f),
+                new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            capHost.anchoredPosition = new Vector2(0f, -25f);
+            capHost.sizeDelta = new Vector2(88f, 24f);
+            _signCaption = Glass.Label("Caption", capHost, "Boost", 19, Color.white, TextAnchor.MiddleCenter);
+            _signCaptionShadow = _signCaption != null ? _signCaption.GetComponent<Shadow>() : null;
+
+            _signKeyHintPlate = BuildKeyHintPill("KeyHint", _desktopActionSign, "E",
+                out _signKeyHintLabel, out _signKeyDotsRoot, out _signKeyDots);
         }
 
         void BuildStuntFeed(Transform parent)
@@ -602,36 +740,39 @@ namespace CartoonRacer
                 Vector2.zero, Vector2.zero);
             _stuntPlate.pivot = new Vector2(0.5f, 1f);
             _stuntPlate.anchoredPosition = _stuntBasePos;
-            _stuntPlate.sizeDelta = new Vector2(380f, 64f); // strictly <= 420 units wide
-            UiKit.Plate(_stuntPlate, UiKit.White, 16f, true);
+            _stuntPlate.sizeDelta = new Vector2(368f, 64f); // strictly <= 420 units wide
+            Glass.Plate(_stuntPlate, false);
 
             _stuntGroup = _stuntPlate.gameObject.AddComponent<CanvasGroup>();
             _stuntGroup.blocksRaycasts = false;
             _stuntGroup.interactable = false;
 
-            var nameRt = UIFactory.Rect("StuntName", _stuntPlate, new Vector2(0.05f, 0.48f), new Vector2(0.73f, 0.92f),
+            var nameRt = UIFactory.Rect("StuntName", _stuntPlate, new Vector2(0.05f, 0.46f), new Vector2(0.73f, 0.92f),
                 Vector2.zero, Vector2.zero);
-            _stuntNameLabel = UiKit.Label("Text", nameRt, "", 22, UiKit.Ink, TextAnchor.MiddleLeft);
+            _stuntNameLabel = Glass.Label("Text", nameRt, "", 22, Color.white, TextAnchor.MiddleLeft);
 
-            var ptsRt = UIFactory.Rect("StuntPoints", _stuntPlate, new Vector2(0.05f, 0.14f), new Vector2(0.73f, 0.50f),
+            var ptsRt = UIFactory.Rect("StuntPoints", _stuntPlate, new Vector2(0.05f, 0.14f), new Vector2(0.73f, 0.48f),
                 Vector2.zero, Vector2.zero);
-            _stuntPointsLabel = UiKit.Label("Text", ptsRt, "", 18, UiKit.Muted, TextAnchor.MiddleLeft, true);
+            _stuntPointsLabel = Glass.Label("Text", ptsRt, "", 17, SoftWhiteMid, TextAnchor.MiddleLeft, true);
 
-            var multRt = UIFactory.Rect("StuntMult", _stuntPlate, new Vector2(0.75f, 0.18f), new Vector2(0.95f, 0.84f),
+            var multRt = UIFactory.Rect("StuntMult", _stuntPlate, new Vector2(0.76f, 0.20f), new Vector2(0.95f, 0.84f),
                 Vector2.zero, Vector2.zero);
-            _stuntMultFill = UiKit.Plate(multRt, UiKit.Yellow, 12f, false);
-            _stuntMultLabel = UiKit.Label("Text", multRt, "x1", 22, UiKit.Ink, TextAnchor.MiddleCenter);
+            _stuntMultFill = ControlArt.Image("Bg", multRt, "slab", ControlArt.Amber);
+            StretchFill(_stuntMultFill.rectTransform);
+            _stuntMultLabel = Glass.Label("Text", multRt, "x1", 22, ControlArt.Dark, TextAnchor.MiddleCenter);
+            _stuntMultShadow = _stuntMultLabel != null ? _stuntMultLabel.GetComponent<Shadow>() : null;
 
             // Thin chain timer bar along the bottom inside the plate.
-            var barRt = UIFactory.Rect("ChainBar", _stuntPlate, new Vector2(0.05f, 0.06f), new Vector2(0.95f, 0.13f),
+            var barHost = UIFactory.Rect("ChainBarHost", _stuntPlate, new Vector2(0.05f, 0.07f), new Vector2(0.95f, 0.14f),
                 Vector2.zero, Vector2.zero);
-            _stuntChainBar = barRt.gameObject.AddComponent<Image>();
-            _stuntChainBar.sprite = UiSprites.HudPillFill();
-            _stuntChainBar.type = Image.Type.Filled;
-            _stuntChainBar.fillMethod = Image.FillMethod.Horizontal;
-            _stuntChainBar.fillAmount = 0f;
-            _stuntChainBar.color = UiKit.Sky;
-            _stuntChainBar.raycastTarget = false;
+            Image barTrack = ControlArt.Image("Track", barHost, "bar", ProgressTrackColor);
+            StretchFill(barTrack.rectTransform);
+
+            _stuntChainBar = ControlArt.Image("Fill", barHost, "bar", ControlArt.Amber);
+            _stuntChainBarRt = _stuntChainBar.rectTransform;
+            StretchFill(_stuntChainBarRt);
+            _stuntChainBarRt.anchorMax = new Vector2(0f, 1f);
+            _stuntChainBar.enabled = false;
 
             _stuntPlate.gameObject.SetActive(false);
             _stuntFeedActive = false;
@@ -639,126 +780,257 @@ namespace CartoonRacer
 
         void BuildPreRaceCard(Transform parent)
         {
-            _preRaceRoot = UiKit.Box("PreRaceCard", parent, new Vector2(0f, 1f), 20f, 168f, 404f, 204f);
+            _preRaceRoot = UIFactory.Rect("PreRaceCard", parent, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                Vector2.zero, Vector2.zero);
+            _preRaceRoot.pivot = new Vector2(0f, 1f);
+            _preRaceRoot.anchoredPosition = new Vector2(26f, -102f);
+            _preRaceRoot.sizeDelta = new Vector2(392f, 192f);
             _preRaceGroup = _preRaceRoot.gameObject.AddComponent<CanvasGroup>();
             _preRaceGroup.blocksRaycasts = false;
             _preRaceGroup.interactable = false;
 
             // Optional Cup strip at top of pre-race card (e.g. "Meadow Cup" | "Race 2 of 4").
-            _preRaceCupPlate = UiKit.Box("CupBanner", _preRaceRoot, new Vector2(0f, 1f), 0f, 0f, 404f, 44f);
-            UiKit.Plate(_preRaceCupPlate, UiKit.Sky, 16f, true);
+            _preRaceCupPlate = UIFactory.Rect("CupBanner", _preRaceRoot, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                Vector2.zero, Vector2.zero);
+            _preRaceCupPlate.pivot = new Vector2(0f, 1f);
+            _preRaceCupPlate.anchoredPosition = Vector2.zero;
+            _preRaceCupPlate.sizeDelta = new Vector2(392f, 42f);
+            Glass.Plate(_preRaceCupPlate, false);
+
+            Image cupBar = ControlArt.Image("Accent", _preRaceCupPlate, "bar", ControlArt.Amber);
+            var cupBarRt = cupBar.rectTransform;
+            cupBarRt.anchorMin = new Vector2(0f, 0.5f);
+            cupBarRt.anchorMax = new Vector2(0f, 0.5f);
+            cupBarRt.pivot = new Vector2(0f, 0.5f);
+            cupBarRt.anchoredPosition = new Vector2(12f, 0f);
+            cupBarRt.sizeDelta = new Vector2(4f, 22f);
+
             var cupLeftRt = UIFactory.Rect("CupName", _preRaceCupPlate, new Vector2(0f, 0f), new Vector2(0.62f, 1f),
-                new Vector2(16f, 0f), Vector2.zero);
-            _preRaceCupNameLabel = UiKit.Label("Text", cupLeftRt, "", 20, UiKit.Ink, TextAnchor.MiddleLeft);
+                new Vector2(24f, 0f), Vector2.zero);
+            _preRaceCupNameLabel = Glass.Label("Text", cupLeftRt, "", 20, Color.white, TextAnchor.MiddleLeft);
             var cupRightRt = UIFactory.Rect("CupRace", _preRaceCupPlate, new Vector2(0.60f, 0f), new Vector2(1f, 1f),
                 Vector2.zero, new Vector2(-16f, 0f));
-            _preRaceCupCountLabel = UiKit.Label("Text", cupRightRt, "", 18, UiKit.Ink, TextAnchor.MiddleRight, true);
+            _preRaceCupCountLabel = Glass.Label("Text", cupRightRt, "", 18, ControlArt.Amber, TextAnchor.MiddleRight, true);
             _preRaceCupPlate.gameObject.SetActive(false);
 
-            // Duel rival card.
-            _preRaceDuelPlate = UiKit.Box("DuelCard", _preRaceRoot, new Vector2(0f, 1f), 0f, 54f, 404f, 146f);
-            UiKit.Plate(_preRaceDuelPlate, UiKit.White, 20f, true);
+            // Duel rival dark glass card.
+            _preRaceDuelPlate = UIFactory.Rect("DuelCard", _preRaceRoot, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                Vector2.zero, Vector2.zero);
+            _preRaceDuelPlate.pivot = new Vector2(0f, 1f);
+            _preRaceDuelPlate.anchoredPosition = new Vector2(0f, -50f);
+            _preRaceDuelPlate.sizeDelta = new Vector2(392f, 136f);
+            Glass.Plate(_preRaceDuelPlate, false);
 
             _preRacePortraitRt = UIFactory.Rect("Portrait", _preRaceDuelPlate, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
                 Vector2.zero, Vector2.zero);
             _preRacePortraitRt.pivot = new Vector2(0f, 0.5f);
-            _preRacePortraitRt.anchoredPosition = new Vector2(16f, 0f);
-            _preRacePortraitRt.sizeDelta = new Vector2(96f, 96f);
+            _preRacePortraitRt.anchoredPosition = new Vector2(14f, 0f);
+            _preRacePortraitRt.sizeDelta = new Vector2(90f, 90f);
 
-            // Fallback plate if portrait resource is missing (own child so its outline hides cleanly).
             _preRacePortraitFallbackRt = UIFactory.Rect("Fallback", _preRacePortraitRt, Vector2.zero, Vector2.one,
                 Vector2.zero, Vector2.zero);
             _preRacePortraitFallback = UiKit.Plate(_preRacePortraitFallbackRt, UiKit.Sky, 14f, false);
-            _preRacePortraitInitial = UiKit.Label("Initial", _preRacePortraitFallbackRt, "N", 44, UiKit.White,
+            _preRacePortraitInitial = Glass.Label("Initial", _preRacePortraitFallbackRt, "N", 42, Color.white,
                 TextAnchor.MiddleCenter);
 
             var nameRt = UIFactory.Rect("Name", _preRaceDuelPlate, new Vector2(0f, 1f), new Vector2(1f, 1f),
-                new Vector2(126f, -42f), new Vector2(-14f, -10f));
-            _preRaceDuelNameLabel = UiKit.Label("Text", nameRt, "", 24, UiKit.Ink, TextAnchor.MiddleLeft);
+                new Vector2(118f, -40f), new Vector2(-14f, -10f));
+            _preRaceDuelNameLabel = Glass.Label("Text", nameRt, "", 23, Color.white, TextAnchor.MiddleLeft);
 
             var habitRt = UIFactory.Rect("Habit", _preRaceDuelPlate, new Vector2(0f, 0f), new Vector2(1f, 1f),
-                new Vector2(126f, 40f), new Vector2(-14f, -44f));
-            _preRaceDuelHabitLabel = UiKit.Label("Text", habitRt, "", 18, UiKit.Muted, TextAnchor.UpperLeft, true);
+                new Vector2(118f, 38f), new Vector2(-14f, -42f));
+            _preRaceDuelHabitLabel = Glass.Label("Text", habitRt, "", 17, SoftWhiteMid, TextAnchor.UpperLeft, true);
             _preRaceDuelHabitLabel.horizontalOverflow = HorizontalWrapMode.Wrap;
             _preRaceDuelHabitLabel.verticalOverflow = VerticalWrapMode.Overflow;
-            _preRaceDuelHabitLabel.lineSpacing = 0.78f;
+            _preRaceDuelHabitLabel.lineSpacing = 0.80f;
 
             var rewardRow = UIFactory.Rect("RewardRow", _preRaceDuelPlate, new Vector2(0f, 0f), new Vector2(1f, 0f),
-                new Vector2(126f, 10f), new Vector2(-14f, 38f));
+                new Vector2(118f, 10f), new Vector2(-14f, 36f));
             var rwCoinRt = UIFactory.Rect("Coin", rewardRow, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
                 Vector2.zero, Vector2.zero);
             rwCoinRt.pivot = new Vector2(0f, 0.5f);
             rwCoinRt.anchoredPosition = Vector2.zero;
             rwCoinRt.sizeDelta = new Vector2(22f, 22f);
-            UiKit.Coin(rwCoinRt);
+            Glass.Icon("Icon", rwCoinRt, "coin", 22f, Color.white);
             var rwTextRt = UIFactory.Rect("TextHolder", rewardRow, new Vector2(0f, 0f), new Vector2(1f, 1f),
                 new Vector2(28f, 0f), Vector2.zero);
-            _preRaceDuelRewardLabel = UiKit.Label("Text", rwTextRt, "", 18, UiKit.GoodText, TextAnchor.MiddleLeft);
+            _preRaceDuelRewardLabel = Glass.Label("Text", rwTextRt, "", 18, ControlArt.Amber, TextAnchor.MiddleLeft);
 
             _preRaceRoot.gameObject.SetActive(false);
         }
 
+        void BuildHintPlate(Transform parent)
+        {
+            _hintPlate = UIFactory.Rect("HintPlate", parent, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+                Vector2.zero, Vector2.zero);
+            _hintPlate.pivot = new Vector2(0.5f, 1f);
+            _hintPlate.anchoredPosition = new Vector2(0f, -96f);
+            _hintPlate.sizeDelta = new Vector2(540f, 44f);
+            Glass.Plate(_hintPlate, true);
+
+            var hintTextRt = UIFactory.Rect("HintText", _hintPlate, Vector2.zero, Vector2.one,
+                new Vector2(20f, 6f), new Vector2(-20f, -4f));
+            _hintLabel = Glass.Label("Text", hintTextRt, "", 18, Color.white, TextAnchor.MiddleCenter, true);
+
+            Image hintBar = ControlArt.Image("Accent", _hintPlate, "bar", ControlArt.Amber);
+            var barRt = hintBar.rectTransform;
+            barRt.anchorMin = new Vector2(0.5f, 0f);
+            barRt.anchorMax = new Vector2(0.5f, 0f);
+            barRt.pivot = new Vector2(0.5f, 0.5f);
+            barRt.anchoredPosition = new Vector2(0f, 5f);
+            barRt.sizeDelta = new Vector2(54f, 3f);
+
+            _hintPlate.gameObject.SetActive(false);
+        }
+
         /// <summary>
-        /// Places HUD widgets for touch (132-unit dial right of steer arrows, middle third of lower
-        /// half completely empty, 84-unit next power circle touching upper-left of main power slot)
-        /// vs desktop.
+        /// Places HUD elements for touch (item slot placed by TouchControls, no key signs, no inner
+        /// speed arc) vs keyboard/controller (item slot at -84,84, boost/fire sign at -196,76, inner
+        /// boost/reload arc inside the speed gauge).
         /// </summary>
         void ApplyHudLayout(bool touchLayout)
         {
             _usingTouchLayout = touchLayout;
             if (_touch != null) _touch.SetVisible(touchLayout);
+            if (_innerArcRoot != null) _innerArcRoot.gameObject.SetActive(!touchLayout);
+            if (_desktopActionSign != null) _desktopActionSign.gameObject.SetActive(!touchLayout);
 
             if (touchLayout)
             {
-                // Speed dial right of the steering arrows (SteerRight ends at x=270 -> dial spans 286..418 < 426.7).
-                UIFactory.SetAnchor(_speedGauge, new Vector2(0f, 0f), new Vector2(0.5f, 0.5f),
-                    new Vector2(352f, 82f), new Vector2(132f, 132f));
-                if (_speedLabel != null) _speedLabel.fontSize = 40;
-                if (_dialModeIconRt != null) _dialModeIconRt.sizeDelta = new Vector2(24f, 24f);
+                if (_powerSlot != null)
+                {
+                    _powerSlot.sizeDelta = new Vector2(PrimaryPowerSize, PrimaryPowerSize);
+                    _powerSlot.localScale = Vector3.one;
+                }
+                if (_nextPowerSlot != null)
+                {
+                    _nextPowerSlot.sizeDelta = new Vector2(SecondaryPowerSize, SecondaryPowerSize);
+                    _nextPowerSlot.localScale = Vector3.one;
+                }
+                if (_touch != null && _powerSlot != null)
+                    _touch.PlaceItemSlot(_powerSlot, _nextPowerSlot);
 
-                // Power-up slot stays in the pocket next to Gas/Drift; secondary 84-unit circle touches upper-left.
-                UIFactory.SetAnchor(_powerSlot, new Vector2(1f, 0f), new Vector2(0.5f, 0.5f),
-                    new Vector2(-264f, 250f), new Vector2(PrimaryPowerSize, PrimaryPowerSize));
-                UIFactory.SetAnchor(_nextPowerSlot, new Vector2(1f, 0f), new Vector2(0.5f, 0.5f),
-                    new Vector2(-264f + SecondaryOffsetX, 250f + SecondaryOffsetY),
-                    new Vector2(SecondaryPowerSize, SecondaryPowerSize));
+                AfterItemPlaced();
+
+                if (_powerKeyHintPlate != null) _powerKeyHintPlate.gameObject.SetActive(false);
+            }
+            else
+            {
+                // Keyboard / controller: item slot at (-84, 84), boost/fire sign at (-196, 76).
+                if (_powerSlot != null)
+                {
+                    UIFactory.SetAnchor(_powerSlot, new Vector2(1f, 0f), new Vector2(0.5f, 0.5f),
+                        new Vector2(-84f, 84f), new Vector2(PrimaryPowerSize, PrimaryPowerSize));
+                    _powerSlot.localScale = Vector3.one;
+                }
+                if (_nextPowerSlot != null)
+                {
+                    UIFactory.SetAnchor(_nextPowerSlot, new Vector2(1f, 0f), new Vector2(0.5f, 0.5f),
+                        new Vector2(-84f + SecondaryOffsetX, 84f + SecondaryOffsetY),
+                        new Vector2(SecondaryPowerSize, SecondaryPowerSize));
+                    _nextPowerSlot.localScale = Vector3.one;
+                }
+                _powerSlotBaseScale = Vector3.one;
+                PlaceItemRoundsBadge(false);
+
                 if (_promoteProxy != null)
                 {
                     _promoteProxy.anchorMin = new Vector2(1f, 0f);
                     _promoteProxy.anchorMax = new Vector2(1f, 0f);
                 }
 
-                UIFactory.SetAnchor(_powerNamePlate, new Vector2(0.5f, 0f), new Vector2(0.5f, 1f),
-                    new Vector2(0f, -6f), new Vector2(136f, 32f));
-                if (_powerLabel != null) _powerLabel.fontSize = 18;
-
-                if (_powerKeyHintPlate != null) _powerKeyHintPlate.gameObject.SetActive(false);
-            }
-            else
-            {
-                // Desktop: speed dial bottom-right, power-up slot bottom-left with Shift hint.
-                UIFactory.SetAnchor(_speedGauge, new Vector2(1f, 0f), new Vector2(1f, 0f),
-                    new Vector2(-24f, 24f), new Vector2(152f, 152f));
-                if (_speedLabel != null) _speedLabel.fontSize = 46;
-                if (_dialModeIconRt != null) _dialModeIconRt.sizeDelta = new Vector2(28f, 28f);
-
-                UIFactory.SetAnchor(_powerSlot, new Vector2(0f, 0f), new Vector2(0.5f, 0.5f),
-                    new Vector2(126f, 86f), new Vector2(PrimaryPowerSize, PrimaryPowerSize));
-                UIFactory.SetAnchor(_nextPowerSlot, new Vector2(0f, 0f), new Vector2(0.5f, 0.5f),
-                    new Vector2(126f + SecondaryOffsetX, 86f + SecondaryOffsetY),
-                    new Vector2(SecondaryPowerSize, SecondaryPowerSize));
-                if (_promoteProxy != null)
+                // Place the item name pill above the item slot so it never collides with Boost/Fire.
+                if (_powerNamePlate != null)
                 {
-                    _promoteProxy.anchorMin = new Vector2(0f, 0f);
-                    _promoteProxy.anchorMax = new Vector2(0f, 0f);
+                    UIFactory.SetAnchor(_powerNamePlate, new Vector2(0.5f, 1f), new Vector2(0.5f, 0f),
+                        new Vector2(0f, 10f), new Vector2(_powerNamePlate.sizeDelta.x, 32f));
                 }
 
-                UIFactory.SetAnchor(_powerNamePlate, new Vector2(1f, 0.5f), new Vector2(0f, 0.5f),
-                    new Vector2(12f, 0f), new Vector2(142f, 34f));
-                if (_powerLabel != null) _powerLabel.fontSize = 18;
-
-                if (_powerKeyHintLabel != null) _powerKeyHintLabel.text = "Shift";
                 if (_powerKeyHintPlate != null) _powerKeyHintPlate.gameObject.SetActive(true);
+                RefreshDesktopActionSignVisuals();
+                RefreshDesktopKeyHints();
+            }
+        }
+
+        void AfterItemPlaced()
+        {
+            if (!_usingTouchLayout) return;
+
+            _powerSlotBaseScale = _powerSlot != null ? _powerSlot.localScale : Vector3.one;
+
+            if (_promoteProxy != null && _powerSlot != null)
+            {
+                _promoteProxy.anchorMin = _powerSlot.anchorMin;
+                _promoteProxy.anchorMax = _powerSlot.anchorMax;
+            }
+
+            // Place the item name pill toward the screen centre so it stays clear of edges.
+            if (_powerNamePlate != null && _powerSlot != null)
+            {
+                bool onLeftSide = _powerSlot.anchorMin.x < 0.5f;
+                // The next item sits at the upper outer corner, so the rounds badge takes the other one.
+                PlaceItemRoundsBadge(onLeftSide);
+                if (onLeftSide)
+                    UIFactory.SetAnchor(_powerNamePlate, new Vector2(1f, 0.5f), new Vector2(0f, 0.5f),
+                        new Vector2(10f, 0f), new Vector2(_powerNamePlate.sizeDelta.x, 32f));
+                else
+                    UIFactory.SetAnchor(_powerNamePlate, new Vector2(0f, 0.5f), new Vector2(1f, 0.5f),
+                        new Vector2(-10f, 0f), new Vector2(_powerNamePlate.sizeDelta.x, 32f));
+            }
+        }
+
+        void PlaceItemRoundsBadge(bool onLeftSide)
+        {
+            if (_powerAmmoBadge != null)
+                _powerAmmoBadge.anchoredPosition = new Vector2(onLeftSide ? -34f : 34f, 34f);
+        }
+
+        void RefreshDesktopActionSignVisuals()
+        {
+            bool tank = _currentVehicle == VehicleType.Tank || _playerGun != null;
+            if (_signMeterTrack != null) _signMeterTrack.enabled = !tank;
+            if (_signMeterFill != null) _signMeterFill.enabled = !tank;
+            if (_signFireRing != null) _signFireRing.enabled = tank;
+            if (_signFlameIcon != null) _signFlameIcon.enabled = !tank;
+            if (_signFireIcon != null) _signFireIcon.enabled = tank;
+            if (_signCaption != null) _signCaption.text = tank ? "Fire" : "Boost";
+            if (_signTint != null) _signTint.color = tank ? ControlArt.Red : ControlArt.Amber;
+            if (_signSmile != null) _signSmile.color = tank ? ControlArt.Red : ControlArt.Amber;
+            if (tank && _signFill != null) _signFill.enabled = false;
+        }
+
+        void RefreshDesktopKeyHints()
+        {
+            bool pad = ControlDevices.Last == ControlDevice.Controller;
+            bool tank = _currentVehicle == VehicleType.Tank || _playerGun != null;
+
+            // Item slot hint: Shift on keyboard, left face button (index 3) on controller.
+            if (_powerKeyHintLabel != null)
+            {
+                _powerKeyHintLabel.gameObject.SetActive(!pad);
+                if (!pad) _powerKeyHintLabel.text = "Shift";
+            }
+            if (_powerKeyDotsRoot != null) _powerKeyDotsRoot.gameObject.SetActive(pad);
+            if (pad && _powerKeyDots != null)
+            {
+                for (int i = 0; i < _powerKeyDots.Length; i++)
+                    if (_powerKeyDots[i] != null)
+                        _powerKeyDots[i].color = i == 3 ? ControlArt.Amber : DotDimTint;
+            }
+
+            // Action sign hint: E (Boost) / Space (Tank Fire) on keyboard; right (1) / bottom (2) on controller.
+            if (_signKeyHintLabel != null)
+            {
+                _signKeyHintLabel.gameObject.SetActive(!pad);
+                if (!pad) _signKeyHintLabel.text = tank ? "Space" : "E";
+            }
+            if (_signKeyDotsRoot != null) _signKeyDotsRoot.gameObject.SetActive(pad);
+            if (pad && _signKeyDots != null)
+            {
+                int lit = tank ? 2 : 1;
+                for (int i = 0; i < _signKeyDots.Length; i++)
+                    if (_signKeyDots[i] != null)
+                        _signKeyDots[i].color = i == lit ? ControlArt.Amber : DotDimTint;
             }
         }
 
@@ -789,12 +1061,12 @@ namespace CartoonRacer
             {
                 _playerPower.OnChanged += HandlePowersChanged;
                 _playerPower.OnPowerUsed += HandlePowerUsed;
-                ApplyPowerSlotImmediate(_playerPower.Current);
+                ApplyPowerSlotImmediate(_playerPower.Current, showNamePill: false);
                 ApplyNextPowerImmediate(_playerPower.Next);
             }
             else
             {
-                ApplyPowerSlotImmediate(PowerUpType.None);
+                ApplyPowerSlotImmediate(PowerUpType.None, showNamePill: false);
                 ApplyNextPowerImmediate(PowerUpType.None);
             }
 
@@ -831,6 +1103,8 @@ namespace CartoonRacer
 
             if (_liveStarsRoot != null)
                 _liveStarsRoot.gameObject.SetActive(_liveStarsEnabled);
+            if (_battleHeartRt != null)
+                _battleHeartRt.gameObject.SetActive(isBattle);
 
             for (int i = 0; i < 3; i++)
                 SetLiveStarVisual(i, 0, false);
@@ -867,7 +1141,7 @@ namespace CartoonRacer
             if (_preRaceDuelPlate != null)
             {
                 _preRaceDuelPlate.gameObject.SetActive(hasDuel);
-                _preRaceDuelPlate.anchoredPosition = new Vector2(0f, hasCup ? -54f : 0f);
+                _preRaceDuelPlate.anchoredPosition = new Vector2(0f, hasCup ? -50f : 0f);
                 if (hasDuel)
                 {
                     RivalProfile prof = RivalProfiles.For(duelRivalId);
@@ -887,7 +1161,7 @@ namespace CartoonRacer
             _preRaceClosing = false;
             _preRaceHideDelay = -1f;
             _preRaceFadeElapsed = 0f;
-            _preRaceRoot.anchoredPosition = new Vector2(20f, -168f);
+            _preRaceRoot.anchoredPosition = new Vector2(26f, -102f);
             if (_preRaceGroup != null) _preRaceGroup.alpha = 1f;
             _preRaceRoot.gameObject.SetActive(true);
             UiKit.Pop(_preRaceRoot, 0.08f);
@@ -951,25 +1225,21 @@ namespace CartoonRacer
             if (_hintLabel != null && hasText)
             {
                 _hintLabel.text = text;
-                float w = Mathf.Clamp(text.Length * 10.5f + 44f, 260f, 620f);
-                _hintPlate.sizeDelta = new Vector2(w, 42f);
+                float w = Mathf.Clamp(text.Length * 10.2f + 46f, 260f, 680f);
+                _hintPlate.sizeDelta = new Vector2(w, 44f);
             }
         }
 
-        /// <summary>Kept for backwards compatibility; level goals now live as three stars under the lap plate.</summary>
+        /// <summary>Kept for backwards compatibility; level goals live as three stars inside the top-left plate.</summary>
         public void SetGoalLine(string text)
         {
-            // Live star indicators under the lap plate replaced the old uppercase text strip.
         }
 
-        public void SetTankMode(bool tank)
+        public void SetVehicle(VehicleType vehicle)
         {
-            if (_touch != null) _touch.SetTankMode(tank);
-        }
-
-        public void SetFlightMode(bool flying)
-        {
-            if (_touch != null) _touch.SetFlightMode(flying);
+            _currentVehicle = vehicle;
+            if (_touch != null) _touch.SetVehicle(vehicle);
+            ApplyHudLayout(TouchControls.ShouldShow);
         }
 
         /// <summary>Battle HUD: repurposes the race plates for health, fighters left and clock.</summary>
@@ -981,29 +1251,32 @@ namespace CartoonRacer
                 HideWrongWay();
                 SetGhostDeltaVisible(false);
                 if (_liveStarsRoot != null) _liveStarsRoot.gameObject.SetActive(false);
+                if (_battleHeartRt != null) _battleHeartRt.gameObject.SetActive(true);
                 if (_minimap != null) _minimap.SetVisible(false);
                 if (_lapHeaderLabel != null) _lapHeaderLabel.text = "Mode";
                 if (_lapLabel != null)
                 {
-                    _lapLabel.fontSize = 26;
+                    _lapLabel.fontSize = 21;
                     _lapLabel.text = "Battle";
                 }
-                if (_lapPips != null)
-                {
-                    for (int i = 0; i < _lapPips.Length; i++)
-                        if (_lapPips[i] != null) _lapPips[i].gameObject.SetActive(false);
-                }
-                if (_posNumLabel != null) _posNumLabel.fontSize = 38;
+                if (_posNumLabel != null) _posNumLabel.fontSize = 36;
                 if (_posSuffixLabel != null) _posSuffixLabel.text = "HP";
                 if (_posTotalLabel != null) _posTotalLabel.text = "";
                 SetTimerExpanded(true);
-                if (_lastLapLabel != null) _lastLapLabel.text = "Time left";
-                if (_coinIcon != null) _coinIcon.enabled = false;
-                if (_coinsPlate != null) _coinsPlate.sizeDelta = new Vector2(138f, 54f);
-                if (_coinNumRt != null) _coinNumRt.offsetMin = new Vector2(12f, 0f);
+                if (_lastLapLabel != null)
+                {
+                    _lastLapLabel.text = "Time left";
+                    _lastLapLabel.color = SoftWhiteLo;
+                }
+                if (_coinIconRt != null) _coinIconRt.gameObject.SetActive(false);
+                if (_coinNumRt != null)
+                {
+                    _coinNumRt.anchoredPosition = new Vector2(12f, -27f);
+                    _coinNumRt.sizeDelta = new Vector2(90f, 40f);
+                }
                 if (_coinLabel != null)
                 {
-                    _coinLabel.fontSize = 22;
+                    _coinLabel.fontSize = 20;
                     _coinLabel.alignment = TextAnchor.MiddleCenter;
                 }
             }
@@ -1012,10 +1285,15 @@ namespace CartoonRacer
             if (hpInt != _lastBattleHp)
             {
                 _lastBattleHp = hpInt;
-                if (_posNumLabel != null) _posNumLabel.text = CachedInt(hpInt);
-                if (_posFill != null) _posFill.color = hp > 40f ? UiKit.Green : UiKit.Red;
-                if (_posNumLabel != null) _posNumLabel.color = hp > 40f ? UiKit.Ink : UiKit.White;
-                if (_posSuffixLabel != null) _posSuffixLabel.color = hp > 40f ? UiKit.Ink : UiKit.White;
+                Color hpCol = hp > 40f ? ControlArt.Green : ControlArt.Red;
+                if (_posNumLabel != null)
+                {
+                    _posNumLabel.text = CachedInt(hpInt);
+                    _posNumLabel.color = hpCol;
+                }
+                if (_posSuffixLabel != null) _posSuffixLabel.color = hpCol;
+                if (_battleHeartIcon != null) _battleHeartIcon.color = hpCol;
+                SetProgressBarFill(Mathf.Clamp01(hp * 0.01f), hpCol);
             }
 
             int centis = Mathf.Max(0, Mathf.FloorToInt(timeLeft * 100f));
@@ -1054,7 +1332,7 @@ namespace CartoonRacer
             _coinPopTimer = 0f;
             _speedArcDisplay = 0f;
             _boostArcDisplay = 0f;
-            _lastCanFireBoost = false;
+            _raceProgressShown = 0f;
             _stuntFeedTimer = 0f;
             _stuntPopTimer = 0f;
             _stuntFeedActive = false;
@@ -1065,6 +1343,8 @@ namespace CartoonRacer
             _promoteActive = false;
             if (_promoteProxy != null) _promoteProxy.gameObject.SetActive(false);
             _powerLandPopTimer = 0f;
+            _powerNameTimer = 0f;
+            if (_powerNamePlate != null) _powerNamePlate.gameObject.SetActive(false);
             _lastHeldPower = PowerUpType.None;
             _lastNextPower = PowerUpType.None;
             _powerJustUsed = false;
@@ -1072,52 +1352,75 @@ namespace CartoonRacer
             _wrongWayTimer = 0f;
             _wrongWayCheckTimer = 0f;
             HideWrongWay();
+            HideTankTargetFrame();
+            _lastTargetCar = null;
+            _lastTargetCollider = null;
 
-            if (_posBadge != null)
-            {
-                _posBadge.localScale = Vector3.one;
-                _posBadge.localEulerAngles = new Vector3(0f, 0f, PosBadgeTilt);
-            }
+            if (_posPunchRt != null) _posPunchRt.localScale = Vector3.one;
             if (_posNumLabel != null)
             {
-                _posNumLabel.fontSize = 58;
-                _posNumLabel.color = UiKit.Ink;
+                _posNumLabel.fontSize = 56;
+                _posNumLabel.color = Color.white;
             }
-            if (_posSuffixLabel != null) _posSuffixLabel.color = UiKit.Ink;
-            if (_posTotalLabel != null) _posTotalLabel.color = UiKit.Ink;
+            if (_posSuffixLabel != null) _posSuffixLabel.color = SoftWhiteHi;
+            if (_posTotalLabel != null) _posTotalLabel.color = SoftWhiteLo;
             if (_lapHeaderLabel != null) _lapHeaderLabel.text = "Lap";
-            if (_lapLabel != null) _lapLabel.fontSize = 34;
+            if (_lapLabel != null) _lapLabel.fontSize = 24;
+            if (_battleHeartRt != null) _battleHeartRt.gameObject.SetActive(false);
+            SetProgressBarFill(0f, ControlArt.Amber);
+
             if (_timeLabel != null) _timeLabel.text = "0:00.00";
             SetTimerExpanded(false);
             if (_lastLapLabel != null)
             {
                 _lastLapLabel.text = "";
-                _lastLapLabel.color = UiKit.Muted;
+                _lastLapLabel.color = SoftWhiteLo;
             }
-            if (_coinsPlate != null) _coinsPlate.sizeDelta = new Vector2(118f, 54f);
-            if (_coinIcon != null) _coinIcon.enabled = true;
-            if (_coinIconRt != null) _coinIconRt.localScale = Vector3.one;
-            if (_coinNumRt != null) _coinNumRt.offsetMin = new Vector2(50f, 0f);
+            if (_coinIconRt != null)
+            {
+                _coinIconRt.gameObject.SetActive(true);
+                _coinIconRt.localScale = Vector3.one;
+            }
+            if (_coinNumRt != null)
+            {
+                _coinNumRt.anchoredPosition = new Vector2(46f, -27f);
+                _coinNumRt.sizeDelta = new Vector2(58f, 40f);
+            }
             if (_coinLabel != null)
             {
-                _coinLabel.fontSize = 26;
+                _coinLabel.fontSize = 24;
                 _coinLabel.alignment = TextAnchor.MiddleLeft;
                 _coinLabel.text = "0";
             }
-            if (_speedLabel != null) _speedLabel.text = "0";
-            if (_speedFill != null) _speedFill.fillAmount = 0f;
-            if (_boostFill != null) _boostFill.fillAmount = 0f;
-
-            _lastTankMode = _playerGun != null;
-            _lastTankReady = false;
-            if (_dialModeIcon != null)
+            if (_speedLabel != null)
             {
-                _dialModeIcon.sprite = _lastTankMode ? UiIcons.Cannon() : UiIcons.Flame();
-                _dialModeIcon.color = _lastTankMode ? UiKit.Red : UiKit.Sky;
+                _speedLabel.text = "0";
+                _speedLabel.color = Color.white;
+            }
+            if (_speedFill != null)
+            {
+                _speedFill.fillAmount = 0f;
+                _speedFill.color = Color.white;
+            }
+            if (_boostFill != null)
+            {
+                _boostFill.fillAmount = 0f;
+                _boostFill.color = Color.white;
             }
 
+            _lastTankMode = _playerGun != null;
+            RefreshDesktopActionSignVisuals();
+            RefreshDesktopKeyHints();
             UpdateRightTopStackPositions();
-            RefreshRestartButtonState();
+        }
+
+        void SetProgressBarFill(float fraction01, Color color)
+        {
+            if (_raceProgressFill == null || _raceProgressFillRt == null) return;
+            float clamped = Mathf.Clamp01(fraction01);
+            _raceProgressFill.color = color;
+            _raceProgressFill.enabled = clamped > 0.005f;
+            _raceProgressFillRt.anchorMax = new Vector2(clamped, 1f);
         }
 
         // ==============================================================================
@@ -1151,7 +1454,7 @@ namespace CartoonRacer
                 bool gainedNext = next != PowerUpType.None && _lastNextPower == PowerUpType.None;
                 ApplyNextPowerImmediate(next);
                 if (gainedNext && _nextPowerSlot != null && _hudPanel != null && _hudPanel.gameObject.activeInHierarchy)
-                    UiKit.Pop(_nextPowerSlot, 0.16f);
+                    UiKit.Pop(_nextPowerIconRt, 0.24f);   // the slot itself keeps the player's button size
             }
             else if (next != PowerUpType.None)
             {
@@ -1164,7 +1467,7 @@ namespace CartoonRacer
                 _promoteActive = false;
                 if (_promoteProxy != null) _promoteProxy.gameObject.SetActive(false);
                 _powerLandPopTimer = 0f;
-                ApplyPowerSlotImmediate(PowerUpType.None);
+                ApplyPowerSlotImmediate(PowerUpType.None, showNamePill: false);
                 return;
             }
 
@@ -1178,14 +1481,14 @@ namespace CartoonRacer
             if (_hudPanel != null && _hudPanel.gameObject.activeInHierarchy)
                 StartPowerRoulette(current);
             else
-                ApplyPowerSlotImmediate(current);
+                ApplyPowerSlotImmediate(current, showNamePill: false);
         }
 
         void SetPowerSlotEmptyVisual(bool empty)
         {
-            if (_powerShadow != null) _powerShadow.enabled = !empty;
-            if (_powerSwatch != null) _powerSwatch.enabled = !empty;
-            if (_powerRim != null) _powerRim.color = empty ? EmptyRingInk : UiKit.Ink;
+            if (_powerTint != null) _powerTint.enabled = !empty;
+            if (_powerEmptyIcon != null) _powerEmptyIcon.enabled = empty;
+            if (_powerCaption != null) _powerCaption.color = empty ? SoftWhiteLo : SoftWhiteHi;
         }
 
         void StartPowerPromoteSlide(PowerUpType promoted)
@@ -1195,19 +1498,25 @@ namespace CartoonRacer
             _promoteElapsed = 0f;
             _promoteFromPos = _nextPowerSlot != null ? _nextPowerSlot.anchoredPosition : Vector2.zero;
             _promoteToPos = _powerSlot != null ? _powerSlot.anchoredPosition : Vector2.zero;
-            _promoteFromScale = SecondaryPowerSize / PrimaryPowerSize;
+            float nextScale = _nextPowerSlot != null ? _nextPowerSlot.localScale.x : 1f;
+            _promoteFromScale = (SecondaryPowerSize / PrimaryPowerSize) * nextScale;
+            _promoteToScale = _powerSlotBaseScale.x;
 
-            // Keep only the faint ring underneath while the second circle glides into its spot.
             SetPowerSlotEmptyVisual(true);
             if (_powerIcon != null) _powerIcon.enabled = false;
-            if (_powerNamePlate != null) _powerNamePlate.gameObject.SetActive(false);
+            HidePowerNamePill();
             if (_powerAmmoBadge != null) _powerAmmoBadge.gameObject.SetActive(false);
 
             if (_promoteProxy != null)
             {
+                if (_powerSlot != null)
+                {
+                    _promoteProxy.anchorMin = _powerSlot.anchorMin;
+                    _promoteProxy.anchorMax = _powerSlot.anchorMax;
+                }
                 _promoteProxy.anchoredPosition = _promoteFromPos;
                 _promoteProxy.localScale = new Vector3(_promoteFromScale, _promoteFromScale, 1f);
-                if (_promoteSwatch != null) _promoteSwatch.color = PowerSlotFillColor(promoted);
+                if (_promoteTint != null) _promoteTint.color = PowerSlotTintColor(promoted);
                 if (_promoteIcon != null)
                 {
                     Sprite sp = PowerUpIcons.Get(promoted);
@@ -1227,18 +1536,18 @@ namespace CartoonRacer
             _powerLandPopTimer = 0f;
 
             SetPowerSlotEmptyVisual(false);
-            if (_powerNamePlate != null) _powerNamePlate.gameObject.SetActive(false);
+            HidePowerNamePill();
             if (_powerAmmoBadge != null) _powerAmmoBadge.gameObject.SetActive(false);
         }
 
-        void ApplyPowerSlotImmediate(PowerUpType type)
+        void ApplyPowerSlotImmediate(PowerUpType type, bool showNamePill)
         {
             _lastHeldPower = type;
             bool hasPower = type != PowerUpType.None;
 
             SetPowerSlotEmptyVisual(!hasPower);
-            if (_powerSwatch != null && hasPower)
-                _powerSwatch.color = PowerSlotFillColor(type);
+            if (_powerTint != null && hasPower)
+                _powerTint.color = PowerSlotTintColor(type);
 
             if (_powerIcon != null)
             {
@@ -1247,19 +1556,36 @@ namespace CartoonRacer
                 _powerIcon.enabled = sprite != null;
                 if (_powerIconRt != null)
                 {
-                    _powerIconRt.anchoredPosition = Vector2.zero;
+                    _powerIconRt.anchoredPosition = new Vector2(0f, 10f);
                     _powerIconRt.localScale = Vector3.one;
                 }
             }
 
-            if (_powerNamePlate != null)
-            {
-                _powerNamePlate.gameObject.SetActive(hasPower);
-                if (hasPower && _powerLabel != null)
-                    _powerLabel.text = PowerDisplayTitle(type);
-            }
+            if (hasPower && showNamePill)
+                ShowPowerNamePill(PowerDisplayTitle(type));
+            else
+                HidePowerNamePill();
 
             RefreshPowerAmmo();
+        }
+
+        void ShowPowerNamePill(string title)
+        {
+            if (_powerNamePlate == null || string.IsNullOrEmpty(title)) return;
+            if (_powerLabel != null) _powerLabel.text = title;
+            float w = Mathf.Clamp(title.Length * 11f + 34f, 92f, 164f);
+            _powerNamePlate.sizeDelta = new Vector2(w, 32f);
+            _powerNameTimer = PowerNameHoldDuration + PowerNameFadeDuration;
+            if (_powerNameGroup != null) _powerNameGroup.alpha = 1f;
+            _powerNamePlate.gameObject.SetActive(true);
+        }
+
+        void HidePowerNamePill()
+        {
+            _powerNameTimer = 0f;
+            if (_powerNamePlate != null && _powerNamePlate.gameObject.activeSelf)
+                _powerNamePlate.gameObject.SetActive(false);
+            if (_powerNameGroup != null) _powerNameGroup.alpha = 1f;
         }
 
         void ApplyNextPowerImmediate(PowerUpType next)
@@ -1273,7 +1599,7 @@ namespace CartoonRacer
 
             if (!hasNext) return;
 
-            if (_nextPowerSwatch != null) _nextPowerSwatch.color = PowerSlotFillColor(next);
+            if (_nextPowerTint != null) _nextPowerTint.color = PowerSlotTintColor(next);
             if (_nextPowerIcon != null)
             {
                 Sprite sp = PowerUpIcons.Get(next);
@@ -1301,12 +1627,11 @@ namespace CartoonRacer
                 _nextPowerAmmoLabel.text = CachedAmmo(_playerPower.NextRounds);
         }
 
-        static Color PowerSlotFillColor(PowerUpType type)
+        static Color PowerSlotTintColor(PowerUpType type)
         {
-            Color baseCol = PowerUpUser.DisplayColor(type);
-            Color mixed = Color.Lerp(baseCol, DialFaceDark, 0.14f);
-            mixed.a = 1f;
-            return mixed;
+            Color col = PowerUpUser.DisplayColor(type);
+            col.a = 1f;
+            return col;
         }
 
         static string PowerDisplayTitle(PowerUpType type)
@@ -1341,11 +1666,27 @@ namespace CartoonRacer
         {
             if (_hudPanel == null || !_hudPanel.gameObject.activeSelf) return;
 
+            ControlDevices.Poll();
+            bool shouldTouch = TouchControls.ShouldShow;
+            if (shouldTouch != _usingTouchLayout)
+                ApplyHudLayout(shouldTouch);
+
+            if (!shouldTouch)
+            {
+                ControlDevice dev = ControlDevices.Last;
+                if (dev != _lastHintDevice)
+                {
+                    _lastHintDevice = dev;
+                    RefreshDesktopKeyHints();
+                }
+            }
+
             float dt = Time.deltaTime;
             float udt = Time.unscaledDeltaTime;
 
             UpdateSpeedAndBoost(dt);
             UpdatePowerSlot(udt);
+            UpdateTankTarget(dt);
             UpdatePositionPunch(udt);
             UpdateCoinPop(udt);
             UpdateStuntFeed(udt);
@@ -1358,6 +1699,7 @@ namespace CartoonRacer
 
             UpdatePosition(manager);
             UpdateLap(manager);
+            UpdateRaceProgress(manager, dt);
             UpdateLiveStars(manager);
             UpdateTimers(manager);
             UpdateGhostDelta();
@@ -1379,7 +1721,7 @@ namespace CartoonRacer
             const float fadeDur = 0.25f;
             _preRaceFadeElapsed += udt;
             float u = Mathf.Clamp01(_preRaceFadeElapsed / fadeDur);
-            _preRaceRoot.anchoredPosition = new Vector2(Mathf.Lerp(20f, -420f, u * u), -168f);
+            _preRaceRoot.anchoredPosition = new Vector2(Mathf.Lerp(26f, -420f, u * u), -102f);
             if (_preRaceGroup != null) _preRaceGroup.alpha = 1f - u;
 
             if (u >= 1f)
@@ -1396,15 +1738,11 @@ namespace CartoonRacer
             if (pos != _lastPos)
             {
                 if (_lastPos > 0)
-                {
-                    _posPunchGain = pos < _lastPos;
                     _posPunchTimer = PosPunchDuration;
-                }
 
                 _lastPos = pos;
                 if (_posNumLabel != null) _posNumLabel.text = CachedInt(pos);
                 if (_posSuffixLabel != null) _posSuffixLabel.text = manager.PositionSuffix(pos);
-                if (_posFill != null) _posFill.color = PositionBadgeColor(pos);
             }
 
             if (total != _lastRacerCount)
@@ -1416,25 +1754,19 @@ namespace CartoonRacer
 
         void UpdatePositionPunch(float udt)
         {
-            if (_posPunchTimer <= 0f || _posBadge == null) return;
+            if (_posPunchTimer <= 0f || _posPunchRt == null) return;
 
             _posPunchTimer = Mathf.Max(0f, _posPunchTimer - udt);
             float u = 1f - (_posPunchTimer / PosPunchDuration);
 
             float scale;
-            if (u < 0.24f) scale = Mathf.Lerp(1f, 1.22f, u / 0.24f);
-            else if (u < 0.62f) scale = Mathf.Lerp(1.22f, 0.96f, (u - 0.24f) / 0.38f);
+            if (u < 0.24f) scale = Mathf.Lerp(1f, 1.20f, u / 0.24f);
+            else if (u < 0.62f) scale = Mathf.Lerp(1.20f, 0.96f, (u - 0.24f) / 0.38f);
             else scale = Mathf.Lerp(0.96f, 1f, (u - 0.62f) / 0.38f);
 
-            _posBadge.localScale = new Vector3(scale, scale, 1f);
-            float tiltKick = Mathf.Sin(u * Mathf.PI) * (_posPunchGain ? 4f : -4f);
-            _posBadge.localEulerAngles = new Vector3(0f, 0f, PosBadgeTilt + tiltKick);
-
+            _posPunchRt.localScale = new Vector3(scale, scale, 1f);
             if (_posPunchTimer <= 0f)
-            {
-                _posBadge.localScale = Vector3.one;
-                _posBadge.localEulerAngles = new Vector3(0f, 0f, PosBadgeTilt);
-            }
+                _posPunchRt.localScale = Vector3.one;
         }
 
         void UpdateLap(RaceManager manager)
@@ -1450,47 +1782,60 @@ namespace CartoonRacer
             _lastTotalLaps = totalLaps;
 
             if (_lapLabel != null) _lapLabel.text = CachedLap(currentLap, totalLaps);
-            RefreshLapPips(currentLap, totalLaps);
 
             if (totalLaps > 1 && currentLap == totalLaps && !_finalLapShown && manager.State == RaceState.Racing)
                 ShowFinalLapBanner();
         }
 
-        void RefreshLapPips(int currentLap, int totalLaps)
+        void UpdateRaceProgress(RaceManager manager, float dt)
         {
-            if (_lapPips == null) return;
+            if (_playerProgress == null || _raceProgressFill == null) return;
 
-            int shown = Mathf.Clamp(totalLaps, 1, MaxLapPips);
-            const float rowWidth = 96f;
-            const float gap = 5f;
-            float pipWidth = Mathf.Clamp((rowWidth - gap * (shown - 1)) / shown, 8f, 26f);
-            float totalSpan = shown * pipWidth + (shown - 1) * gap;
-            float startX = -totalSpan * 0.5f + pipWidth * 0.5f;
-            bool isFinal = totalLaps > 1 && currentLap >= totalLaps;
-
-            for (int i = 0; i < MaxLapPips; i++)
+            float rawProgress;
+            if (_playerProgress.Finished)
             {
-                Image pip = _lapPips[i];
-                if (pip == null) continue;
-                bool active = i < shown;
-                if (pip.gameObject.activeSelf != active) pip.gameObject.SetActive(active);
-                if (!active) continue;
-
-                var rt = (RectTransform)pip.transform;
-                rt.sizeDelta = new Vector2(pipWidth, 9f);
-                rt.anchoredPosition = new Vector2(startX + i * (pipWidth + gap), 0f);
-
-                if (i < currentLap - 1) pip.color = UiKit.Green;
-                else if (i == currentLap - 1) pip.color = isFinal ? UiKit.Red : UiKit.Yellow;
-                else pip.color = LapPipEmpty;
+                rawProgress = 1f;
             }
+            else if (manager.Track == null || manager.Track.Checkpoints == null || manager.Track.Checkpoints.Count == 0)
+            {
+                rawProgress = 0f;
+            }
+            else
+            {
+                var checkpoints = manager.Track.Checkpoints;
+                int cpCount = checkpoints.Count;
+                int totalLaps = Mathf.Max(1, manager.TotalLaps);
+                int currentLap = Mathf.Clamp(_playerProgress.Lap, 1, totalLaps);
+
+                int cpInLap = Mathf.Clamp(_playerProgress.CheckpointsPassed - (currentLap - 1) * cpCount, 0, cpCount);
+                int nextIdx = Mathf.Clamp(_playerProgress.NextCheckpointIndex, 0, cpCount - 1);
+                int prevIdx = (nextIdx - 1 + cpCount) % cpCount;
+
+                float between = 0f;
+                Checkpoint prevCp = checkpoints[prevIdx];
+                Checkpoint nextCp = checkpoints[nextIdx];
+                if (prevCp != null && nextCp != null)
+                {
+                    float segLen = Mathf.Max(1f, Vector3.Distance(prevCp.transform.position, nextCp.transform.position));
+                    float distToNext = Vector3.Distance(_playerProgress.transform.position, nextCp.transform.position);
+                    between = Mathf.Clamp01(1f - distToNext / segLen);
+                }
+
+                float lapPart = Mathf.Clamp01((cpInLap + between) / cpCount);
+                rawProgress = Mathf.Clamp01(((currentLap - 1) + lapPart) / totalLaps);
+            }
+
+            // Smooth and prevent moving backwards more than a small tolerance on corner overshoots.
+            float clampedTarget = Mathf.Max(rawProgress, Mathf.Max(0f, _raceProgressShown - 0.015f));
+            _raceProgressShown = Mathf.Lerp(_raceProgressShown, clampedTarget, Mathf.Min(1f, 8f * dt));
+            SetProgressBarFill(_raceProgressShown, ControlArt.Amber);
         }
 
         void UpdateLiveStars(RaceManager manager)
         {
             if (!_liveStarsEnabled || _playerProgress == null) return;
 
-            // Star 0: Win the race (filled only when finished 1st; grey if someone else already won).
+            // Star 0: Win the race (filled only when finished 1st; dimmed if someone else already won).
             if (_liveStarStates[0] == 0)
             {
                 if (_playerProgress.Finished)
@@ -1503,7 +1848,7 @@ namespace CartoonRacer
                 }
             }
 
-            // Star 1: Beat target time (goes grey as soon as the target time is over).
+            // Star 1: Beat target time (dimmed as soon as the target time passes).
             if (_liveStarStates[1] == 0)
             {
                 if (_playerProgress.Finished)
@@ -1561,7 +1906,7 @@ namespace CartoonRacer
                 if (offImg != null)
                 {
                     offImg.enabled = true;
-                    offImg.color = Color.white;
+                    offImg.color = StarPendingTint;
                 }
             }
         }
@@ -1571,12 +1916,7 @@ namespace CartoonRacer
             if (_timerExpanded == expanded && _timerPlate != null) return;
             _timerExpanded = expanded;
             if (_timerPlate != null)
-                _timerPlate.sizeDelta = new Vector2(186f, expanded ? TimerExpandedHeight : TimerCompactHeight);
-            if (_timeValRt != null)
-            {
-                _timeValRt.anchorMin = new Vector2(0.06f, expanded ? 0.38f : 0.06f);
-                _timeValRt.anchorMax = new Vector2(0.94f, 0.94f);
-            }
+                _timerPlate.sizeDelta = new Vector2(TimerPlateWidth, expanded ? TimerExpandedHeight : TimerCompactHeight);
             if (_lastLapRt != null)
                 _lastLapRt.gameObject.SetActive(expanded);
 
@@ -1585,13 +1925,13 @@ namespace CartoonRacer
 
         void UpdateRightTopStackPositions()
         {
-            float timerBottom = 18f + (_timerExpanded ? TimerExpandedHeight : TimerCompactHeight);
+            float plateBottom = 28f + (_timerExpanded ? TimerExpandedHeight : TimerCompactHeight);
             if (_ghostDeltaPlate != null)
-                _ghostDeltaPlate.anchoredPosition = new Vector2(-18f, -(timerBottom + 8f));
+                _ghostDeltaPlate.anchoredPosition = new Vector2(-102f, -(plateBottom + 8f));
             if (_minimap != null)
             {
-                float mapTop = _ghostDeltaVisible ? (timerBottom + 50f) : (timerBottom + 10f);
-                _minimap.SetPosition(new Vector2(-18f, -mapTop));
+                float mapTop = _ghostDeltaVisible ? (plateBottom + 48f) : Mathf.Max(98f, plateBottom + 14f);
+                _minimap.SetPosition(new Vector2(-26f, -mapTop));
             }
         }
 
@@ -1615,14 +1955,14 @@ namespace CartoonRacer
                     {
                         SetTimerExpanded(false);
                         _lastLapLabel.text = "";
-                        _lastLapLabel.color = UiKit.Muted;
+                        _lastLapLabel.color = SoftWhiteLo;
                     }
                     else
                     {
                         SetTimerExpanded(true);
                         _lastLapLabel.text = "Last " + FormatClock(lapTime);
                         bool isBest = lapTime <= _playerProgress.BestLapTime + 0.005f;
-                        _lastLapLabel.color = isBest ? UiKit.GoodText : UiKit.Muted;
+                        _lastLapLabel.color = isBest ? ControlArt.Green : SoftWhiteMid;
                     }
                 }
             }
@@ -1650,7 +1990,7 @@ namespace CartoonRacer
                 if (_ghostDeltaLabel != null)
                 {
                     _ghostDeltaLabel.text = FormatGhostDelta(centis);
-                    _ghostDeltaLabel.color = ahead ? UiKit.GoodText : UiKit.Red;
+                    _ghostDeltaLabel.color = ahead ? ControlArt.Green : ControlArt.Red;
                 }
             }
         }
@@ -1690,73 +2030,209 @@ namespace CartoonRacer
         {
             if (_playerCar == null) return;
 
+            bool boosting = _playerCar.BoostTimer > 0f;
             int kmh = Mathf.Max(0, Mathf.RoundToInt(_playerCar.SpeedKmh));
             if (kmh != _lastSpeedKmh)
             {
                 _lastSpeedKmh = kmh;
                 if (_speedLabel != null) _speedLabel.text = CachedInt(kmh);
             }
+            if (_speedLabel != null)
+                _speedLabel.color = boosting ? ControlArt.Amber : Color.white;
 
             float speedNorm = Mathf.Clamp01(Mathf.Abs(_playerCar.SpeedFactor));
             _speedArcDisplay = Mathf.Lerp(_speedArcDisplay, speedNorm, Mathf.Min(1f, 14f * dt));
             if (_speedFill != null)
             {
-                _speedFill.fillAmount = _speedArcDisplay * 0.75f;
-                _speedFill.color = SpeedArcColor(_speedArcDisplay, _playerCar.BoostTimer > 0f);
+                _speedFill.fillAmount = _speedArcDisplay * SpeedArcSweep;
+                _speedFill.color = boosting ? ControlArt.Amber : Color.white;
             }
-
-            if (_boostFill == null) return;
 
             if (_playerGun != null)
             {
+                if (!_lastTankMode)
+                {
+                    _lastTankMode = true;
+                    RefreshDesktopActionSignVisuals();
+                    RefreshDesktopKeyHints();
+                }
+
                 float frac = Mathf.Clamp01(_playerGun.ReloadFraction);
                 bool ready = _playerGun.Ready;
                 _boostArcDisplay = frac;
-                _boostFill.fillAmount = frac * 0.75f;
-                _boostFill.color = ready ? UiKit.Yellow : UiKit.Red;
 
-                if (!_lastTankMode || ready != _lastTankReady)
+                if (_boostFill != null)
                 {
-                    _lastTankMode = true;
-                    _lastTankReady = ready;
-                    if (_dialModeIcon != null)
-                    {
-                        _dialModeIcon.sprite = UiIcons.Cannon();
-                        _dialModeIcon.color = ready ? UiKit.Yellow : UiKit.Red;
-                    }
+                    _boostFill.fillAmount = frac * SpeedArcSweep;
+                    _boostFill.color = ready ? ControlArt.Amber : ControlArt.Red;
                 }
 
-                if (_touch != null) _touch.SetBoostMeter(0f, false, false);
+                if (_desktopActionSign != null && _desktopActionSign.gameObject.activeSelf)
+                {
+                    if (_signFireRing != null)
+                    {
+                        _signFireRing.fillAmount = frac;
+                        _signFireRing.color = ready ? ControlArt.Amber : ControlArt.Red;
+                    }
+                    float alpha = ready ? 1f : 0.55f;
+                    if (_signFireIcon != null) _signFireIcon.color = new Color(1f, 1f, 1f, alpha);
+                    if (_signCaption != null) _signCaption.color = new Color(1f, 1f, 1f, ready ? 0.92f : 0.55f);
+                    if (_signCaptionShadow != null) _signCaptionShadow.enabled = true;
+                    _desktopActionSign.localScale = Vector3.one;
+                }
+
+                if (_touch != null)
+                {
+                    _touch.SetReload(frac, ready);
+                    _touch.SetBoostMeter(0f, false, false);
+                }
             }
             else
             {
                 if (_lastTankMode)
                 {
                     _lastTankMode = false;
-                    _lastCanFireBoost = false;
-                    if (_dialModeIcon != null) _dialModeIcon.sprite = UiIcons.Flame();
+                    RefreshDesktopActionSignVisuals();
+                    RefreshDesktopKeyHints();
                 }
 
-                bool boosting = _playerCar.BoostTimer > 0f;
                 float rawBar = _playerStunt != null ? _playerStunt.BoostBar : _playerCar.DriftCharge;
                 bool canFire = _playerStunt != null && _playerStunt.CanFireBoost;
 
                 float target = boosting ? 1f : Mathf.Clamp01(rawBar);
                 _boostArcDisplay = Mathf.Lerp(_boostArcDisplay, target, Mathf.Min(1f, 12f * dt));
-                _boostFill.fillAmount = _boostArcDisplay * 0.75f;
 
-                Color innerCol = boosting ? OrangeBeat : (canFire ? UiKit.Yellow : UiKit.Sky);
-                _boostFill.color = innerCol;
+                Color meterCol = (boosting || canFire) ? ControlArt.Amber : Color.white;
+                if (_boostFill != null)
+                {
+                    _boostFill.fillAmount = _boostArcDisplay * SpeedArcSweep;
+                    _boostFill.color = meterCol;
+                }
 
-                if (canFire != _lastCanFireBoost)
-                    _lastCanFireBoost = canFire;
+                if (_desktopActionSign != null && _desktopActionSign.gameObject.activeSelf)
+                {
+                    bool lit = boosting || canFire;
+                    if (_signMeterFill != null)
+                    {
+                        _signMeterFill.fillAmount = _boostArcDisplay;
+                        _signMeterFill.color = meterCol;
+                    }
+                    if (_signFill != null) _signFill.enabled = lit;
+                    if (_signFlameIcon != null) _signFlameIcon.color = lit ? ControlArt.Dark : Color.white;
+                    if (_signCaption != null) _signCaption.color = lit ? ControlArt.Dark : SoftWhiteHi;
+                    if (_signCaptionShadow != null) _signCaptionShadow.enabled = !lit;
 
-                if (_dialModeIcon != null)
-                    _dialModeIcon.color = innerCol;
+                    if (canFire && !boosting)
+                    {
+                        float wave = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 4.5f);
+                        float s = Mathf.Lerp(1f, 1.04f, wave);
+                        _desktopActionSign.localScale = new Vector3(s, s, 1f);
+                    }
+                    else
+                    {
+                        _desktopActionSign.localScale = Vector3.one;
+                    }
+                }
 
                 if (_touch != null)
                     _touch.SetBoostMeter(_boostArcDisplay, canFire, boosting);
             }
+        }
+
+        // ---- Tank target frame (zero per-frame allocations) ----------------------------
+        void UpdateTankTarget(float dt)
+        {
+            if (_tankTargetFrame == null) return;
+
+            CarController target = _playerGun != null ? _playerGun.Target : null;
+            Camera cam = target != null ? Camera.main : null;
+            if (target == null || cam == null)
+            {
+                HideTankTargetFrame();
+                return;
+            }
+
+            if (target != _lastTargetCar)
+            {
+                _lastTargetCar = target;
+                _lastTargetCollider = target.GetComponent<Collider>();
+                if (_lastTargetCollider == null)
+                    _lastTargetCollider = target.GetComponentInChildren<Collider>();
+            }
+
+            Vector3 worldCenter;
+            Vector3 worldTop;
+            if (_lastTargetCollider != null)
+            {
+                Bounds b = _lastTargetCollider.bounds;
+                worldCenter = b.center;
+                worldTop = new Vector3(b.center.x, b.max.y, b.center.z);
+            }
+            else
+            {
+                worldCenter = target.transform.position + Vector3.up * 1.0f;
+                worldTop = worldCenter + Vector3.up * 1.0f;
+            }
+
+            Vector3 scCenter = cam.WorldToScreenPoint(worldCenter);
+            if (scCenter.z <= 0.1f)
+            {
+                HideTankTargetFrame();
+                return;
+            }
+
+            Vector3 scTop = cam.WorldToScreenPoint(worldTop);
+            Camera uiCam = (_canvas != null && _canvas.renderMode != RenderMode.ScreenSpaceOverlay)
+                ? _canvas.worldCamera
+                : null;
+
+            Vector2 localCenter;
+            Vector2 localTop;
+            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(_hudPanel, scCenter, uiCam, out localCenter))
+            {
+                HideTankTargetFrame();
+                return;
+            }
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(_hudPanel, scTop, uiCam, out localTop);
+
+            float halfH = Mathf.Abs(localTop.y - localCenter.y);
+            float distW = 2600f / Mathf.Max(8f, scCenter.z);
+            float targetW = Mathf.Clamp(Mathf.Max(halfH * 3.0f, distW), 70f, 240f);
+            float targetH = Mathf.Clamp(targetW * 0.72f, 54f, 176f);
+            Vector2 desiredSize = new Vector2(targetW, targetH);
+
+            if (!_tankTargetVisible)
+            {
+                _tankTargetVisible = true;
+                _tankTargetPos = localCenter;
+                _tankTargetSize = desiredSize;
+                _tankTargetFrame.gameObject.SetActive(true);
+            }
+            else
+            {
+                float k = 1f - Mathf.Exp(-14f * dt);
+                _tankTargetPos = Vector2.Lerp(_tankTargetPos, localCenter, k);
+                _tankTargetSize = Vector2.Lerp(_tankTargetSize, desiredSize, k);
+            }
+
+            _tankTargetFrame.anchoredPosition = _tankTargetPos;
+            _tankTargetFrame.sizeDelta = _tankTargetSize;
+
+            if (_tankCorners != null)
+            {
+                float cs = Mathf.Clamp(Mathf.Min(_tankTargetSize.x, _tankTargetSize.y) / 96f, 0.55f, 1f);
+                Vector3 scaleVec = new Vector3(cs, cs, 1f);
+                for (int i = 0; i < _tankCorners.Length; i++)
+                    if (_tankCorners[i] != null) _tankCorners[i].localScale = scaleVec;
+            }
+        }
+
+        void HideTankTargetFrame()
+        {
+            if (!_tankTargetVisible) return;
+            _tankTargetVisible = false;
+            if (_tankTargetFrame != null && _tankTargetFrame.gameObject.activeSelf)
+                _tankTargetFrame.gameObject.SetActive(false);
         }
 
         // ---- Stunt feed (event-driven, zero per-frame allocations) ---------------------
@@ -1790,7 +2266,7 @@ namespace CartoonRacer
             if (_stuntNameLabel != null)
             {
                 _stuntNameLabel.text = StuntDisplayName(ev.Kind, ev.Name);
-                _stuntNameLabel.color = UiKit.Ink;
+                _stuntNameLabel.color = Color.white;
             }
             if (_stuntPointsLabel != null)
             {
@@ -1801,19 +2277,19 @@ namespace CartoonRacer
                 _stuntSb.Append(ev.TotalScore);
                 _stuntSb.Append(')');
                 _stuntPointsLabel.text = _stuntSb.ToString();
-                _stuntPointsLabel.color = UiKit.Muted;
+                _stuntPointsLabel.color = SoftWhiteMid;
             }
+
+            bool highlight = ev.Multiplier >= 2;
+            Color multCol = highlight ? ControlArt.Amber : StuntNeutralPill;
+            if (_stuntMultFill != null) _stuntMultFill.color = multCol;
             if (_stuntMultLabel != null)
             {
                 _stuntMultLabel.text = CachedAmmo(ev.Multiplier);
-                _stuntMultLabel.color = ev.Multiplier >= 4 ? UiKit.White : UiKit.Ink;
+                _stuntMultLabel.color = highlight ? ControlArt.Dark : Color.white;
             }
-
-            Color multCol = ev.Multiplier >= 4 ? UiKit.Red
-                          : ev.Multiplier >= 2 ? UiKit.Yellow
-                          : UiKit.Sky;
-            if (_stuntMultFill != null) _stuntMultFill.color = multCol;
-            if (_stuntChainBar != null) _stuntChainBar.color = multCol;
+            if (_stuntMultShadow != null) _stuntMultShadow.enabled = !highlight;
+            if (_stuntChainBar != null) _stuntChainBar.color = ControlArt.Amber;
 
             AudioManager.Play(SfxId.Coin, Vector3.zero, 0.32f, 1.0f + (ev.Multiplier - 1) * 0.12f);
         }
@@ -1830,7 +2306,7 @@ namespace CartoonRacer
             if (_stuntNameLabel != null)
             {
                 _stuntNameLabel.text = "Stunts banked";
-                _stuntNameLabel.color = UiKit.GoodText;
+                _stuntNameLabel.color = ControlArt.Green;
             }
             if (_stuntPointsLabel != null)
             {
@@ -1838,15 +2314,16 @@ namespace CartoonRacer
                 _stuntSb.Append('+');
                 _stuntSb.Append(banked);
                 _stuntPointsLabel.text = _stuntSb.ToString();
-                _stuntPointsLabel.color = UiKit.GoodText;
+                _stuntPointsLabel.color = ControlArt.Green;
             }
             if (_stuntMultLabel != null)
             {
-                _stuntMultLabel.text = "OK";
-                _stuntMultLabel.color = UiKit.Ink;
+                _stuntMultLabel.text = "Ok";
+                _stuntMultLabel.color = ControlArt.Dark;
             }
-            if (_stuntMultFill != null) _stuntMultFill.color = UiKit.Green;
-            if (_stuntChainBar != null) _stuntChainBar.fillAmount = 0f;
+            if (_stuntMultShadow != null) _stuntMultShadow.enabled = false;
+            if (_stuntMultFill != null) _stuntMultFill.color = ControlArt.Green;
+            SetStuntChainBar(0f);
         }
 
         void HandleChainLost(int lost)
@@ -1861,7 +2338,7 @@ namespace CartoonRacer
             if (_stuntNameLabel != null)
             {
                 _stuntNameLabel.text = "Chain lost";
-                _stuntNameLabel.color = UiKit.Red;
+                _stuntNameLabel.color = ControlArt.Red;
             }
             if (_stuntPointsLabel != null)
             {
@@ -1869,15 +2346,24 @@ namespace CartoonRacer
                 _stuntSb.Append('-');
                 _stuntSb.Append(lost);
                 _stuntPointsLabel.text = _stuntSb.ToString();
-                _stuntPointsLabel.color = UiKit.Red;
+                _stuntPointsLabel.color = ControlArt.Red;
             }
             if (_stuntMultLabel != null)
             {
-                _stuntMultLabel.text = "X";
-                _stuntMultLabel.color = UiKit.White;
+                _stuntMultLabel.text = "x0";
+                _stuntMultLabel.color = Color.white;
             }
-            if (_stuntMultFill != null) _stuntMultFill.color = UiKit.Red;
-            if (_stuntChainBar != null) _stuntChainBar.fillAmount = 0f;
+            if (_stuntMultShadow != null) _stuntMultShadow.enabled = true;
+            if (_stuntMultFill != null) _stuntMultFill.color = ControlArt.Red;
+            SetStuntChainBar(0f);
+        }
+
+        void SetStuntChainBar(float frac01)
+        {
+            if (_stuntChainBar == null || _stuntChainBarRt == null) return;
+            float clamped = Mathf.Clamp01(frac01);
+            _stuntChainBar.enabled = clamped > 0.005f;
+            _stuntChainBarRt.anchorMax = new Vector2(clamped, 1f);
         }
 
         void UpdateStuntFeed(float udt)
@@ -1885,13 +2371,13 @@ namespace CartoonRacer
             if (!_stuntFeedActive || _stuntPlate == null) return;
 
             float chainFrac = _playerStunt != null ? _playerStunt.ChainFraction : 0f;
-            if (_stuntChainBar != null) _stuntChainBar.fillAmount = chainFrac;
+            SetStuntChainBar(chainFrac);
 
             if (_stuntPopTimer > 0f)
             {
                 _stuntPopTimer = Mathf.Max(0f, _stuntPopTimer - udt);
                 float u = 1f - (_stuntPopTimer / 0.20f);
-                float s = Mathf.Lerp(1.18f, 1f, Mathf.SmoothStep(0f, 1f, u));
+                float s = Mathf.Lerp(1.14f, 1f, Mathf.SmoothStep(0f, 1f, u));
                 _stuntPlate.localScale = new Vector3(s, s, 1f);
             }
             else
@@ -1927,16 +2413,30 @@ namespace CartoonRacer
             }
         }
 
-        static Color SpeedArcColor(float norm, bool boosting)
-        {
-            if (boosting) return OrangeBeat;
-            if (norm < 0.60f) return UiKit.White;
-            if (norm < 0.85f) return UiKit.Yellow;
-            return OrangeBeat;
-        }
-
         void UpdatePowerSlot(float udt)
         {
+            // Name pill lifetime: visible 2 s, then fades in 0.3 s.
+            if (_powerNameTimer > 0f)
+            {
+                _powerNameTimer -= udt;
+                if (_powerNameTimer <= 0f)
+                {
+                    HidePowerNamePill();
+                }
+                else if (_powerNameTimer < PowerNameFadeDuration && _powerNameGroup != null)
+                {
+                    _powerNameGroup.alpha = Mathf.Clamp01(_powerNameTimer / PowerNameFadeDuration);
+                }
+            }
+
+            // The slot goes down under the finger like every other button.
+            float press = _touch != null && _usingTouchLayout ? _touch.ItemPress : 0f;
+            if ((press > 0f || _itemPressShown) && _powerSlot != null && _powerLandPopTimer <= 0f)
+            {
+                _powerSlot.localScale = _powerSlotBaseScale * Mathf.Lerp(1f, ControlButton.PressScale, press);
+                _itemPressShown = press > 0f;
+            }
+
             // Sliding promotion from secondary slot into primary slot.
             if (_promoteActive)
             {
@@ -1946,15 +2446,15 @@ namespace CartoonRacer
                 if (_promoteProxy != null)
                 {
                     _promoteProxy.anchoredPosition = Vector2.Lerp(_promoteFromPos, _promoteToPos, ease);
-                    float s = Mathf.Lerp(_promoteFromScale, 1f, ease);
+                    float s = Mathf.Lerp(_promoteFromScale, _promoteToScale, ease);
                     _promoteProxy.localScale = new Vector3(s, s, 1f);
                 }
                 if (u >= 1f)
                 {
                     _promoteActive = false;
                     if (_promoteProxy != null) _promoteProxy.gameObject.SetActive(false);
-                    ApplyPowerSlotImmediate(_promoteTarget);
-                    if (_powerSlot != null) UiKit.Pop(_powerSlot, 0.14f);
+                    ApplyPowerSlotImmediate(_promoteTarget, showNamePill: true);
+                    _powerLandPopTimer = PowerLandPopDuration;
                 }
                 return;
             }
@@ -1965,7 +2465,7 @@ namespace CartoonRacer
                 if (_rouletteElapsed >= RouletteDuration)
                 {
                     _rouletteActive = false;
-                    ApplyPowerSlotImmediate(_rouletteTarget);
+                    ApplyPowerSlotImmediate(_rouletteTarget, showNamePill: true);
                     _powerLandPopTimer = PowerLandPopDuration;
                 }
                 else
@@ -1989,13 +2489,13 @@ namespace CartoonRacer
                             _powerIcon.sprite = PowerUpIcons.Get(candidate);
                             _powerIcon.enabled = _powerIcon.sprite != null;
                         }
-                        if (_powerSwatch != null) _powerSwatch.color = PowerSlotFillColor(candidate);
-                        if (_powerIconRt != null) _powerIconRt.anchoredPosition = new Vector2(0f, 8f);
+                        if (_powerTint != null) _powerTint.color = PowerSlotTintColor(candidate);
+                        if (_powerIconRt != null) _powerIconRt.anchoredPosition = new Vector2(0f, 16f);
                     }
                     else if (_powerIconRt != null)
                     {
-                        _powerIconRt.anchoredPosition = Vector2.Lerp(_powerIconRt.anchoredPosition, Vector2.zero,
-                            Mathf.Min(1f, 22f * udt));
+                        _powerIconRt.anchoredPosition = Vector2.Lerp(_powerIconRt.anchoredPosition,
+                            new Vector2(0f, 10f), Mathf.Min(1f, 22f * udt));
                     }
                 }
                 return;
@@ -2010,12 +2510,12 @@ namespace CartoonRacer
                 if (_powerSlot != null)
                 {
                     float slotPop = 1f + Mathf.Sin(u * Mathf.PI) * 0.08f;
-                    _powerSlot.localScale = new Vector3(slotPop, slotPop, 1f);
+                    _powerSlot.localScale = _powerSlotBaseScale * slotPop;
                 }
                 if (_powerLandPopTimer <= 0f)
                 {
                     if (_powerIconRt != null) _powerIconRt.localScale = Vector3.one;
-                    if (_powerSlot != null) _powerSlot.localScale = Vector3.one;
+                    if (_powerSlot != null) _powerSlot.localScale = _powerSlotBaseScale;
                 }
             }
         }

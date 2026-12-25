@@ -15,6 +15,10 @@ namespace CartoonRacer
         public bool RollRight;   // planes: barrel roll right (one-shot)
         public bool Loop;        // planes: loop-the-loop (one-shot)
         public bool Boost;       // fire stunt boost (one-shot)
+        public float Lean;       // -1 push forward .. 1 pull back (bike, boats)
+        public bool UseLean;     // true = Lean decides pitch, not gas and brake
+        public bool HasAim;      // tanks: the player aims the turret
+        public float AimYaw;     // tanks: world yaw direction in degrees
 
         public void Clear()
         {
@@ -27,6 +31,10 @@ namespace CartoonRacer
             RollRight = false;
             Loop = false;
             Boost = false;
+            Lean = 0f;
+            UseLean = false;
+            HasAim = false;
+            AimYaw = 0f;
         }
     }
 
@@ -895,6 +903,7 @@ namespace CartoonRacer
                 float upVel = Vector3.Dot(pointVel, transform.up);
                 float force = (compression * springK) - (upVel * damperC);
                 if (force < 0f) force = 0f;
+                if (_wheelieRide > 0f) force *= 1f - _wheelieRide;   // the rear tyre carries a wheelie, see ApplyWheelieRide
                 Body.AddForceAtPosition(transform.up * force, SpringPushPoint(world), ForceMode.Acceleration);
 
                 if (i < 4)
@@ -2012,12 +2021,34 @@ namespace CartoonRacer
             _respawnRot = rot;
         }
 
+        /// <summary>
+        /// Puts the vehicle somewhere else at once. The body must be told too: with only the transform moved,
+        /// its smoothed motion carried the old place back in the next frame, and a rescue had no effect.
+        /// </summary>
+        void PlaceAt(Vector3 pos, Quaternion rot)
+        {
+            transform.SetPositionAndRotation(pos, rot);
+            Body.position = pos;
+            Body.rotation = rot;
+        }
+
+        /// <summary>
+        /// Stops the body and takes back the pushes of this physics step that are still waiting: they belong to
+        /// the old place (a flipped car queues a strong turn) and would throw the vehicle about in the new one.
+        /// </summary>
+        void StopBody()
+        {
+            Body.linearVelocity = Vector3.zero;
+            Body.angularVelocity = Vector3.zero;
+            Body.AddForce(-Body.GetAccumulatedForce(), ForceMode.Force);
+            Body.AddTorque(-Body.GetAccumulatedTorque(), ForceMode.Force);
+        }
+
         public void RespawnAtLastSafePoint()
         {
             if (_respawnCooldown > 0f) return;
             _respawnCooldown = 1.5f;
-            Body.linearVelocity = Vector3.zero;
-            Body.angularVelocity = Vector3.zero;
+            StopBody();
 
             Vector3 position = _respawnPos;
             Quaternion rotation = _respawnRot;
@@ -2036,7 +2067,7 @@ namespace CartoonRacer
 
             // Jitter sideways so two cars rescued from the same pile-up do not land on each other.
             Vector3 lateral = rotation * Vector3.right * Random.Range(-3f, 3f);
-            transform.SetPositionAndRotation(position + lateral + Vector3.up * 1.2f, rotation);
+            PlaceAt(position + lateral + Vector3.up * 1.2f, rotation);
             _flipTimer = 0f;
             _carContactTimer = 0f;
             _steerDelta = 0f;
@@ -2086,13 +2117,13 @@ namespace CartoonRacer
             {
                 Vector3 candidate = transform.position + offsets[i];
                 if (!IsClearAt(candidate, box)) continue;
-                transform.position = candidate;
+                PlaceAt(candidate, transform.rotation);
                 SetSafePoint(candidate, transform.rotation);
                 return;
             }
 
             // Nothing clear nearby — lift clear of whatever it is rather than stay wedged.
-            transform.position += Vector3.up * 2.5f;
+            PlaceAt(transform.position + Vector3.up * 2.5f, transform.rotation);
         }
 
         bool IsClearAt(Vector3 position, BoxCollider box)
@@ -2112,9 +2143,8 @@ namespace CartoonRacer
 
         public void Teleport(Vector3 pos, Quaternion rot)
         {
-            Body.linearVelocity = Vector3.zero;
-            Body.angularVelocity = Vector3.zero;
-            transform.SetPositionAndRotation(pos, rot);
+            StopBody();
+            PlaceAt(pos, rot);
             _steerDelta = 0f;
             _steerMemory = 0f;
             _flickTimer = 0f;

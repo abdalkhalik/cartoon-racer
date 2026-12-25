@@ -125,9 +125,9 @@ namespace CartoonRacer
     }
 
     /// <summary>
-    /// The tank's main gun. Finds a target ahead, swings the turret onto it, and fires a shell
-    /// on demand with a reload delay. Races are not health-based, so a hit slams the victim
-    /// sideways and kills their speed; in the arena it also does real damage.
+    /// The tank's main gun. Finds a target ahead (or follows manual aim), swings the turret onto
+    /// it, and fires a shell on demand with a reload delay. Races are not health-based, so a hit
+    /// slams the victim sideways and kills their speed; in the arena it also does real damage.
     /// </summary>
     public class TankGun : MonoBehaviour
     {
@@ -135,13 +135,27 @@ namespace CartoonRacer
         public float Range = 90f;
         public float ShellSpeed = 62f;
 
+        const float AutoTurretTurnRate = 130f;
+        const float AimTurretTurnRate = 300f;
+        const float AimAssistConeDeg = 9f;
+        const float AimFireToleranceDeg = 4f;
+        const float WaitShotWindow = 0.8f;    // long enough for half a turn while the hull turns the other way
+        const float KeptShotWindow = 0.35f;
+
         CarController _car;
         PowerUpUser _power;
         float _cooldown;
         float _turretYaw;
+        float _waitShotTimer;
+        float _waitAimYaw;
+        float _keptShotTimer;
+        bool _keptHasAim;
 
         public bool Ready { get { return _cooldown <= 0f; } }
         public float ReloadFraction { get { return Mathf.Clamp01(1f - _cooldown / Reload); } }
+
+        /// <summary>The vehicle the turret currently points at, used by the HUD target frame.</summary>
+        public CarController Target { get; private set; }
 
         void Awake()
         {
@@ -151,14 +165,120 @@ namespace CartoonRacer
 
         void Update()
         {
-            float dt = Time.deltaTime;
+            Step(Time.deltaTime);
+        }
+
+        /// <summary>Advances reload, turret aiming and buffered shots by dt. Exposed for headless checks.</summary>
+        public void Step(float dt)
+        {
+            if (dt <= 0f) return;   // paused
+            if (_car == null) _car = GetComponent<CarController>();
+            if (_power == null) _power = GetComponent<PowerUpUser>();
+
             if (_cooldown > 0f) _cooldown -= dt;
 
-            var target = AimTarget();
-            AimTurret(target, dt);
+            bool canFire = _car != null && _car.ControlsEnabled && !_car.Frozen;
+            if (!canFire)
+            {
+                _keptShotTimer = 0f;
+                _keptHasAim = false;
+                _waitShotTimer = 0f;
+            }
+            else
+            {
+                if (_keptShotTimer > 0f)
+                {
+                    _keptShotTimer = Mathf.Max(0f, _keptShotTimer - dt);
+                    if (_keptShotTimer <= 0f) _keptHasAim = false;
+                }
+                if (_waitShotTimer > 0f) _waitShotTimer = Mathf.Max(0f, _waitShotTimer - dt);
+            }
 
-            bool wantsFire = _car != null && _car.ControlsEnabled && !_car.Frozen && _car.Input.Fire;
-            if (wantsFire && _cooldown <= 0f) Fire();
+            bool hasInputAim = _car != null && _car.Input.HasAim;
+            bool aiming = hasInputAim || _waitShotTimer > 0f || (_keptShotTimer > 0f && _keptHasAim);
+            float activeAimYaw = hasInputAim ? _car.Input.AimYaw : _waitAimYaw;
+
+            float turretErr = 0f;
+            if (aiming)
+            {
+                float yawRad = activeAimYaw * Mathf.Deg2Rad;
+                Vector3 aimDir = new Vector3(Mathf.Sin(yawRad), 0f, Mathf.Cos(yawRad));
+                CarController target = FindAimTarget(aimDir);
+                Target = target;
+                turretErr = AimTurretAtDirection(aimDir, target, dt);
+            }
+            else
+            {
+                CarController target = AimTarget();
+                Target = target;
+                AimTurret(target, dt);
+            }
+
+            bool wantsFire = canFire && _car.Input.Fire;
+            if (wantsFire)
+            {
+                if (_cooldown > 0f)
+                {
+                    // Player only: keep a shot asked for within 0.35 s of reload completion.
+                    if (_car.IsPlayer)
+                    {
+                        // Letting go of the aim a moment before the fire button keeps the last direction.
+                        _keptShotTimer = KeptShotWindow;
+                        if (hasInputAim)
+                        {
+                            _keptHasAim = true;
+                            _waitAimYaw = _car.Input.AimYaw;
+                        }
+                    }
+                }
+                else if (aiming && turretErr > AimFireToleranceDeg)
+                {
+                    if (hasInputAim)
+                    {
+                        _waitShotTimer = WaitShotWindow;
+                        _waitAimYaw = _car.Input.AimYaw;
+                    }
+                    else if (_keptShotTimer > 0f && _keptHasAim)
+                    {
+                        // The aim was let go with the fire button still down: finish the turn, then shoot.
+                        _keptShotTimer = 0f;
+                        _keptHasAim = false;
+                        _waitShotTimer = WaitShotWindow;
+                    }
+                }
+                else
+                {
+                    Fire();
+                    _keptShotTimer = 0f;
+                    _keptHasAim = false;
+                    _waitShotTimer = 0f;
+                }
+            }
+            else if (canFire && _cooldown <= 0f)
+            {
+                if (_keptShotTimer > 0f)
+                {
+                    if (aiming && turretErr > AimFireToleranceDeg)
+                    {
+                        _keptShotTimer = 0f;
+                        _keptHasAim = false;
+                        _waitShotTimer = WaitShotWindow;
+                        if (hasInputAim) _waitAimYaw = _car.Input.AimYaw;
+                    }
+                    else
+                    {
+                        Fire();
+                        _keptShotTimer = 0f;
+                        _keptHasAim = false;
+                        _waitShotTimer = 0f;
+                    }
+                }
+                else if (_waitShotTimer > 0f && turretErr <= AimFireToleranceDeg)
+                {
+                    Fire();
+                    _waitShotTimer = 0f;
+                }
+            }
         }
 
         CarController AimTarget()
@@ -166,6 +286,63 @@ namespace CartoonRacer
             if (_power == null) return null;
             // Anything in front, whether or not it is a race rival we are chasing.
             return _power.FindTargetAhead(Range);
+        }
+
+        CarController FindAimTarget(Vector3 aimDir)
+        {
+            var racers = PowerUpUser.ActiveRacers();
+            if (racers == null || racers.Count == 0) return null;
+
+            CarController best = null;
+            float bestAngle = AimAssistConeDeg;
+            Vector3 myPos = transform.position;
+
+            for (int i = 0; i < racers.Count; i++)
+            {
+                var other = racers[i];
+                if (other == null || other.Car == null || other.Car == _car) continue;
+
+                var health = other.Car.GetComponent<VehicleHealth>();
+                if (health != null && health.Dead) continue;
+
+                Vector3 to = other.transform.position - myPos;
+                float dist = to.magnitude;
+                if (dist > Range || dist < 1f) continue;
+
+                Vector3 flatTo = new Vector3(to.x, 0f, to.z);
+                if (flatTo.sqrMagnitude < 0.01f) continue;
+
+                float angle = Vector3.Angle(aimDir, flatTo);
+                if (angle <= bestAngle)
+                {
+                    bestAngle = angle;
+                    best = other.Car;
+                }
+            }
+            return best;
+        }
+
+        float AimTurretAtDirection(Vector3 aimDir, CarController target, float dt)
+        {
+            if (_car == null || _car.Visual == null || _car.Visual.Turret == null) return 0f;
+
+            Vector3 localDir;
+            if (target != null)
+            {
+                Vector3 to = target.transform.position - transform.position;
+                localDir = transform.InverseTransformDirection(to);
+            }
+            else
+            {
+                localDir = transform.InverseTransformDirection(aimDir);
+            }
+
+            float desired = Mathf.Atan2(localDir.x, localDir.z) * Mathf.Rad2Deg;
+            _turretYaw = Mathf.MoveTowardsAngle(_turretYaw, desired, AimTurretTurnRate * dt);
+            _car.Visual.Turret.localRotation = Quaternion.Euler(0f, _turretYaw, 0f);
+            UpdateBarrelPitch(target, dt);
+
+            return Mathf.Abs(Mathf.DeltaAngle(_turretYaw, desired));
         }
 
         void AimTurret(CarController target, float dt)
@@ -180,21 +357,24 @@ namespace CartoonRacer
                 desired = Mathf.Atan2(local.x, local.z) * Mathf.Rad2Deg;
                 desired = Mathf.Clamp(desired, -100f, 100f);
             }
-            _turretYaw = Mathf.MoveTowardsAngle(_turretYaw, desired, 130f * dt);
+            _turretYaw = Mathf.MoveTowardsAngle(_turretYaw, desired, AutoTurretTurnRate * dt);
             _car.Visual.Turret.localRotation = Quaternion.Euler(0f, _turretYaw, 0f);
+            UpdateBarrelPitch(target, dt);
+        }
 
-            if (_car.Visual.RecoilBarrel != null)
+        void UpdateBarrelPitch(CarController target, float dt)
+        {
+            if (_car.Visual.RecoilBarrel == null) return;
+
+            float desiredPitch = 0f;
+            if (target != null)
             {
-                float desiredPitch = 0f;
-                if (target != null)
-                {
-                    Vector3 toTarget = (target.transform.position + Vector3.up * 0.9f) - _car.Visual.RecoilBarrel.position;
-                    Vector3 localTo = _car.Visual.Turret.InverseTransformDirection(toTarget);
-                    float horiz = Mathf.Sqrt(localTo.x * localTo.x + localTo.z * localTo.z);
-                    desiredPitch = Mathf.Atan2(localTo.y, Mathf.Max(2f, horiz)) * Mathf.Rad2Deg;
-                }
-                _car.Visual.SetBarrelPitch(desiredPitch, dt);
+                Vector3 toTarget = (target.transform.position + Vector3.up * 0.9f) - _car.Visual.RecoilBarrel.position;
+                Vector3 localTo = _car.Visual.Turret.InverseTransformDirection(toTarget);
+                float horiz = Mathf.Sqrt(localTo.x * localTo.x + localTo.z * localTo.z);
+                desiredPitch = Mathf.Atan2(localTo.y, Mathf.Max(2f, horiz)) * Mathf.Rad2Deg;
             }
+            _car.Visual.SetBarrelPitch(desiredPitch, dt);
         }
 
         void Fire()
@@ -211,8 +391,14 @@ namespace CartoonRacer
 
             TankShell.Spawn(origin, dir, _car);
 
-            FX.Burst(origin, new Color(1f, 0.85f, 0.35f), 26, 9f, 0.5f, 0.35f);
-            AudioManager.Play(SfxId.Rocket, transform.position, 0.9f);
+            if (Application.isPlaying)
+            {
+                FX.Burst(origin, new Color(1f, 0.85f, 0.35f), 26, 9f, 0.5f, 0.35f);
+                AudioManager.Play(SfxId.Rocket, transform.position, 0.9f);
+            }
+
+            if (_car.IsPlayer)
+                Haptics.Thump(0.7f);
 
             // Recoil: a real shove backwards, which on a light surface can even step the tail out.
             if (_car.Body != null)

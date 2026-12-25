@@ -41,6 +41,7 @@ namespace CartoonRacer
         public Action OnGoToCups;
 
         Canvas _canvas;
+        RectTransform _safeRoot;
         MenuScreens _menus;
         RectTransform _hudPanel;
         RectTransform _resultsPanel;
@@ -49,12 +50,15 @@ namespace CartoonRacer
         // Countdown & banners (overlay layer)
         RectTransform _countdownPlate;
         CanvasGroup _countdownGroup;
+        Image _countdownBase;
         Image _countdownFill;
+        Image _countdownRing;
         Text _countdownLabel;
+        Shadow _countdownShadow;
 
         RectTransform _bannerPlate;
         CanvasGroup _bannerGroup;
-        Image _bannerFill;
+        Image _bannerAccent;
         Text _toastLabel;
 
         RectTransform _wrongWayPlate;
@@ -72,6 +76,9 @@ namespace CartoonRacer
 
         // Pause overlay
         RectTransform _pauseOverlay;
+        RectTransform _pauseCard;
+        RectTransform _pauseControlsRt;
+        RectTransform _pauseMenuRt;
         Button _pauseRestartBtn;
         bool _paused;
 
@@ -89,7 +96,8 @@ namespace CartoonRacer
         static readonly Color SilverMedal = new Color32(0xD3, 0xDC, 0xE8, 0xFF);
         static readonly Color BronzeMedal = new Color32(0xE8, 0x9C, 0x5B, 0xFF);
         static readonly Color OrangeBeat = new Color32(0xFF, 0x8A, 0x30, 0xFF);
-        static readonly Color DimScrim = new Color(0.08f, 0.09f, 0.13f, 0.56f);
+        static readonly Color DimScrim = new Color(0.05f, 0.07f, 0.11f, 0.62f);
+        static readonly Color PauseNeutralFill = new Color(0.22f, 0.26f, 0.34f, 0.92f);
 
         static string[] _intCache;
         static string[] _slashCache;
@@ -274,8 +282,28 @@ namespace CartoonRacer
             get { return _paused; }
         }
 
+        /// <summary>
+        /// Opens the Controls page. The card it was opened from would shine through the dark page,
+        /// so it is hidden until the page closes.
+        /// </summary>
+        public void OpenControls(GameObject openedFrom = null)
+        {
+            if (_safeRoot == null || ControlsPage.IsOpen) return;
+            if (openedFrom == null && _paused && _pauseCard != null) openedFrom = _pauseCard.gameObject;
+            if (openedFrom != null) openedFrom.SetActive(false);
+            ControlsPage.Show(_safeRoot, () =>
+            {
+                if (openedFrom != null) openedFrom.SetActive(true);
+            });
+        }
+
         public bool HandleBack()
         {
+            if (ControlsPage.IsOpen)
+            {
+                ControlsPage.CloseTop();
+                return true;
+            }
             if (_paused)
             {
                 SetPaused(false);
@@ -288,6 +316,7 @@ namespace CartoonRacer
 
         void OnDestroy()
         {
+            ControlSettings.Changed -= HandleControlSettingsChanged;
             if (_paused)
             {
                 _paused = false;
@@ -296,6 +325,11 @@ namespace CartoonRacer
             UnhookDirectorReport();
             UnhookPlayerPower();
             UnhookStuntTracker();
+        }
+
+        void HandleControlSettingsChanged()
+        {
+            ApplyHudLayout(TouchControls.ShouldShow);
         }
 
         void HookDirectorReport()
@@ -329,10 +363,10 @@ namespace CartoonRacer
             UIFactory.EnsureEventSystem();
 
             // Everything sits inside the device safe area, clear of notches and nav bars.
-            var safeRoot = UIFactory.Rect("SafeRoot", _canvas.transform, Vector2.zero, Vector2.one,
+            _safeRoot = UIFactory.Rect("SafeRoot", _canvas.transform, Vector2.zero, Vector2.one,
                 Vector2.zero, Vector2.zero);
-            safeRoot.gameObject.AddComponent<SafeAreaFitter>();
-            Transform root = safeRoot;
+            _safeRoot.gameObject.AddComponent<SafeAreaFitter>();
+            Transform root = _safeRoot;
 
             var menuRoot = UIFactory.Rect("MenuScreens", root, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             _menus = gameObject.AddComponent<MenuScreens>();
@@ -341,6 +375,9 @@ namespace CartoonRacer
             BuildHud(root);
             BuildResults(root);
             BuildOverlays(root);
+
+            ControlSettings.Changed -= HandleControlSettingsChanged;
+            ControlSettings.Changed += HandleControlSettingsChanged;
 
             HookDirectorReport();
             ApplyHudLayout(TouchControls.ShouldShow);
@@ -352,39 +389,73 @@ namespace CartoonRacer
         {
             _overlayRoot = UIFactory.Rect("Overlay", root, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
 
-            // 1. 3, 2, 1, Go! badge.
+            // 1. 3, 2, 1, Go! glass disc with depleting amber ring; green lit disc on Go!
             _countdownPlate = UIFactory.Rect("Countdown", _overlayRoot, new Vector2(0.5f, 0.54f),
                 new Vector2(0.5f, 0.54f), Vector2.zero, Vector2.zero);
             _countdownPlate.pivot = new Vector2(0.5f, 0.5f);
-            _countdownPlate.sizeDelta = new Vector2(168f, 168f);
-            _countdownFill = UiKit.Plate(_countdownPlate, UiKit.Red, 28f, true);
+            _countdownPlate.sizeDelta = new Vector2(180f, 180f);
             _countdownGroup = _countdownPlate.gameObject.AddComponent<CanvasGroup>();
             _countdownGroup.blocksRaycasts = false;
             _countdownGroup.interactable = false;
-            _countdownLabel = UiKit.Label("Text", _countdownPlate, "", 96, UiKit.White, TextAnchor.MiddleCenter);
+
+            _countdownBase = ControlArt.Image("Base", _countdownPlate, "btn_big", Color.white);
+            _countdownBase.rectTransform.localScale = new Vector3(1.1f, 1.1f, 1f);
+
+            _countdownFill = ControlArt.Image("Fill", _countdownPlate, "fill", ControlArt.Green);
+            _countdownFill.rectTransform.localScale = new Vector3(1.1f, 1.1f, 1f);
+            _countdownFill.enabled = false;
+
+            _countdownRing = ControlArt.Image("Ring", _countdownPlate, "fire_ring", ControlArt.Amber);
+            _countdownRing.rectTransform.localScale = new Vector3(1.1f, 1.1f, 1f);
+            _countdownRing.type = Image.Type.Filled;
+            _countdownRing.fillMethod = Image.FillMethod.Radial360;
+            _countdownRing.fillOrigin = (int)Image.Origin360.Top;
+            _countdownRing.fillClockwise = true;
+            _countdownRing.fillAmount = 1f;
+
+            _countdownLabel = Glass.Label("Text", _countdownPlate, "", 92, Color.white, TextAnchor.MiddleCenter);
+            _countdownShadow = _countdownLabel != null ? _countdownLabel.GetComponent<Shadow>() : null;
             _countdownPlate.gameObject.SetActive(false);
 
-            // 2. Event / toast / Final lap / Return to the track banner plate.
+            // 2. Event / toast / Final lap / Return to the track glass pill with accent line underneath.
             _bannerPlate = UIFactory.Rect("Banner", _overlayRoot, new Vector2(0.5f, 0.80f),
                 new Vector2(0.5f, 0.80f), Vector2.zero, Vector2.zero);
             _bannerPlate.pivot = new Vector2(0.5f, 0.5f);
             _bannerPlate.sizeDelta = new Vector2(380f, 62f);
-            _bannerFill = UiKit.Plate(_bannerPlate, UiKit.White, 20f, true);
+            Glass.Plate(_bannerPlate, true);
             _bannerGroup = _bannerPlate.gameObject.AddComponent<CanvasGroup>();
             _bannerGroup.blocksRaycasts = false;
             _bannerGroup.interactable = false;
+
             var bannerTextRt = UIFactory.Rect("TextHolder", _bannerPlate, Vector2.zero, Vector2.one,
-                new Vector2(22f, 4f), new Vector2(-22f, -4f));
-            _toastLabel = UiKit.Label("Text", bannerTextRt, "", 30, UiKit.Ink, TextAnchor.MiddleCenter);
+                new Vector2(24f, 10f), new Vector2(-24f, -4f));
+            _toastLabel = Glass.Label("Text", bannerTextRt, "", 28, Color.white, TextAnchor.MiddleCenter);
+
+            _bannerAccent = ControlArt.Image("Accent", _bannerPlate, "bar", ControlArt.Amber);
+            var accentRt = _bannerAccent.rectTransform;
+            accentRt.anchorMin = new Vector2(0.5f, 0f);
+            accentRt.anchorMax = new Vector2(0.5f, 0f);
+            accentRt.pivot = new Vector2(0.5f, 0.5f);
+            accentRt.anchoredPosition = new Vector2(0f, 10f);
+            accentRt.sizeDelta = new Vector2(88f, 4f);
             _bannerPlate.gameObject.SetActive(false);
 
-            // 3. Persistent Wrong way plate.
+            // 3. Persistent Wrong way glass pill.
             _wrongWayPlate = UIFactory.Rect("WrongWay", _overlayRoot, new Vector2(0.5f, 0.70f),
                 new Vector2(0.5f, 0.70f), Vector2.zero, Vector2.zero);
             _wrongWayPlate.pivot = new Vector2(0.5f, 0.5f);
             _wrongWayPlate.sizeDelta = new Vector2(280f, 60f);
-            UiKit.Plate(_wrongWayPlate, UiKit.Red, 20f, true);
-            _wrongWayLabel = UiKit.Label("Text", _wrongWayPlate, "Wrong way!", 30, UiKit.White, TextAnchor.MiddleCenter);
+            Glass.Plate(_wrongWayPlate, true);
+            var wrongTextRt = UIFactory.Rect("TextHolder", _wrongWayPlate, Vector2.zero, Vector2.one,
+                new Vector2(18f, 10f), new Vector2(-18f, -4f));
+            _wrongWayLabel = Glass.Label("Text", wrongTextRt, "Wrong way!", 28, ControlArt.Red, TextAnchor.MiddleCenter);
+            var wrongBar = ControlArt.Image("Accent", _wrongWayPlate, "bar", ControlArt.Red);
+            var wrongBarRt = wrongBar.rectTransform;
+            wrongBarRt.anchorMin = new Vector2(0.5f, 0f);
+            wrongBarRt.anchorMax = new Vector2(0.5f, 0f);
+            wrongBarRt.pivot = new Vector2(0.5f, 0.5f);
+            wrongBarRt.anchoredPosition = new Vector2(0f, 10f);
+            wrongBarRt.sizeDelta = new Vector2(78f, 4f);
             _wrongWayPlate.gameObject.SetActive(false);
 
             // 4. FinishReplay overlay: ONLY the place banner ("1st") and "Tap to skip".
@@ -438,44 +509,54 @@ namespace CartoonRacer
             _pauseOverlay = UIFactory.Rect("PauseOverlay", parent, Vector2.zero, Vector2.one,
                 Vector2.zero, Vector2.zero);
 
-            var scrim = _pauseOverlay.gameObject.AddComponent<Image>();
+            // Past the safe area too, so no bright strips stay beside a camera hole.
+            var scrimRt = UIFactory.Rect("Scrim", _pauseOverlay, Vector2.zero, Vector2.one,
+                new Vector2(-320f, -320f), new Vector2(320f, 320f));
+            var scrim = scrimRt.gameObject.AddComponent<Image>();
             scrim.color = DimScrim;
             scrim.raycastTarget = true;
 
-            var card = UIFactory.Rect("Card", _pauseOverlay, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            _pauseCard = UIFactory.Rect("Card", _pauseOverlay, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
                 Vector2.zero, Vector2.zero);
-            card.pivot = new Vector2(0.5f, 0.5f);
-            card.sizeDelta = new Vector2(400f, 344f);
-            UiKit.Plate(card, UiKit.White, 26f, true);
+            _pauseCard.pivot = new Vector2(0.5f, 0.5f);
+            _pauseCard.sizeDelta = new Vector2(420f, 416f);
+            Glass.Plate(_pauseCard, false);
 
-            var titleRt = UIFactory.Rect("Title", card, new Vector2(0f, 1f), new Vector2(1f, 1f),
-                new Vector2(20f, -76f), new Vector2(-20f, -16f));
-            UiKit.Label("Text", titleRt, "Paused", 42, UiKit.Ink, TextAnchor.MiddleCenter);
+            var titleRt = UIFactory.Rect("Title", _pauseCard, new Vector2(0f, 1f), new Vector2(1f, 1f),
+                new Vector2(20f, -76f), new Vector2(-20f, -18f));
+            Glass.Label("Text", titleRt, "Paused", 40, Color.white, TextAnchor.MiddleCenter);
 
-            var resumeRt = UIFactory.Rect("Resume", card, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+            var resumeRt = UIFactory.Rect("Resume", _pauseCard, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
                 Vector2.zero, Vector2.zero);
             resumeRt.pivot = new Vector2(0.5f, 1f);
-            resumeRt.anchoredPosition = new Vector2(0f, -92f);
-            resumeRt.sizeDelta = new Vector2(332f, 68f);
-            UiKit.PlateButton(resumeRt, "Resume", 30, UiKit.Yellow, UiKit.Ink, () => SetPaused(false));
+            resumeRt.anchoredPosition = new Vector2(0f, -90f);
+            resumeRt.sizeDelta = new Vector2(352f, 64f);
+            Glass.PlateButton(resumeRt, "Resume", 28, ControlArt.Amber, ControlArt.Dark, () => SetPaused(false));
 
-            var restartRt = UIFactory.Rect("RaceAgain", card, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+            var restartRt = UIFactory.Rect("RaceAgain", _pauseCard, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
                 Vector2.zero, Vector2.zero);
             restartRt.pivot = new Vector2(0.5f, 1f);
-            restartRt.anchoredPosition = new Vector2(0f, -174f);
-            restartRt.sizeDelta = new Vector2(332f, 68f);
-            _pauseRestartBtn = UiKit.PlateButton(restartRt, "Race again", 28, UiKit.White, UiKit.Ink, () =>
+            restartRt.anchoredPosition = new Vector2(0f, -166f);
+            restartRt.sizeDelta = new Vector2(352f, 64f);
+            _pauseRestartBtn = Glass.PlateButton(restartRt, "Race again", 26, PauseNeutralFill, Color.white, () =>
             {
                 SetPaused(false);
                 if (OnRestart != null) OnRestart();
             });
 
-            var menuRt = UIFactory.Rect("Menu", card, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+            _pauseControlsRt = UIFactory.Rect("Controls", _pauseCard, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
                 Vector2.zero, Vector2.zero);
-            menuRt.pivot = new Vector2(0.5f, 1f);
-            menuRt.anchoredPosition = new Vector2(0f, -256f);
-            menuRt.sizeDelta = new Vector2(332f, 68f);
-            UiKit.PlateButton(menuRt, "Menu", 28, UiKit.Red, UiKit.White, () =>
+            _pauseControlsRt.pivot = new Vector2(0.5f, 1f);
+            _pauseControlsRt.anchoredPosition = new Vector2(0f, -242f);
+            _pauseControlsRt.sizeDelta = new Vector2(352f, 64f);
+            Glass.PlateButton(_pauseControlsRt, "Controls", 26, PauseNeutralFill, Color.white, () => OpenControls());
+
+            _pauseMenuRt = UIFactory.Rect("Menu", _pauseCard, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+                Vector2.zero, Vector2.zero);
+            _pauseMenuRt.pivot = new Vector2(0.5f, 1f);
+            _pauseMenuRt.anchoredPosition = new Vector2(0f, -318f);
+            _pauseMenuRt.sizeDelta = new Vector2(352f, 64f);
+            Glass.PlateButton(_pauseMenuRt, "Menu", 26, ControlArt.Red, Color.white, () =>
             {
                 SetPaused(false);
                 if (OnBackToMenu != null) OnBackToMenu();
@@ -502,7 +583,10 @@ namespace CartoonRacer
 
         void PrepareMenuTransition()
         {
+            CloseControlsIfOpen();
             SetPaused(false);
+            if (_touch != null) _touch.ReleaseAll();
+            Haptics.Stop();
             HideFinishReplayOverlay();
             StopResultsAnimations();
             StopOverlays();
@@ -511,6 +595,12 @@ namespace CartoonRacer
             SetHint("");
             Toggle(_hudPanel, false);
             Toggle(_resultsPanel, false);
+        }
+
+        static void CloseControlsIfOpen()
+        {
+            for (int i = 0; i < 4 && ControlsPage.IsOpen; i++)
+                ControlsPage.CloseTop();
         }
 
         public void ShowMenu()
@@ -570,14 +660,13 @@ namespace CartoonRacer
             SetPaused(false);
             HideFinishReplayOverlay();
             StopResultsAnimations();
-            if (TouchControls.ShouldShow != _usingTouchLayout)
-                ApplyHudLayout(TouchControls.ShouldShow);
+            if (_touch != null) _touch.ReleaseAll();
+            ApplyHudLayout(TouchControls.ShouldShow);
 
             HideWrongWay();
             if (_menus != null) _menus.HideAll();
             Toggle(_hudPanel, true);
             Toggle(_resultsPanel, false);
-            RefreshRestartButtonState();
         }
 
         // ==============================================================================
@@ -597,6 +686,7 @@ namespace CartoonRacer
             _stuntFeedActive = false;
 
             // Hide all gameplay HUD widgets so ONLY the place banner and "Tap to skip" show.
+            if (_touch != null) _touch.ReleaseAll();
             Toggle(_hudPanel, false);
 
             _replayOnSkip = onSkip;
@@ -634,6 +724,10 @@ namespace CartoonRacer
                 if (_replayOverlayActive) return;
                 if (_hudPanel == null || !_hudPanel.gameObject.activeSelf) return;
             }
+            else
+            {
+                CloseControlsIfOpen();
+            }
 
             if (_paused == paused)
             {
@@ -644,11 +738,22 @@ namespace CartoonRacer
 
             _paused = paused;
             Time.timeScale = paused ? 0f : 1f;
+            if (_touch != null) _touch.SetTouchable(!paused);
 
-            if (_pauseRestartBtn != null)
+            if (paused)
             {
+                if (_touch != null) _touch.ReleaseAll();
+                Haptics.Stop();
+
                 bool canRestart = GameDirector.Instance == null || GameDirector.Instance.CanRestartCurrentRace;
-                _pauseRestartBtn.gameObject.SetActive(canRestart);
+                if (_pauseRestartBtn != null)
+                    _pauseRestartBtn.gameObject.SetActive(canRestart);
+                if (_pauseControlsRt != null)
+                    _pauseControlsRt.anchoredPosition = new Vector2(0f, canRestart ? -242f : -166f);
+                if (_pauseMenuRt != null)
+                    _pauseMenuRt.anchoredPosition = new Vector2(0f, canRestart ? -318f : -242f);
+                if (_pauseCard != null)
+                    _pauseCard.sizeDelta = new Vector2(420f, canRestart ? 416f : 340f);
             }
             if (_pauseOverlay != null)
                 _pauseOverlay.gameObject.SetActive(paused);
@@ -659,6 +764,7 @@ namespace CartoonRacer
         // ==============================================================================
         public void PlayCountdown(int value)
         {
+            if (_countdownPlate == null) return;
             if (_countdownRoutine != null) StopCoroutine(_countdownRoutine);
             _countdownRoutine = StartCoroutine(CountdownPop(value));
         }
@@ -666,59 +772,75 @@ namespace CartoonRacer
         IEnumerator CountdownPop(int value)
         {
             bool isGo = value <= 0;
-            Color fillCol;
-            Color txtCol;
-            if (isGo) { fillCol = UiKit.Green; txtCol = UiKit.Ink; }
-            else if (value == 1) { fillCol = UiKit.Yellow; txtCol = UiKit.Ink; }
-            else if (value == 2) { fillCol = OrangeBeat; txtCol = UiKit.Ink; }
-            else { fillCol = UiKit.Red; txtCol = UiKit.White; }
 
             _countdownPlate.gameObject.SetActive(true);
-            _countdownPlate.sizeDelta = isGo ? new Vector2(244f, 138f) : new Vector2(168f, 168f);
-            _countdownLabel.text = isGo ? "Go!" : CachedInt(value);
-            _countdownLabel.fontSize = isGo ? 86 : 100;
-            _countdownLabel.color = txtCol;
-            if (_countdownFill != null) _countdownFill.color = fillCol;
+            if (_countdownBase != null) _countdownBase.enabled = true;
+            if (_countdownFill != null)
+            {
+                _countdownFill.enabled = isGo;
+                if (isGo) _countdownFill.color = ControlArt.Green;
+            }
+            if (_countdownRing != null)
+            {
+                _countdownRing.enabled = !isGo;
+                _countdownRing.color = ControlArt.Amber;
+                _countdownRing.fillAmount = 1f;
+            }
+            if (_countdownLabel != null)
+            {
+                _countdownLabel.text = isGo ? "Go!" : CachedInt(value);
+                _countdownLabel.fontSize = isGo ? 72 : 92;
+                _countdownLabel.color = isGo ? ControlArt.Dark : Color.white;
+            }
+            if (_countdownShadow != null)
+                _countdownShadow.enabled = !isGo;
 
             AudioManager.Play(isGo ? SfxId.GoBeep : SfxId.CountdownBeep);
 
             float elapsed = 0f;
-            float duration = isGo ? 0.95f : 0.85f;
+            float duration = isGo ? 0.95f : 0.96f;
             while (elapsed < duration)
             {
                 elapsed += Time.deltaTime;
                 float k = Mathf.Clamp01(elapsed / duration);
 
+                if (!isGo && _countdownRing != null)
+                    _countdownRing.fillAmount = 1f - k;
+
                 float scale;
-                if (k < 0.18f)
+                if (k < 0.16f)
                 {
-                    float u = k / 0.18f;
-                    scale = Mathf.Lerp(1.85f, 0.92f, u * u);
+                    float u = k / 0.16f;
+                    scale = Mathf.Lerp(isGo ? 1.55f : 1.32f, 0.94f, u * u);
                 }
-                else if (k < 0.34f)
+                else if (k < 0.30f)
                 {
-                    float u = (k - 0.18f) / 0.16f;
-                    scale = Mathf.Lerp(0.92f, 1.06f, Mathf.SmoothStep(0f, 1f, u));
+                    float u = (k - 0.16f) / 0.14f;
+                    scale = Mathf.Lerp(0.94f, 1.04f, Mathf.SmoothStep(0f, 1f, u));
                 }
-                else if (k < 0.72f)
+                else if (k < 0.78f)
                 {
-                    float u = (k - 0.34f) / 0.38f;
-                    scale = Mathf.Lerp(1.06f, 1.0f, u);
+                    float u = (k - 0.30f) / 0.48f;
+                    scale = Mathf.Lerp(1.04f, 1.0f, u);
                 }
                 else
                 {
-                    float u = (k - 0.72f) / 0.28f;
-                    scale = Mathf.Lerp(1.0f, 1.10f, u);
+                    float u = (k - 0.78f) / 0.22f;
+                    scale = Mathf.Lerp(1.0f, isGo ? 1.08f : 0.94f, u);
                 }
 
                 _countdownPlate.localScale = new Vector3(scale, scale, 1f);
-                _countdownGroup.alpha = k > 0.70f ? Mathf.InverseLerp(1f, 0.70f, k) : 1f;
+                if (_countdownGroup != null)
+                {
+                    float fadeStart = isGo ? 0.70f : 0.84f;
+                    _countdownGroup.alpha = k > fadeStart ? Mathf.InverseLerp(1f, fadeStart, k) : 1f;
+                }
                 yield return null;
             }
 
             _countdownPlate.gameObject.SetActive(false);
             _countdownPlate.localScale = Vector3.one;
-            _countdownGroup.alpha = 1f;
+            if (_countdownGroup != null) _countdownGroup.alpha = 1f;
             _countdownRoutine = null;
         }
 
@@ -727,12 +849,12 @@ namespace CartoonRacer
             ShowBannerPlate(message, color, duration, false);
         }
 
-        /// <summary>Slides the Final lap! plate in once per race.</summary>
+        /// <summary>Slides the Final lap! pill in once per race.</summary>
         public void ShowFinalLapBanner()
         {
             if (_finalLapShown) return;
             _finalLapShown = true;
-            ShowBannerPlate("Final lap!", UiKit.Yellow, 2.0f, true);
+            ShowBannerPlate("Final lap!", ControlArt.Amber, 2.0f, true);
         }
 
         /// <summary>Pops the place banner when crossing the line without FinishReplay.</summary>
@@ -740,28 +862,36 @@ namespace CartoonRacer
         {
             HideWrongWay();
             string text = position > 0 ? PlaceWithSuffix(position) : "Finish!";
-            ShowBannerPlate(text, PositionBadgeColor(position), 1.8f, false);
+            ShowBannerPlate(text, ControlArt.Amber, 1.8f, false);
         }
 
-        void ShowBannerPlate(string message, Color fillColor, float duration, bool slideIn)
+        void ShowBannerPlate(string message, Color accentColor, float duration, bool slideIn)
         {
             if (_bannerPlate == null || string.IsNullOrEmpty(message)) return;
             if (_toastRoutine != null) StopCoroutine(_toastRoutine);
-            _toastRoutine = StartCoroutine(BannerRoutine(message, fillColor, duration, slideIn));
+            _toastRoutine = StartCoroutine(BannerRoutine(message, accentColor, duration, slideIn));
         }
 
-        IEnumerator BannerRoutine(string message, Color fillColor, float duration, bool slideIn)
+        IEnumerator BannerRoutine(string message, Color accentColor, float duration, bool slideIn)
         {
             _bannerPlate.gameObject.SetActive(true);
-            _toastLabel.text = message;
+            if (_toastLabel != null)
+            {
+                _toastLabel.text = message;
+                _toastLabel.color = Color.white;
+            }
 
-            // Choose dark ink text on bright fills, white text on saturated dark/red fills.
-            float luma = fillColor.r * 0.299f + fillColor.g * 0.587f + fillColor.b * 0.114f;
-            _toastLabel.color = luma < 0.45f ? UiKit.White : UiKit.Ink;
-            if (_bannerFill != null) _bannerFill.color = new Color(fillColor.r, fillColor.g, fillColor.b, 1f);
-
-            float width = Mathf.Clamp(message.Length * 18f + 72f, 240f, 620f);
+            float width = Mathf.Clamp(message.Length * 16.5f + 72f, 220f, 620f);
             _bannerPlate.sizeDelta = new Vector2(width, 62f);
+
+            if (_bannerAccent != null)
+            {
+                Color barCol = accentColor.a > 0.01f
+                    ? new Color(accentColor.r, accentColor.g, accentColor.b, 1f)
+                    : ControlArt.Amber;
+                _bannerAccent.color = barCol;
+                _bannerAccent.rectTransform.sizeDelta = new Vector2(Mathf.Clamp(width * 0.30f, 60f, 140f), 4f);
+            }
 
             float elapsed = 0f;
             while (elapsed < duration)

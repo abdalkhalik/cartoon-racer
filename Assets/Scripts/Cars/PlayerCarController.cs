@@ -6,8 +6,8 @@ using UnityEngine.InputSystem;
 namespace CartoonRacer
 {
     /// <summary>
-    /// Translates keyboard/gamepad/touch into <see cref="CarInput"/>. The project is configured for
-    /// the new Input System, so devices are polled directly — no .inputactions asset required.
+    /// Translates keyboard, game controller and on-screen controls into <see cref="CarInput"/>.
+    /// The project uses the new Input System directly without an .inputactions asset.
     /// WASD or arrow keys steer, Space drifts (or fires tank gun / slows plane), Left Shift /
     /// Left Ctrl fires the held power-up, E or double-tap GAS fires the stunt boost bar.
     /// </summary>
@@ -19,15 +19,21 @@ namespace CartoonRacer
         public float CarSteerLowSpeedRate = 11.5f;
         public float CarSteerHighSpeedRate = 6.0f;
         public float CarSteerReturnRate = 17f;
-        public float CarStickNonLinearity = 0.35f;
 
+        const float LeanSmoothing = 8f;
         const float DoubleTapWindow = 0.28f;
 
         CarController _car;
         PowerUpUser _power;
         StuntTracker _stunt;
+        UIManager _ui;
+
         float _steer;
         float _throttle;
+        float _lean;
+        bool _padTankReversing;
+        bool _wasDriving;
+        bool _landHooked;
 
         // Keyboard double-tap timestamps
         float _lastUpTap = -10f;
@@ -50,87 +56,207 @@ namespace CartoonRacer
             _stunt = GetComponent<StuntTracker>();
             if (_stunt == null) _stunt = gameObject.AddComponent<StuntTracker>();
             _car.IsPlayer = true;
+            HookLanding();
+        }
+
+        void OnEnable()
+        {
+            if (_car == null) _car = GetComponent<CarController>();
+            HookLanding();
+        }
+
+        void OnDisable()
+        {
+            UnhookLanding();
+            _wasDriving = false;
+            Haptics.Stop();
+        }
+
+        void OnDestroy()
+        {
+            UnhookLanding();
+            _wasDriving = false;
+            Haptics.Stop();
+        }
+
+        void HookLanding()
+        {
+            if (_landHooked || _car == null) return;
+            _landHooked = true;
+            _car.OnLanded += HandleLanded;
+        }
+
+        void UnhookLanding()
+        {
+            if (!_landHooked || _car == null) return;
+            _landHooked = false;
+            _car.OnLanded -= HandleLanded;
+        }
+
+        void HandleLanded()
+        {
+            if (_car == null || !_car.IsPlayer || !_car.ControlsEnabled || Time.timeScale <= 0f)
+                return;
+            if (_car.AirTime > 0.35f)
+                Haptics.Thump(Mathf.Clamp01(_car.AirTime / 1.2f));
+        }
+
+        UIManager ResolveUI()
+        {
+            if (_ui != null) return _ui;
+            if (GameDirector.Instance != null)
+                _ui = GameDirector.Instance.GetComponent<UIManager>();
+            if (_ui == null)
+                _ui = FindAnyObjectByType<UIManager>();
+            return _ui;
         }
 
         void Update()
         {
+            if (_car == null) return;
+
+            ControlDevices.Poll();
+
+#if ENABLE_INPUT_SYSTEM
+            Gamepad padForPause = Gamepad.current;
+            if (padForPause != null && padForPause.startButton.wasPressedThisFrame && !ControlsPage.IsOpen)
+            {
+                UIManager ui = ResolveUI();
+                if (ui != null) ui.TogglePause();
+            }
+#endif
+
+            if (Time.timeScale <= 0f)
+            {
+                // Nothing pressed before the pause may still count on the first step after it.
+                _steer = 0f;
+                _throttle = 0f;
+                _lean = 0f;
+                _padTankReversing = false;
+                _loopLatch = false;
+                _rollLeftLatch = false;
+                _rollRightLatch = false;
+                _car.Input.Clear();
+                if (_wasDriving || Haptics.HumOn)
+                {
+                    _wasDriving = false;
+                    Haptics.Stop();
+                }
+                return;
+            }
+
             // Clear latched one-shot CarInput pulses once at least one FixedUpdate has run.
             float fixedNow = Time.fixedTime;
             if (_loopLatch && fixedNow > _loopLatchFixed) _loopLatch = false;
             if (_rollLeftLatch && fixedNow > _rollLeftLatchFixed) _rollLeftLatch = false;
             if (_rollRightLatch && fixedNow > _rollRightLatchFixed) _rollRightLatch = false;
 
-            bool tank = _car.Vehicle == VehicleType.Tank;
-            bool plane = _car.Vehicle == VehicleType.Plane;
+            VehicleType vehicle = _car.Vehicle;
+            bool tank = vehicle == VehicleType.Tank;
+            bool plane = vehicle == VehicleType.Plane;
 
-            float rawSteer, rawThrottle;
-            bool handbrake, usePower, boostRequest, loopRequest, rollLeftRequest, rollRightRequest;
-            ReadDevices(tank, plane,
-                out rawSteer, out rawThrottle, out handbrake, out usePower,
-                out boostRequest, out loopRequest, out rollLeftRequest, out rollRightRequest);
+            DriverIntent intent = ReadKeyboard(tank, plane);
+            DriverIntent padIntent = ReadController(vehicle);
+            ControlMap.Merge(ref intent, in padIntent);
+
+            DriverIntent screenIntent = default;
+            ReadScreen(ref screenIntent);
+            ControlMap.Merge(ref intent, in screenIntent);
+
+            intent.Steer = Mathf.Clamp(intent.Steer, -1f, 1f);
+            intent.Throttle = Mathf.Clamp(intent.Throttle, -1f, 1f);
+            intent.Lean = Mathf.Clamp(intent.Lean, -1f, 1f);
 
             if (!_car.ControlsEnabled)
             {
-                rawSteer = 0f;
-                rawThrottle = 0f;
-                handbrake = false;
-                usePower = false;
-                boostRequest = false;
-                loopRequest = false;
-                rollLeftRequest = false;
-                rollRightRequest = false;
+                intent = default;
                 _loopLatch = false;
                 _rollLeftLatch = false;
                 _rollRightLatch = false;
             }
 
-            float shapedSteer = ShapeCarSteer(rawSteer, Time.deltaTime);
-            _steer = shapedSteer;
-            _throttle = Mathf.MoveTowards(_throttle, rawThrottle, ThrottleSmoothing * Time.deltaTime);
+            float dt = Time.deltaTime;
+            _steer = ShapeCarSteer(intent.Steer, dt);
+            _throttle = Mathf.MoveTowards(_throttle, intent.Throttle, ThrottleSmoothing * dt);
+            _lean = Mathf.MoveTowards(_lean, intent.Lean, LeanSmoothing * dt);
 
             // Single boost firing path: StuntTracker.TryFireBoost() calls CarController.AddBoost directly.
             // Input.Boost stays false so boost can never be counted twice.
-            if (!tank && boostRequest && _stunt != null)
-                _stunt.TryFireBoost();
+            if (!tank && intent.Boost && _stunt != null)
+            {
+                if (_stunt.TryFireBoost())
+                    Haptics.Thump(0.6f);
+            }
 
-            // Plane double-tap aerobatics: UP = Loop, arrows = RollLeft / RollRight.
+            // Plane aerobatics: latched across fast Update frames so FixedUpdate never drops a pulse.
             if (plane)
             {
-                if (loopRequest)
+                if (intent.Loop)
                 {
                     _loopLatch = true;
                     _loopLatchFixed = fixedNow;
                 }
-                if (rollLeftRequest)
+                if (intent.RollLeft)
                 {
                     _rollLeftLatch = true;
                     _rollLeftLatchFixed = fixedNow;
                 }
-                if (rollRightRequest)
+                if (intent.RollRight)
                 {
                     _rollRightLatch = true;
                     _rollRightLatchFixed = fixedNow;
                 }
-                if ((loopRequest || rollLeftRequest || rollRightRequest) && _stunt != null)
-                    _stunt.NotifyPlaneManeuver(loopRequest, rollLeftRequest, rollRightRequest);
+                if ((intent.Loop || intent.RollLeft || intent.RollRight) && _stunt != null)
+                    _stunt.NotifyPlaneManeuver(intent.Loop, intent.RollLeft, intent.RollRight);
             }
 
-            // A tank has nothing to drift, so its drift control becomes the gun trigger.
+            float aimYaw = 0f;
+            if (tank && intent.HasAim)
+            {
+                float camYaw = transform.eulerAngles.y;
+                Camera cam = Camera.main;
+                if (cam != null)
+                {
+                    Vector3 camFwd = cam.transform.forward;
+                    camFwd.y = 0f;
+                    if (camFwd.sqrMagnitude > 0.0001f)
+                        camYaw = Mathf.Atan2(camFwd.x, camFwd.z) * Mathf.Rad2Deg;
+                }
+                aimYaw = camYaw + intent.AimAngle;
+            }
+
+            // Tanks never drift; Handbrake stays false for them while Fire drives TankGun.
             var input = new CarInput
             {
                 Steer = _steer,
                 Throttle = _throttle,
-                Handbrake = !tank && handbrake,
-                UsePower = usePower,
-                Fire = tank && handbrake,
+                Handbrake = !tank && intent.Handbrake,
+                UsePower = intent.UsePower,
+                Fire = tank && intent.Fire,
                 RollLeft = plane && _rollLeftLatch,
                 RollRight = plane && _rollRightLatch,
                 Loop = plane && _loopLatch,
-                Boost = false
+                Boost = false,
+                Lean = _lean,
+                UseLean = intent.UseLean,
+                HasAim = tank && intent.HasAim,
+                AimYaw = aimYaw
             };
             _car.Input = input;
 
-            if (usePower && _power != null) _power.TryUse();
+            if (intent.UsePower && _power != null) _power.TryUse();
+
+            bool driving = _car.IsPlayer && _car.ControlsEnabled && !_car.Frozen && !_car.IsTumbling;
+            if (driving)
+            {
+                _wasDriving = true;
+                Haptics.Hum(_car.IsDrifting, 0.35f);
+            }
+            else if (_wasDriving || Haptics.HumOn)
+            {
+                _wasDriving = false;
+                Haptics.Stop();
+            }
         }
 
         float ShapeCarSteer(float rawSteer, float dt)
@@ -138,12 +264,7 @@ namespace CartoonRacer
             if (_car == null || _car.Vehicle != VehicleType.Car || !PhysicsSettings.UseTyreModel)
                 return Mathf.MoveTowards(_steer, rawSteer, SteerSmoothing * dt);
 
-            // Mild non-linear curve gives analog sticks fine precision around the 7 deg tyre peak
-            // while preserving full lock at +/-1 (and leaving digital +/-1 inputs unchanged).
             float absRaw = Mathf.Abs(rawSteer);
-            float curved = absRaw > 0.001f
-                ? Mathf.Sign(rawSteer) * Mathf.Lerp(absRaw, absRaw * absRaw, Mathf.Clamp01(CarStickNonLinearity))
-                : 0f;
 
             // Returning toward centre or snapping across zero to countersteer stays fast;
             // building turn-in at high speed ramps more progressively so tap-steering never twitches.
@@ -156,47 +277,40 @@ namespace CartoonRacer
                 ? CarSteerReturnRate
                 : Mathf.Lerp(CarSteerLowSpeedRate, CarSteerHighSpeedRate, Mathf.Clamp01(_car.SpeedFactor));
 
-            return Mathf.MoveTowards(_steer, curved, rate * dt);
+            return Mathf.MoveTowards(_steer, rawSteer, rate * dt);
         }
 
-        void ReadDevices(bool tank, bool plane,
-                         out float steer, out float throttle, out bool handbrake, out bool usePower,
-                         out bool boostRequest, out bool loopRequest,
-                         out bool rollLeftRequest, out bool rollRightRequest)
+        DriverIntent ReadKeyboard(bool tank, bool plane)
         {
-            steer = 0f;
-            throttle = 0f;
-            handbrake = false;
-            usePower = false;
-            boostRequest = false;
-            loopRequest = false;
-            rollLeftRequest = false;
-            rollRightRequest = false;
-
+            DriverIntent intent = default;
             float now = Time.unscaledTime;
 
 #if ENABLE_INPUT_SYSTEM
             var kb = Keyboard.current;
             if (kb != null)
             {
-                if (kb.aKey.isPressed || kb.leftArrowKey.isPressed) steer -= 1f;
-                if (kb.dKey.isPressed || kb.rightArrowKey.isPressed) steer += 1f;
-                if (kb.wKey.isPressed || kb.upArrowKey.isPressed) throttle += 1f;
-                if (kb.sKey.isPressed || kb.downArrowKey.isPressed) throttle -= 1f;
-                if (kb.spaceKey.isPressed) handbrake = true;
+                if (kb.aKey.isPressed || kb.leftArrowKey.isPressed) intent.Steer -= 1f;
+                if (kb.dKey.isPressed || kb.rightArrowKey.isPressed) intent.Steer += 1f;
+                if (kb.wKey.isPressed || kb.upArrowKey.isPressed) intent.Throttle += 1f;
+                if (kb.sKey.isPressed || kb.downArrowKey.isPressed) intent.Throttle -= 1f;
+                if (kb.spaceKey.isPressed)
+                {
+                    if (tank) intent.Fire = true;
+                    else intent.Handbrake = true;
+                }
                 if (kb.leftShiftKey.wasPressedThisFrame || kb.leftCtrlKey.wasPressedThisFrame)
-                    usePower = true;
+                    intent.UsePower = true;
                 if (!tank && kb.eKey.wasPressedThisFrame)
-                    boostRequest = true;
+                    intent.Boost = true;
 
-                // Keyboard double-taps mirror touch double-taps (within 0.28 s).
+                // Keyboard double-taps (within 0.28 s).
                 if (kb.wKey.wasPressedThisFrame || kb.upArrowKey.wasPressedThisFrame)
                 {
                     if (now - _lastUpTap <= DoubleTapWindow)
                     {
                         _lastUpTap = -10f;
-                        if (plane) loopRequest = true;
-                        else if (!tank) boostRequest = true;
+                        if (plane) intent.Loop = true;
+                        else if (!tank) intent.Boost = true;
                     }
                     else
                     {
@@ -209,7 +323,7 @@ namespace CartoonRacer
                     if (now - _lastLeftTap <= DoubleTapWindow)
                     {
                         _lastLeftTap = -10f;
-                        rollLeftRequest = true;
+                        intent.RollLeft = true;
                     }
                     else
                     {
@@ -222,7 +336,7 @@ namespace CartoonRacer
                     if (now - _lastRightTap <= DoubleTapWindow)
                     {
                         _lastRightTap = -10f;
-                        rollRightRequest = true;
+                        intent.RollRight = true;
                     }
                     else
                     {
@@ -235,7 +349,7 @@ namespace CartoonRacer
                     if (now - _lastSpaceTap <= DoubleTapWindow)
                     {
                         _lastSpaceTap = -10f;
-                        boostRequest = true;
+                        intent.Boost = true;
                     }
                     else
                     {
@@ -243,32 +357,24 @@ namespace CartoonRacer
                     }
                 }
             }
-
-            var pad = Gamepad.current;
-            if (pad != null)
-            {
-                Vector2 stick = pad.leftStick.ReadValue();
-                if (Mathf.Abs(stick.x) > Mathf.Abs(steer)) steer = stick.x;
-                float pedals = pad.rightTrigger.ReadValue() - pad.leftTrigger.ReadValue();
-                if (Mathf.Abs(pedals) > Mathf.Abs(throttle)) throttle = pedals;
-                if (pad.buttonSouth.isPressed) handbrake = true;
-                if (pad.buttonWest.wasPressedThisFrame) usePower = true;
-                if (!tank && pad.buttonEast.wasPressedThisFrame) boostRequest = true;
-            }
 #else
-            steer = UnityEngine.Input.GetAxisRaw("Horizontal");
-            throttle = UnityEngine.Input.GetAxisRaw("Vertical");
-            handbrake = UnityEngine.Input.GetKey(KeyCode.Space);
-            usePower = UnityEngine.Input.GetKeyDown(KeyCode.LeftShift) || UnityEngine.Input.GetKeyDown(KeyCode.LeftControl);
-            if (!tank && UnityEngine.Input.GetKeyDown(KeyCode.E)) boostRequest = true;
+            intent.Steer = UnityEngine.Input.GetAxisRaw("Horizontal");
+            intent.Throttle = UnityEngine.Input.GetAxisRaw("Vertical");
+            if (UnityEngine.Input.GetKey(KeyCode.Space))
+            {
+                if (tank) intent.Fire = true;
+                else intent.Handbrake = true;
+            }
+            intent.UsePower = UnityEngine.Input.GetKeyDown(KeyCode.LeftShift) || UnityEngine.Input.GetKeyDown(KeyCode.LeftControl);
+            if (!tank && UnityEngine.Input.GetKeyDown(KeyCode.E)) intent.Boost = true;
 
             if (UnityEngine.Input.GetKeyDown(KeyCode.W) || UnityEngine.Input.GetKeyDown(KeyCode.UpArrow))
             {
                 if (now - _lastUpTap <= DoubleTapWindow)
                 {
                     _lastUpTap = -10f;
-                    if (plane) loopRequest = true;
-                    else if (!tank) boostRequest = true;
+                    if (plane) intent.Loop = true;
+                    else if (!tank) intent.Boost = true;
                 }
                 else
                 {
@@ -277,36 +383,90 @@ namespace CartoonRacer
             }
             if (plane && (UnityEngine.Input.GetKeyDown(KeyCode.A) || UnityEngine.Input.GetKeyDown(KeyCode.LeftArrow)))
             {
-                if (now - _lastLeftTap <= DoubleTapWindow) { _lastLeftTap = -10f; rollLeftRequest = true; }
+                if (now - _lastLeftTap <= DoubleTapWindow) { _lastLeftTap = -10f; intent.RollLeft = true; }
                 else _lastLeftTap = now;
             }
             if (plane && (UnityEngine.Input.GetKeyDown(KeyCode.D) || UnityEngine.Input.GetKeyDown(KeyCode.RightArrow)))
             {
-                if (now - _lastRightTap <= DoubleTapWindow) { _lastRightTap = -10f; rollRightRequest = true; }
+                if (now - _lastRightTap <= DoubleTapWindow) { _lastRightTap = -10f; intent.RollRight = true; }
                 else _lastRightTap = now;
             }
             if (plane && UnityEngine.Input.GetKeyDown(KeyCode.Space))
             {
-                if (now - _lastSpaceTap <= DoubleTapWindow) { _lastSpaceTap = -10f; boostRequest = true; }
+                if (now - _lastSpaceTap <= DoubleTapWindow) { _lastSpaceTap = -10f; intent.Boost = true; }
                 else _lastSpaceTap = now;
             }
 #endif
-            // On-screen buttons (phones/tablets) merge with everything else.
-            var touch = TouchControls.Instance;
-            if (touch != null && touch.Visible)
+            return intent;
+        }
+
+        DriverIntent ReadController(VehicleType vehicle)
+        {
+            DriverIntent intent = default;
+#if ENABLE_INPUT_SYSTEM
+            var pad = Gamepad.current;
+            if (pad == null) return intent;
+
+            Vector2 left = pad.leftStick.ReadValue();
+            Vector2 right = pad.rightStick.ReadValue();
+            float rt = pad.rightTrigger.ReadValue();
+            float lt = pad.leftTrigger.ReadValue();
+
+            if (vehicle == VehicleType.Tank)
             {
-                if (Mathf.Abs(touch.Steer) > Mathf.Abs(steer)) steer = touch.Steer;
-                if (Mathf.Abs(touch.Throttle) > Mathf.Abs(throttle)) throttle = touch.Throttle;
-                if (touch.Drift) handbrake = true;
-                if (touch.ConsumePowerPress()) usePower = true;
-                if (touch.ConsumeBoostPress()) boostRequest = true;
-                if (touch.ConsumeLoopPress()) loopRequest = true;
-                if (touch.ConsumeRollLeftPress()) rollLeftRequest = true;
-                if (touch.ConsumeRollRightPress()) rollRightRequest = true;
+                ControlMap.Tank(left, _car.ForwardSpeed, ref _padTankReversing, out intent.Throttle, out intent.Steer);
+                if (lt > 0.15f) intent.Throttle = Mathf.Min(intent.Throttle, -lt);
+
+                if (right.sqrMagnitude > 0.25f * 0.25f)
+                {
+                    intent.HasAim = true;
+                    intent.AimAngle = Mathf.Atan2(right.x, right.y) * Mathf.Rad2Deg;
+                }
+
+                intent.Fire = rt > 0.25f || pad.buttonSouth.isPressed;
+            }
+            else if (vehicle == VehicleType.Plane)
+            {
+                intent.Steer = ControlMap.Steer(left.x);
+                intent.Throttle = ControlMap.Climb(left.y);
+                intent.Handbrake = lt > 0.15f;
+
+                if (pad.leftShoulder.wasPressedThisFrame) intent.RollLeft = true;
+                if (pad.rightShoulder.wasPressedThisFrame) intent.RollRight = true;
+
+                if (pad.buttonSouth.wasPressedThisFrame)
+                {
+                    if (left.x < -0.4f) intent.RollLeft = true;
+                    else if (left.x > 0.4f) intent.RollRight = true;
+                    else intent.Loop = true;
+                }
+            }
+            else
+            {
+                intent.Steer = ControlMap.Steer(left.x);
+                float gas = rt > 0.05f ? rt : 0f;
+                float brake = lt > 0.05f ? lt : 0f;
+                intent.Throttle = brake > 0.05f ? -brake : gas;
+                intent.Handbrake = pad.buttonSouth.isPressed;
+
+                if (vehicle == VehicleType.Bike || vehicle.IsWater())
+                {
+                    intent.Lean = ControlMap.Lean(left.y);
+                    intent.UseLean = ControlDevices.Last == ControlDevice.Controller;
+                }
             }
 
-            steer = Mathf.Clamp(steer, -1f, 1f);
-            throttle = Mathf.Clamp(throttle, -1f, 1f);
+            if (pad.buttonWest.wasPressedThisFrame) intent.UsePower = true;
+            if (vehicle != VehicleType.Tank && pad.buttonEast.wasPressedThisFrame) intent.Boost = true;
+#endif
+            return intent;
+        }
+
+        void ReadScreen(ref DriverIntent intent)
+        {
+            var touch = TouchControls.Instance;
+            if (touch != null && touch.Visible)
+                touch.Read(_car, ref intent);
         }
     }
 }

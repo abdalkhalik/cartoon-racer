@@ -18,6 +18,8 @@
           xmlns:tools="http://schemas.android.com/tools">
 
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+  <!-- Only for the short vibrations while driving. -->
+  <uses-permission android:name="android.permission.VIBRATE" />
 
   <application android:allowBackup="false"
                android:fullBackupContent="false"

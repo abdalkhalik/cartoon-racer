@@ -141,6 +141,7 @@ namespace CartoonRacer
         float _airTimeTracked;
         float _waterAirTime;
         float _wheelieTime;
+        bool _wheelieRepeat;
         float _airPitchSum;
         float _spinYawSum;
         float _spinGrace;
@@ -231,6 +232,7 @@ namespace CartoonRacer
             _airTimeTracked = 0f;
             _waterAirTime = 0f;
             _wheelieTime = 0f;
+            _wheelieRepeat = false;
             _airPitchSum = 0f;
             _spinYawSum = 0f;
             _spinGrace = 0f;
@@ -394,6 +396,7 @@ namespace CartoonRacer
             {
                 _driftTime = 0f;
                 _wheelieTime = 0f;
+                _wheelieRepeat = false;
                 _airPitchSum = 0f;
                 _spinYawSum = 0f;
             }
@@ -595,6 +598,7 @@ namespace CartoonRacer
             if (v == VehicleType.Plane || v.IsWater())
             {
                 _wheelieTime = 0f;
+                _wheelieRepeat = false;
                 return;
             }
 
@@ -603,13 +607,26 @@ namespace CartoonRacer
                 _wheelieTime += dt;
                 if (_wheelieTime >= WheelieSeconds)
                 {
-                    AwardStunt(StuntKind.Wheelie, NameWheelie, 300, 0.20f);
-                    _wheelieTime = -0.50f;
+                    if (_car.Input.UseLean)
+                    {
+                        if (_wheelieRepeat)
+                            AwardStunt(StuntKind.Wheelie, NameWheelie, 200, 0.10f);
+                        else
+                            AwardStunt(StuntKind.Wheelie, NameWheelie, 300, 0.20f);
+                        _wheelieRepeat = true;
+                        _wheelieTime = -1.50f;
+                    }
+                    else
+                    {
+                        AwardStunt(StuntKind.Wheelie, NameWheelie, 300, 0.20f);
+                        _wheelieTime = -0.50f;
+                    }
                 }
             }
             else
             {
                 _wheelieTime = 0f;
+                _wheelieRepeat = false;
             }
         }
 
@@ -632,8 +649,16 @@ namespace CartoonRacer
                 if (_wasInWaterAir && _waterAirTime >= WaveJumpMinAir && _car.SpeedFactor > 0.35f &&
                     _waveJumpCooldown <= 0f && (Time.time - _lastCrashTime) > 0.25f)
                 {
-                    AwardStunt(StuntKind.WaveJump, NameWaveJump, 250, 0.20f);
-                    _waveJumpCooldown = 1.0f;
+                    if (_car.Input.UseLean)
+                    {
+                        AwardStunt(StuntKind.WaveJump, NameWaveJump, 250, 0.14f);
+                        _waveJumpCooldown = 2.0f;
+                    }
+                    else
+                    {
+                        AwardStunt(StuntKind.WaveJump, NameWaveJump, 250, 0.20f);
+                        _waveJumpCooldown = 1.0f;
+                    }
                 }
                 _waterAirTime = 0f;
                 _wasInWaterAir = false;

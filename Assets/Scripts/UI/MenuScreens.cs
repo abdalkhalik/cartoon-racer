@@ -668,7 +668,8 @@ namespace CartoonRacer
         void BuildSettingsOverlay()
         {
             bool showQuit = ShowQuitButton();
-            float plateH = showQuit ? 576f : 494f;
+            const float rowStep = 76f;
+            float plateH = (showQuit ? 576f : 494f) + rowStep;
             const float plateW = 740f;
 
             _settingsRoot = UiKit.Stretch("SettingsOverlay", _root);
@@ -703,7 +704,6 @@ namespace CartoonRacer
             closeIcon.raycastTarget = false;
 
             float y = 96f;
-            const float rowStep = 76f;
 
             // Row 1: Graphics (Automatic, Light, Standard, Best)
             var gfxLabelRt = UiKit.Box("Label_Graphics", body, new Vector2(0f, 1f), 30f, y, 148f, 64f);
@@ -761,7 +761,16 @@ namespace CartoonRacer
             }
             y += rowStep;
 
-            // Row 3: Ghost lap
+            // Row 3: Controls
+            AddSettingsRowLabel(body, y, "Controls");
+            var controlsRt = UiKit.Box("ControlsOpen", body, new Vector2(1f, 1f), 26f, y, 152f, 64f);
+            UiKit.PlateButtonWithRadius(controlsRt, "Open", 26, UiKit.Yellow, UiKit.Ink, () =>
+            {
+                if (_ui != null) _ui.OpenControls(_settingsPlateRt != null ? _settingsPlateRt.gameObject : null);
+            }, 16f, true);
+            y += rowStep;
+
+            // Row 4: Ghost lap
             AddSettingsRowLabel(body, y, "Ghost lap");
             BuildSettingsToggle(body, "GhostToggle", y, () =>
             {
@@ -770,7 +779,7 @@ namespace CartoonRacer
             }, out _ghostToggleFill, out _ghostToggleLabel);
             y += rowStep;
 
-            // Row 4: Fewer effects (sets both FinishReplay.ReducedEffects and Weather.ReducedEffects)
+            // Row 5: Fewer effects (sets both FinishReplay.ReducedEffects and Weather.ReducedEffects)
             AddSettingsRowLabel(body, y, "Fewer effects");
             BuildSettingsToggle(body, "EffectsToggle", y, () =>
             {
@@ -781,7 +790,7 @@ namespace CartoonRacer
             }, out _effectsToggleFill, out _effectsToggleLabel);
             y += rowStep;
 
-            // Row 5: Sound
+            // Row 6: Sound
             AddSettingsRowLabel(body, y, "Sound");
             BuildSettingsToggle(body, "SoundToggle", y, () =>
             {
@@ -790,7 +799,7 @@ namespace CartoonRacer
             }, out _soundToggleFill, out _soundToggleLabel);
             y += rowStep;
 
-            // Row 6: Quit (desktop only)
+            // Row 7: Quit (desktop only)
             if (showQuit)
             {
                 var quitRt = UiKit.Box("QuitButton", body, new Vector2(0.5f, 0f), 0f, 22f, 260f, 64f);

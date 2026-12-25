@@ -626,8 +626,7 @@ namespace CartoonRacer
 
             _ui.SetTrack(Track);
             _ui.ShowHud();
-            _ui.SetFlightMode(Track.Definition.Vehicle == VehicleType.Plane);
-            _ui.SetTankMode(Track.Definition.Vehicle == VehicleType.Tank);
+            _ui.SetVehicle(Track.Definition.Vehicle);
             _ui.SetHint(HintFor(Track.Definition.Vehicle));
             _ui.SetLiveLevelGoals(CurrentLevel, false);
 
@@ -657,23 +656,82 @@ namespace CartoonRacer
             _ui.ShowPreRaceCard(duelId, cupName, cupRaceNum, cupRaceCount);
         }
 
-        /// <summary>The one-line coaching note during the countdown, per vehicle.</summary>
+        const string PrefCtlSeen = "cr_ctl_seen";
+
+        /// <summary>The one-line coaching note during the countdown, per device, scheme and vehicle.</summary>
         static string HintFor(VehicleType vehicle)
         {
+            ControlDevices.Poll();
+
+            if (TouchControls.ShouldShow)
+            {
+                ControlScheme scheme = ControlSettings.Scheme;
+                if (scheme == ControlScheme.Tilt && !TiltSteer.Available)
+                    scheme = ControlScheme.Stick;
+
+                bool isGroundOrWater = vehicle == VehicleType.Car
+                    || vehicle == VehicleType.Bike
+                    || vehicle == VehicleType.Boat
+                    || vehicle == VehicleType.Speedboat;
+
+                if (scheme == ControlScheme.Stick && ControlSettings.AutoGas && isGroundOrWater
+                    && !IsAutomatedRun() && ControlSettings.CanPersist)
+                {
+                    int seen = PlayerPrefs.GetInt(PrefCtlSeen, 0);
+                    if (seen < 3)
+                    {
+                        PlayerPrefs.SetInt(PrefCtlSeen, seen + 1);
+                        PlayerPrefs.Save();
+                        return "New: steer with the stick on the left, the gas is automatic";
+                    }
+                }
+
+                switch (vehicle)
+                {
+                    case VehicleType.Plane:
+                        return "Stunt makes a loop. Steer to a side with Stunt to roll";
+                    case VehicleType.Tank:
+                        return "Drag Fire to aim, let go to shoot";
+                    case VehicleType.Bike:
+                        return scheme == ControlScheme.Stick
+                            ? "Pull back for a wheelie. Jump, then Slide and pull back to flip"
+                            : "Hold Slide in the air to flip";
+                    case VehicleType.Boat:
+                    case VehicleType.Speedboat:
+                        return scheme == ControlScheme.Stick
+                            ? "Pull back to jump the waves, push forward to stay flat"
+                            : "Hold Drift to carve round the bends";
+                    default:
+                        return "Hold Drift in the bends to fill Boost";
+                }
+            }
+
+            if (ControlDevices.Last == ControlDevice.Controller)
+            {
+                switch (vehicle)
+                {
+                    case VehicleType.Bike:
+                        return "Pull the stick back for a wheelie, bottom button slides";
+                    case VehicleType.Boat:
+                    case VehicleType.Speedboat:
+                        return "Pull the stick back to jump, push it to stay flat";
+                    case VehicleType.Plane:
+                        return "Bottom button loops, shoulder buttons roll";
+                    case VehicleType.Tank:
+                        return "Right stick aims, right trigger fires";
+                    default:
+                        return "Bottom button drifts, right button fires the boost";
+                }
+            }
+
             switch (vehicle)
             {
                 case VehicleType.Plane:
-                    return TouchControls.ShouldShow
-                        ? "Double tap arrows to roll, Up to loop, Slow to boost"
-                        : "Double tap A or D to roll, W to loop, E to boost";
+                    return "Double tap A or D to roll, W to loop, E to boost";
                 case VehicleType.Tank:
-                    return TouchControls.ShouldShow
-                        ? "Tap Fire to shoot. Inner ring shows reload"
-                        : "Space fires the main gun. Inner ring shows reload";
+                    return "Space fires the main gun. Inner ring shows reload";
                 default:
-                    return TouchControls.ShouldShow
-                        ? "Stunts fill the ring. Double tap Gas to boost"
-                        : "Stunts fill boost. Press E or double tap W";
+                    return "Stunts fill boost. Press E or double tap W";
             }
         }
 
@@ -817,8 +875,7 @@ namespace CartoonRacer
 
             _ui.SetTrack(null);
             _ui.ShowHud();
-            _ui.SetFlightMode(vehicle == VehicleType.Plane);
-            _ui.SetTankMode(vehicle == VehicleType.Tank);
+            _ui.SetVehicle(vehicle);
             _ui.SetHint("Grab a weapon box. Last one standing wins");
             _ui.SetLiveLevelGoals(CurrentLevel, true);
             ShowPreRaceInfo();
@@ -950,7 +1007,7 @@ namespace CartoonRacer
             _race.OnCountdownTick += value => _ui.PlayCountdown(value);
             _race.OnOutOfBounds += racer =>
             {
-                if (racer.IsPlayer) _ui.Toast("Return to the track!", UiKit.Red, 2f);
+                if (racer.IsPlayer) _ui.Toast("Return to the track!", ControlArt.Red, 2f);
             };
             _race.OnRaceStarted += () =>
             {
@@ -962,7 +1019,7 @@ namespace CartoonRacer
                 if (racer.Lap >= _race.TotalLaps && _race.TotalLaps > 1)
                     _ui.ShowFinalLapBanner();
                 else
-                    _ui.Toast("Lap " + racer.Lap + " of " + _race.TotalLaps, UiKit.Yellow);
+                    _ui.Toast("Lap " + racer.Lap + " of " + _race.TotalLaps, ControlArt.Amber);
                 AudioManager.Play(SfxId.Lap);
             };
             _race.OnRacerFinished += racer =>
@@ -1375,7 +1432,7 @@ namespace CartoonRacer
             backPressed = UnityEngine.Input.GetKeyDown(KeyCode.Escape);
 #endif
 
-            if (restartPressed && Screen != GameScreen.MainMenu && CanRestartCurrentRace)
+            if (restartPressed && !ControlsPage.IsOpen && Screen != GameScreen.MainMenu && CanRestartCurrentRace)
             {
                 RestartRace();
                 return;
@@ -1383,6 +1440,11 @@ namespace CartoonRacer
 
             if (backPressed)
             {
+                if (ControlsPage.IsOpen)
+                {
+                    ControlsPage.CloseTop();
+                    return;
+                }
                 if (Screen == GameScreen.MainMenu)
                 {
                     if (_ui != null) _ui.HandleBack();

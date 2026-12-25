@@ -74,17 +74,29 @@ namespace CartoonRacer
     }
 
     /// <summary>
-    /// On-screen driving controls for phones and tablets at the 1280 x 720 (Expand) canvas scale:
-    /// steering arrows under the left thumb (leaving room for the 132-unit speed dial to their right
-    /// and keeping the middle third of the lower half completely empty), gas/brake/drift under the
-    /// right thumb, and the boost ring around Gas (or Slow in flight).
+    /// Thin game-facing facade for the on-screen touch controls. Owns a <see cref="ControlPanel"/>
+    /// child named <c>"TouchControls"</c>, translates thumb input into <see cref="DriverIntent"/>
+    /// through <see cref="ControlMap"/>, and feeds meters and vehicle attitude back to the UI.
     /// </summary>
     public class TouchControls : MonoBehaviour
     {
-        public static TouchControls Instance { get; private set; }
+        public static TouchControls Instance;
 
-        /// <summary>Shown automatically on mobile; can be forced on for testing in the editor.</summary>
-        public static bool ForceShow = false;
+        /// <summary>Shown automatically on mobile; can be forced on with <c>-touchui</c>.</summary>
+        public static bool ForceShow;
+
+        /// <summary>Fired after the HUD item slot is re-placed following a panel layout change.</summary>
+        public System.Action ItemPlaced;
+
+        const float PlaneRollStickThreshold = 0.4f;
+        const float PlaneHorizonMaxPitchDeg = 28f;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            Instance = null;
+            ForceShow = false;
+        }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void ApplyCommandLineSwitch()
@@ -103,472 +115,375 @@ namespace CartoonRacer
 
         public static bool ShouldShow
         {
-            get { return Application.isMobilePlatform || ForceShow; }
+            get
+            {
+                return (Application.isMobilePlatform || ForceShow)
+                    && ControlDevices.Last != ControlDevice.Controller;
+            }
         }
 
-        public const float DoubleTapWindow = 0.28f;
+        public bool Visible
+        {
+            get { return _panel != null && _panel.gameObject.activeInHierarchy; }
+        }
 
-        static readonly Color BoostFlameA = new Color(1f, 0.54f, 0.14f, 1f);
+        public VehicleType Vehicle
+        {
+            get { return _vehicle; }
+        }
 
-        HoldButton _left, _right, _gas, _brake, _drift;
-        Text _gasCaption, _brakeCaption, _driftCaption;
-        Image _brakeIcon, _driftIcon;
+        ControlPanel _panel;
+        VehicleType _vehicle = VehicleType.Car;
+
         bool _powerQueued;
         bool _boostQueued;
-        bool _loopQueued;
-        bool _rollLeftQueued;
-        bool _rollRightQueued;
-        float _lastGasTap = -10f;
-        float _lastDriftTap = -10f;
-        float _lastLeftTap = -10f;
-        float _lastRightTap = -10f;
+        bool _stuntQueued;
+        bool _reversing;
+        bool _tiltActive;
 
-        RectTransform _root;
-        RectTransform _boostRingRoot;
-        Image _boostRingFill;
-        RectTransform _boostReadyBadge;
-        bool _lastRingShown;
-        bool _lastBadgeShown;
-
-        bool _flying;
-        bool _tank;
-
-        /// <summary>Tanks trade the drift pedal for the gun trigger.</summary>
-        public void SetTankMode(bool tank)
-        {
-            _tank = tank;
-            RefreshPedals();
-        }
-
-        /// <summary>Plane levels repurpose the pedals: Gas/Brake become Up/Down (auto-cruise).</summary>
-        public void SetFlightMode(bool flying)
-        {
-            _flying = flying;
-            RefreshPedals();
-        }
-
-        void RefreshPedals()
-        {
-            if (_gasCaption != null) _gasCaption.text = _flying ? "Up" : "Gas";
-            if (_brakeCaption != null) _brakeCaption.text = _flying ? "Down" : "Brake";
-            if (_brakeIcon != null) _brakeIcon.sprite = _flying ? UiIcons.Down() : UiIcons.Brake();
-
-            string third = _tank ? "Fire" : _flying ? "Slow" : "Drift";
-            if (_driftCaption != null) _driftCaption.text = third;
-            if (_driftIcon != null)
-                _driftIcon.sprite = _tank ? UiIcons.Cannon()
-                                  : _flying ? UiIcons.Brake()
-                                  : UiIcons.Drift();
-
-            ResetDoubleTaps();
-            RefreshBoostRingLayout();
-        }
-
-        void RefreshBoostRingLayout()
-        {
-            if (_boostRingRoot == null) return;
-
-            if (_tank)
-            {
-                _boostRingRoot.gameObject.SetActive(false);
-                _lastRingShown = false;
-                if (_boostReadyBadge != null)
-                {
-                    _boostReadyBadge.gameObject.SetActive(false);
-                    _lastBadgeShown = false;
-                }
-                return;
-            }
-
-            // On plane levels boost lives on Slow; everywhere else it wraps Gas.
-            Vector2 center = _flying ? new Vector2(-114f, 280f) : new Vector2(-114f, 118f);
-            float ringSize = _flying ? 168f : 188f;
-            float badgeY = _flying ? 358f : 208f;
-
-            _boostRingRoot.anchoredPosition = center;
-            _boostRingRoot.sizeDelta = new Vector2(ringSize, ringSize);
-            if (_boostReadyBadge != null)
-                _boostReadyBadge.anchoredPosition = new Vector2(center.x, badgeY);
-
-            _boostRingRoot.gameObject.SetActive(true);
-            _lastRingShown = true;
-        }
-
-        public bool Visible { get { return _root != null && _root.gameObject.activeInHierarchy; } }
-
-        public float Steer
-        {
-            get
-            {
-                if (!Visible) return 0f;
-                float s = 0f;
-                if (_left != null && _left.Held) s -= 1f;
-                if (_right != null && _right.Held) s += 1f;
-                return s;
-            }
-        }
-
-        public float Throttle
-        {
-            get
-            {
-                if (!Visible) return 0f;
-                float t = 0f;
-                if (_gas != null && _gas.Held) t += 1f;
-                if (_brake != null && _brake.Held) t -= 1f;
-                return t;
-            }
-        }
-
-        public bool Drift { get { return Visible && _drift != null && _drift.Held; } }
-
-        /// <summary>One-shot: true once per queued power tap.</summary>
-        public bool ConsumePowerPress()
-        {
-            if (!_powerQueued) return false;
-            _powerQueued = false;
-            return true;
-        }
-
-        public void QueuePowerPress()
-        {
-            _powerQueued = true;
-        }
-
-        /// <summary>One-shot: true once per double-tap boost request.</summary>
-        public bool ConsumeBoostPress()
-        {
-            if (!_boostQueued) return false;
-            _boostQueued = false;
-            return true;
-        }
-
-        /// <summary>One-shot: true once per plane UP double-tap loop request.</summary>
-        public bool ConsumeLoopPress()
-        {
-            if (!_loopQueued) return false;
-            _loopQueued = false;
-            return true;
-        }
-
-        /// <summary>One-shot: true once per plane left-arrow double-tap roll request.</summary>
-        public bool ConsumeRollLeftPress()
-        {
-            if (!_rollLeftQueued) return false;
-            _rollLeftQueued = false;
-            return true;
-        }
-
-        /// <summary>One-shot: true once per plane right-arrow double-tap roll request.</summary>
-        public bool ConsumeRollRightPress()
-        {
-            if (!_rollRightQueued) return false;
-            _rollRightQueued = false;
-            return true;
-        }
-
-        public void ResetDoubleTaps()
-        {
-            _boostQueued = false;
-            _loopQueued = false;
-            _rollLeftQueued = false;
-            _rollRightQueued = false;
-            _lastGasTap = -10f;
-            _lastDriftTap = -10f;
-            _lastLeftTap = -10f;
-            _lastRightTap = -10f;
-        }
-
-        /// <summary>Updates the radial boost ring around Gas (or Slow on plane levels). Zero allocations.</summary>
-        public void SetBoostMeter(float fill01, bool ready, bool boosting)
-        {
-            if (_boostRingRoot == null) return;
-
-            if (_tank)
-            {
-                if (_lastRingShown)
-                {
-                    _boostRingRoot.gameObject.SetActive(false);
-                    _lastRingShown = false;
-                }
-                if (_boostReadyBadge != null && _lastBadgeShown)
-                {
-                    _boostReadyBadge.gameObject.SetActive(false);
-                    _lastBadgeShown = false;
-                }
-                return;
-            }
-
-            if (!_lastRingShown)
-            {
-                _boostRingRoot.gameObject.SetActive(true);
-                _lastRingShown = true;
-            }
-
-            float shownFill = boosting ? 1f : Mathf.Clamp01(fill01);
-            if (_boostRingFill != null) _boostRingFill.fillAmount = shownFill;
-
-            float wave = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * (boosting ? 11f : 7f));
-            if (boosting)
-            {
-                if (_boostRingFill != null)
-                    _boostRingFill.color = Color.Lerp(BoostFlameA, UiKit.Yellow, wave);
-                float scale = 1f + 0.035f * wave;
-                _boostRingRoot.localScale = new Vector3(scale, scale, 1f);
-            }
-            else if (ready)
-            {
-                if (_boostRingFill != null)
-                    _boostRingFill.color = Color.Lerp(UiKit.Sky, UiKit.Yellow, 0.45f + 0.55f * wave);
-                float scale = 1f + 0.03f * wave;
-                _boostRingRoot.localScale = new Vector3(scale, scale, 1f);
-            }
-            else
-            {
-                if (_boostRingFill != null) _boostRingFill.color = UiKit.Sky;
-                _boostRingRoot.localScale = Vector3.one;
-            }
-
-            bool showBadge = ready;
-            if (_boostReadyBadge != null)
-            {
-                if (showBadge != _lastBadgeShown)
-                {
-                    _boostReadyBadge.gameObject.SetActive(showBadge);
-                    _lastBadgeShown = showBadge;
-                }
-                if (showBadge)
-                {
-                    float bScale = Mathf.Lerp(1.00f, 1.10f, wave);
-                    _boostReadyBadge.localScale = new Vector3(bScale, bScale, 1f);
-                }
-            }
-        }
+        // Cached HUD item slot refs so settings/screen changes re-place them automatically.
+        RectTransform _hudItemSlot;
+        RectTransform _hudNextItemSlot;
 
         void Awake()
         {
             Instance = this;
         }
 
+        void OnEnable()
+        {
+            ControlSettings.Changed += HandleSettingsChanged;
+            SyncTiltActive();
+        }
+
+        void OnDisable()
+        {
+            ControlSettings.Changed -= HandleSettingsChanged;
+            ReleaseAll();
+            SetTilt(false);
+        }
+
         void OnDestroy()
         {
+            ControlSettings.Changed -= HandleSettingsChanged;
+            if (_panel != null)
+            {
+                _panel.OnBoostPressed -= HandleBoostPressed;
+                _panel.OnItemPressed -= QueuePowerPress;
+                _panel.OnStuntPressed -= HandleStuntPressed;
+                _panel.OnLayoutChanged -= HandlePanelLayoutChanged;
+            }
+            SetTilt(false);
             if (Instance == this) Instance = null;
+        }
+
+        void OnApplicationFocus(bool hasFocus)
+        {
+            if (!hasFocus)
+            {
+                ReleaseAll();
+                SetTilt(false);
+            }
+            else
+            {
+                SyncTiltActive();
+            }
+        }
+
+        void OnApplicationPause(bool pauseStatus)
+        {
+            if (pauseStatus)
+            {
+                ReleaseAll();
+                SetTilt(false);
+            }
+            else
+            {
+                SyncTiltActive();
+            }
+        }
+
+        void Update()
+        {
+            // Poll devices every frame so a touch brings screen controls back after controller use.
+            ControlDevices.Poll();
+            SyncTiltActive();
+        }
+
+        /// <summary>Builds a child named exactly <c>"TouchControls"</c> inside <paramref name="hudPanel"/>.</summary>
+        public void BuildUI(RectTransform hudPanel)
+        {
+            if (hudPanel == null) return;
+
+            if (_panel != null)
+            {
+                _panel.OnBoostPressed -= HandleBoostPressed;
+                _panel.OnItemPressed -= QueuePowerPress;
+                _panel.OnStuntPressed -= HandleStuntPressed;
+                _panel.OnLayoutChanged -= HandlePanelLayoutChanged;
+            }
+
+            _panel = ControlPanel.Create(hudPanel, "TouchControls", false);
+            _panel.OnBoostPressed += HandleBoostPressed;
+            _panel.OnItemPressed += QueuePowerPress;
+            _panel.OnStuntPressed += HandleStuntPressed;
+            _panel.OnLayoutChanged += HandlePanelLayoutChanged;
+            _panel.SetVehicle(_vehicle);
+            _panel.gameObject.SetActive(ShouldShow);
+
+            SyncTiltActive();
+        }
+
+        public void SetVehicle(VehicleType vehicle)
+        {
+            _vehicle = vehicle;
+            _reversing = false;
+            if (_panel != null)
+                _panel.SetVehicle(vehicle);
+            SyncTiltActive();
         }
 
         public void SetVisible(bool visible)
         {
-            if (_root != null) _root.gameObject.SetActive(visible);
-            if (!visible) ResetDoubleTaps();
+            if (!visible)
+                ReleaseAll();
+
+            if (_panel != null)
+                _panel.gameObject.SetActive(visible);
+
+            SyncTiltActive();
         }
 
-        /// <summary>Builds the control overlay inside the given HUD panel (1280 x 720 Expand).</summary>
-        public void BuildUI(RectTransform hudPanel)
+        void QueuePowerPress()
         {
-            _root = UIFactory.Rect("TouchControls", hudPanel, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-
-            Color steerFill = new Color(UiKit.White.r, UiKit.White.g, UiKit.White.b, 0.88f);
-            Color gasFill = new Color(UiKit.Green.r, UiKit.Green.g, UiKit.Green.b, 0.90f);
-            Color brakeFill = new Color(UiKit.Red.r, UiKit.Red.g, UiKit.Red.b, 0.90f);
-            Color driftFill = new Color(UiKit.Sky.r, UiKit.Sky.g, UiKit.Sky.b, 0.90f);
-
-            // Radial boost ring sits behind the right-hand pedals so it frames Gas (or Slow in flight).
-            BuildBoostRing();
-
-            // Left thumb: steering arrows (x: 20..270, leaving room for the 132-unit dial at 286..418).
-            Text unusedCap;
-            Image unusedIcon;
-            _left = MakeButton("SteerLeft", new Vector2(0f, 0f), new Vector2(79f, 79f), new Vector2(118f, 118f),
-                steerFill, UiKit.Ink, "<", null, out unusedCap, out unusedIcon);
-            _right = MakeButton("SteerRight", new Vector2(0f, 0f), new Vector2(211f, 79f), new Vector2(118f, 118f),
-                steerFill, UiKit.Ink, ">", null, out unusedCap, out unusedIcon);
-
-            // Right thumb: Gas outside, Brake inboard, Drift above Gas (all x >= -320 from right).
-            _gas = MakeButton("Gas", new Vector2(1f, 0f), new Vector2(-114f, 118f), new Vector2(136f, 136f),
-                gasFill, UiKit.Ink, "Gas", UiIcons.Gas(), out _gasCaption, out unusedIcon);
-            _brake = MakeButton("Brake", new Vector2(1f, 0f), new Vector2(-264f, 100f), new Vector2(112f, 106f),
-                brakeFill, UiKit.White, "Brake", UiIcons.Brake(), out _brakeCaption, out _brakeIcon);
-            _drift = MakeButton("Drift", new Vector2(1f, 0f), new Vector2(-114f, 280f), new Vector2(120f, 100f),
-                driftFill, UiKit.Ink, "Drift", UiIcons.Drift(), out _driftCaption, out _driftIcon);
-
-            BuildBoostReadyBadge();
-
-            _gas.OnPressed = HandleGasPressed;
-            _drift.OnPressed = HandleDriftPressed;
-            _left.OnPressed = HandleLeftPressed;
-            _right.OnPressed = HandleRightPressed;
-
-            RefreshBoostRingLayout();
-            _root.gameObject.SetActive(ShouldShow);
+            _powerQueued = true;
         }
 
-        void BuildBoostRing()
+        /// <summary>0 = Item button at rest, 1 = pressed; the HUD presses its item slot down with it.</summary>
+        public float ItemPress { get { return _panel != null ? _panel.ItemPress : 0f; } }
+
+        /// <summary>False while a card lies on top (pause): the driving controls take no touches then.</summary>
+        public void SetTouchable(bool on)
         {
-            _boostRingRoot = UIFactory.Rect("BoostRing", _root, new Vector2(1f, 0f), new Vector2(1f, 0f),
-                Vector2.zero, Vector2.zero);
-            _boostRingRoot.pivot = new Vector2(0.5f, 0.5f);
-            _boostRingRoot.anchoredPosition = new Vector2(-114f, 118f);
-            _boostRingRoot.sizeDelta = new Vector2(188f, 188f);
-
-            var trackRt = UIFactory.Rect("Track", _boostRingRoot, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            var trackImg = trackRt.gameObject.AddComponent<Image>();
-            trackImg.sprite = UiSprites.ArcRingThick();
-            trackImg.color = UiKit.Ink;
-            trackImg.raycastTarget = false;
-
-            var fillRt = UIFactory.Rect("Fill", _boostRingRoot, Vector2.zero, Vector2.one,
-                new Vector2(3f, 3f), new Vector2(-3f, -3f));
-            _boostRingFill = fillRt.gameObject.AddComponent<Image>();
-            _boostRingFill.sprite = UiSprites.ArcRingThick();
-            _boostRingFill.color = UiKit.Sky;
-            _boostRingFill.type = Image.Type.Filled;
-            _boostRingFill.fillMethod = Image.FillMethod.Radial360;
-            _boostRingFill.fillOrigin = (int)Image.Origin360.Top;
-            _boostRingFill.fillClockwise = true;
-            _boostRingFill.fillAmount = 0f;
-            _boostRingFill.raycastTarget = false;
+            if (_panel != null) _panel.SetTouchable(on);
         }
 
-        void BuildBoostReadyBadge()
+        public void SetBoostMeter(float fill01, bool ready, bool boosting)
         {
-            _boostReadyBadge = UIFactory.Rect("BoostReadyBadge", _root, new Vector2(1f, 0f), new Vector2(1f, 0f),
-                Vector2.zero, Vector2.zero);
-            _boostReadyBadge.pivot = new Vector2(0.5f, 0.5f);
-            _boostReadyBadge.anchoredPosition = new Vector2(-114f, 208f);
-            _boostReadyBadge.sizeDelta = new Vector2(58f, 30f);
-
-            UiKit.Plate(_boostReadyBadge, UiKit.Yellow, 14f, true);
-            UiKit.Label("Text", _boostReadyBadge, "x2", 18, UiKit.Ink, TextAnchor.MiddleCenter);
-
-            _boostReadyBadge.gameObject.SetActive(false);
-            _lastBadgeShown = false;
+            if (_panel != null)
+                _panel.SetBoostMeter(fill01, ready, boosting);
         }
 
-        void HandleGasPressed()
+        public void SetReload(float fraction01, bool ready)
         {
-            float now = Time.unscaledTime;
-            if (now - _lastGasTap <= DoubleTapWindow)
+            if (_panel != null)
+                _panel.SetReload(fraction01, ready);
+        }
+
+        public void PlaceItemSlot(RectTransform slot, RectTransform nextSlot)
+        {
+            _hudItemSlot = slot;
+            _hudNextItemSlot = nextSlot;
+            if (_panel != null)
+                _panel.PlaceItemSlot(slot, nextSlot);
+        }
+
+        public void ReleaseAll()
+        {
+            _powerQueued = false;
+            _boostQueued = false;
+            _stuntQueued = false;
+            _reversing = false;
+            if (_panel != null)
+                _panel.ReleaseAll();
+        }
+
+        /// <summary>
+        /// Adds what the thumbs want into <paramref name="intent"/>, clears one-press buttons,
+        /// and updates the plane horizon and drift glow visuals from <paramref name="car"/>.
+        /// </summary>
+        public void Read(CarController car, ref DriverIntent intent)
+        {
+            bool power = _powerQueued;
+            bool boost = _boostQueued;
+            bool stunt = _stuntQueued;
+            _powerQueued = false;
+            _boostQueued = false;
+            _stuntQueued = false;
+
+            if (!Visible || _panel == null)
+                return;
+
+            VehicleType veh = car != null ? car.Vehicle : _vehicle;
+            bool isPlane = veh == VehicleType.Plane;
+            bool isTank = veh == VehicleType.Tank;
+            bool isBike = veh == VehicleType.Bike;
+            bool isBoat = veh == VehicleType.Boat || veh == VehicleType.Speedboat;
+
+            ControlScheme scheme = ControlSettings.Scheme;
+            bool useTilt = scheme == ControlScheme.Tilt && TiltSteer.Available && !isPlane && !isTank;
+            bool useButtons = scheme == ControlScheme.Buttons;
+            bool useStick = !useTilt && !useButtons;
+
+            SetTilt(useTilt);
+
+            float tSteer = 0f;
+            float tThrottle = 0f;
+            float tLean = 0f;
+            bool tUseLean = false;
+            bool tHandbrake = false;
+            bool tFire = false;
+            bool tHasAim = false;
+            float tAimAngle = 0f;
+            bool tLoop = false;
+            bool tRollLeft = false;
+            bool tRollRight = false;
+
+            if (isTank)
             {
-                _lastGasTap = -10f;
-                if (_flying) _loopQueued = true;
-                else if (!_tank) _boostQueued = true;
+                Vector2 stickVec = useButtons ? _panel.ArrowValue : _panel.StickValue;
+                if (stickVec.sqrMagnitude > 1f) stickVec.Normalize();
+                float fwdSpeed = car != null ? car.ForwardSpeed : 0f;
+                ControlMap.Tank(stickVec, fwdSpeed, ref _reversing, out tThrottle, out tSteer);
+                tFire = _panel.ConsumeFireInput(out tHasAim, out tAimAngle);
+            }
+            else if (isPlane)
+            {
+                Vector2 stickVec = useButtons ? _panel.ArrowValue : _panel.StickValue;
+                tSteer = ControlMap.Steer(stickVec.x);
+                tThrottle = ControlMap.Climb(stickVec.y);
+                tHandbrake = _panel.BrakeHeld;
+
+                if (stunt)
+                {
+                    if (stickVec.x < -PlaneRollStickThreshold) tRollLeft = true;
+                    else if (stickVec.x > PlaneRollStickThreshold) tRollRight = true;
+                    else tLoop = true;
+                }
             }
             else
             {
-                _lastGasTap = now;
-            }
-        }
+                if (useTilt)
+                    tSteer = TiltSteer.Read();
+                else if (useButtons)
+                    tSteer = ControlMap.Steer(_panel.ArrowValue.x);
+                else
+                    tSteer = ControlMap.Steer(_panel.StickValue.x);
 
-        void HandleDriftPressed()
-        {
-            if (!_flying) return;
-            float now = Time.unscaledTime;
-            if (now - _lastDriftTap <= DoubleTapWindow)
+                if (useStick && (isBike || isBoat))
+                {
+                    tLean = ControlMap.Lean(_panel.StickValue.y);
+                    tUseLean = true;
+                }
+
+                bool autoGas = ControlSettings.AutoGas;
+                bool gasHeld = !autoGas && _panel.GasHeld;
+                bool brakeHeld = _panel.BrakeHeld;
+                tThrottle = ControlMap.Pedals(autoGas, gasHeld, brakeHeld);
+                tHandbrake = _panel.DriftHeld;
+            }
+
+            // Merge touch intent with keyboard/controller intent per section 4 rules.
+            if (Mathf.Abs(tSteer) > Mathf.Abs(intent.Steer))
+                intent.Steer = tSteer;
+
+            if (tUseLean)
             {
-                _lastDriftTap = -10f;
-                _boostQueued = true;
+                intent.UseLean = true;
+                if (Mathf.Abs(tLean) > Mathf.Abs(intent.Lean))
+                    intent.Lean = tLean;
+            }
+
+            if (isPlane)
+            {
+                if (Mathf.Abs(tThrottle) > Mathf.Abs(intent.Throttle))
+                    intent.Throttle = tThrottle;
             }
             else
             {
-                _lastDriftTap = now;
+                if (tThrottle < -0.05f || intent.Throttle < -0.05f)
+                    intent.Throttle = Mathf.Min(intent.Throttle, tThrottle);
+                else
+                    intent.Throttle = Mathf.Max(intent.Throttle, tThrottle);
+            }
+
+            intent.Handbrake |= tHandbrake;
+            intent.Fire |= tFire;
+            intent.UsePower |= power;
+            intent.Boost |= !isTank && boost;
+            intent.Loop |= tLoop;
+            intent.RollLeft |= tRollLeft;
+            intent.RollRight |= tRollRight;
+
+            if (tHasAim)
+            {
+                intent.HasAim = true;
+                intent.AimAngle = tAimAngle;
+            }
+
+            // Feed live vehicle visuals back into the stick and drift button.
+            if (car != null)
+            {
+                if (isPlane)
+                {
+                    float climbNorm = Mathf.Clamp(car.PitchDeg / PlaneHorizonMaxPitchDeg, -1f, 1f);
+                    _panel.SetHorizon(car.LeanDeg, climbNorm);
+                }
+                _panel.SetDriftGlow(car.IsDrifting);
             }
         }
 
-        void HandleLeftPressed()
+        /// <summary>Test hook: screen position where a finger must be for <paramref name="value"/> from rest.</summary>
+        public Vector2 StickScreenPosition(Vector2 value)
         {
-            if (!_flying) return;
-            float now = Time.unscaledTime;
-            if (now - _lastLeftTap <= DoubleTapWindow)
+            return _panel != null ? _panel.StickScreenPosition(value) : Vector2.zero;
+        }
+
+        /// <summary>Test hook: screen centre of the named button or control piece.</summary>
+        public Vector2 ButtonScreenPosition(string id)
+        {
+            return _panel != null ? _panel.ButtonScreenPosition(id) : Vector2.zero;
+        }
+
+        void HandleBoostPressed()
+        {
+            _boostQueued = true;
+        }
+
+        void HandleStuntPressed()
+        {
+            _stuntQueued = true;
+        }
+
+        void HandleSettingsChanged()
+        {
+            SyncTiltActive();
+        }
+
+        void HandlePanelLayoutChanged()
+        {
+            if (_hudItemSlot != null && _panel != null)
             {
-                _lastLeftTap = -10f;
-                _rollLeftQueued = true;
-            }
-            else
-            {
-                _lastLeftTap = now;
+                _panel.PlaceItemSlot(_hudItemSlot, _hudNextItemSlot);
+                if (ItemPlaced != null) ItemPlaced();
             }
         }
 
-        void HandleRightPressed()
+        void SyncTiltActive()
         {
-            if (!_flying) return;
-            float now = Time.unscaledTime;
-            if (now - _lastRightTap <= DoubleTapWindow)
-            {
-                _lastRightTap = -10f;
-                _rollRightQueued = true;
-            }
-            else
-            {
-                _lastRightTap = now;
-            }
+            bool need = Visible
+                && ControlSettings.Scheme == ControlScheme.Tilt
+                && TiltSteer.Available
+                && _vehicle != VehicleType.Plane
+                && _vehicle != VehicleType.Tank;
+            SetTilt(need);
         }
 
-        HoldButton MakeButton(string name, Vector2 anchor, Vector2 pos, Vector2 size,
-                              Color fillColor, Color fgColor, string caption, Sprite icon,
-                              out Text captionLabel, out Image iconImage)
+        void SetTilt(bool on)
         {
-            var rt = UIFactory.Rect(name, _root, anchor, anchor, Vector2.zero, Vector2.zero);
-            rt.pivot = new Vector2(0.5f, 0.5f);
-            rt.sizeDelta = size;
-            rt.anchoredPosition = pos;
-
-            // Transparent root hit area so pressing the face down never shifts the hit target.
-            var hitImg = rt.gameObject.AddComponent<Image>();
-            hitImg.color = new Color(1f, 1f, 1f, 0f);
-            hitImg.raycastTarget = true;
-
-            // Hard 6-unit ink shadow below.
-            var shadowRt = UIFactory.Rect("Shadow", rt, Vector2.zero, Vector2.one,
-                new Vector2(0f, -6f), new Vector2(0f, -6f));
-            var shadowImg = shadowRt.gameObject.AddComponent<Image>();
-            shadowImg.sprite = UiSprites.HudPlateFill();
-            shadowImg.type = Image.Type.Sliced;
-            shadowImg.color = UiKit.Ink;
-            shadowImg.raycastTarget = false;
-
-            // Movable button face with flat fill and crisp 4-unit ink outline.
-            var faceRt = UIFactory.Rect("Face", rt, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            var fillImg = faceRt.gameObject.AddComponent<Image>();
-            fillImg.sprite = UiSprites.HudPlateFill();
-            fillImg.type = Image.Type.Sliced;
-            fillImg.color = fillColor;
-            fillImg.raycastTarget = false;
-
-            var rimRt = UIFactory.Rect("Rim", faceRt, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            var rimImg = rimRt.gameObject.AddComponent<Image>();
-            rimImg.sprite = UiSprites.HudPlateRim();
-            rimImg.type = Image.Type.Sliced;
-            rimImg.color = UiKit.Ink;
-            rimImg.raycastTarget = false;
-
-            if (icon != null)
-            {
-                var iconRt = UIFactory.Rect("Icon", faceRt, new Vector2(0.5f, 0.62f), new Vector2(0.5f, 0.62f),
-                    Vector2.zero, Vector2.zero);
-                float iconDim = Mathf.Min(size.x, size.y) * 0.44f;
-                iconRt.sizeDelta = new Vector2(iconDim, iconDim);
-                iconImage = iconRt.gameObject.AddComponent<Image>();
-                iconImage.sprite = icon;
-                iconImage.color = fgColor;
-                iconImage.preserveAspect = true;
-                iconImage.raycastTarget = false;
-
-                var capRt = UIFactory.Rect("Caption", faceRt, new Vector2(0.04f, 0.06f), new Vector2(0.96f, 0.36f),
-                    Vector2.zero, Vector2.zero);
-                captionLabel = UiKit.Label("Text", capRt, caption, 20, fgColor, TextAnchor.MiddleCenter);
-            }
-            else
-            {
-                iconImage = null;
-                captionLabel = UiKit.Label("Text", faceRt, caption, caption.Length <= 1 ? 62 : 28,
-                    fgColor, TextAnchor.MiddleCenter);
-            }
-
-            var hold = rt.gameObject.AddComponent<HoldButton>();
-            hold.PressFace = faceRt;
-            hold.FaceImage = fillImg;
-            hold.CacheVisuals();
-            return hold;
+            if (_tiltActive == on) return;
+            _tiltActive = on;
+            TiltSteer.SetActive(on);
         }
     }
 }

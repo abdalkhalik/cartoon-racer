@@ -155,9 +155,9 @@ namespace CartoonRacer
         // Cached HUD references
         Canvas _gameCanvas;
         Transform _hudPanel;
-        Transform _restartBtn;
         Transform _hintPlate;
         Transform _powerKeyHint;
+        Transform _actionKeyHint;
         HudMinimap _minimap;
 
         static readonly float[] PackLongitudinalOffsets = { 11.5f, 7.0f, -7.5f, -12.0f };
@@ -1463,9 +1463,9 @@ namespace CartoonRacer
                 _hudPanel = canvasGo.Find("SafeRoot/HUD");
                 if (_hudPanel != null)
                 {
-                    _restartBtn = _hudPanel.Find("RestartBtn");
                     _hintPlate = _hudPanel.Find("HintPlate");
                     _powerKeyHint = _hudPanel.Find("PowerSlot/KeyHint");
+                    _actionKeyHint = _hudPanel.Find("DesktopActionSign/KeyHint");
                 }
             }
             _minimap = ui.GetComponent<HudMinimap>();
@@ -1492,16 +1492,16 @@ namespace CartoonRacer
                     Transform tc = _hudPanel.Find("TouchControls");
                     if (tc != null) tc.gameObject.SetActive(false);
                 }
-                if (_restartBtn != null) _restartBtn.gameObject.SetActive(false);
                 if (_hintPlate != null) _hintPlate.gameObject.SetActive(false);
                 if (_powerKeyHint != null) _powerKeyHint.gameObject.SetActive(false);
+                if (_actionKeyHint != null) _actionKeyHint.gameObject.SetActive(false);
                 if (_minimap != null) _minimap.SetVisible(true);
             }
             else // Full
             {
                 if (TouchControls.Instance != null) TouchControls.Instance.SetVisible(TouchControls.ShouldShow);
-                if (_restartBtn != null) _restartBtn.gameObject.SetActive(true);
                 if (_powerKeyHint != null) _powerKeyHint.gameObject.SetActive(!TouchControls.ShouldShow);
+                if (_actionKeyHint != null) _actionKeyHint.gameObject.SetActive(!TouchControls.ShouldShow);
                 if (_minimap != null) _minimap.SetVisible(true);
             }
 

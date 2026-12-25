@@ -143,6 +143,26 @@ namespace CartoonRacer
         const float BikeTumbleGhostSeconds = 2.0f;           // s: post-recovery ghost protection duration
         const float BikeRivalTumbleCooldown = 20.0f;         // s: minimum interval between tumbles for AI rivals
 
+        // ---- Stick wheelie ride & height hold constants (player UseLean only) -------------
+        const float BikeWheelieRideStartDeg = 1.5f;          // deg: pitch where rear-tyre wheelie support begins blending in
+        const float BikeWheelieRideFullDeg = 5.0f;           // deg: pitch where rear-tyre wheelie support replaces ray springs
+        const float BikeRearTyreRadius = 0.62f;              // m: rear tyre radius for wheelie road-contact geometry
+        const float BikeRearAxleOffsetZ = 1.18f;             // m: rear axle distance behind bike origin
+        const float BikeWheelieRideContactBias = 0.03f;      // m: slight tyre squash keeping rear contact patch planted
+        const float BikeWheelieRideSpring = 300f;            // 1/s^2: vertical position spring holding rear tyre on the road
+        const float BikeWheelieRideDamper = 26f;             // 1/s: vertical velocity damping on wheelie rear-tyre support
+        const float BikeWheelieRideMaxAccel = 70f;           // m/s^2: clamp on wheelie rear-tyre vertical acceleration
+        const float BikeLeanPushPitchAccel = 300f;           // deg/s^2: nose-down weight added when pushing stick forward
+        const float BikeLeanPushSpeedRef = 5f;               // m/s: speed where forward stick lean reaches full authority
+        const float BikeLeanHoldMaxNoAssistDeg = 34f;        // deg: target wheelie angle at assist 0 when pulling full back
+        const float BikeLeanHoldMaxFullAssistDeg = 18f;      // deg: target wheelie angle at assist 1 when pulling full back
+        const float BikeLeanHoldTopSpeedScale = 0.85f;       // unitless: gentle wheelie angle taper at top speed
+        const float BikeLeanHoldMinSpeed = 1.5f;             // m/s: minimum speed before stick pull lifts the front wheel
+        const float BikeLeanHoldSpeedSpan = 6f;              // m/s: speed span over which stick wheelie height ramps in
+        const float BikeLeanHoldSpring = 36f;                // 1/s^2: pitch-angle spring holding rider-selected wheelie height
+        const float BikeLeanHoldDamper = 11f;                // 1/s: pitch-rate damping for smooth wheelie rise and hold
+        const float BikeLeanHoldBlendSpan = 0.15f;           // unitless: stick pull span blending from natural pitch to height hold
+
         /// <summary>Visual handlebar steering angle in degrees (right positive), including counter-steer and opposite lock.</summary>
         public float BarAngleDeg { get; private set; }
 
@@ -150,6 +170,8 @@ namespace CartoonRacer
         float _lean;
         float _leanRate;
         float _pitchRateDeg;
+        float _wheelieRide;
+        float _wheelieSupport;   // m/s^2 with which the rear tyre carried the bike in the last step of a wheelie
         float _slopePitchSmoothDeg;
         float _steerTurnSide;
         float _counterSteerTimer;
@@ -418,13 +440,16 @@ namespace CartoonRacer
             float speedFactor = Mathf.Clamp01(absFwd / Mathf.Max(1f, TopSpeed));
 
             // 2. Crest lightness and speed-scaled downforce.
-            float crestFactor = Mathf.Clamp01(totalSpringAccel / BikeCrestLoadRefAccel);
+            float carried = _wheelieRide > 0f ? totalSpringAccel + _wheelieSupport : totalSpringAccel;
+            float crestFactor = Mathf.Clamp01(carried / BikeCrestLoadRefAccel);
             if (!_wheelGrounded[0] && !_wheelGrounded[1]) crestFactor = 0f;
             float baseDownforce = DownForce * (0.55f + 0.85f * speedFactor);
             float appliedDownforce = baseDownforce * Mathf.Lerp(0.15f, 1.0f, crestFactor);
 
             if (appliedDownforce > 0.01f)
                 Body.AddForce(-instantNormal * appliedDownforce, ForceMode.Acceleration);
+
+            ApplyWheelieRide(relPitchDeg, instantNormal, appliedDownforce);
 
             // Prevent rebound bounce right after jump landing.
             if (_landingAbsorbTimer > 0f && instantNormal.y > 0.88f)
@@ -440,6 +465,7 @@ namespace CartoonRacer
 
             // Effective normal acceleration (g + downforce) couples lean to turn rate at game scale.
             float gEff = BikeGravity + baseDownforce;
+            if (_wheelieRide > 0f) totalSpringAccel = Mathf.Lerp(totalSpringAccel, gEff, _wheelieRide);
             float instLoadRatio = Mathf.Clamp(totalSpringAccel / Mathf.Max(4f, gEff), 0.35f, 1.30f);
             _smoothedLoadRatio = Mathf.Lerp(_smoothedLoadRatio, instLoadRatio, Mathf.Clamp01(BikeLoadSmoothRate * dt));
 
@@ -453,6 +479,12 @@ namespace CartoonRacer
             // 4. Lean target from steering: enough for the turn requested, limited by tyre grip.
             float leanSpeedGate = Mathf.Clamp01((planarFwd - BikeLeanSpeedGateMin) / BikeLeanSpeedGateSpan);
             float askYawRate = steer * (TurnSpeed * Mathf.Deg2Rad) * (1f - 0.32f * speedFactor);
+            float wheelieTurnScale = 1f;
+            if (IsPlayer && Input.UseLean && relPitchDeg > 6f)
+            {
+                wheelieTurnScale = Mathf.Lerp(1f, 0.62f, Mathf.InverseLerp(6f, 22f, relPitchDeg));
+                askYawRate *= wheelieTurnScale;
+            }
             float leanAskDeg = Mathf.Atan((askYawRate * Mathf.Max(planarFwd, 0f)) / Mathf.Max(4f, gEff)) * Mathf.Rad2Deg;
 
             float assistLeanFactor = Mathf.Lerp(BikeNoAssistOverleanScale, BikeFullAssistLeanMargin, assist);
@@ -584,6 +616,8 @@ namespace CartoonRacer
             float dirSign = planarFwd < -0.5f ? -1f : 1f;
             float lowAuth = Mathf.Clamp01(absFwd / BikeYawLowSpeedAuthSpan);
             float yawLow = steer * (TurnSpeed * Mathf.Deg2Rad) * lowAuth * dirSign;
+            if (IsPlayer && Input.UseLean && relPitchDeg > 6f)
+                yawLow *= wheelieTurnScale;
 
             float yawBike = (gEff * tanLean) / Mathf.Max(planarFwd, BikeYawBlendLowSpeed);
             float bikeBlend = Mathf.InverseLerp(BikeYawBlendLowSpeed, BikeYawBlendHighSpeed, planarFwd);
@@ -670,13 +704,37 @@ namespace CartoonRacer
             ApplyBikeAngularVelocity(rightFlat, yawRateRad, _pitchRateDeg);
         }
 
+        void ApplyWheelieRide(float relPitchDeg, Vector3 n, float downforce)
+        {
+            bool on = IsPlayer && Input.UseLean && _wheelGrounded[1];
+            _wheelieRide = on ? Mathf.InverseLerp(BikeWheelieRideStartDeg, BikeWheelieRideFullDeg, relPitchDeg) : 0f;
+            if (_wheelieRide <= 0f) return;
+
+            // Height of the bike's origin over the road when the rear tyre just touches it.
+            float r = relPitchDeg * Mathf.Deg2Rad;
+            float c = Mathf.Cos(r);
+            float s = Mathf.Sin(r);
+            float size = transform.localScale.y;   // the Giant power-up grows the wheels too
+            float want = (BikeRearTyreRadius * (1f - c) + BikeRearAxleOffsetZ * s - BikeWheelieRideContactBias) * size;
+            float have = Vector3.Dot(transform.position - _wheelPoint[1], n);
+            float wantRate = (BikeRearTyreRadius * s + BikeRearAxleOffsetZ * c) * size * _pitchRateDeg * Mathf.Deg2Rad;
+            float rate = Vector3.Dot(Body.GetPointVelocity(transform.position), n);
+            float a = (want - have) * BikeWheelieRideSpring
+                    + (wantRate - rate) * BikeWheelieRideDamper
+                    + BikeGravity * n.y
+                    + downforce;
+            _wheelieSupport = Mathf.Clamp(a, 0f, BikeWheelieRideMaxAccel) * _wheelieRide;
+            Body.AddForce(n * _wheelieSupport, ForceMode.Acceleration);
+        }
+
         void UpdateBikeGroundedPitch(
             float dt, float assist, float throttle, float brakeDemand,
             float speedCap, float planarFwd, float speedFactor,
             float relPitchDeg, Vector3 instantNormal)
         {
             // Keep rear collider corner clear during deep 30-38 deg wheelies so it never scrapes.
-            ApplyBikeWheelieClearance(relPitchDeg, instantNormal);
+            if (!(IsPlayer && Input.UseLean))
+                ApplyBikeWheelieClearance(relPitchDeg, instantNormal);
 
             float speedHeadroom = Mathf.Clamp01((speedCap - planarFwd) / 4.0f);
             float driveLoadFrac = throttle > 0.01f ? throttle * Mathf.Lerp(0.15f, 1.0f, speedHeadroom) : 0f;
@@ -695,6 +753,12 @@ namespace CartoonRacer
             float brakeScale = Mathf.Lerp(1.0f, 0.65f, assist) * Mathf.Clamp01(planarFwd / 6f);
             float brakeTorque = -brakeDemand * BikeBrakePitchAccel * brakeScale;
 
+            if (IsPlayer && Input.UseLean && ControlsEnabled && !Frozen && Input.Lean < 0f)
+            {
+                float pushWeight = -Mathf.Clamp(Input.Lean, -1f, 0f) * BikeLeanPushPitchAccel * Mathf.Clamp01(planarFwd / BikeLeanPushSpeedRef);
+                staticWeightTorque += pushWeight;
+            }
+
             float pitchAccel;
             if (relPitchDeg <= 0f)
             {
@@ -711,6 +775,17 @@ namespace CartoonRacer
                 float aeroDown = BikeAeroPitchStiffness * speedFactor * speedFactor * relPitchDeg;
                 float damp = -_pitchRateDeg * BikeWheeliePitchDamping;
                 pitchAccel = driveTorque - staticWeightTorque - aeroDown + brakeTorque + damp;
+            }
+
+            if (IsPlayer && Input.UseLean && ControlsEnabled && !Frozen && Input.Lean > 0f)
+            {
+                // Pulled back: the rider holds the front wheel at a height that follows the thumb.
+                float lean = Mathf.Clamp01(Input.Lean);
+                float top = Mathf.Lerp(BikeLeanHoldMaxNoAssistDeg, BikeLeanHoldMaxFullAssistDeg, assist)
+                          * Mathf.Lerp(1f, BikeLeanHoldTopSpeedScale, speedFactor);
+                float want = lean * top * Mathf.Clamp01((planarFwd - BikeLeanHoldMinSpeed) / BikeLeanHoldSpeedSpan);
+                float hold = (want - relPitchDeg) * BikeLeanHoldSpring - _pitchRateDeg * BikeLeanHoldDamper;
+                pitchAccel = Mathf.Lerp(pitchAccel, hold, Mathf.Clamp01(lean / BikeLeanHoldBlendSpan));
             }
 
             // Assist-scaled wheelie ceiling (below 22 deg at assist 1, reaches 38+ deg balance at assist 0).
@@ -747,6 +822,7 @@ namespace CartoonRacer
             float dt, float assist, float throttle, float steer, bool handbrake,
             Vector3 rightFlat, Vector3 horizFwd, float worldPitchDeg)
         {
+            _wheelieRide = 0f;
             IsDrifting = false;
             _rearSliding = false;
             SlipFrontDeg = 0f;
@@ -797,8 +873,11 @@ namespace CartoonRacer
                 }
             }
 
-            // 1. Air pitch & full backflips (players only: gas + drift = up to 330 deg/s).
-            bool wantsBackflip = IsPlayer && throttle > 0.35f && handbrake;
+            // 1. Air pitch & full backflips (players only: gas + drift = up to 330 deg/s, or Lean when UseLean is set).
+            float pitchInput = throttle;
+            if (IsPlayer && Input.UseLean)
+                pitchInput = ControlsEnabled && !Frozen ? Mathf.Clamp(Input.Lean, -1f, 1f) : 0f;
+            bool wantsBackflip = IsPlayer && pitchInput > 0.35f && handbrake;
             bool wantsAirSpin = IsPlayer && handbrake && Mathf.Abs(steer) > 0.25f;
             if (wantsBackflip && _bikeAirTime > 0.03f)
                 _backflipActive = true;
@@ -830,10 +909,10 @@ namespace CartoonRacer
             }
             else
             {
-                // Normal air pitch: gas/UP pitches back, brake pitches forward.
-                if (Mathf.Abs(throttle) > 0.05f)
+                // Normal air pitch: gas/UP pitches back, brake pitches forward (or Lean when UseLean is set).
+                if (Mathf.Abs(pitchInput) > 0.05f)
                 {
-                    float desiredRate = throttle * BikeAirPitchRateDeg;
+                    float desiredRate = pitchInput * BikeAirPitchRateDeg;
 
                     // With assist > 0, holding gas alone tilts stylishly without accidentally flipping
                     // a child onto their head; assist = 0 gives completely manual air pitch.
@@ -842,9 +921,9 @@ namespace CartoonRacer
                         float maxTilt = assist >= 0.95f
                             ? BikeAirNormalPitchCapFull
                             : Mathf.Lerp(70f, BikeAirNormalPitchCapMid, Mathf.Clamp01(assist / 0.7f));
-                        if (throttle > 0f && worldPitchDeg > maxTilt)
+                        if (pitchInput > 0f && worldPitchDeg > maxTilt)
                             desiredRate = (maxTilt - worldPitchDeg) * 4f;
-                        else if (throttle < 0f && worldPitchDeg < -maxTilt)
+                        else if (pitchInput < 0f && worldPitchDeg < -maxTilt)
                             desiredRate = (-maxTilt - worldPitchDeg) * 4f;
                     }
                     targetPitchRate = desiredRate;
@@ -940,6 +1019,7 @@ namespace CartoonRacer
             float dt, Vector3 rightFlat,
             float worldPitchDeg, float slopePitchDeg, Vector3 instantNormal)
         {
+            _wheelieRide = 0f;
             TumbleTime += dt;
             IsDrifting = false;
             _rearSliding = false;
@@ -1332,6 +1412,7 @@ namespace CartoonRacer
             _lean = 0f;
             _leanRate = 0f;
             _pitchRateDeg = 0f;
+            _wheelieRide = 0f;
             _slopePitchSmoothDeg = 0f;
             _steerTurnSide = 0f;
             _counterSteerTimer = 0f;
