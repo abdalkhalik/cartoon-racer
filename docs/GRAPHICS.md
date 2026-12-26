@@ -24,6 +24,9 @@ Mean frame time while driving, release build:
 | Neon Downtown | 17.0 ms (59) | 22.9 ms (44) | 69.6 ms (14) | 141 ms (7) |
 | Tigris Riverside | | 17.1 ms (59) | | |
 
+These are fixed levels (Medium at x0.70). With Auto the phone settles at Medium x0.60 after about 10 seconds: Sunny Meadow
+then runs at 53 to 60 fps, most of the time 60, and Neon Downtown, the heaviest track, at 43 to 55, on average 50.
+
 Before this work the phone started at today's High, with 88 ms a picture (11 fps) and 18 fps in the menu. The menu now
 runs at 60 fps. A phone that has been busy for an hour gets hot and needs more than twice as long for everything:
 compare only cool with cool.
@@ -35,7 +38,7 @@ compare only cool with cool.
    where the measured times above give 60 pictures a second.
 2. `FrameTimeWatch` corrects this in races, second by second. Nearly smooth: a clearly smaller picture (x0.70 to x0.60), and
    when that is smooth, slowly bigger again. Too slow at High: Medium at once, in the middle of the race. Too slow at Medium
-   for 15 seconds even in a small picture: Low for the next race. A smaller picture that did not help is taken back, because
+   for 15 seconds even in a small picture: Low for the next race. Far too slow, it takes two steps of the picture at a time. A smaller picture that did not help is taken back, because
    then the processor is the slow part, or the phone holds games at 30.
 3. A step down counts for the next starts only when it came in two starts, and never when the level ran well for two
    minutes before. Right after an installation Android itself makes phones slow, and a phone that only got hot
