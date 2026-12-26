@@ -418,6 +418,8 @@ namespace CartoonRacerEditor
             if (ps.format != format) { ps.format = format; changed = true; }
             if (ps.textureCompression != compression) { ps.textureCompression = compression; changed = true; }
             if (changed) importer.SetPlatformTextureSettings(ps);
+            // iPhones draw the same pictures as Android phones.
+            if (platform == "Android" && EnsurePlatform(importer, "iPhone", maxSize, format, compression)) changed = true;
             return changed;
         }
     }

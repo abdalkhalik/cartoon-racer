@@ -132,6 +132,13 @@ namespace CartoonRacerEditor
                 { "IMG BXE-2-32", GraphicsLevel.Low },
                 { "PowerVR BXM-8-256", GraphicsLevel.Medium },
                 { "ANGLE (Samsung Xclipse 940) on Vulkan 1.3.231", GraphicsLevel.Ultra },
+                { "Apple A10 GPU", GraphicsLevel.Medium },
+                { "Apple A12 GPU", GraphicsLevel.Medium },
+                { "Apple A13 GPU", GraphicsLevel.High },
+                { "Apple A15 GPU", GraphicsLevel.High },
+                { "Apple A17 Pro GPU", GraphicsLevel.Ultra },
+                { "Apple A18 Pro GPU", GraphicsLevel.Ultra },
+                { "Apple M2 GPU", GraphicsLevel.Ultra },
             };
             foreach (KeyValuePair<string, GraphicsLevel> e in expected)
             {
@@ -141,6 +148,7 @@ namespace CartoonRacerEditor
             }
             // A newer chip of the same series is at least as good as the older one.
             Must(DeviceTier.GpuStrength("Adreno (TM) 840") >= DeviceTier.GpuStrength("Adreno (TM) 830"), "newer Adreno weaker");
+            Must(DeviceTier.GpuStrength("Apple A21 GPU") >= DeviceTier.GpuStrength("Apple A19 GPU"), "newer Apple chip weaker");
             Must(Level("Adreno (TM) 740", 3900) != GraphicsLevel.Ultra, "Ultra with 4 GB of memory");
             return expected.Count + " chips as expected, G76 MC4 = " + N(DeviceTier.GpuStrength("Mali-G76 MC4"));
         }

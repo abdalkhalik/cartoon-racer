@@ -81,6 +81,17 @@ The bundle is signed from environment variables (`CR_KEYSTORE`, `CR_KEYSTORE_PAS
 `Tools/Build-PlayBundle.ps1 -VersionName 1.4 -VersionCode 5` sets them for you: it asks for the
 upload-key password (hidden), checks it before building, and cleans the Gradle files afterwards.
 
+For a test on an iPhone, Unity writes the Xcode project to `Builds/iOS` (also on Windows, best in a copy of the project,
+because it switches the platform). A Mac with Xcode then compiles, signs and installs it, with the team of the Apple
+account given as `DEVELOPMENT_TEAM`:
+
+```bash
+Unity.exe -batchmode -nographics -quit -buildTarget iOS -projectPath . -executeMethod CartoonRacerEditor.IosBuilder.BuildXcodeProject
+```
+
+The app id ends in `.test`, so that the real one stays free for the App Store. Signed with a free Apple account, the app
+stops after 7 days and has to be installed again. The game has no vibration on iPhones.
+
 ## Privacy
 
 The game has no ads, no in-app purchases, no accounts and no analytics, and collects no data.

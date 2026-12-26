@@ -31,11 +31,17 @@ Before this work the phone started at today's High, with 88 ms a picture (11 fps
 runs at 60 fps. A phone that has been busy for an hour gets hot and needs more than twice as long for everything:
 compare only cool with cool.
 
+## Measured (iPhone 16 Pro, Apple A18 Pro, 2026-12-27)
+
+Auto picks Ultra. Sunny Meadow, Candy Bay, Neon Moto GP and Neon Downtown all run at 60.0 pictures a second; 1 picture of
+100 takes longer than 20 ms, none longer than 25 ms, and the phone stays cool (15 to 25 seconds of each track).
+
 ## How Auto decides
 
 1. `DeviceTier.LevelForPhone` looks at memory, processor cores, driver and the graphics chip. The tables hold rough
    strengths, 1 = the phone above. Medium from 0.7, High from 4, Ultra from 8 with 6 GB of memory. High and Ultra start
-   where the measured times above give 60 pictures a second.
+   where the measured times above give 60 pictures a second. iPhones go by their A chip: Medium up to A12, High from A13,
+   Ultra from A16. Only the A18 Pro is measured, the other values are estimates.
 2. `FrameTimeWatch` corrects this in races, second by second. Nearly smooth: a clearly smaller picture (x0.70 to x0.60), and
    when that is smooth, slowly bigger again. Too slow at High: Medium at once, in the middle of the race. Too slow at Medium
    for 15 seconds even in a small picture: Low for the next race. Far too slow, it takes two steps of the picture at a time. A smaller picture that did not help is taken back, because

@@ -250,6 +250,14 @@ namespace CartoonRacer
 
         static readonly float[,] Xclipse = { { 500, 2.50f }, { 540, 3.50f }, { 900, 4.50f }, { 940, 10.0f } };
 
+        // The A chips of iPhones. Newer ones than the last entry count as that.
+        static readonly float[,] AppleA =
+        {
+            { 8, 0.50f }, { 9, 0.90f }, { 10, 1.30f }, { 11, 2.20f }, { 12, 3.60f }, { 13, 5.00f }, { 14, 5.80f },
+            { 15, 6.50f }, { 16, 8.60f }, { 17, 10.0f }, { 18, 10.5f }, { 19, 12.5f }
+        };
+        const float AppleM = 12.0f; // iPads with an M chip
+
         /// <summary>How strong the graphics chip is (1 = Mali-G76 MC4), or -1 when it is not known.</summary>
         public static float GpuStrength(string gpu)
         {
@@ -262,6 +270,16 @@ namespace CartoonRacer
                 int model = NumberAfter(s, at + 6);
                 if (model < 100) return -1f;
                 return model < 600 ? 0.3f : FromSeries(Adreno, model); // before the 600s: drivers too old for the real world
+            }
+
+            // "Apple A18 Pro GPU", "Apple M2 GPU"
+            at = s.IndexOf("apple ", StringComparison.Ordinal);
+            if (at >= 0)
+            {
+                char family = at + 6 < s.Length ? s[at + 6] : ' ';
+                int model = NumberAfter(s, at + 6);
+                if (family == 'm' && model > 0) return AppleM;
+                return family == 'a' ? FromSeries(AppleA, model) : -1f;
             }
 
             at = s.IndexOf("xclipse", StringComparison.Ordinal);
