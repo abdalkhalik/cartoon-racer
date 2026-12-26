@@ -199,7 +199,7 @@ namespace CartoonRacerEditor
                 if (importer.filterMode != FilterMode.Trilinear) { importer.filterMode = FilterMode.Trilinear; dirty = true; }
                 if (importer.anisoLevel != 4) { importer.anisoLevel = 4; dirty = true; }
                 if (importer.isReadable) { importer.isReadable = false; dirty = true; }
-                if (EnsurePlatform(importer, "Android", 2048, TextureImporterFormat.ASTC_6x6)) dirty = true;
+                if (EnsurePlatform(importer, "Android", 2048, SoftPicture)) dirty = true;
                 if (EnsurePlatform(importer, "Standalone", 2048, TextureImporterFormat.BC7)) dirty = true;
                 return dirty;
             }
@@ -332,7 +332,7 @@ namespace CartoonRacerEditor
             if (importer.filterMode != FilterMode.Bilinear) { importer.filterMode = FilterMode.Bilinear; dirty = true; }
             if (importer.isReadable) { importer.isReadable = false; dirty = true; }
 
-            if (EnsurePlatform(importer, "Android", 4096, TextureImporterFormat.ASTC_6x6)) dirty = true;
+            if (EnsurePlatform(importer, "Android", 4096, SoftPicture)) dirty = true;
             if (EnsurePlatform(importer, "Standalone", 4096, TextureImporterFormat.BC7)) dirty = true;
 
             return dirty;
@@ -384,6 +384,11 @@ namespace CartoonRacerEditor
             return dirty;
         }
 
+        // Skies, land seen from the air and the paint of machines and riders have few fine details: on phones 8x8 looks the same
+        // there as 6x6 (42 to 52 dB against the original, the land 37) and takes half the download. Ground and walls would get
+        // visibly softer (27 to 32 dB), so the surface colours keep 6x6.
+        const TextureImporterFormat SoftPicture = TextureImporterFormat.ASTC_8x8;
+
         static bool ConfigureSkinColorTexture(TextureImporter importer)
         {
             bool dirty = false;
@@ -396,7 +401,7 @@ namespace CartoonRacerEditor
             if (importer.anisoLevel != 4) { importer.anisoLevel = 4; dirty = true; }
             if (importer.isReadable) { importer.isReadable = false; dirty = true; }
 
-            if (EnsurePlatform(importer, "Android", 2048, TextureImporterFormat.ASTC_6x6)) dirty = true;
+            if (EnsurePlatform(importer, "Android", 2048, SoftPicture)) dirty = true;
             if (EnsurePlatform(importer, "Standalone", 2048, TextureImporterFormat.BC7)) dirty = true;
 
             return dirty;

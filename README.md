@@ -1,19 +1,22 @@
 # Cartoon Racer
 
-A bright cartoon racer for Android, built in Unity 6, and built from code.
+A racing game for Android, built in Unity 6, and built from code.
 Tracks, scenery, water, weather, power-up icons, UI sprites and sound effects are generated at
-runtime. The riders and machines are sculpted by our own generator in `Tools/CraftedArt`
-(signed-distance shapes turned into meshes) and stored as small binary meshes in
-`Assets/Resources/Crafted`. Nothing is bought or downloaded except the Baloo typeface (OFL).
+runtime. The drivers and machines are sculpted by our own generators in `Tools/CraftedArt` and
+stored as small binary meshes in `Assets/Resources/Crafted`. The photo surfaces, skies and leaves
+come from Poly Haven and the drivers' bodies from MakeHuman (both CC0, see `docs/REAL.md`), the
+typeface is Baloo (OFL). Nothing is bought.
 
 ![app icon](Assets/Icons/AppIcon.png)
 
 ## What it is
 
-28 single-player levels against four AI rivals, unlocked one at a time by finishing 1st or 2nd.
+28 single-player levels against four AI rivals. Finishing 1st or 2nd opens the next level; a switch on
+the server can open all of them, and it is on at the moment (see Privacy).
 Each level has three stars (win, beat the time, stunt score). Stunts fill the boost ring, coins
-buy visible upgrade parts, seven cups end on a podium, and there is a daily race, a ghost of
-your best lap and five named rivals with their own habits. Everything works offline.
+buy visible upgrade parts and five modern machines (`docs/VEHICLES.md`), seven cups end on a podium,
+and there is a daily race, a ghost of your best lap and five named rivals with their own habits.
+One stick steers every vehicle; tilting and buttons work too (`docs/CONTROLS.md`). Everything works offline.
 
 **Six vehicle types**, each with its own physics model in `CarController`:
 
@@ -24,14 +27,14 @@ your best lap and five named rivals with their own habits. Everything works offl
 | Plane | Lift, stall and banked turns; pull up and you lose speed; loops count as stunts |
 | Boat | Floats on the same waves you see; rudder needs prop wash, so power through the turn |
 | Speedboat | Fastest thing in the game; climbs onto the plane and jumps off the crests |
-| Tank | 2.6 t, pivots on its tracks, and its turret fires shells at whoever is ahead |
+| Tank | 2.6 t, pivots on its tracks, and its turret fires at whoever is ahead |
 
 **Per-surface road physics** (`SurfaceProfile`): ice barely grips and slides forever, sand and
 mud scrub speed even under power, rock and gravel hammer the suspension, metal decking is fast
 and loose.
 
-**Ten themed worlds** — volcano, forest, desert, farmland, beach, glacier, swamp, mesa, crystal
-mine and neon city — plus meadow, candy canyon, robot factory, open sky and open water.
+**Themed worlds**: volcano, forest, desert, farmland, beach, glacier, swamp, mesa, crystal mine,
+neon city, meadow, candy canyon, robot factory, open sky, open water, and old Baghdad by the Tigris.
 
 ## How it is built
 
@@ -44,15 +47,15 @@ mine and neon city — plus meadow, candy canyon, robot factory, open sky and op
 - **Materials come from templates.** Runtime `new Material(Shader.Find(...))` renders as nothing
   in an Android build because the shader variants get stripped, so `MatFactory` clones template
   assets in `Assets/Resources/CRMats/` instead.
-- **The app icon is drawn in code** — `Assets/Editor/IconBuilder.cs` rasterises it at 512×512.
+- **The app icon is drawn in code**: `Assets/Editor/IconBuilder.cs` rasterises it at 512×512.
 
 ## Automated checks
 
 `Assets/Editor/PhysicsAudit.cs` is a headless regression harness. It generates every level and,
 per level, verifies: start-grid spawns are clear, scenery that should be solid has colliders, a
-car at 40 m/s cannot tunnel through the guard walls, no road ribbon has folded, and — the check
-that caught a real bug — a **drivable corridor** exists at every waypoint for that level's
-vehicle, sweeping a box the size of the actual vehicle across the road.
+car at 40 m/s cannot tunnel through the guard walls, no road ribbon has folded, and a **drivable
+corridor** exists at every waypoint for that level's vehicle, sweeping a box the size of the actual
+vehicle across the road. The last check caught a real bug.
 
 ```bash
 Unity.exe -batchmode -nographics -quit -projectPath . -executeMethod CartoonRacerEditor.PhysicsAudit.Run
@@ -75,15 +78,16 @@ Unity.exe -batchmode -nographics -quit -projectPath . -executeMethod CartoonRace
 
 The bundle is signed from environment variables (`CR_KEYSTORE`, `CR_KEYSTORE_PASS`,
 `CR_KEYALIAS`, `CR_KEYALIAS_PASS`) so no signing material lives in the repository.
-`Tools/Build-PlayBundle.ps1 -VersionName 1.2 -VersionCode 3` sets them for you: it asks for the
+`Tools/Build-PlayBundle.ps1 -VersionName 1.4 -VersionCode 5` sets them for you: it asks for the
 upload-key password (hidden), checks it before building, and cleans the Gradle files afterwards.
 
 ## Privacy
 
 The game has no ads, no in-app purchases, no accounts and no analytics, and collects no data.
 Its only network request reads https://car-racer.zaabelworld.com/config.json at startup
-(`RemoteFlags.cs`): `{"version":1,"unlockAllLevels":true}` opens every level, e.g. during Google
-Play review, without touching real progress. Set it back to `false` on the server afterwards.
+(`RemoteFlags.cs`): `{"version":1,"unlockAllLevels":true}` opens every level without touching real
+progress. It was made for Google Play reviews and stays on for everybody since 2026-12-24. The game
+remembers the last answer; a phone that has never been online starts with the first level open.
 Nothing about the player is sent, the server keeps no access log, and the game plays normally
 offline. Cloud backup is disabled, so saved progress stays on the device. See
 [the privacy policy](docs/index.md).

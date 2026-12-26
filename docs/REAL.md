@@ -492,8 +492,12 @@ tour through all 28 levels (2026-12-25): the meshes grew from 63 to 906 MB of gr
 So everything that must outlive a level needs a C# field that holds it (a static store is fine); a shader global or a
 material property block alone does not count. Model files are given back as soon as they are read.
 
-**Size.** The phone app with the five modern vehicles has 188 MB (1.3: 62 MB); Google Play allows 200 MB. The five new paint
-pictures are about 12 MB of it, the new models about 7 MB. ASTC 8x8 instead of 6x6 for paint and surfaces would save about 40 MB.
+**Size.** From Google Play, 1.4 is a download of 166 MB (1.3: 60 MB), measured with `bundletool get-size total` for 64-bit phones.
+Google allows 500 MB for the base part of a bundle; above 200 MB it warns players who are on mobile data. What fills the app before
+it is packed: pictures 128 MB (surfaces 53 MB of it), sculpted models 65 MB, shaders 7 MB.
+On phones the skies, the land below and the paint of machines and riders are stored as ASTC 8x8. In close-up renders at phone size
+nobody can tell them from 6x6 (50 to 61 dB), and they take half the space: 21 MB less to download. The surface colours stay at 6x6:
+8x8 would make ground and walls visibly softer (27 to 32 dB against the original) to save about 15 MB more.
 
 **Loading.** The real look builds more than 1.3 did, so the big calculations are shared among the processor cores with
 `RowWork.For` (`Core/RowWork.cs`): ground heights, normals and colours, the smoothed track field, the calm grid and the
