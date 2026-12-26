@@ -6,128 +6,59 @@ declarations, and a wrong one gets an app suspended.
 
 ## Content rating (IARC questionnaire)
 
-**Q: Which category best describes your app? (first screen of the IARC questionnaire)**
-- Answer: **Game — sub-genre Racing / Arcade**
-- Why: It is a single-player arcade racer; choosing 'Game' routes you into the game questionnaire, which contains the violence branches this app genuinely needs.
+Sent on 2026-12-26 together with version 1.4. It replaces the form of August 2026, which described the
+old low-poly look ("childlike style", violence only against non-humans). Version 1.4 looks realistic and
+people sit in the vehicles, so those answers were no longer true.
 
-**Q: Does the game contain violence?**
-- Answer: **Yes**
-- Why: Race power-ups (homing rocket, mine, twister, shockwave, freeze) and the tank's cannon are deliberately used against rival racers — answering No here would be a misdeclaration.
+Category: **Game**.
 
-**Q: Is the violence realistic, or depicted in a realistic style?**
-- Answer: **No**
-- Why: Every model, texture and effect is built procedurally from low-poly primitives at runtime — bright, rounded, exaggerated cartoon geometry with no imported art of any kind.
+| Question | Answer | Why |
+|---|---|---|
+| Violence | Yes, "violence or implied violence against humans" | Rockets, mines, shockwave and the tank's gun hit vehicles with a driver in them. Google counts a vehicle with a human crew as a human. |
+| Setting | Realistic | Photo textures, real light, human drivers. |
+| Childlike or pixelated style | No | Not since 1.4. |
+| Reactions to violence | Unrealistic | A vehicle that is hit spins, jumps or bursts and is back on the track seconds later. The driver shows no pain. |
+| How it is shown | "Implied but not seen" and "often from a distant perspective" | Nobody is seen getting hurt; the camera follows behind the vehicle. |
+| Blood or gore | None | |
+| War setting, attacks on innocent characters | No | Only the four rivals can be hit, and they have the same power-ups. |
+| Fierce sounds, intimidating characters, dark overtones | No | Measured: the rocket's pop lasts 0.65 s and is no louder than the boost or the start signal. "Yes" gives the same ages but adds labels such as "Horror". |
+| Fear, sexuality, gambling, language, drugs and alcohol, crude humour | No | None of it is in the game. |
+| Digital purchases, cash rewards, NFTs | No | Coins are only won in races. There is no shop for real money. |
+| Users interact, location shared, Nazi symbols, terrorism, crimes, Korean national identity | No | Single player, no accounts, no chat. |
 
-**Q: Does the violence involve human or human-like characters?**
-- Answer: **Yes**
-- Why: Since Phase 8 every vehicle carries a visible cartoon driver (helmet, goggles, capsule torso), so weapons strike vehicles that are occupied — a reviewer will see this, so answer Yes and let the follow-ups mitigate it.
+Ratings that came out:
 
-**Q: Does the game depict blood, gore, or bodily harm?**
-- Answer: **No**
-- Why: There is no blood, no gore, no wound, no injury animation and no pain reaction anywhere in the game.
+| Where | Rating |
+|---|---|
+| North America (ESRB) | Everyone 10+ (Mild Violence) |
+| Europe (PEGI) | 7 |
+| Germany (USK) | 12 |
+| Australia | PG (Mild Violence) |
+| Brazil | 10+ (Violence) |
+| South Korea (GRAC) | 12+ |
+| Taiwan | Parental Guidance 12 |
+| Saudi Arabia | 12 |
+| Indonesia | 13+ |
+| Russia | 7+ |
+| Other countries (IARC) | 7+ |
 
-**Q: Does the violence result in the death, or lasting/serious injury, of characters?**
-- Answer: **No**
-- Why: A hit racer spins out, or bursts into cartoon parts and instantly respawns intact at its last checkpoint — Looney-Tunes style, no death state and no persistent damage exists in the 27 campaign races.
-
-**Q: Does the game contain realistic weapons, or real-world firearms?**
-- Answer: **No**
-- Why: The arsenal is rockets, mines, a twister, oil slicks, banana peels, shockwave and freeze; the only gun is a stubby cartoon tank's cannon whose shell knocks a rival sideways — no modelled real-world firearm.
-
-**Q: Can the player attack characters who cannot defend themselves, or non-combatants?**
-- Answer: **No**
-- Why: The only possible targets are the four AI rivals, who carry exactly the same power-ups; there are no bystanders, civilians or passive characters anywhere on the tracks.
-
-**Q: Is the player rewarded or encouraged for committing acts of violence? (asked only on some branches)**
-- Answer: **Yes, in the mild kart-racer sense**
-- Why: Knocking a rival aside can win you a place, so answer Yes honestly — the reward is race position, not violence for its own sake, and this rarely moves a non-realistic/no-injury rating.
-
-**Q: Does the game contain content likely to frighten or scare young children, or horror themes?**
-- Answer: **No**
-- Why: The 'road monster' is a rounded, brightly coloured purple cartoon that naps beside the track and telegraphs its lunge with a comic squash — no horror aesthetic, darkness, dread or jump-scares.
-
-**Q: Does the game contain supernatural, occult or macabre imagery? (the word 'Ghost' can trip this up)**
-- Answer: **No**
-- Why: The Ghost power-up is a 4.5-second translucency effect applied to your own vehicle so it phases through traps — it is a visual transparency state, not an apparition or occult content.
-
-**Q: Does the app contain nudity, sexual content, sexual references or innuendo?**
-- Answer: **No**
-- Why: The only characters are fully covered cartoon racers in helmets and goggles; the game has no story, dialogue or romance of any kind.
-
-**Q: Does the app contain profanity, crude language, or vulgar humour?**
-- Answer: **No**
-- Why: There is no speech audio at all — every sound is synthesised at runtime — and the only text is UI labels such as 'RACE AGAIN' and 'RETURN TO THE TRACK!'.
-
-**Q: Does the app contain crude or toilet humour?**
-- Answer: **No**
-- Why: The humour is physical slapstick only (banana-peel spin-outs, cars popping into parts); no bodily functions, no gross-out content.
-
-**Q: Does the app depict, reference, or allow the use of alcohol, tobacco, or drugs?**
-- Answer: **No**
-- Why: None appear in any of the 27 levels, in any vehicle, or in any of the ten world scenery sets.
-
-**Q: Does the app contain gambling, simulated gambling, or casino-style content?**
-- Answer: **No**
-- Why: There is no wagering, no casino imagery and no staking of anything on chance; points are earned by finishing races and spent at fixed prices (200–800) on garage paint jobs.
-
-**Q: Does the app contain loot boxes or randomised virtual items obtained through purchase?**
-- Answer: **No**
-- Why: The floating power-up boxes are free gameplay pickups with position-weighted odds; nothing in the game can be bought with real money, so this is not a randomised-paid-item mechanic.
-
-**Q: Can users purchase digital goods or make in-app purchases?**
-- Answer: **No**
-- Why: No billing library, no store, no real-money transaction path — the garage spends only points earned by racing.
-
-**Q: Can users interact or communicate with other users?**
-- Answer: **No**
-- Why: Strictly single-player against AI: no chat, no multiplayer (split-screen is still listed as unbuilt in plan.md section 15), no friends, no leaderboards, no user-generated content.
-
-**Q: Does the app allow users to share their current location with other users?**
-- Answer: **No**
-- Why: The app never requests or reads location; the packaged release manifest contains no location permission at all.
-
-**Q: Does the app allow users to share personal information with third parties?**
-- Answer: **No**
-- Why: Nothing is collected or transmitted, and there is no account, form or text field anywhere in which a user could enter information about themselves.
-
-**Q: Does the app provide unrestricted access to the internet (in-app browser or unfiltered links)?**
-- Answer: **No**
-- Why: No web view, no in-app browser, no outbound links, no user-reachable URLs — the INTERNET permission Unity auto-injects is a permission, not a feature, and this question asks about in-app browsing.
-
-**Q: Does the app contain discrimination, hate speech, extremism, or content promoting illegal activity?**
-- Answer: **No**
-- Why: There is no narrative, no dialogue and no depiction of any real group, ideology or criminal act.
-
-**Q: Is there any other content users may find objectionable that has not been captured?**
-- Answer: **No**
-- Why: The full content surface is racing, cartoon power-up combat and a comic monster — all of it already declared above.
-
-**Q: LIKELY RESULTING RATING**
-- Answer: **Approximately: ESRB Everyone 10+ (Cartoon Violence), possibly Everyone with Mild Cartoon Violence; PEGI 7; USK 6; ClassInd 10 or Livre; ACB G or PG; GRAC All; Google Play global 'Rated for 7+'. Interactive Elements line should come back empty (no Users Interact, no Digital Purchases, no Shares Location).**
-- Why: Weapons aimed at occupied vehicles push it one notch above the lowest tier, while the absence of blood, injury, death, realism and any online feature keeps it firmly in child-appropriate territory.
-
-**Q: CAUTION before you submit — is the removed battle-arena content genuinely unreachable?**
-- Answer: **Verify in the shipped .aab, then answer the questionnaire only for what is reachable**
-- Why: plan.md 13j states the five arena levels were removed but the battle code (bullets, arrow, sword guard, VehicleHealth, HP-elimination) remains in the project; if any code path can still reach it, the firearm and elimination answers above must change, and rating content that ships but was not declared is a suspension risk.
-
-**Q: CAUTION — when must you re-take this questionnaire?**
-- Answer: **Before publishing any release that changes content**
-- Why: Adding the still-open features from plan.md section 15 (split-screen multiplayer, tournament mode) would change the 'users interact' answer, and any ad or purchase would change the interactive-elements answers; a stale rating is treated as a misdeclaration.
+Send a new form **before** any release that changes one of these answers: multiplayer or chat, ads or
+purchases, a new kind of weapon, visible injuries. An outdated rating counts as a false declaration.
 
 ## Data safety
 
 **Q: Does your app collect or share any of the required user data types?**
 - Answer: **No**
-- Why: Google defines 'collect' as transmitting data off the user's device — this app transmits nothing, and a grep of Assets/Scripts confirms zero UnityWebRequest, System.Net, socket or HttpClient calls, no SDK, no backend and no account.
-- Update 2026-12-18 (version 1.2): the game now reads https://car-racer.zaabelworld.com/config.json at startup (RemoteFlags.cs, a switch that opens every level for Play review). The request sends no user data, identifiers or progress, and that nginx site has access_log off, so no IP addresses are stored. The answer stays 'No'. INTERNET is no longer removed in the manifest; ACCESS_NETWORK_STATE still is.
+- Why: Google defines 'collect' as sending data off the phone, and the game sends nothing about the player. The only thing it asks the internet for is https://car-racer.zaabelworld.com/config.json, read at the start and now and then when the player comes back to the game (`RemoteFlags.cs`, since version 1.2: a switch that opens every level). The request carries no user data, no identifier and no progress, and that site keeps no access log, so no IP addresses are stored.
+- Checked in the finished 1.4 file on 2026-12-26: this is the only web address the game calls (the others are links to manuals inside error texts), the engine library contains no statistics or analytics address, and there is no advertising or analytics SDK. INTERNET is in the manifest, ACCESS_NETWORK_STATE is taken out.
 
 **Q: Does the PlayerPrefs progress data count as collected data?**
 - Answer: **No — do not declare it**
-- Why: The three keys (highest unlocked level in Assets/Scripts/Core/Levels.cs; points balance and owned-paint-job bitmask in Assets/Scripts/Core/Wallet.cs) are written to app-private storage on the device and never leave it; Play's definition explicitly excludes data that stays on-device.
+- Why: Progress and settings (levels, stars, cups, daily race, duels with the computer rivals, points, vehicles, paint, parts, driver, driving mode, controls, ghost lap, effects, sound, picture level, the last value of the settings file) are in PlayerPrefs, the best laps in small files under `persistentDataPath/ghosts` (`GhostLap.cs`). Both are the app's private storage, and the game never sends them anywhere; Play's definition leaves out data that stays on the device.
 
 **Q: Does Android Auto Backup of PlayerPrefs to the user's Google Drive count as collection?**
-- Answer: **No, but tighten it if you want zero ambiguity**
-- Why: The packaged manifest sets no android:allowBackup attribute, so the platform default (backup enabled) applies and SharedPreferences may sync to the user's own Drive — that is an OS feature acting for the user, not developer collection, but adding android:allowBackup="false" via a custom manifest removes the question entirely.
+- Answer: **No, and the backup is switched off**
+- Why: `Assets/Plugins/Android/AndroidManifest.xml` sets `android:allowBackup="false"`, so saved progress is not backed up to Google Drive. (From Android 12 on, moving to a new phone may still copy it from the old phone to the new one. That is between the player's own phones, not collection.)
 
 **Q: Does your app access the Advertising ID?**
 - Answer: **No**
@@ -139,15 +70,15 @@ declarations, and a wrong one gets an app suspended.
 
 **Q: Does your app collect app activity, crash logs or diagnostics?**
 - Answer: **No**
-- Why: There is no crash-reporting or telemetry SDK; usePlayerLog only writes Unity's log to local device storage, which is never transmitted.
+- Why: There is no crash-reporting or telemetry SDK. Unity's messages go to the phone's own system log (logcat) and are never sent.
 
 **Q: Do you use third-party SDKs or libraries that collect data?**
-- Answer: **No — but clean the build first so the answer is unarguable**
-- Why: Packages/manifest.json still lists com.unity.modules.unityanalytics, the five com.unity.modules.unitywebrequest* modules and the com.coplaydev.unity-mcp dev package whose Runtime assembly is auto-referenced into player builds; none is known to transmit on its own, but removing them before the release build makes 'no data collected' defensible on inspection.
+- Answer: **No**
+- Why: The Unity analytics module is not part of the project, and the web request module is there only for the settings file. `com.coplaydev.unity-mcp` in `Packages/manifest.json` is a tool for the Unity editor; no code of it is in the finished 1.4 file (only its name in a list of assemblies).
 
-**Q: Why does the shipped build request android.permission.INTERNET, and does that contradict 'no data collected'?**
-- Answer: **It does not contradict it, but remove the permission anyway**
-- Why: The permission is injected by Unity's own unityLibrary/src/main/AndroidManifest.xml, not by game code; Data safety asks about actual transmission, not permissions, so 'No' remains truthful — dropping the unused UnityWebRequest modules or removing it with tools:node="remove" makes the manifest match the declaration and avoids reviewer questions on a child-targeted app.
+**Q: Which permissions does the app ask for, and do they contradict 'no data collected'?**
+- Answer: **INTERNET and (new in 1.4) VIBRATE; neither contradicts it**
+- Why: INTERNET is used only to read the settings file described above, and nothing about the player is sent. VIBRATE is for the short vibration on hits and landings and can be switched off in the settings. Data safety asks about data that is sent, not about permissions.
 
 **Q: Is all of the user data collected by your app encrypted in transit?**
 - Answer: **Not applicable — the section is skipped**
@@ -171,19 +102,20 @@ declarations, and a wrong one gets an app suspended.
 
 ## Target audience
 
-SELECT: age groups 6-8, 9-12, 13-15, 16-17, and 18+ — i.e. every group except "5 and under".
+Selected since 2026-12-26 (version 1.4): **9-12, 13-15, 16-17 and 18 and over**.
 
-Why include the children's groups: the game plainly appeals to children — bright cartoon vehicles, candy and beach worlds, a friendly purple monster, no realistic content. Declaring "13+ only" would be contradicted by your own screenshots, and Play's follow-up question ("Could your store listing unintentionally appeal to children?") exists precisely to catch that mismatch. A target-audience declaration that conflicts with the visible listing is one of the more common suspension causes, so do not try to dodge the Families Policy here.
+Why no longer 6-8: with the new rating (ESRB Everyone 10+) Google does not allow age groups below 9. The
+owner decided this on 2026-12-26 instead of making the rockets harmless for a lower rating.
 
-Why exclude "5 and under": nothing in the content is unsuitable, but the game needs sustained two-thumb touch steering, racing lines and reading level and surface names, and the campaign gates on finishing 1st or 2nd. Declaring preschool age pulls you into the strictest preschool expectations for no benefit.
+Why 9-12 stays: the game appeals to children (bright vehicles, candy and beach worlds), and saying "13 and
+over only" would not match the store pictures. This keeps the game under the Google Play Families Policy.
+Its hard rules are met: no ads, no purchases, no data collection, no Advertising ID, no contact between
+players.
 
-Consequences you should expect, and already satisfy: selecting any under-13 group makes this a mixed-audience app subject to the Google Play Families Policy. The hard requirements are all met already — no ads of any kind, no in-app purchases, no data collection, no Advertising ID permission in the packaged manifest (verified), no user-to-user interaction, and a content rating suitable for children.
-
-Follow-up questions in this same form:
-- "Does your store listing appeal to children?" — answer Yes. Consistent with the age groups above.
-- "Store presence / Designed for Families" — you will be offered the Designed for Families programme (Kids tab eligibility). It is optional. You meet the requirements, and a zero-ads, zero-IAP, zero-data game is a strong candidate, but opting in also invites stricter review and requires your final IARC rating to land in the child-appropriate band (ESRB E or E10+, PEGI 3 or 7). Reasonable to opt in; equally safe to decline and stay a normal mixed-audience listing.
-- You will be asked to self-certify compliance with COPPA and GDPR-K. With nothing collected and no ad ID, this is straightforward — but the certification is binding, so it must be re-checked before any future release that adds analytics, ads or online play.
-- Do not use the Advertising ID for users in child age groups. Already satisfied: no AD_ID permission is present.
+Also answered in this form:
+- Ads: none.
+- Children's privacy laws (COPPA, GDPR): confirmed with the owner's OK. Check it again before any release that adds analytics, ads or online play.
+- Teacher Approved program: not taking part.
 
 ## Ads declaration
 
@@ -201,11 +133,9 @@ DECLARE: "All functionality is available without special access."
 
 Reason: the game requires no login, no account creation, no sign-in of any kind, no subscription, no paywall, no promo or redemption code, no membership, no location or region gate, no special hardware, and no beta credentials. It installs and plays fully offline on first launch — verified on a Redmi Note 8 Pro per plan.md section 13b. There are no credentials to hand a reviewer because none exist anywhere in the codebase.
 
-Important nuance so you do not over-declare: the campaign's level gating — each of the 27 levels unlocking only by finishing 1st or 2nd on the previous one, stored in PlayerPrefs via Levels.IsUnlocked — is normal gameplay progression, NOT an access restriction. Google's "special access" means credentials or external requirements a reviewer cannot satisfy by simply using the app. A reviewer can reach every level by playing. Do not add access instructions for it, and do not list a demo account.
+Important nuance so you do not over-declare: the campaign's level gating — the 28 levels open one after the other by finishing 1st or 2nd, stored in PlayerPrefs via Levels.IsUnlocked (since 2026-12-24 the settings file opens all of them for everybody who has been online once) — is normal gameplay progression, NOT an access restriction. Google's "special access" means credentials or external requirements a reviewer cannot satisfy by simply using the app. A reviewer can reach every level by playing. Do not add access instructions for it, and do not list a demo account.
 
-Optional courtesy, not part of this declaration: if you are concerned a reviewer will only see Sunny Meadow, you may add a plain-language note in the release notes or the review-instructions field explaining that later levels unlock by placing 1st or 2nd. That is informational only — the App access answer itself stays "no restricted access".
-
-One build-hygiene item worth handling in the same pass: Builds/ currently contains "Cartoon Racer_BurstDebugInformation_DoNotShip" and "CartoonRacer_BackUpThisFolder_ButDontShipItWithYourGame" alongside CartoonRacer.aab. Neither is inside the bundle, but confirm the .aab you upload is the release build (targetSdk 36, minSdk 26 — both verified in the packaged manifest and both meeting Play's current requirements) with the dev-only unity-mcp package removed.
+Before an upload: `Builds/` also holds test files (`*-test*.apk`, `*-dev.apk`, `*_DoNotShip`). Only a file named `CartoonRacer-<version>-<code>.aab`, made by `Tools/Build-PlayBundle.ps1`, goes to Google.
 
 ## Advertising ID (separate mandatory page)
 
