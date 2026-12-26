@@ -72,8 +72,8 @@ Shader "CartoonRacer/Crafted"
             #pragma vertex vert
             #pragma fragment frag
 
-            #pragma multi_compile_local_fragment _ _CRAFTED_GLASS
-            #pragma multi_compile_fragment _ _CR_LIGHT
+            #pragma multi_compile_local _ _CRAFTED_GLASS
+            #pragma multi_compile _ _CR_LIGHT _CR_MID
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #pragma multi_compile_fragment _ _ADDITIONAL_LIGHTS
@@ -82,6 +82,7 @@ Shader "CartoonRacer/Crafted"
             #pragma multi_compile _ FOG_LINEAR
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "NoisePicture.hlsl"
             #include "HeadLights.hlsl"
             #include "SunGlint.hlsl"
 
@@ -113,6 +114,7 @@ Shader "CartoonRacer/Crafted"
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
+#if !defined(_CR_MID)
             struct Varyings
             {
                 float4 positionCS      : SV_POSITION;
@@ -129,6 +131,7 @@ Shader "CartoonRacer/Crafted"
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
             };
+#endif
 
             float Hash21(float2 p)
             {
@@ -149,31 +152,6 @@ Shader "CartoonRacer/Crafted"
                 p = frac(p * 0.1031);
                 p += dot(p, p.zyx + 31.32);
                 return frac((p.x + p.y) * p.z);
-            }
-
-            float ValueNoise3D(float3 p)
-            {
-                float3 i = floor(p);
-                float3 f = frac(p);
-                f = f * f * (3.0 - 2.0 * f);
-
-                float n000 = Hash31(i + float3(0.0, 0.0, 0.0));
-                float n100 = Hash31(i + float3(1.0, 0.0, 0.0));
-                float n010 = Hash31(i + float3(0.0, 1.0, 0.0));
-                float n110 = Hash31(i + float3(1.0, 1.0, 0.0));
-                float n001 = Hash31(i + float3(0.0, 0.0, 1.0));
-                float n101 = Hash31(i + float3(1.0, 0.0, 1.0));
-                float n011 = Hash31(i + float3(0.0, 1.0, 1.0));
-                float n111 = Hash31(i + float3(1.0, 1.0, 1.0));
-
-                float nx00 = lerp(n000, n100, f.x);
-                float nx10 = lerp(n010, n110, f.x);
-                float nx01 = lerp(n001, n101, f.x);
-                float nx11 = lerp(n011, n111, f.x);
-
-                float nxy0 = lerp(nx00, nx10, f.y);
-                float nxy1 = lerp(nx01, nx11, f.y);
-                return lerp(nxy0, nxy1, f.z);
             }
 
             void EvalGrimeNoise(float3 posOS, out half n6, out half n23)
@@ -400,6 +378,9 @@ Shader "CartoonRacer/Crafted"
                 return lightCol * (diffuseColor * diffTerm) + directSpec + extra;
             }
 
+#if defined(_CR_MID)
+            #include "CraftedMid.hlsl"
+#else
             Varyings vert(Attributes input)
             {
                 Varyings output = (Varyings)0;
@@ -1282,6 +1263,7 @@ Shader "CartoonRacer/Crafted"
                 }
             #endif
             }
+#endif
             ENDHLSL
         }
 
@@ -1446,7 +1428,7 @@ Shader "CartoonRacer/Crafted"
             {
                 UNITY_SETUP_INSTANCE_ID(input);
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
-                return half4(normalize(input.normalWS), 0.0h);
+                return half4(SafeNormalize(input.normalWS), 0.0h);
             }
             ENDHLSL
         }

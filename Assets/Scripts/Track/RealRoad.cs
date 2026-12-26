@@ -745,6 +745,7 @@ namespace CartoonRacer
             if (m.HasProperty(PropBaseWet))        m.SetFloat(PropBaseWet, cfg.BaseWet);
             if (m.HasProperty(PropCityNight))      m.SetFloat(PropCityNight, cfg.CityNight);
             if (m.HasProperty(PropSunGloss))       m.SetFloat(PropSunGloss, SunGlossFor(def));
+            GroundPrograms.Add(m);
         }
 
         internal static void ApplyTerrainMaterialProps(Material m, TrackDefinition def)
@@ -773,6 +774,7 @@ namespace CartoonRacer
             if (m.HasProperty(PropBaseWet))        m.SetFloat(PropBaseWet, cfg.BaseWet);
             if (m.HasProperty(PropCityNight))      m.SetFloat(PropCityNight, cfg.CityNight);
             if (m.HasProperty(PropSunGloss))       m.SetFloat(PropSunGloss, SunGlossFor(def));
+            GroundPrograms.Add(m);
         }
 
         /// <summary>

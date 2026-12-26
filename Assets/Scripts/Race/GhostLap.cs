@@ -39,7 +39,6 @@ namespace CartoonRacer
         static readonly Color PaleCyan = new Color(0.55f, 0.94f, 1.00f, BaseAlpha);
         static readonly int PropBaseColor = Shader.PropertyToID("_BaseColor");
         static readonly int PropColor = Shader.PropertyToID("_Color");
-        static readonly int PropSmoothness = Shader.PropertyToID("_Smoothness");
 
         // ---- persistent toggle (cr_ghost, default on) ----------------------------------
         static bool _prefLoaded;
@@ -866,10 +865,11 @@ namespace CartoonRacer
             _ghostRoot = new GameObject("GhostLapVisual");
             _ghostRoot.transform.SetParent(transform, false);
 
-            // Dedicated translucent pale-cyan material cloned from the template-backed Glass material.
-            _ghostMat = new Material(MatFactory.Glass(PaleCyan, BaseAlpha));
+            // Pale cyan with a brighter outline (Shaders/Ghost.shader). Glass is only the way out without it.
+            var template = Resources.Load<Material>("CRMats/CR_Ghost");
+            _ghostMat = new Material(template != null ? template : MatFactory.Glass(PaleCyan, BaseAlpha));
             _ghostMat.name = "CR_GhostLapMat";
-            if (_ghostMat.HasProperty(PropSmoothness)) _ghostMat.SetFloat(PropSmoothness, 0.35f);
+            if (_ghostMat.HasProperty(PropBaseColor)) _ghostMat.SetColor(PropBaseColor, PaleCyan);
             _lastAppliedAlpha = BaseAlpha;
 
             string prevRiderId = DriverVisualBuilder.NextRiderId;

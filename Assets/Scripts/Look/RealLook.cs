@@ -369,7 +369,8 @@ namespace CartoonRacer
         static Vector4[] _allPuddles = new Vector4[0];
         static float[] _splashTime = new float[0];
         static float[] _splashStrength = new float[0];
-        static int _allPuddleCount;
+        static int _allPuddleCount; // 0 while a menu is open
+        static int _ownPuddleCount; // of the track of _puddleOwnerDef
 
         static readonly Vector4[] ShaderPuddles = new Vector4[MaxPuddles];
         static readonly Vector4[] ShaderHits = new Vector4[MaxPuddles];
@@ -406,7 +407,7 @@ namespace CartoonRacer
             _lightPoolMat = null;
             CraftedCache.Clear();
             _puddleOwnerDef = null;
-            _allPuddleCount = 0;
+            _allPuddleCount = _ownPuddleCount = 0;
             CheckCommandLineArgs();
         }
 
@@ -625,9 +626,7 @@ namespace CartoonRacer
                 Active = false;
                 DestroyArrays();
                 ClearSlotTable();
-                _puddleOwnerDef = null;
-                _allPuddleCount = 0;
-                Shader.SetGlobalFloat(PropPuddleCount, 0f);
+                HidePuddles();
                 return;
             }
 
@@ -635,9 +634,7 @@ namespace CartoonRacer
             {
                 Active = false;
                 ClearSlotTable();
-                _puddleOwnerDef = null;
-                _allPuddleCount = 0;
-                Shader.SetGlobalFloat(PropPuddleCount, 0f);
+                HidePuddles();
                 return;
             }
 
@@ -652,9 +649,7 @@ namespace CartoonRacer
                     LayerSlots[id] = s;
             }
 
-            _puddleOwnerDef = null;
-            _allPuddleCount = 0;
-            Shader.SetGlobalFloat(PropPuddleCount, 0f);
+            HidePuddles();
 
             PushGlobals();
             Active = true;
@@ -672,9 +667,7 @@ namespace CartoonRacer
                 Active = false;
                 DestroyArrays();
                 ClearSlotTable();
-                _puddleOwnerDef = null;
-                _allPuddleCount = 0;
-                Shader.SetGlobalFloat(PropPuddleCount, 0f);
+                ForgetPuddles();
                 return;
             }
 
@@ -683,9 +676,7 @@ namespace CartoonRacer
                 Active = false;
                 DestroyArrays();
                 ClearSlotTable();
-                _puddleOwnerDef = null;
-                _allPuddleCount = 0;
-                Shader.SetGlobalFloat(PropPuddleCount, 0f);
+                ForgetPuddles();
                 return;
             }
 
@@ -694,9 +685,7 @@ namespace CartoonRacer
             {
                 Active = false;
                 ClearSlotTable();
-                _puddleOwnerDef = null;
-                _allPuddleCount = 0;
-                Shader.SetGlobalFloat(PropPuddleCount, 0f);
+                ForgetPuddles();
                 return;
             }
 
@@ -713,9 +702,12 @@ namespace CartoonRacer
 
             if (!ReferenceEquals(def, _puddleOwnerDef))
             {
+                ForgetPuddles();
                 _puddleOwnerDef = def;
-                _allPuddleCount = 0;
-                Shader.SetGlobalFloat(PropPuddleCount, 0f);
+            }
+            else
+            {
+                _allPuddleCount = _ownPuddleCount; // back from the garage
             }
 
             PushGlobals();
@@ -1001,6 +993,7 @@ namespace CartoonRacer
             if (m.HasProperty(PropWorldLayer)) m.SetFloat(PropWorldLayer, 0f);
             if (m.HasProperty(PropWorldTile)) m.SetFloat(PropWorldTile, TileMetres(Paving));
             if (m.HasProperty(PropEmissionColor)) m.SetColor(PropEmissionColor, Color.clear);
+            GroundPrograms.Add(m);
             _roadMat = m;
             return _roadMat;
         }
@@ -1054,8 +1047,8 @@ namespace CartoonRacer
         {
             if (all == null || all.Count == 0)
             {
-                _allPuddleCount = 0;
-                Shader.SetGlobalFloat(PropPuddleCount, 0f);
+                _ownPuddleCount = 0;
+                HidePuddles();
                 return;
             }
 
@@ -1073,10 +1066,24 @@ namespace CartoonRacer
                 _splashTime[i] = -100f;
                 _splashStrength[i] = 0f;
             }
-            _allPuddleCount = count;
+            _allPuddleCount = _ownPuddleCount = count;
 
             if (Active)
                 UpdatePuddles(all[0]);
+        }
+
+        // In the menus: no puddles, but the track behind them keeps its own.
+        static void HidePuddles()
+        {
+            _allPuddleCount = 0;
+            Shader.SetGlobalFloat(PropPuddleCount, 0f);
+        }
+
+        static void ForgetPuddles()
+        {
+            _puddleOwnerDef = null;
+            _ownPuddleCount = 0;
+            HidePuddles();
         }
 
         /// <summary>Sends the 8 nearest puddles to the shader without allocating.</summary>
@@ -1129,7 +1136,7 @@ namespace CartoonRacer
             {
                 int idx = NearestIdx[j];
                 ShaderPuddles[j] = _allPuddles[idx];
-                float age = Mathf.Max(0f, now - _splashTime[idx]);
+                float age = Mathf.Clamp(now - _splashTime[idx], 0f, 10f); // phones cannot calculate with big numbers there
                 float strength = age < 1.65f ? _splashStrength[idx] : 0f;
                 ShaderHits[j] = new Vector4(age, strength, 0f, 0f);
             }

@@ -1201,7 +1201,7 @@ namespace CartoonRacer
             _keyLight.intensity = isLight
                 ? (isMenu ? 1.58f : 1.44f)
                 : (isMenu ? 1.52f : 1.38f);
-            _keyLight.shadows = isLight ? LightShadows.None : LightShadows.Soft;
+            _keyLight.shadows = GraphicsQuality.SunShadows;
             _keyLight.shadowStrength = isMenu ? 0.72f : 0.66f;
             _keyLight.shadowBias = 0.015f;
             _keyLight.shadowNormalBias = 0.10f;
@@ -1278,7 +1278,7 @@ namespace CartoonRacer
             }
             _keyLight.enabled = true;
             _keyLight.useColorTemperature = false;
-            _keyLight.shadows = LightShadows.Soft;
+            _keyLight.shadows = GraphicsQuality.SunShadows;
             _keyLight.shadowBias = 0.012f;
             _keyLight.shadowNormalBias = 0.06f;
             RenderSettings.sun = _keyLight;
@@ -1608,7 +1608,8 @@ namespace CartoonRacer
             s.Light.transform.rotation = s.Rotation;
             s.Light.color = s.Color;
             s.Light.intensity = s.Intensity;
-            s.Light.shadows = s.Shadows;
+            // The level can have been changed in the settings meanwhile.
+            s.Light.shadows = s.Shadows == LightShadows.None ? LightShadows.None : GraphicsQuality.SunShadows;
             s.Light.shadowStrength = s.ShadowStrength;
             s.Light.shadowBias = s.ShadowBias;
             s.Light.shadowNormalBias = s.ShadowNormalBias;

@@ -225,28 +225,14 @@ namespace CartoonRacer
                 WaterWakeMarks.Clear();
             }
 
-            LookTier tier = LookSettings.Current;
+            GraphicsLevel level = LookSettings.Level;
+            LookTier tier = LookSettings.TierOf(level);
             _lastTier = tier;
             _lastCam = cam;
             _lastSun = sun;
 
-            DeviceTier.ApplyRenderScaleForTier(tier);
-
-            if (tier == LookTier.Classic)
-            {
-                Shader.EnableKeyword("_CR_LIGHT");
-                Shader.DisableKeyword("_CR_RICH");
-            }
-            else if (tier == LookTier.Best)
-            {
-                Shader.DisableKeyword("_CR_LIGHT");
-                Shader.EnableKeyword("_CR_RICH");
-            }
-            else
-            {
-                Shader.DisableKeyword("_CR_LIGHT");
-                Shader.DisableKeyword("_CR_RICH");
-            }
+            NoisePicture.Ensure();
+            GraphicsQuality.Apply(level);
 
             bool realActive = RealLook.ActiveFor(def);
             _realActive = realActive;
@@ -268,7 +254,7 @@ namespace CartoonRacer
                 // full-screen post-processing, zero reflection probe, zero ambient particles,
                 // zero skid marks, and blob vehicle shadows instead of a full shadow map pass.
                 DestroyRuntimeObjects();
-                HeadLights.DisableAndClear();
+                HeadLights.Disable();
                 SkidMarks.Clear();
                 WaterWakeMarks.Clear();
 
@@ -278,10 +264,7 @@ namespace CartoonRacer
                 if (cam != null)
                 {
                     cam.clearFlags = _skyMat != null ? CameraClearFlags.Skybox : CameraClearFlags.SolidColor;
-                    var camData = cam.GetUniversalAdditionalCameraData();
-                    camData.renderPostProcessing = false;
-                    camData.antialiasing = AntialiasingMode.None;
-                    camData.SetRenderer(0);
+                    GraphicsQuality.ApplyToCamera(cam, level);
                 }
 
                 Weather.PushShaderGlobals();
@@ -299,10 +282,7 @@ namespace CartoonRacer
             if (cam != null)
             {
                 cam.clearFlags = _skyMat != null ? CameraClearFlags.Skybox : CameraClearFlags.SolidColor;
-                var camData = cam.GetUniversalAdditionalCameraData();
-                camData.renderPostProcessing = true;
-                camData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
-                camData.SetRenderer(tier == LookTier.Best ? 1 : 0);
+                GraphicsQuality.ApplyToCamera(cam, level);
             }
 
             // ---- Reflection Probe ----------------------------------------------------------
@@ -318,6 +298,20 @@ namespace CartoonRacer
             Weather.PushShaderGlobals();
             if (Application.isPlaying)
                 WeatherFX.Sync(cam);
+        }
+
+        /// <summary>
+        /// Goes from Medium to High or back in the world that is there: only the way it is drawn differs,
+        /// so this is cheap enough for the middle of a race.
+        /// </summary>
+        public static void ApplyLevel()
+        {
+            GraphicsLevel level = LookSettings.Level;
+            GraphicsQuality.Apply(level);
+            GraphicsQuality.ApplyToCamera(_lastCam, level);
+            // The sun of the race, or the lamp of the garage while that is open.
+            Light sun = RenderSettings.sun != null ? RenderSettings.sun : _lastSun;
+            if (sun != null) sun.shadows = GraphicsQuality.SunShadows;
         }
 
         /// <summary>
@@ -551,7 +545,7 @@ namespace CartoonRacer
                 _lastSun.transform.rotation = sunRot;
                 _lastSun.color = sunColor;
                 _lastSun.intensity = sunIntensity;
-                _lastSun.shadows = _lastTier == LookTier.Classic ? LightShadows.None : LightShadows.Soft;
+                _lastSun.shadows = GraphicsQuality.SunShadows;
                 _lastSun.shadowStrength = _lastTier == LookTier.Classic ? 0f : shadowStrength;
                 _lastSun.useColorTemperature = false;
                 RenderSettings.sun = _lastSun;
@@ -649,8 +643,8 @@ namespace CartoonRacer
             WeatherFX.Cleanup();
             SkidMarks.Clear();
             WaterWakeMarks.Clear();
-            Shader.DisableKeyword("_CR_LIGHT");
-            Shader.DisableKeyword("_CR_RICH");
+            FastFinish.Off();
+            GraphicsQuality.Reset();
             Shader.SetGlobalColor(PropGlobalSkyTop, Color.clear);
             Shader.SetGlobalColor(PropGlobalSkyHorizon, Color.clear);
             Shader.SetGlobalColor(PropGlobalGroundColor, Color.clear);
@@ -736,6 +730,8 @@ namespace CartoonRacer
             _volBloom.scatter.value = mood.BloomScatter;
             _volBloom.tint.overrideState = true;
             _volBloom.tint.value = mood.BloomTint;
+            _volBloom.clamp.overrideState = true;
+            _volBloom.clamp.value = 60f; // one broken pixel must not turn the whole picture white
             _volBloom.highQualityFiltering.overrideState = true;
             _volBloom.highQualityFiltering.value = highQuality;
             _volBloom.downscale.overrideState = true;

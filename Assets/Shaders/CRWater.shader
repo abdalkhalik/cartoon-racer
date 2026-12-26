@@ -184,13 +184,14 @@ Shader "CartoonRacer/Water"
             #pragma vertex vert
             #pragma fragment frag
 
-            #pragma multi_compile_fragment _ _CR_LIGHT _CR_RICH
+            #pragma multi_compile _ _CR_LIGHT _CR_MID _CR_RICH
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
             #pragma multi_compile _ FOG_LINEAR
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "NoisePicture.hlsl"
 
             struct Attributes
             {
@@ -201,6 +202,7 @@ Shader "CartoonRacer/Water"
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
+#if !defined(_CR_MID)
             struct Varyings
             {
                 float4 positionCS  : SV_POSITION;
@@ -216,33 +218,13 @@ Shader "CartoonRacer/Water"
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
             };
-
-            float Hash21(float2 p)
-            {
-                float3 p3 = frac(float3(p.xyx) * 0.1031);
-                p3 += dot(p3, p3.yzx + 33.33);
-                return frac((p3.x + p3.y) * p3.z);
-            }
+#endif
 
             float2 Hash22(float2 p)
             {
                 float3 p3 = frac(float3(p.xyx) * float3(0.1031, 0.1030, 0.0973));
                 p3 += dot(p3, p3.yzx + 33.33);
                 return frac((p3.xx + p3.yz) * p3.zy);
-            }
-
-            float ValueNoise2D(float2 p)
-            {
-                float2 i = floor(p);
-                float2 f = frac(p);
-                float2 u = f * f * (3.0 - 2.0 * f);
-
-                float a = Hash21(i);
-                float b = Hash21(i + float2(1.0, 0.0));
-                float c = Hash21(i + float2(0.0, 1.0));
-                float d = Hash21(i + float2(1.0, 1.0));
-
-                return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
             }
 
             // Distance to the nearest of four scattered points: 0 in the middle of a bubble, 0.5 and more in the
@@ -256,29 +238,6 @@ Shader "CartoonRacer/Water"
                 float2 c = Hash22(i + float2(0.0, 1.0)) * 0.7 - 0.35 + float2(0.0, 1.0) - f;
                 float2 d = Hash22(i + float2(1.0, 1.0)) * 0.7 - 0.35 + float2(1.0, 1.0) - f;
                 return sqrt(min(min(dot(a, a), dot(b, b)), min(dot(c, c), dot(d, d))));
-            }
-
-            // Analytical value noise returning (value, d/dx, d/dy) for non-repeating wave slopes.
-            float3 ValueNoiseGrad2D(float2 p)
-            {
-                float2 i = floor(p);
-                float2 f = frac(p);
-                float2 u = f * f * (3.0 - 2.0 * f);
-                float2 du = 6.0 * f * (1.0 - f);
-
-                float a = Hash21(i);
-                float b = Hash21(i + float2(1.0, 0.0));
-                float c = Hash21(i + float2(0.0, 1.0));
-                float d = Hash21(i + float2(1.0, 1.0));
-
-                float k0 = a;
-                float k1 = b - a;
-                float k2 = c - a;
-                float k3 = a - b - c + d;
-
-                float val = k0 + k1 * u.x + k2 * u.y + k3 * u.x * u.y;
-                float2 grad = du * float2(k1 + k3 * u.y, k2 + k3 * u.x);
-                return float3(val, grad.x, grad.y);
             }
 
             // Expanding circular raindrop ring gradient on open water.
@@ -537,6 +496,9 @@ Shader "CartoonRacer/Water"
                 lost = (half)(rough * (1.0 - 0.42 * (keepA + keepB) - 0.16 * keepC));
             }
 
+#if defined(_CR_MID)
+            #include "WaterMid.hlsl"
+#else
             Varyings vert(Attributes input)
             {
                 Varyings output = (Varyings)0;
@@ -590,8 +552,8 @@ Shader "CartoonRacer/Water"
                 half foam = smoothstep(lerp(0.60h, 0.26h, white), lerp(0.86h, 0.62h, white), thread);
 
                 // Threads stand out a little and catch the light on one side.
-                half3 normalWS = normalize(input.normalWS);
-                half3 side = normalize(half3(normalWS.z + 0.0001h, 0.0h, -normalWS.x));
+                half3 normalWS = SafeNormalize(input.normalWS);
+                half3 side = half3(SafeNormalize(float3(normalWS.z + 0.0001, 0.0, -normalWS.x)));
                 normalWS = normalize(normalWS - side * (half)(cord.y * 0.17 + broad.y * 0.08));
 
             #if defined(REQUIRES_VERTEX_SHADOW_COORD_INTERPOLATOR)
@@ -614,7 +576,7 @@ Shader "CartoonRacer/Water"
                 half rim = 1.0h - ndotv;
                 color = lerp(color, _SkyTintColor.rgb * (0.45h + 0.55h * atten), 0.04h + 0.46h * rim * rim * rim);
 
-                half3 halfVec = normalize(mainLight.direction + viewDirWS);
+                half3 halfVec = SafeNormalize(mainLight.direction + viewDirWS);
                 half glint = pow(saturate(dot(normalWS, halfVec)), 42.0h) * _GlintIntensity * atten * (1.0h - foam * 0.6h);
                 half3 foamLit = _FoamColor.rgb * (direct * 0.66h + ambient * 0.80h + 0.10h) * (0.84h + 0.24h * (half)fine);
                 color = lerp(color, foamLit, foam) + _SunGlintColor.rgb * mainLight.color * (glint * 0.55h);
@@ -631,7 +593,7 @@ Shader "CartoonRacer/Water"
                 half3 viewDirWS = half3(toCam / max(camDist, 0.0001));
 
             #if defined(_CR_LIGHT)
-                half3 normalWS = normalize(input.normalWS);
+                half3 normalWS = SafeNormalize(input.normalWS);
                 half ndotv = saturate(dot(normalWS, viewDirWS));
                 half depthMask = saturate(input.color.r);
                 half accentMask = saturate(input.color.b);
@@ -650,7 +612,7 @@ Shader "CartoonRacer/Water"
                 half reflMask = saturate(fresnel * (1.0h - accentMask * 0.50h));
                 half3 litWater = lerp(litBody, _SkyTintColor.rgb, reflMask);
 
-                half3 halfVec = normalize(mainLight.direction + viewDirWS);
+                half3 halfVec = SafeNormalize(mainLight.direction + viewDirWS);
                 half ndoth = saturate(dot(normalWS, halfVec));
                 half3 glint = _SunGlintColor.rgb * mainLight.color * (pow(max(ndoth, 1e-4h), 40.0h) * _GlintIntensity * 0.85h);
 
@@ -719,7 +681,7 @@ Shader "CartoonRacer/Water"
                     }
 
                     half2 surfGrad = lerp(waterGrad + rainGrad, chocoGrad, chocoMask);
-                    half3 baseN = normalize(input.normalWS);
+                    half3 baseN = SafeNormalize(input.normalWS);
                     half3 normalWS = normalize(half3(baseN.x - surfGrad.x, baseN.y, baseN.z - surfGrad.y));
                     half3 fineNormalWS = normalize(half3(baseN.x - fineGrad.x - rainGrad.x, baseN.y, baseN.z - fineGrad.y - rainGrad.y));
 
@@ -803,7 +765,7 @@ Shader "CartoonRacer/Water"
                     litWater += skyMirror * (rainHighlight * 0.45h);
 
                     // 5. Sun glitter: sharp small glints near camera (no blown-out blurred patch) capped <= 1.6 before tone mapping.
-                    half3 halfVec = normalize(mainLight.direction + viewDirWS);
+                    half3 halfVec = SafeNormalize(mainLight.direction + viewDirWS);
                     half ndoth = saturate(dot(normalWS, halfVec));
                     half ndothFine = saturate(dot(fineNormalWS, halfVec));
                     half nearCam = (half)(1.0 - smoothstep(10.0, 44.0, camDist));
@@ -928,7 +890,7 @@ Shader "CartoonRacer/Water"
                 }
 
                 half2 ripGrad = (gradA + gradB * 0.82h) * (_RippleStrength * 0.24h * rippleFade);
-                half3 baseN = normalize(input.normalWS);
+                half3 baseN = SafeNormalize(input.normalWS);
                 half3 normalWS = normalize(half3(baseN.x - ripGrad.x, baseN.y, baseN.z - ripGrad.y));
 
                 // Ripples too small to draw still turn some water towards the eye: rough patches far away look darker.
@@ -1002,7 +964,7 @@ Shader "CartoonRacer/Water"
                 half3 litWater = lerp(litBody, mirror, reflMask);
 
                 // Sun glitter (broad shimmer path + tight specular + animated procedural sparkle).
-                half3 halfVec = normalize(mainLight.direction + viewDirWS);
+                half3 halfVec = SafeNormalize(mainLight.direction + viewDirWS);
                 half ndoth = saturate(dot(normalWS, halfVec));
                 half specBroad = pow(ndoth, max(12.0h, _GlintPower * 0.20h)) * 0.28h;
                 half specTight = pow(ndoth, _GlintPower) * 1.45h;
@@ -1049,6 +1011,7 @@ Shader "CartoonRacer/Water"
                 return half4(color, 1.0h);
             #endif
             }
+#endif
             ENDHLSL
         }
 
@@ -1239,7 +1202,7 @@ Shader "CartoonRacer/Water"
             {
                 UNITY_SETUP_INSTANCE_ID(input);
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
-                return half4(normalize(input.normalWS), 0.0h);
+                return half4(SafeNormalize(input.normalWS), 0.0h);
             }
             ENDHLSL
         }

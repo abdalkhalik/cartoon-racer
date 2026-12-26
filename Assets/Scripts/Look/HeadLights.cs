@@ -30,7 +30,7 @@ namespace CartoonRacer
         static readonly int PropLampCol    = Shader.PropertyToID("_CRLampCol");
         static readonly int PropLampCount  = Shader.PropertyToID("_CRLampCount");
 
-        struct LampEntry
+        internal struct LampEntry
         {
             public Vector3 Position;
             public Vector3 LinearColor;
@@ -113,6 +113,7 @@ namespace CartoonRacer
             _lamps.Clear();
             _lampsSealed = false;
             _sealedDef = null;
+            LampPicture.SetLamps(null);
             PushEmptyLamps();
         }
 
@@ -125,7 +126,7 @@ namespace CartoonRacer
         {
             if (!realActive || tier == LookTier.Classic || def == null)
             {
-                DisableAndClear();
+                Disable();
                 return;
             }
 
@@ -136,8 +137,11 @@ namespace CartoonRacer
                 _lamps.Clear();
             }
 
+            bool newLamps = !_lampsSealed || !ReferenceEquals(def, _sealedDef);
             _lampsSealed = true;
             _sealedDef = def;
+            if (newLamps) LampPicture.SetLamps(_lamps);
+            else LampPicture.Show();
             _activeDef = def;
             _activeTier = tier;
             _realActive = true;
@@ -151,8 +155,11 @@ namespace CartoonRacer
             PushFrame();
         }
 
-        /// <summary>Disables headlights and clears all level lamps (e.g. Classic tier or non-real world).</summary>
-        internal static void DisableAndClear()
+        /// <summary>
+        /// No head lights and no lamps (e.g. Classic tier). The lamps of the track that was shown are kept: after
+        /// Low and back in the settings it is shown again without being built again.
+        /// </summary>
+        internal static void Disable()
         {
             _realActive = false;
             _activeDef = null;
@@ -168,16 +175,16 @@ namespace CartoonRacer
                 _instance = null;
             }
 
-            _lamps.Clear();
-            _lampsSealed = false;
-            _sealedDef = null;
+            if (!_lampsSealed) _lamps.Clear();
+            LampPicture.Hide();
             ResetShaderGlobals();
         }
 
         /// <summary>Full teardown called from <see cref="WorldLook.Cleanup"/>.</summary>
         internal static void Cleanup()
         {
-            DisableAndClear();
+            Disable();
+            ClearLamps();
         }
 
         void LateUpdate()

@@ -74,6 +74,7 @@ namespace CartoonRacer
         RectTransform _settingsPlateRt;
         Image[] _gfxBtnFills;
         Text[] _gfxBtnLabels;
+        static readonly string[] GfxNames = { "Auto", "Low", "Medium", "High", "Ultra" }; // GraphicsChoice + 1
         Image[] _driveBtnFills;
         Text[] _driveBtnLabels;
         Image _ghostToggleFill;
@@ -709,25 +710,23 @@ namespace CartoonRacer
 
             float y = 96f;
 
-            // Row 1: Graphics (Automatic, Light, Standard, Best)
+            // Row 1: Graphics (Auto, Low, Medium, High, Ultra)
             var gfxLabelRt = UiKit.Box("Label_Graphics", body, new Vector2(0f, 1f), 30f, y, 148f, 64f);
             UiKit.Label("Text", gfxLabelRt, "Graphics", 28, UiKit.Ink, TextAnchor.MiddleLeft, false);
 
-            LookChoice[] gfxChoices = { LookChoice.Automatic, LookChoice.Light, LookChoice.Standard, LookChoice.Best };
-            string[] gfxNames = { "Automatic", "Light", "Standard", "Best" };
-            float[] gfxWidths = { 148f, 102f, 136f, 100f };
-            const float gfxGap = 10f;
+            float[] gfxWidths = { 118f, 80f, 116f, 84f, 88f };
+            const float gfxGap = 9f;
 
-            _gfxBtnFills = new Image[4];
-            _gfxBtnLabels = new Text[4];
+            _gfxBtnFills = new Image[GfxNames.Length];
+            _gfxBtnLabels = new Text[GfxNames.Length];
 
             float rightCursor = 26f;
-            for (int i = 3; i >= 0; i--)
+            for (int i = GfxNames.Length - 1; i >= 0; i--)
             {
-                LookChoice choice = gfxChoices[i];
+                var choice = (GraphicsChoice)(i - 1);
                 float w = gfxWidths[i];
                 var rt = UiKit.Box("Gfx_" + i, body, new Vector2(1f, 1f), rightCursor, y, w, 64f);
-                UiKit.PlateButtonWithRadius(rt, gfxNames[i], 20, UiKit.Row, UiKit.Ink, () =>
+                UiKit.PlateButtonWithRadius(rt, GfxNames[i], 20, UiKit.Row, UiKit.Ink, () =>
                 {
                     SetGraphicsChoice(choice);
                 }, 16f, true);
@@ -854,14 +853,18 @@ namespace CartoonRacer
 
         void RefreshSettings()
         {
-            LookChoice activeChoice = LookSettings.Choice;
-            int selectedIdx = activeChoice == LookChoice.Automatic ? 0 : (int)activeChoice + 1;
+            int selectedIdx = (int)LookSettings.Choice + 1;
             for (int i = 0; i < _gfxBtnFills.Length; i++)
             {
                 bool on = i == selectedIdx;
                 if (_gfxBtnFills[i] != null) _gfxBtnFills[i].color = on ? UiKit.Yellow : UiKit.Row;
                 if (_gfxBtnLabels[i] != null) _gfxBtnLabels[i].color = on ? UiKit.Ink : UiKit.Muted;
             }
+            // Below "Auto" stands the level it picked for this device.
+            if (_gfxBtnLabels[0] != null)
+                _gfxBtnLabels[0].text = LookSettings.IsAutomatic
+                    ? "Auto\n<size=16>" + GfxNames[(int)LookSettings.Level + 1] + "</size>"
+                    : "Auto";
 
             bool newDriving = PhysicsSettings.UseTyreModel;
             for (int i = 0; i < 2; i++)
@@ -886,11 +889,11 @@ namespace CartoonRacer
             }
         }
 
-        void SetGraphicsChoice(LookChoice choice)
+        void SetGraphicsChoice(GraphicsChoice choice)
         {
-            if (LookSettings.Choice == choice) return;
+            // Auto again is a real choice too: the device is looked at afresh.
+            if (LookSettings.Choice == choice && choice != GraphicsChoice.Automatic) return;
             LookSettings.Choice = choice;
-            DeviceTier.ApplyRenderScaleForTier(LookSettings.Current);
             if (_ui != null && _ui.OnLookTierChanged != null)
                 _ui.OnLookTierChanged();
             else if (GameDirector.Instance != null)

@@ -48,9 +48,10 @@ namespace CartoonRacer
 
             bool isLight = LookSettings.Current == LookTier.Classic;
             bool hiParts = !isLight && visual.CraftedHi;
+            bool fineParts = hiParts && visual.CraftedFine;
             string partsName = "Machine_" + visual.CraftedMachineName + "_up";
-            CraftedAsset upAsset = CraftedAsset.Load(partsName + (hiParts ? "_hi" : "_lo"))
-                                ?? CraftedAsset.Load(partsName + (hiParts ? "_lo" : "_hi"));
+            CraftedAsset upAsset = CraftedAsset.Load(partsName + (fineParts ? "_hi" : "_lo"))
+                                ?? CraftedAsset.Load(partsName + (fineParts ? "_lo" : "_hi"));
 
             if (upAsset == null || upAsset.Nodes == null || upAsset.Nodes.Length == 0 || upAsset.Sections == null)
             {

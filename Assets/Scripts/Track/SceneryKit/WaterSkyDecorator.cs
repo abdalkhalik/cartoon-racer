@@ -428,9 +428,9 @@ namespace CartoonRacer
             //    directly using GetWaterMaterial(def), so skip building legacy WaterChannelSurface / OpenSeaSurface meshes.
 
             if (_shore != null) RealGround.Combine(shadowRoot.gameObject, _shore.Height);
-            else StaticBatchingUtility.Combine(shadowRoot.gameObject);
-            StaticBatchingUtility.Combine(detailRoot.gameObject);
-            StaticBatchingUtility.Combine(glowRoot.gameObject);
+            else SceneryChunks.Add(shadowRoot.gameObject);
+            SceneryChunks.Add(detailRoot.gameObject);
+            SceneryChunks.Add(glowRoot.gameObject);
             _shore = null;
         }
 
@@ -2664,10 +2664,10 @@ namespace CartoonRacer
                 BuildLayeredSkyClouds(detailRoot, centers, rights, trackMin, trackMax, trackMid, half,
                     isFactory, sceneryMat, seed + 419);
 
-            StaticBatchingUtility.Combine(deckRoot.gameObject);
-            StaticBatchingUtility.Combine(shadowRoot.gameObject);
-            StaticBatchingUtility.Combine(detailRoot.gameObject);
-            StaticBatchingUtility.Combine(glowRoot.gameObject);
+            SceneryChunks.Add(deckRoot.gameObject);
+            SceneryChunks.Add(shadowRoot.gameObject);
+            SceneryChunks.Add(detailRoot.gameObject);
+            SceneryChunks.Add(glowRoot.gameObject);
         }
 
         /// <summary>Low soft clouds along the rims of the cloud floor (real look).</summary>

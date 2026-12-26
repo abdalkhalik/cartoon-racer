@@ -140,14 +140,14 @@ namespace CartoonRacer
         public static bool On => SceneryMeshBuilder.BakeSurfaces;
 
         /// <summary>
-        /// Sets the pieces under <paramref name="root"/> on the ground and then joins them into static batches.
+        /// Sets the pieces under <paramref name="root"/> on the ground and hands them over to be joined.
         /// Without the real look this is only the joining.
         /// </summary>
         public static void Combine(GameObject root, HeightAt ground = null)
         {
             if (On && root != null) Settle(root.transform, ground ?? Terrain);
-            StaticBatchingUtility.Combine(root);
-            FreeCopies();
+            SceneryChunks.Add(root);
+            if (!SceneryChunks.Collecting) FreeCopies();
         }
 
         /// <summary>Forgets the models of the level that was just built.</summary>
@@ -161,7 +161,8 @@ namespace CartoonRacer
             SpareU.Clear();
         }
 
-        static void FreeCopies()
+        /// <summary>The pieces are joined: their own fitted shapes are not needed any more.</summary>
+        public static void FreeCopies()
         {
             for (int i = 0; i < Made.Count; i++)
             {

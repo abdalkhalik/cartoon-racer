@@ -115,7 +115,7 @@ namespace CartoonRacer
             RealGround.Combine(shadowRoot.gameObject);
             RealGround.Combine(detailRoot.gameObject);
             if (glowRoot != null)
-                StaticBatchingUtility.Combine(glowRoot.gameObject);
+                SceneryChunks.Add(glowRoot.gameObject);
         }
 
         static GameObject PlaceMesh(string name, Transform parent, Mesh mesh, Material mat,
@@ -1082,7 +1082,7 @@ namespace CartoonRacer
 
             RealGround.Combine(shadowRoot.gameObject);
             RealGround.Combine(detailRoot.gameObject);
-            StaticBatchingUtility.Combine(glowRoot.gameObject);
+            SceneryChunks.Add(glowRoot.gameObject);
         }
 
         static void BuildVolcanoWalls(Transform root, Transform shadowRoot, Transform glowRoot, TrackDefinition def,

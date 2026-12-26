@@ -81,7 +81,7 @@ namespace CartoonRacer
 
             RealGround.Combine(shadowRoot.gameObject);
             RealGround.Combine(detailRoot.gameObject);
-            StaticBatchingUtility.Combine(chocoRoot.gameObject);
+            SceneryChunks.Add(chocoRoot.gameObject);
         }
 
         static void BuildCandyWalls(Transform root, Transform parent, TrackDefinition def,
@@ -1005,11 +1005,11 @@ namespace CartoonRacer
 
             RealGround.Combine(shadowRoot.gameObject);
             RealGround.Combine(detailRoot.gameObject);
-            StaticBatchingUtility.Combine(oilRoot.gameObject);
-            StaticBatchingUtility.Combine(amberRoot.gameObject);
-            if (winMidRoot != null) StaticBatchingUtility.Combine(winMidRoot.gameObject);
-            if (winDimRoot != null) StaticBatchingUtility.Combine(winDimRoot.gameObject);
-            StaticBatchingUtility.Combine(cyanRoot.gameObject);
+            SceneryChunks.Add(oilRoot.gameObject);
+            SceneryChunks.Add(amberRoot.gameObject);
+            if (winMidRoot != null) SceneryChunks.Add(winMidRoot.gameObject);
+            if (winDimRoot != null) SceneryChunks.Add(winDimRoot.gameObject);
+            SceneryChunks.Add(cyanRoot.gameObject);
         }
 
         static void BuildFactoryWalls(Transform root, Transform parent, TrackDefinition def,

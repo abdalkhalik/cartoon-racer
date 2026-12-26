@@ -27,6 +27,7 @@ namespace CartoonRacer
         public MachineInstance CraftedMachine;
         public string CraftedMachineName;
         public bool CraftedHi;
+        public bool CraftedFine; // the finest model, not the lighter one of a race at Medium
         public Color CurrentPaintColor = Color.white;
         public MeshRenderer[] CraftedGlassRenderers = new MeshRenderer[0];
         public MeshRenderer[] CraftedGlowBrakeRenderers = new MeshRenderer[0];

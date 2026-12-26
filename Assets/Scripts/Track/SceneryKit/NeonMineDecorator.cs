@@ -145,17 +145,17 @@ namespace CartoonRacer
 
             RealGround.Combine(shadowRoot.gameObject);
             RealGround.Combine(detailRoot.gameObject);
-            StaticBatchingUtility.Combine(puddleRoot.gameObject);
-            StaticBatchingUtility.Combine(glowCyanRoot.gameObject);
-            StaticBatchingUtility.Combine(glowPinkRoot.gameObject);
-            StaticBatchingUtility.Combine(glowWarmRoot.gameObject);
-            StaticBatchingUtility.Combine(glowBlueRoot.gameObject);
+            SceneryChunks.Add(puddleRoot.gameObject);
+            SceneryChunks.Add(glowCyanRoot.gameObject);
+            SceneryChunks.Add(glowPinkRoot.gameObject);
+            SceneryChunks.Add(glowWarmRoot.gameObject);
+            SceneryChunks.Add(glowBlueRoot.gameObject);
             if (real)
             {
-                StaticBatchingUtility.Combine(glowRedRoot.gameObject);
-                StaticBatchingUtility.Combine(glowGreenRoot.gameObject);
-                StaticBatchingUtility.Combine(reflCyanRoot.gameObject);
-                StaticBatchingUtility.Combine(reflPinkRoot.gameObject);
+                SceneryChunks.Add(glowRedRoot.gameObject);
+                SceneryChunks.Add(glowGreenRoot.gameObject);
+                SceneryChunks.Add(reflCyanRoot.gameObject);
+                SceneryChunks.Add(reflPinkRoot.gameObject);
             }
         }
 
@@ -1265,12 +1265,12 @@ namespace CartoonRacer
 
             RealGround.Combine(shadowRoot.gameObject);
             RealGround.Combine(detailRoot.gameObject);
-            StaticBatchingUtility.Combine(waterRoot.gameObject);
+            SceneryChunks.Add(waterRoot.gameObject);
             RealGround.Combine(glowCyanRoot.gameObject);
             RealGround.Combine(glowPurpleRoot.gameObject);
             RealGround.Combine(glowAmberRoot.gameObject);
             if (real)
-                StaticBatchingUtility.Combine(workLampRoot.gameObject);
+                SceneryChunks.Add(workLampRoot.gameObject);
         }
 
         static void BuildMineWalls(Transform root, Transform parent, TrackDefinition def,

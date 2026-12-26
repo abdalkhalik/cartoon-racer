@@ -5575,7 +5575,7 @@ namespace CartoonRacer
                     pose.position, pose.rotation, Vector3.one, castShadows: false);
             }
             if (glowRoot.transform.childCount > 0)
-                StaticBatchingUtility.Combine(glowRoot);
+                SceneryChunks.Add(glowRoot);
             _realLanternPoses.Clear();
         }
     }

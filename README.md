@@ -39,7 +39,8 @@ mine and neon city — plus meadow, candy canyon, robot factory, open sky and op
   loop, resamples it to uniform 3 m spacing, and extrudes road, curb, edge-line and wall ribbons.
   `Track/SceneryKit` builds each world's scenery. `Cars/Crafted` loads the sculpted riders and
   machines, paints them, poses the rider (`RiderRig`) and adds upgrade parts, mud and dents.
-- **Graphics levels** (`Look/LookSettings`, `Look/DeviceTier`): Light for old phones, Standard and Best. Automatic picks one for the phone and is the default.
+- **Graphics levels** (`Look/LookSettings`, `Look/GraphicsQuality`, `Look/DeviceTier`): Low, Medium, High and Ultra. Auto
+  picks one for the phone, High when it does not know the phone, and is the default. See `docs/GRAPHICS.md`.
 - **Materials come from templates.** Runtime `new Material(Shader.Find(...))` renders as nothing
   in an Android build because the shader variants get stripped, so `MatFactory` clones template
   assets in `Assets/Resources/CRMats/` instead.
@@ -59,6 +60,7 @@ Unity.exe -batchmode -nographics -quit -projectPath . -executeMethod CartoonRace
 
 `HandlingAudit.Run` checks each vehicle's handling, `AIRaceAudit.Run` races the rivals and counts
 flips, respawns and wall hits, and `FunSystemsCheck.Run` checks stars, cups, coins and the daily race.
+`GraphicsCheck.Run` checks which graphics level a phone gets and how Auto reacts to slow and hot phones.
 A build started with `-autoshot <folder> -autoshotLevels 0,2 -autoshotScreens` takes its own screenshots.
 
 ## Building

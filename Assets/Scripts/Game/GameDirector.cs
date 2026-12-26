@@ -61,6 +61,7 @@ namespace CartoonRacer
         TrackDefinition _currentDef;
         TrackDefinition _appliedLookDef;
         LookTier _appliedLookTier;
+        LookTier _worldTier; // the look the track was built for
         Bounds _worldBounds;
         Transform _carRoot;
         Transform _trackRoot;
@@ -268,6 +269,8 @@ namespace CartoonRacer
 
             var level = Levels.All[CurrentLevel];
             var def = level.MakeDef();
+            DeviceTier.CommitPending(); // the last race asked for a lower graphics level
+            _worldTier = LookSettings.Current;
             RealLook.Begin(def);
 
             var cam = Camera.main;
@@ -314,6 +317,8 @@ namespace CartoonRacer
                 && _appliedLookDef == _currentDef
                 && _appliedLookTier == tier)
             {
+                // The garage stays as it is: Medium and High differ only in how they are drawn.
+                WorldLook.ApplyLevel();
                 return;
             }
             var cam = _camera != null ? _camera.GetComponent<Camera>() : null;
@@ -347,6 +352,7 @@ namespace CartoonRacer
         {
             CancelPresentation();
             Weather.End();
+            if (DeviceTier.CommitPending()) ApplyLook(); // the last race asked for a lower level
             RealLook.BeginMenu();
             if (_race != null) _race.Cancel();
             if (_battle != null) _battle.StopAllCoroutines();
@@ -366,6 +372,7 @@ namespace CartoonRacer
         {
             CancelPresentation();
             Weather.End();
+            if (DeviceTier.CommitPending()) ApplyLook(); // the last race asked for a lower level
             RealLook.BeginMenu();
             if (_race != null) _race.Cancel();
             if (_battle != null) _battle.StopAllCoroutines();
@@ -462,6 +469,11 @@ namespace CartoonRacer
             Weather.End();
             if (_race != null) _race.Cancel();
             if (_battle != null) _battle.StopAllCoroutines();
+
+            // The track stands there as another graphics level built it: build it again.
+            DeviceTier.CommitPending();
+            if ((Track != null || Arena != null) && _worldTier != LookSettings.Current)
+                RebuildTrack();
 
             if (Levels.All[CurrentLevel].Battle)
             {
@@ -1440,15 +1452,16 @@ namespace CartoonRacer
                 _ui.SetBattleHud(health != null ? health.HP : 0f, alive, _battle.TimeLeft);
             }
 
-            // MIUI likes to bring the system bars back after app switches; keep re-asserting
-            // immersive fullscreen so the HUD's right edge stays uncovered.
+            // The system bars like to come back while loading and after app switches; keep
+            // hiding them so the HUD's right edge stays uncovered.
             if (Application.isMobilePlatform)
             {
                 _fullscreenTimer -= Time.unscaledDeltaTime;
                 if (_fullscreenTimer <= 0f)
                 {
-                    _fullscreenTimer = 4f;
+                    _fullscreenTimer = 1f;
                     if (!UnityEngine.Screen.fullScreen) UnityEngine.Screen.fullScreen = true;
+                    SystemBars.KeepHidden();
                 }
             }
         }

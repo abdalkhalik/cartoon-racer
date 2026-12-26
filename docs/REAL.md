@@ -474,7 +474,8 @@ values (vectors) per pixel shader; the most used are 9, 8 and 134. Positions, ph
 because phones calculate `half` with 16 bits. The sun highlight of every lit shader comes from `SunGlint.hlsl` for the same
 reason: where a glossy surface shines, `half` has no digits left and the highlight would show rings; a PC never shows that.
 Compared with 1.3 on the same PC, Balanced needs about the same processor time and 30 to 70 percent more graphics time.
-`DeviceTier` starts weak phones on Light and steps down when a phone gets slow.
+Since 2026-12-26 the settings offer Low, Medium, High and Ultra (`docs/GRAPHICS.md`): Low is what this document calls
+Light, Medium and High are Standard, Ultra is Best.
 
 **Right in front of the camera.** Smoke, dust, rings and shields are made from the template `CR_ParticleFade` and fade out
 there, otherwise a shockwave ring lies over the road as a flat sheet. A shader keyword that is only switched on while the

@@ -81,17 +81,30 @@ namespace CartoonRacer
     /// </summary>
     public static class MachineKit
     {
+        /// <summary>
+        /// Set while a vehicle for a race at Medium is built: the player's machine and driver then use the lighter models
+        /// the rivals have. The garage and High keep the finest ones.
+        /// </summary>
+        public static bool LightModels;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            LightModels = false;
+        }
+
         const float Sin60 = 0.8660254f;
         const float Cos60 = 0.5f;
 
         /// <summary>
         /// Loads <c>Machine_&lt;machineName&gt;_hi</c> or <c>_lo</c>, falling back to <c>_hi</c>
-        /// when <c>_lo</c> is absent. On Light tier (<see cref="LookTier.Classic"/>) always loads <c>_lo</c>.
+        /// when <c>_lo</c> is absent. On Light tier (<see cref="LookTier.Classic"/>) and while
+        /// <see cref="LightModels"/> is set always loads <c>_lo</c>.
         /// </summary>
         public static CraftedAsset LoadMachine(string machineName, bool hi)
         {
             if (string.IsNullOrEmpty(machineName)) return null;
-            if (LookSettings.Current == LookTier.Classic) hi = false;
+            if (LightModels || LookSettings.Current == LookTier.Classic) hi = false;
             string prefix = "Machine_" + machineName;
             string baseName = prefix + (hi ? "_hi" : "_lo");
             string variant = RealLook.CraftedVariant(baseName);
@@ -304,6 +317,7 @@ namespace CartoonRacer
             visual.CraftedMachine = built;
             visual.CraftedMachineName = machineName;
             visual.CraftedHi = hi;
+            visual.CraftedFine = hi && !LightModels;
             visual.CurrentPaintColor = bodyColor;
             visual.SetCraftedBaseRenderers(
                 bodyRenderers.ToArray(),

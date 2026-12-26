@@ -25,7 +25,7 @@ namespace CartoonRacer
         const string ArgPowerups = "-autoshotPowerups"; // fire every race power-up on the first level and capture each
         const string ArgScreens = "-autoshotScreens";   // capture countdown, pause, finish replay, podium and results on level 1
         const string ArgCup = "-autoshotCup";           // start first cup, capture cup countdown and cup standings
-        const string ArgTier = "-autoshotTier";         // LookTier override: 0=Classic, 1=Balanced, 2=Best
+        const string ArgTier = "-autoshotTier";         // LookTier override: 0=Classic, 1=Balanced, 2=Best, or "medium" (graphics level)
         const string ArgViews = "-autoshotViews";       // capture v1..v8 close-up/street views + 5 s perf log
         const string ArgRes = "-autoshotRes";           // optional WxH resolution override during the 5 s perf log
         const string MobileQualityName = "Mobile";
@@ -101,6 +101,7 @@ namespace CartoonRacer
         string _outDir;
         string _levelsArg;
         LookTier _lookTier = LookTier.Balanced;
+        GraphicsLevel? _level;
         int _perfWidth;
         int _perfHeight;
         bool _quitting;
@@ -136,11 +137,16 @@ namespace CartoonRacer
             TryGetArg(ArgLevels, out levelsArg);
 
             LookTier lookTier = LookTier.Balanced;
+            GraphicsLevel? level = null;
             string tierArg;
             if (TryGetArg(ArgTier, out tierArg))
             {
                 int parsedTier;
-                if (int.TryParse(tierArg.Trim(), out parsedTier)
+                if (string.Equals(tierArg.Trim(), "medium", System.StringComparison.OrdinalIgnoreCase))
+                {
+                    level = GraphicsLevel.Medium;
+                }
+                else if (int.TryParse(tierArg.Trim(), out parsedTier)
                     && parsedTier >= (int)LookTier.Classic
                     && parsedTier <= (int)LookTier.Best)
                 {
@@ -148,7 +154,7 @@ namespace CartoonRacer
                 }
                 else
                 {
-                    Debug.LogWarning("[AutoShot] Ignoring invalid -autoshotTier value: '" + tierArg + "' (expected 0|1|2).");
+                    Debug.LogWarning("[AutoShot] Ignoring invalid -autoshotTier value: '" + tierArg + "' (expected 0|1|2|medium).");
                 }
             }
 
@@ -168,6 +174,7 @@ namespace CartoonRacer
             // Apply quality and non-persistent overrides before GameDirector.Start() runs.
             SwitchToMobileQuality();
             LookSettings.Override = lookTier;
+            LookSettings.LevelOverride = level;
             PhysicsSettings.TyreModelOverride = true;
 
             var go = new GameObject("AutoShot");
@@ -176,6 +183,7 @@ namespace CartoonRacer
             runner._outDir = outDir;
             runner._levelsArg = levelsArg;
             runner._lookTier = lookTier;
+            runner._level = level;
             runner._perfWidth = perfW;
             runner._perfHeight = perfH;
         }
@@ -195,6 +203,7 @@ namespace CartoonRacer
                 Active = false;
                 SuppressSaves = false;
                 LookSettings.Override = null;
+                LookSettings.LevelOverride = null;
                 PhysicsSettings.TyreModelOverride = null;
             }
         }
@@ -235,6 +244,7 @@ namespace CartoonRacer
                 var director = GameDirector.Instance;
                 SwitchToMobileQuality();
                 LookSettings.Override = _lookTier;
+                LookSettings.LevelOverride = _level;
                 PhysicsSettings.TyreModelOverride = true;
                 Debug.Log("[AutoShot] LookTier=" + _lookTier + " (" + (int)_lookTier + ")");
                 director.ApplyLook();
@@ -1615,6 +1625,7 @@ namespace CartoonRacer
             Active = false;
             SuppressSaves = false;
             LookSettings.Override = null;
+            LookSettings.LevelOverride = null;
             PhysicsSettings.TyreModelOverride = null;
 
             Debug.Log("[AutoShot] Quitting.");

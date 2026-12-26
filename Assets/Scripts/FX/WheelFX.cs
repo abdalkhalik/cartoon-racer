@@ -64,6 +64,7 @@ namespace CartoonRacer
 
         CarController _car;
         Transform _fxRoot;
+        IdleParticles _idle;
         ParticleSystem _puffPS;
         ParticleSystem _chunkPS;
         ParticleSystem _flakePS;
@@ -332,6 +333,7 @@ namespace CartoonRacer
                 var rootGo = new GameObject("WheelFX_Pool");
                 rootGo.transform.SetParent(transform, false);
                 _fxRoot = rootGo.transform;
+                _idle = rootGo.AddComponent<IdleParticles>();
 
                 _puffPS = BuildEmitter("Puffs", MatFactory.ParticleAlpha(FXTextures.SoftPuff),
                     0.28f, 2.8f, _puffSizeCurve, _puffAlphaGrad, 40, 0.15f);
@@ -407,6 +409,7 @@ namespace CartoonRacer
             rend.receiveShadows = false;
 
             ps.Play();
+            _idle.Add(ps);
             return ps;
         }
 

@@ -57,6 +57,7 @@ namespace CartoonRacer
                     ? (isPlayer ? RiderCatalog.Selected : RiderCatalog.RivalFor(colorIndex))
                     : riderId;
                 DriverVisualBuilder.NextRiderHi = isPlayer && LookSettings.Current != LookTier.Classic;
+                MachineKit.LightModels = LookSettings.Level <= GraphicsLevel.Medium;
                 DriverVisualBuilder.NextVehicleType = vehicle;
                 visual = MachineVisuals.Create(go.transform, color, vehicle, drives);
             }
@@ -64,6 +65,7 @@ namespace CartoonRacer
             {
                 DriverVisualBuilder.NextRiderId = null;
                 DriverVisualBuilder.NextRiderHi = true;
+                MachineKit.LightModels = false;
                 DriverVisualBuilder.NextVehicleType = null;
             }
 

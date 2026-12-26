@@ -2,6 +2,7 @@ using UnityEngine;
 
 namespace CartoonRacer
 {
+    /// <summary>Which world is built: the old light one, the real one, or the real one with extras.</summary>
     public enum LookTier
     {
         Classic = 0,
@@ -9,123 +10,123 @@ namespace CartoonRacer
         Best = 2
     }
 
-    public enum LookChoice
+    /// <summary>
+    /// The graphics levels players know. Medium and High build the same world and differ only in how it
+    /// is drawn (see <see cref="GraphicsQuality"/>), so the game can go from one to the other in a race.
+    /// </summary>
+    public enum GraphicsLevel
+    {
+        Low = 0,
+        Medium = 1,
+        High = 2,
+        Ultra = 3
+    }
+
+    /// <summary>What a player picked in Settings.</summary>
+    public enum GraphicsChoice
     {
         Automatic = -1,
-        Light = 0,
-        Standard = 1,
-        Best = 2
+        Low = 0,
+        Medium = 1,
+        High = 2,
+        Ultra = 3
     }
 
     /// <summary>
-    /// Runtime graphics tier persisted in PlayerPrefs. Lazy-loaded once so runtime code never
-    /// touches PlayerPrefs per frame, with a non-persistent Override for editor capture tools.
-    /// Defaults to Automatic for anyone who has never chosen by hand; existing saved integer
-    /// values (0/1/2) count as chosen by hand.
+    /// The graphics level, kept in PlayerPrefs and read once, so that nothing touches PlayerPrefs per
+    /// frame. Automatic (see <see cref="DeviceTier"/>) for everybody who never chose by hand.
     /// </summary>
     public static class LookSettings
     {
-        const string TierKey = "cr_look_tier";
-        const int AutomaticRawValue = -1;
+        const string LevelKey = "cr_gfx_level";
+        const string OldTierKey = "cr_look_tier"; // until 1.3: -1 automatic, 0 light, 1 standard, 2 best
 
         static bool _loaded;
-        static bool _isAutomatic = true;
-        static LookTier _manualTier = LookTier.Balanced;
+        static GraphicsChoice _choice = GraphicsChoice.Automatic;
 
-        /// <summary>Non-persistent override for tools and audits (null = use the saved value).</summary>
+        /// <summary>For tools and tests, never saved: builds this world (standard = level High).</summary>
         public static LookTier? Override;
+
+        /// <summary>For tools and tests, never saved: exactly this level. Goes before <see cref="Override"/>.</summary>
+        public static GraphicsLevel? LevelOverride;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics()
         {
             _loaded = false;
-            _isAutomatic = true;
-            _manualTier = LookTier.Balanced;
+            _choice = GraphicsChoice.Automatic;
             Override = null;
+            LevelOverride = null;
         }
 
-        /// <summary>True when Automatic mode is active (no manual override chosen and no tool Override set).</summary>
+        /// <summary>True while a tool decides about the look.</summary>
+        public static bool Overridden
+        {
+            get { return Override.HasValue || LevelOverride.HasValue; }
+        }
+
+        /// <summary>True when the game picks the level itself.</summary>
         public static bool IsAutomatic
         {
-            get
-            {
-                if (Override.HasValue) return false;
-                EnsureLoaded();
-                return _isAutomatic;
-            }
+            get { return !Overridden && Choice == GraphicsChoice.Automatic; }
         }
 
-        /// <summary>Player-facing graphics choice (Automatic, Light, Standard, Best).</summary>
-        public static LookChoice Choice
+        /// <summary>What the player picked. Setting it saves it.</summary>
+        public static GraphicsChoice Choice
         {
             get
             {
-                if (Override.HasValue) return (LookChoice)(int)Clamp(Override.Value);
+                if (Overridden) return (GraphicsChoice)(int)Level;
                 EnsureLoaded();
-                return _isAutomatic ? LookChoice.Automatic : (LookChoice)(int)_manualTier;
+                return _choice;
             }
             set
             {
-                EnsureLoaded();
-                if (value == LookChoice.Automatic)
-                {
-                    _isAutomatic = true;
-                    PlayerPrefs.SetInt(TierKey, AutomaticRawValue);
-                    PlayerPrefs.Save();
-                }
-                else
-                {
-                    _isAutomatic = false;
-                    _manualTier = Clamp((LookTier)(int)value);
-                    PlayerPrefs.SetInt(TierKey, (int)_manualTier);
-                    PlayerPrefs.Save();
-                }
+                _loaded = true;
+                _choice = Valid((int)value);
+                PlayerPrefs.SetInt(LevelKey, (int)_choice);
+                PlayerPrefs.Save();
+                // Picking Automatic again gives the phone a new chance.
+                if (_choice == GraphicsChoice.Automatic)
+                    DeviceTier.DecideAgain();
             }
         }
 
+        /// <summary>The level in use.</summary>
+        public static GraphicsLevel Level
+        {
+            get
+            {
+                if (LevelOverride.HasValue) return LevelOverride.Value;
+                if (Override.HasValue) return LevelOf(Override.Value);
+                EnsureLoaded();
+                return _choice == GraphicsChoice.Automatic ? DeviceTier.AutoLevel : (GraphicsLevel)(int)_choice;
+            }
+        }
+
+        /// <summary>The world that belongs to the level in use.</summary>
         public static LookTier Current
         {
-            get
-            {
-                if (Override.HasValue) return Clamp(Override.Value);
-                EnsureLoaded();
-                return _isAutomatic ? DeviceTier.ResolvedAutoTier : _manualTier;
-            }
-            set
-            {
-                EnsureLoaded();
-                _isAutomatic = false;
-                _manualTier = Clamp(value);
-                PlayerPrefs.SetInt(TierKey, (int)_manualTier);
-                PlayerPrefs.Save();
-            }
+            get { return TierOf(Level); }
         }
 
-        public static LookTier Cycle()
+        public static LookTier TierOf(GraphicsLevel level)
         {
-            LookTier next = (LookTier)(((int)Current + 1) % 3);
-            Current = next;
-            return next;
+            switch (level)
+            {
+                case GraphicsLevel.Low: return LookTier.Classic;
+                case GraphicsLevel.Ultra: return LookTier.Best;
+                default: return LookTier.Balanced;
+            }
         }
 
-        public static string Label(LookTier tier)
+        static GraphicsLevel LevelOf(LookTier tier)
         {
             switch (tier)
             {
-                case LookTier.Classic: return "GFX: LIGHT";
-                case LookTier.Best:    return "GFX: BEST";
-                default:               return "GFX: STANDARD";
-            }
-        }
-
-        public static string ChoiceLabel(LookChoice choice)
-        {
-            switch (choice)
-            {
-                case LookChoice.Automatic: return "Automatic";
-                case LookChoice.Light:     return "Light";
-                case LookChoice.Best:      return "Best";
-                default:                   return "Standard";
+                case LookTier.Classic: return GraphicsLevel.Low;
+                case LookTier.Best: return GraphicsLevel.Ultra;
+                default: return GraphicsLevel.High;
             }
         }
 
@@ -134,29 +135,30 @@ namespace CartoonRacer
             if (_loaded) return;
             _loaded = true;
 
-            if (!PlayerPrefs.HasKey(TierKey))
+            if (PlayerPrefs.HasKey(LevelKey))
             {
-                _isAutomatic = true;
+                _choice = Valid(PlayerPrefs.GetInt(LevelKey, (int)GraphicsChoice.Automatic));
                 return;
             }
 
-            int raw = PlayerPrefs.GetInt(TierKey, AutomaticRawValue);
-            if (raw == AutomaticRawValue)
-            {
-                _isAutomatic = true;
-                return;
-            }
-
-            _isAutomatic = false;
-            _manualTier = Clamp((LookTier)raw);
+            _choice = FromOldVersion(PlayerPrefs.GetInt(OldTierKey, -1));
         }
 
-        static LookTier Clamp(LookTier value)
+        /// <summary>
+        /// What a choice made in 1.3 or before stands for now. Whoever chose the light look by hand keeps it.
+        /// The other two looks were drawn anew since then and need far more of a phone: there the game
+        /// decides afresh.
+        /// </summary>
+        public static GraphicsChoice FromOldVersion(int oldTier)
         {
-            int i = (int)value;
-            if (i < (int)LookTier.Classic || i > (int)LookTier.Best)
-                return LookTier.Balanced;
-            return value;
+            return oldTier == (int)LookTier.Classic ? GraphicsChoice.Low : GraphicsChoice.Automatic;
+        }
+
+        static GraphicsChoice Valid(int value)
+        {
+            return value >= (int)GraphicsChoice.Low && value <= (int)GraphicsChoice.Ultra
+                ? (GraphicsChoice)value
+                : GraphicsChoice.Automatic;
         }
     }
 }

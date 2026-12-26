@@ -88,6 +88,7 @@ Shader "CartoonRacer/SceneryLit"
             #pragma multi_compile_instancing
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "NoisePicture.hlsl"
 
             struct Attributes
             {
@@ -110,27 +111,6 @@ Shader "CartoonRacer/SceneryLit"
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
             };
-
-            float Hash21(float2 p)
-            {
-                float3 p3 = frac(float3(p.xyx) * 0.1031);
-                p3 += dot(p3, p3.yzx + 33.33);
-                return frac((p3.x + p3.y) * p3.z);
-            }
-
-            float ValueNoise2D(float2 p)
-            {
-                float2 i = floor(p);
-                float2 f = frac(p);
-                float2 u = f * f * (3.0 - 2.0 * f);
-
-                float a = Hash21(i);
-                float b = Hash21(i + float2(1.0, 0.0));
-                float c = Hash21(i + float2(0.0, 1.0));
-                float d = Hash21(i + float2(1.0, 1.0));
-
-                return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
-            }
 
             Varyings vert(Attributes input)
             {
@@ -174,7 +154,7 @@ Shader "CartoonRacer/SceneryLit"
                 half3 vertCol = input.color.rgb;
             #endif
                 half3 albedo = vertCol * _BaseColor.rgb;
-                half3 normalWS = normalize(input.normalWS);
+                half3 normalWS = SafeNormalize(input.normalWS + half3(0.0h, 0.01h, 0.0h)); // never "not a number"
 
                 // Vertex alpha tagging (rigid props/houses/rocks/trunks keep alpha = 1.0):
                 //   alpha <= 0.94  : foliage (wind sway + leaf breakup + backlit rim)
@@ -509,7 +489,7 @@ Shader "CartoonRacer/SceneryLit"
             {
                 UNITY_SETUP_INSTANCE_ID(input);
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
-                return half4(normalize(input.normalWS), 0.0h);
+                return half4(SafeNormalize(input.normalWS), 0.0h);
             }
             ENDHLSL
         }

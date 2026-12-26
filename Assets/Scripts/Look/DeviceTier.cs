@@ -1,174 +1,172 @@
 using System;
 using UnityEngine;
-using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
 namespace CartoonRacer
 {
     /// <summary>
-    /// Decides the automatic graphics tier once per app start before the first scene is built
-    /// and runs the zero-allocation runtime frame-time safety net while driving in Automatic mode.
+    /// Picks the graphics level for Automatic: by the graphics chip once per start, High when the chip is
+    /// not known, and later by the frame times of real races (<see cref="DeviceTierMonitor"/>). What the
+    /// races showed twice is kept until the game is updated or the player picks Automatic again; a phone that
+    /// was fast enough and only got hot starts with its normal level the next time.
     /// </summary>
     public static class DeviceTier
     {
-        public const string AutoTierPrefKey = "cr_auto_tier";
+        const string AutoLevelKey = "cr_auto_level";
+        const string AutoSeenKey = "cr_auto_level_seen";
+        const string AutoVersionKey = "cr_auto_level_version";
+        const string OldAutoTierKey = "cr_auto_tier"; // until 1.3
 
-        public const float LightStartRenderScale = 0.80f;
-        public const float MinSafetyRenderScale = 0.65f;
-        public const float RenderScaleStep = 0.10f;
-
-        const int LowSystemMemoryMB = 3600;
-        const int LowGraphicsMemoryMB = 700;
+        // The real world needs about 1 GB for the game alone.
+        const int LowMemoryMB = 3400;
+        const int UltraMemoryMB = 5500;
         const int MinShaderLevel = 35;
         const int LowProcessorCount = 4;
 
-        static bool _initialized;
-        static bool _baseScaleCaptured;
-        static float _baseRenderScale = 1.0f;
-        static LookTier _resolvedAutoTier = LookTier.Balanced;
-        static bool _pendingLightDemotion;
-        static bool _demotedThisSession;
-        static string _decisionReason = "Default";
+        // Strength of the graphics chip from which a level runs well. 1 = Mali-G76 MC4 of a Redmi Note 8 Pro.
+        // Measured there in races: Medium 17 to 23 ms a picture, High 52 to 70, Ultra 109 to 141. High and Ultra
+        // start where they reach 60 pictures a second, Medium earlier: Low is another, simpler world.
+        const float MediumStrength = 0.70f;
+        const float HighStrength = 4.00f;
+        const float UltraStrength = 8.00f;
 
-        /// <summary>The tier resolved for Automatic mode for this session (never Best automatically).</summary>
-        public static LookTier ResolvedAutoTier
+        static bool _decided;
+        static GraphicsLevel _auto = GraphicsLevel.High;
+        static string _reason = "";
+        static GraphicsLevel _pending;
+        static bool _hasPending;
+
+        /// <summary>The level Automatic stands for on this device.</summary>
+        public static GraphicsLevel AutoLevel
         {
             get
             {
-                EnsureInitialized();
-                return _resolvedAutoTier;
+                EnsureDecided();
+                return _auto;
             }
         }
 
-        /// <summary>Short diagnostic note explaining why Automatic chose its tier.</summary>
+        /// <summary>Short note for logs: why Automatic picked its level.</summary>
         public static string DecisionReason
         {
             get
             {
-                EnsureInitialized();
-                return _decisionReason;
+                EnsureDecided();
+                return _reason;
             }
-        }
-
-        /// <summary>True when the runtime safety net has demoted this device to Light for future races.</summary>
-        public static bool HasPendingLightDemotion
-        {
-            get { return _pendingLightDemotion; }
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics()
         {
-            _initialized = false;
-            _baseScaleCaptured = false;
-            _baseRenderScale = 1.0f;
-            _resolvedAutoTier = LookTier.Balanced;
-            _pendingLightDemotion = false;
-            _demotedThisSession = false;
-            _decisionReason = "Default";
+            _decided = false;
+            _auto = GraphicsLevel.High;
+            _reason = "";
+            _hasPending = false;
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
-        static void InitializeBeforeSceneLoad()
+        static void ApplyBeforeFirstScene()
         {
-            EnsureInitialized();
             if (!IsAutomatedOrBatch())
-                ApplyRenderScaleForTier(LookSettings.Current);
+                GraphicsQuality.Apply(LookSettings.Level);
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-        static void SpawnSafetyMonitor()
+        static void SpawnMonitor()
         {
             if (!Application.isPlaying || Application.isBatchMode) return;
             DeviceTierMonitor.EnsureInstance();
         }
 
-        public static void EnsureInitialized()
+        static void EnsureDecided()
         {
-            if (_initialized) return;
-            _initialized = true;
+            if (_decided) return;
+            _decided = true;
+            _auto = Detect(out _reason);
 
-            CaptureBaseRenderScale();
-
-            // Check if a previous session's safety net already remembered Light for this device.
-            if (!IsAutomatedOrBatch() && PlayerPrefs.HasKey(AutoTierPrefKey))
+            if (IsAutomatedOrBatch() || PlayerPrefs.GetString(AutoVersionKey, "") != Application.version) return;
+            int saved = PlayerPrefs.GetInt(AutoLevelKey, -1);
+            if (saved >= (int)GraphicsLevel.Low && saved < (int)_auto)
             {
-                int saved = PlayerPrefs.GetInt(AutoTierPrefKey, -1);
-                if (saved == (int)LookTier.Classic)
-                {
-                    _resolvedAutoTier = LookTier.Classic;
-                    _demotedThisSession = true;
-                    _decisionReason = "SavedAutoDemotion";
-                    return;
-                }
+                _auto = (GraphicsLevel)saved;
+                _reason = "frame times, " + _reason;
             }
-
-            _resolvedAutoTier = DetectHardwareTier(out _decisionReason);
         }
 
-        /// <summary>Returns the starting URP render scale for the given active tier.</summary>
-        public static float StartRenderScaleFor(LookTier tier)
+        /// <summary>Forgets what earlier races showed and goes by the device again.</summary>
+        internal static void DecideAgain()
         {
-            CaptureBaseRenderScale();
-            if (tier == LookTier.Classic)
-                return Mathf.Min(_baseRenderScale, LightStartRenderScale);
-            return _baseRenderScale;
-        }
-
-        /// <summary>Sets the active URP asset render scale to the starting scale for <paramref name="tier"/>.</summary>
-        public static void ApplyRenderScaleForTier(LookTier tier)
-        {
-            UniversalRenderPipelineAsset urp = GetActiveUrpAsset();
-            if (urp == null) return;
-
-            float target = StartRenderScaleFor(tier);
-            if (Mathf.Abs(urp.renderScale - target) > 0.002f)
-                urp.renderScale = target;
+            _decided = false;
+            _hasPending = false;
+            GraphicsQuality.ForgetScale();
+            if (IsAutomatedOrBatch()) return;
+            PlayerPrefs.DeleteKey(AutoLevelKey);
+            PlayerPrefs.DeleteKey(AutoSeenKey);
+            PlayerPrefs.DeleteKey(AutoVersionKey);
+            PlayerPrefs.DeleteKey(OldAutoTierKey);
+            PlayerPrefs.Save();
         }
 
         /// <summary>
-        /// Commits a pending safety-net demotion to Light (called between races so the
-        /// transition never stalls mid-race). Returns true if the active tier changed.
+        /// Automatic was too much for this device: a lower level from now on. Medium and High share their
+        /// world, so that step is made at once; all others wait until the race is over.
+        /// <paramref name="lasting"/>: also for the next starts of the game, if it comes a second time.
         /// </summary>
-        public static bool CommitPendingDemotion()
+        internal static void StepDown(GraphicsLevel to, bool lasting)
         {
-            if (!_pendingLightDemotion) return false;
-            _pendingLightDemotion = false;
-            bool changed = _resolvedAutoTier != LookTier.Classic;
-            _resolvedAutoTier = LookTier.Classic;
-            _decisionReason = "SafetyNetDemoted";
-            return changed;
-        }
+            if (to >= AutoLevel || (_hasPending && to >= _pending)) return;
 
-        internal static void RecordSafetyDemotionToLight()
-        {
-            if (_demotedThisSession) return;
-            _demotedThisSession = true;
-            _pendingLightDemotion = true;
+            if (lasting && !IsAutomatedOrBatch() && !AutoShot.SuppressSaves) Remember(to);
 
-            if (!IsAutomatedOrBatch() && !AutoShot.SuppressSaves)
+            if (LookSettings.TierOf(to) == LookSettings.TierOf(_auto))
             {
-                PlayerPrefs.SetInt(AutoTierPrefKey, (int)LookTier.Classic);
-                PlayerPrefs.Save();
+                _auto = to;
+                _reason = "frame times, " + _reason;
+                WorldLook.ApplyLevel();
+            }
+            else
+            {
+                _pending = to;
+                _hasPending = true;
             }
         }
 
-        internal static UniversalRenderPipelineAsset GetActiveUrpAsset()
+        static void Remember(GraphicsLevel to)
         {
-            var urp = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
-            if (urp != null) return urp;
-            return QualitySettings.renderPipeline as UniversalRenderPipelineAsset;
+            if (PlayerPrefs.GetString(AutoVersionKey, "") != Application.version)
+            {
+                PlayerPrefs.DeleteKey(AutoLevelKey);
+                PlayerPrefs.DeleteKey(AutoSeenKey);
+                PlayerPrefs.SetString(AutoVersionKey, Application.version);
+            }
+            int seen = PlayerPrefs.GetInt(AutoSeenKey, 0);
+            if (SeenBefore(ref seen, to)) PlayerPrefs.SetInt(AutoLevelKey, (int)to);
+            PlayerPrefs.SetInt(AutoSeenKey, seen);
+            PlayerPrefs.Save();
         }
 
-        static void CaptureBaseRenderScale()
+        /// <summary>
+        /// Once, a phone can be slow because it does something else, above all right after the game was
+        /// installed. True when this step down came before.
+        /// </summary>
+        public static bool SeenBefore(ref int seen, GraphicsLevel to)
         {
-            if (_baseScaleCaptured) return;
-            UniversalRenderPipelineAsset urp = GetActiveUrpAsset();
-            if (urp != null)
-            {
-                _baseRenderScale = Mathf.Clamp(urp.renderScale, 0.70f, 1.50f);
-                _baseScaleCaptured = true;
-            }
+            int bit = 1 << (int)to;
+            bool before = (seen & bit) != 0;
+            seen |= bit;
+            return before;
+        }
+
+        /// <summary>Makes a waiting step between races. True if the level changed.</summary>
+        internal static bool CommitPending()
+        {
+            if (!_hasPending) return false;
+            _hasPending = false;
+            if (_pending >= _auto) return false;
+            _auto = _pending;
+            _reason = "frame times, " + _reason;
+            return true;
         }
 
         internal static bool IsAutomatedOrBatch()
@@ -181,249 +179,189 @@ namespace CartoonRacer
             return false;
         }
 
-        /// <summary>
-        /// Evaluates static device hardware capabilities once at startup.
-        /// Desktop always receives Standard (Balanced); phones receive Light (Classic) on low-end
-        /// hardware/GPUs and Standard (Balanced) otherwise — never Best automatically.
-        /// </summary>
-        public static LookTier DetectHardwareTier(out string reason)
+        // =====================================================================================
+        //  WHAT THE DEVICE CAN DO
+        // =====================================================================================
+
+        static GraphicsLevel Detect(out string reason)
         {
             if (!Application.isMobilePlatform)
             {
-                reason = "Desktop";
-                return LookTier.Balanced;
+                reason = "desktop";
+                return GraphicsLevel.High;
             }
-
-            int sysMem = SystemInfo.systemMemorySize;
-            if (sysMem > 0 && sysMem < LowSystemMemoryMB)
-            {
-                reason = "LowSystemMemory";
-                return LookTier.Classic;
-            }
-
-            int gfxMem = SystemInfo.graphicsMemorySize;
-            if (gfxMem > 0 && gfxMem < LowGraphicsMemoryMB)
-            {
-                reason = "LowGraphicsMemory";
-                return LookTier.Classic;
-            }
-
-            if (!SystemInfo.supportsComputeShaders || SystemInfo.graphicsShaderLevel < MinShaderLevel)
-            {
-                reason = "LowShaderOrNoCompute";
-                return LookTier.Classic;
-            }
-
-            int cores = SystemInfo.processorCount;
-            if (cores > 0 && cores <= LowProcessorCount)
-            {
-                reason = "LowCpuCores";
-                return LookTier.Classic;
-            }
-
-            if (IsOldMobileGpu(SystemInfo.graphicsDeviceName))
-            {
-                reason = "OldMobileGpu";
-                return LookTier.Classic;
-            }
-
-            reason = "StandardMobile";
-            return LookTier.Balanced;
+            return LevelForPhone(SystemInfo.graphicsDeviceName, SystemInfo.systemMemorySize, SystemInfo.processorCount,
+                SystemInfo.supportsComputeShaders, SystemInfo.graphicsShaderLevel, out reason);
         }
 
-        /// <summary>
-        /// Identifies older low-end mobile GPU families:
-        /// - Adreno 3xx, 4xx, 5xx, 605, 608, 610
-        /// - Mali-4xx, Mali-T*, Mali-G31, Mali-G51, Mali-G52 (with fewer than 3 cores if known), Mali-G57 MC1
-        /// - PowerVR GE8xxx, Rogue
-        /// </summary>
-        public static bool IsOldMobileGpu(string gpuName)
+        /// <summary>The level for a phone with these parts. High when the graphics chip is not known.</summary>
+        public static GraphicsLevel LevelForPhone(string gpu, int memoryMB, int processors, bool compute, int shaderLevel, out string reason)
         {
-            if (string.IsNullOrEmpty(gpuName)) return false;
-
-            string s = gpuName.ToLowerInvariant();
-
-            // 1. Qualcomm Adreno
-            int adrenoIdx = s.IndexOf("adreno", StringComparison.Ordinal);
-            if (adrenoIdx >= 0)
+            if (memoryMB > 0 && memoryMB < LowMemoryMB)
             {
-                int model = ParseFirstIntAfter(s, adrenoIdx + 6);
-                if (model >= 300 && model < 600) return true;
-                if (model == 605 || model == 608 || model == 610) return true;
-                return false;
+                reason = "little memory";
+                return GraphicsLevel.Low;
+            }
+            if (!compute || shaderLevel < MinShaderLevel)
+            {
+                reason = "old graphics driver";
+                return GraphicsLevel.Low;
+            }
+            if (processors > 0 && processors <= LowProcessorCount)
+            {
+                reason = "few processor cores";
+                return GraphicsLevel.Low;
             }
 
-            // 2. ARM Mali
-            int maliIdx = s.IndexOf("mali", StringComparison.Ordinal);
-            if (maliIdx >= 0)
+            float strength = GpuStrength(gpu);
+            if (strength < 0f)
             {
-                // Mali-T6xx / T7xx / T8xx
-                if (ContainsTokenPrefix(s, maliIdx + 4, 't')) return true;
-
-                // Mali-400 / Mali-450 (4xx)
-                int maliNum = ParseFirstIntAfter(s, maliIdx + 4);
-                if (maliNum >= 400 && maliNum < 500 && s.IndexOf("g4", maliIdx, StringComparison.Ordinal) < 0)
-                    return true;
-
-                // Mali-G31, Mali-G51
-                if (ContainsModelTag(s, maliIdx, "g31") || ContainsModelTag(s, maliIdx, "g51"))
-                    return true;
-
-                // Mali-G52: demote if core count is < 3 or unreported (spare only when >= 3 cores is known)
-                int g52Idx = FindModelTag(s, maliIdx, "g52");
-                if (g52Idx >= 0)
-                {
-                    int coreCount = ParseMaliCoreCount(s, g52Idx + 3);
-                    return coreCount <= 0 || coreCount < 3;
-                }
-
-                // Mali-G57 MC1
-                int g57Idx = FindModelTag(s, maliIdx, "g57");
-                if (g57Idx >= 0)
-                {
-                    int coreCount = ParseMaliCoreCount(s, g57Idx + 3);
-                    return coreCount == 1;
-                }
-
-                return false;
+                reason = "graphics chip not known";
+                return GraphicsLevel.High;
             }
 
-            // 3. Imagination PowerVR (Rogue / GE8xxx)
-            if (s.IndexOf("rogue", StringComparison.Ordinal) >= 0)
-                return true;
-
-            int geIdx = s.IndexOf("ge8", StringComparison.Ordinal);
-            if (geIdx >= 0 && geIdx + 3 < s.Length && char.IsDigit(s[geIdx + 3]))
-                return true;
-
-            return false;
+            reason = "graphics chip";
+            if (strength < MediumStrength) return GraphicsLevel.Low;
+            if (strength < HighStrength) return GraphicsLevel.Medium;
+            return strength >= UltraStrength && memoryMB >= UltraMemoryMB ? GraphicsLevel.Ultra : GraphicsLevel.High;
         }
 
-        static int ParseFirstIntAfter(string s, int startIdx)
+        // Rough strengths from public benchmarks, 1 = Mali-G76 MC4. They only have to be right enough for
+        // a first level: the frame times correct the rest.
+        static readonly float[,] Adreno =
         {
-            int n = s.Length;
-            int i = startIdx;
-            while (i < n && !char.IsDigit(s[i])) i++;
-            if (i >= n) return -1;
+            { 600, 0.15f }, { 608, 0.25f }, { 610, 0.35f }, { 612, 0.40f }, { 613, 0.45f }, { 616, 0.50f },
+            { 618, 0.70f }, { 619, 0.75f }, { 620, 1.05f }, { 630, 1.50f }, { 640, 2.00f }, { 642, 1.60f },
+            { 644, 1.90f }, { 650, 2.80f }, { 660, 3.80f }, { 680, 2.80f }, { 690, 5.00f },
+            { 700, 0.20f }, { 710, 1.80f }, { 720, 3.00f }, { 725, 5.00f }, { 730, 6.20f }, { 732, 6.00f },
+            { 735, 7.50f }, { 740, 8.50f }, { 750, 11.0f },
+            { 800, 1.50f }, { 810, 2.60f }, { 825, 9.00f }, { 830, 15.0f }
+        };
 
-            int val = 0;
-            while (i < n && char.IsDigit(s[i]))
+        // Model, strength of one core, number of cores to go by when the driver does not tell it: that of the
+        // phones most people have (two or three for the G71 and G72 of the Galaxy A series).
+        static readonly float[,] Mali =
+        {
+            { 31, 0.08f, 2 }, { 51, 0.09f, 4 }, { 52, 0.21f, 2 }, { 57, 0.38f, 2 }, { 68, 0.36f, 4 },
+            { 71, 0.055f, 2 }, { 72, 0.11f, 3 }, { 76, 0.19f, 10 }, { 77, 0.31f, 9 }, { 78, 0.23f, 14 },
+            { 310, 0.30f, 2 }, { 510, 0.40f, 4 }, { 610, 0.63f, 4 }, { 615, 1.10f, 6 }, { 710, 0.66f, 7 },
+            { 715, 0.80f, 7 }, { 720, 1.00f, 7 }, { 725, 1.20f, 7 }, { 925, 1.25f, 12 }
+        };
+
+        static readonly float[,] Xclipse = { { 500, 2.50f }, { 540, 3.50f }, { 900, 4.50f }, { 940, 10.0f } };
+
+        /// <summary>How strong the graphics chip is (1 = Mali-G76 MC4), or -1 when it is not known.</summary>
+        public static float GpuStrength(string gpu)
+        {
+            if (string.IsNullOrEmpty(gpu)) return -1f;
+            string s = gpu.ToLowerInvariant();
+
+            int at = s.IndexOf("adreno", StringComparison.Ordinal);
+            if (at >= 0)
             {
-                val = val * 10 + (s[i] - '0');
-                i++;
+                int model = NumberAfter(s, at + 6);
+                if (model < 100) return -1f;
+                return model < 600 ? 0.3f : FromSeries(Adreno, model); // before the 600s: drivers too old for the real world
             }
-            return val;
+
+            at = s.IndexOf("xclipse", StringComparison.Ordinal);
+            if (at >= 0) return FromSeries(Xclipse, NumberAfter(s, at + 7));
+
+            if (Has(s, "powervr") || Has(s, "img "))
+            {
+                if (Has(s, "bxm-8")) return 0.9f;
+                if (Has(s, "gm9")) return 0.4f;
+                if (Has(s, "rogue") || Has(s, "ge8") || Has(s, "bxe") || Has(s, "sgx")) return 0.2f;
+                return -1f;
+            }
+
+            // "Mali-G76 MC4", "Mali-G715-Immortalis MC11", "Immortalis-G925", "Mali-T830", "Mali-450 MP"
+            at = s.IndexOf("mali", StringComparison.Ordinal);
+            if (at < 0) at = s.IndexOf("immortalis", StringComparison.Ordinal);
+            if (at >= 0) return MaliStrength(s, at);
+
+            return -1f;
         }
 
-        static bool ContainsTokenPrefix(string s, int startIdx, char letter)
+        static bool Has(string s, string part)
         {
-            int n = s.Length;
-            for (int i = startIdx; i < n; i++)
-            {
-                char c = s[i];
-                if (c == ' ' || c == '-' || c == '_') continue;
-                return c == letter;
-            }
-            return false;
+            return s.IndexOf(part, StringComparison.Ordinal) >= 0;
         }
 
-        static bool ContainsModelTag(string s, int startIdx, string tag)
+        static float MaliStrength(string s, int at)
         {
-            return FindModelTag(s, startIdx, tag) >= 0;
+            int digit = at;
+            while (digit < s.Length && !char.IsDigit(s[digit])) digit++;
+            if (digit >= s.Length) return -1f;
+            char family = s[digit - 1];
+            int model = NumberAfter(s, digit);
+            if (family == 't' || (family != 'g' && model >= 200 && model < 500)) return 0.15f;
+            if (family != 'g') return -1f;
+
+            for (int i = 0; i < Mali.GetLength(0); i++)
+            {
+                if ((int)Mali[i, 0] != model) continue;
+                int cores = CoresAfter(s, digit);
+                if (cores <= 0) return Mali[i, 1] * Mali[i, 2];
+                // The small G76 of the Helio G90 runs a third faster per core than the big ones.
+                float core = model == 76 && cores <= 5 ? 0.25f : Mali[i, 1];
+                return core * cores;
+            }
+            return -1f;
         }
 
-        static int FindModelTag(string s, int startIdx, string tag)
+        // The entry for this model, or the next smaller one of the same hundred.
+        static float FromSeries(float[,] table, int model)
         {
-            int idx = s.IndexOf(tag, startIdx, StringComparison.Ordinal);
-            while (idx >= 0)
+            float strength = -1f;
+            for (int i = 0; i < table.GetLength(0); i++)
             {
-                int after = idx + tag.Length;
-                bool boundaryBefore = idx == 0 || !char.IsLetterOrDigit(s[idx - 1]);
-                bool boundaryAfter = after >= s.Length || !char.IsDigit(s[after]);
-                if (boundaryBefore && boundaryAfter)
-                    return idx;
-                idx = s.IndexOf(tag, idx + 1, StringComparison.Ordinal);
+                int entry = (int)table[i, 0];
+                if (entry <= model && entry / 100 == model / 100) strength = table[i, 1];
             }
+            return strength;
+        }
+
+        static int NumberAfter(string s, int at)
+        {
+            while (at < s.Length && !char.IsDigit(s[at])) at++;
+            int value = 0, digits = 0;
+            while (at < s.Length && char.IsDigit(s[at]) && digits < 6)
+            {
+                value = value * 10 + (s[at] - '0');
+                at++;
+                digits++;
+            }
+            return digits > 0 ? value : -1;
+        }
+
+        // The 4 of "MC4" or "MP4".
+        static int CoresAfter(string s, int at)
+        {
+            for (int i = at; i + 2 < s.Length; i++)
+                if (s[i] == 'm' && (s[i + 1] == 'c' || s[i + 1] == 'p') && char.IsDigit(s[i + 2]))
+                    return NumberAfter(s, i + 2);
             return -1;
-        }
-
-        /// <summary>
-        /// Parses core count suffixes such as "MC1", "MC2", "MP4", "2EE" following a Mali model tag.
-        /// Returns -1 if no core count is present.
-        /// </summary>
-        static int ParseMaliCoreCount(string s, int startIdx)
-        {
-            int mcIdx = s.IndexOf("mc", startIdx, StringComparison.Ordinal);
-            if (mcIdx >= 0)
-            {
-                int v = ParseImmediateInt(s, mcIdx + 2);
-                if (v > 0) return v;
-            }
-
-            int mpIdx = s.IndexOf("mp", startIdx, StringComparison.Ordinal);
-            if (mpIdx >= 0)
-            {
-                int v = ParseImmediateInt(s, mpIdx + 2);
-                if (v > 0) return v;
-            }
-
-            int eeIdx = s.IndexOf("ee", startIdx, StringComparison.Ordinal);
-            if (eeIdx > startIdx && char.IsDigit(s[eeIdx - 1]))
-            {
-                int dStart = eeIdx - 1;
-                while (dStart > startIdx && char.IsDigit(s[dStart - 1])) dStart--;
-                int v = ParseImmediateInt(s, dStart);
-                if (v > 0) return v;
-            }
-
-            return -1;
-        }
-
-        static int ParseImmediateInt(string s, int idx)
-        {
-            int n = s.Length;
-            if (idx < 0 || idx >= n || !char.IsDigit(s[idx])) return -1;
-            int val = 0;
-            while (idx < n && char.IsDigit(s[idx]))
-            {
-                val = val * 10 + (s[idx] - '0');
-                idx++;
-            }
-            return val;
         }
     }
 
     /// <summary>
-    /// Zero-allocation runtime frame-time safety net active only while graphics mode is Automatic
-    /// during active driving (skipped in batch mode, audits, AutoShot and PromoShot).
+    /// Feeds the frame times of races to <see cref="FrameTimeWatch"/> while the level is Automatic and does
+    /// what it says. Pauses, slow motion, the start and everything outside races do not count.
     /// </summary>
     sealed class DeviceTierMonitor : MonoBehaviour
     {
-        const float WindowDurationSec = 4.0f;
-        const float MinWindowFilledSec = 3.5f;
-        const float WarmupSkipSec = 3.0f;
-        const float StepCooldownSec = 2.0f;
-        const float SlowDownThresholdSec = 0.027f;  // 27 ms
-        const float DemoteThresholdSec = 0.030f;    // 30 ms
-        const float DemoteHoldSec = 6.0f;
-        const float FastUpThresholdSec = 0.019f;    // 19 ms
-        const float FastUpHoldSec = 10.0f;
-        const float MaxValidFrameDt = 0.25f;
-        const int RingCapacity = 512;
+        const float WarmupSec = 3f;
+        const float MaxValidFrame = 0.25f;
 
         static DeviceTierMonitor _instance;
 
-        readonly float[] _dtRing = new float[RingCapacity];
-        int _ringHead;
-        int _ringCount;
-        float _windowSum;
-
-        bool _wasDriving;
-        float _driveWarmupElapsed;
-        float _prevRaceTime;
-        float _stepCooldown;
-        float _lowScaleSlowElapsed;
-        float _fastElapsed;
+        readonly FrameTimeWatch _watch = new FrameTimeWatch();
+        bool _driving;
+        float _warmup;
+        float _lastRaceTime;
+        float _second;
+        int _frames;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics()
@@ -434,8 +372,7 @@ namespace CartoonRacer
         public static void EnsureInstance()
         {
             if (_instance != null) return;
-            var go = new GameObject("CR_DeviceTierMonitor");
-            go.hideFlags = HideFlags.HideAndDontSave;
+            var go = new GameObject("CR_DeviceTierMonitor") { hideFlags = HideFlags.HideAndDontSave };
             DontDestroyOnLoad(go);
             _instance = go.AddComponent<DeviceTierMonitor>();
         }
@@ -445,203 +382,99 @@ namespace CartoonRacer
             if (_instance == this) _instance = null;
         }
 
-        void ResetWindow(bool resetWarmup)
+        void StartOver()
         {
-            _ringHead = 0;
-            _ringCount = 0;
-            _windowSum = 0f;
-            _lowScaleSlowElapsed = 0f;
-            _fastElapsed = 0f;
-            _stepCooldown = StepCooldownSec;
-            if (resetWarmup)
-                _driveWarmupElapsed = 0f;
+            _warmup = 0f;
+            _second = 0f;
+            _frames = 0;
+            _watch.StartRace();
         }
 
         void Update()
         {
-            if (DeviceTier.IsAutomatedOrBatch() || LookSettings.Override.HasValue)
-            {
-                if (_wasDriving)
-                {
-                    _wasDriving = false;
-                    ResetWindow(true);
-                }
-                return;
-            }
-
-            if (!LookSettings.IsAutomatic)
-            {
-                if (_wasDriving)
-                {
-                    _wasDriving = false;
-                    ResetWindow(true);
-                }
-                return;
-            }
-
             GameDirector director = GameDirector.Instance;
-            bool onRacingScreen = director != null && director.Screen == GameScreen.Racing;
-
-            // Commit any pending Light demotion cleanly between races (never mid-race).
-            if (!onRacingScreen && DeviceTier.HasPendingLightDemotion)
+            if (DeviceTier.IsAutomatedOrBatch() || !LookSettings.IsAutomatic || director == null)
             {
-                if (DeviceTier.CommitPendingDemotion())
-                {
-                    DeviceTier.ApplyRenderScaleForTier(LookSettings.Current);
-                    if (director != null)
-                        director.ApplyLook();
-                }
-            }
-
-            if (!onRacingScreen)
-            {
-                if (_wasDriving)
-                {
-                    _wasDriving = false;
-                    ResetWindow(true);
-                }
+                _driving = false;
                 return;
             }
 
-            // Skip pauses, finish slow-motion, countdowns and post-finish overlays.
-            if (Time.timeScale <= 0.01f || Time.timeScale < 0.85f)
-                return;
-
-            bool isBattle = director.Arena != null;
-            RaceManager rm = RaceManager.Instance;
-            if (!isBattle)
+            if (director.Screen != GameScreen.Racing)
             {
-                if (rm == null || rm.State != RaceState.Racing)
+                _driving = false;
+                // Not on the results: the track of the last race still stands behind them.
+                if (director.Screen == GameScreen.MainMenu && DeviceTier.CommitPending())
+                    director.ApplyLook();
+                return;
+            }
+
+            if (Time.timeScale < 0.85f)
+            {
+                _second = 0f;
+                _frames = 0;
+                return;
+            }
+
+            if (director.Arena != null)
+            {
+                if (BattleManager.Instance == null || !BattleManager.Instance.Fighting)
                 {
-                    if (_wasDriving)
-                    {
-                        _wasDriving = false;
-                        ResetWindow(true);
-                    }
+                    _driving = false;
                     return;
-                }
-
-                // Detect immediate in-place restart of the same race.
-                if (_wasDriving && rm.RaceTime < _prevRaceTime - 0.5f)
-                    ResetWindow(true);
-                _prevRaceTime = rm.RaceTime;
-            }
-
-            if (!_wasDriving)
-            {
-                _wasDriving = true;
-                ResetWindow(true);
-            }
-
-            float dt = Time.unscaledDeltaTime;
-            if (dt <= 0.0001f || dt > MaxValidFrameDt)
-                return;
-
-            // Skip the first 3 seconds of each race while caches/particles settle.
-            if (_driveWarmupElapsed < WarmupSkipSec)
-            {
-                _driveWarmupElapsed += dt;
-                return;
-            }
-
-            // Push frame duration into fixed-capacity ring buffer (zero allocations).
-            if (_ringCount == RingCapacity)
-            {
-                int tail = _ringHead - _ringCount;
-                if (tail < 0) tail += RingCapacity;
-                _windowSum -= _dtRing[tail];
-                _ringCount--;
-            }
-
-            _dtRing[_ringHead] = dt;
-            _ringHead++;
-            if (_ringHead == RingCapacity) _ringHead = 0;
-            _ringCount++;
-            _windowSum += dt;
-
-            // Trim samples older than the 4-second sliding window.
-            while (_ringCount > 1 && _windowSum > WindowDurationSec)
-            {
-                int tail = _ringHead - _ringCount;
-                if (tail < 0) tail += RingCapacity;
-                float oldest = _dtRing[tail];
-                if (_windowSum - oldest < WindowDurationSec)
-                    break;
-                _windowSum -= oldest;
-                _ringCount--;
-            }
-
-            _stepCooldown += dt;
-
-            if (_windowSum < MinWindowFilledSec || _ringCount < 10)
-                return;
-
-            UniversalRenderPipelineAsset urp = DeviceTier.GetActiveUrpAsset();
-            if (urp == null) return;
-
-            float meanFrameTime = _windowSum / _ringCount;
-            float curScale = urp.renderScale;
-            float startScale = DeviceTier.StartRenderScaleFor(LookSettings.Current);
-
-            if (meanFrameTime > SlowDownThresholdSec)
-            {
-                _fastElapsed = 0f;
-
-                if (curScale > DeviceTier.MinSafetyRenderScale + 0.005f)
-                {
-                    _lowScaleSlowElapsed = 0f;
-                    if (_stepCooldown >= StepCooldownSec)
-                    {
-                        float nextScale = Mathf.Max(
-                            DeviceTier.MinSafetyRenderScale,
-                            Mathf.Round((curScale - DeviceTier.RenderScaleStep) * 100f) * 0.01f);
-                        urp.renderScale = nextScale;
-                        _stepCooldown = 0f;
-                    }
-                }
-                else if (meanFrameTime > DemoteThresholdSec)
-                {
-                    if (LookSettings.Current != LookTier.Classic)
-                    {
-                        _lowScaleSlowElapsed += dt;
-                        if (_lowScaleSlowElapsed >= DemoteHoldSec)
-                        {
-                            DeviceTier.RecordSafetyDemotionToLight();
-                            _lowScaleSlowElapsed = 0f;
-                        }
-                    }
-                }
-                else
-                {
-                    _lowScaleSlowElapsed = 0f;
-                }
-            }
-            else if (meanFrameTime < FastUpThresholdSec)
-            {
-                _lowScaleSlowElapsed = 0f;
-
-                if (curScale < startScale - 0.005f)
-                {
-                    _fastElapsed += dt;
-                    if (_fastElapsed >= FastUpHoldSec && _stepCooldown >= StepCooldownSec)
-                    {
-                        float nextScale = Mathf.Min(
-                            startScale,
-                            Mathf.Round((curScale + DeviceTier.RenderScaleStep) * 100f) * 0.01f);
-                        urp.renderScale = nextScale;
-                        _fastElapsed = 0f;
-                        _stepCooldown = 0f;
-                    }
-                }
-                else
-                {
-                    _fastElapsed = 0f;
                 }
             }
             else
             {
-                _lowScaleSlowElapsed = 0f;
-                _fastElapsed = 0f;
+                RaceManager race = RaceManager.Instance;
+                if (race == null || race.State != RaceState.Racing)
+                {
+                    _driving = false;
+                    return;
+                }
+                if (race.RaceTime < _lastRaceTime - 0.5f) _driving = false; // the same race again
+                _lastRaceTime = race.RaceTime;
+            }
+
+            if (!_driving)
+            {
+                _driving = true;
+                StartOver();
+            }
+
+            float dt = Time.unscaledDeltaTime;
+            if (dt <= 0.0001f || dt > MaxValidFrame) return;
+            if (_warmup < WarmupSec)
+            {
+                _warmup += dt;
+                return;
+            }
+
+            _second += dt;
+            _frames++;
+            if (_second < 1f) return;
+            float ms = _second * 1000f / _frames;
+            _second = 0f;
+            _frames = 0;
+            Judge(ms);
+        }
+
+        void Judge(float ms)
+        {
+            UniversalRenderPipelineAsset urp = GraphicsQuality.Asset;
+            if (urp == null) return;
+            GraphicsLevel level = LookSettings.Level;
+            float scale = urp.renderScale;
+
+            _watch.Second(ms, level, scale, GraphicsQuality.StartRenderScale(level));
+            if (_watch.Lower.HasValue)
+            {
+                DeviceTier.StepDown(_watch.Lower.Value, !_watch.RanWell);
+                if (LookSettings.Level != level) _warmup = 0f; // the other programs are being set up
+            }
+            if (Mathf.Abs(_watch.Scale - scale) > 0.002f)
+            {
+                urp.renderScale = _watch.Scale;
+                GraphicsQuality.RememberScale(level, _watch.Scale);
             }
         }
     }

@@ -41,9 +41,10 @@ Shader "CartoonRacer/GradientSky"
             #pragma target 3.0
             #pragma vertex vert
             #pragma fragment frag
-            #pragma multi_compile_fragment _ _CR_LIGHT
+            #pragma multi_compile_fragment _ _CR_LIGHT _CR_MID
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "NoisePicture.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
                 half4 _TopColor;
@@ -82,26 +83,13 @@ Shader "CartoonRacer/GradientSky"
                 UNITY_VERTEX_OUTPUT_STEREO
             };
 
-            float Hash21(float2 p)
-            {
-                float3 p3 = frac(float3(p.xyx) * 0.1031);
-                p3 += dot(p3, p3.yzx + 33.33);
-                return frac((p3.x + p3.y) * p3.z);
-            }
-
+            // The same noise picture as in the other shaders, read with a softer curve: no creases in the clouds.
             float ValueNoise(float2 p)
             {
                 float2 i = floor(p);
-                float2 f = frac(p);
-                // Quintic C2-continuous curve removes grid creases across cell borders.
+                float2 f = p - i;
                 float2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-
-                float a = Hash21(i);
-                float b = Hash21(i + float2(1.0, 0.0));
-                float c = Hash21(i + float2(0.0, 1.0));
-                float d = Hash21(i + float2(1.0, 1.0));
-
-                return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+                return SAMPLE_TEXTURE2D_LOD(_CRNoiseTex, sampler_CRNoiseTex, (i + u + 0.5) * 0.0078125, 0.0).r;
             }
 
             float2 RotateOctave(float2 p)
@@ -112,7 +100,7 @@ Shader "CartoonRacer/GradientSky"
             float CloudFbm(float2 p)
             {
                 p += float2(19.3, 41.7);
-            #if defined(_CR_LIGHT)
+            #if defined(_CR_LIGHT) || defined(_CR_MID)
                 float v = 0.66 * ValueNoise(p);
                 p = RotateOctave(p) * 2.02 + float2(13.1, 7.7);
                 v += 0.34 * ValueNoise(p);
@@ -148,6 +136,9 @@ Shader "CartoonRacer/GradientSky"
                 float sharpness = max(_HorizonSharpness, 0.25);
                 float3 sunDir = normalize(_SunDirection.xyz + float3(0.0, 0.0001, 0.0));
                 float sunDot = max(0.0, dot(dir, sunDir));
+                // sunDot to the 10th, 48th and 220th, by multiplying: much cheaper on a phone than pow().
+                float sun2 = sunDot * sunDot, sun4 = sun2 * sun2, sun8 = sun4 * sun4, sun16 = sun8 * sun8, sun32 = sun16 * sun16;
+                float sun10 = sun8 * sun2, sun48 = sun32 * sun16;
                 float overcast = saturate(_Overcast);
                 bool usePhotoSky = _PhotoSky > 0.5 && dir.y >= 0.0;
 
@@ -191,7 +182,7 @@ Shader "CartoonRacer/GradientSky"
                     float sunDist = length(dir - sunDir);
                     float sunSize = max(_SunSize, 0.005);
 
-                    float halo = pow(sunDot, 10.0) * 0.30 + pow(sunDot, 48.0) * 0.45;
+                    float halo = sun10 * 0.30 + sun48 * 0.45;
                     float disc = 1.0 - smoothstep(sunSize * 0.75, sunSize * 1.15, sunDist);
                     float aboveHorizon = smoothstep(-0.06, 0.06, dir.y);
                     float sunVis = (1.0 - overcast * 0.82);
@@ -259,8 +250,9 @@ Shader "CartoonRacer/GradientSky"
                     float sunDist = length(dir - sunDir);
                     float sunSize = max(_SunSize, 0.005);
                     float discSize = sunSize * 0.40;
-                    float halo = pow(sunDot, 10.0) * 0.28 + pow(sunDot, 48.0) * 0.44;
-                    float glow = pow(sunDot, 220.0) * 1.35;
+                    float halo = sun10 * 0.28 + sun48 * 0.44;
+                    float sun64 = sun32 * sun32;
+                    float glow = sun64 * sun64 * sun64 * sun16 * sun8 * sun4 * 1.35;
                     float disc = 1.0 - smoothstep(discSize * 0.65, discSize * 1.25, sunDist);
                     float aboveHorizon = smoothstep(0.0, 0.05, dir.y);
                     float sunVis = 1.0 - overcast * 0.85;

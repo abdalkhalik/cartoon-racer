@@ -399,6 +399,8 @@ namespace CartoonRacer
                 RealRoad.Build(surfaces, def, centers, rights, result.ShortcutPoints);
 
             // ---- scenery ----------------------------------------------------------------------
+            SceneryChunks.Begin(centers);
+            SceneryChunks.Add(result.Root.Find("StartFinish").gameObject);
             TrackDecorator.Decorate(result, centers, rights);
             RealGround.Clear();
             CornerSigns.Build(result.Root, def, centers, rights);
@@ -413,6 +415,7 @@ namespace CartoonRacer
                 WaterSurface.ClearTrackField();
                 WaterWakeMarks.ClearWakeField();
             }
+            SceneryChunks.Finish();
 
             Vector3 sum = Vector3.zero;
             for (int i = 0; i < n; i++) sum += centers[i];
@@ -1098,7 +1101,7 @@ namespace CartoonRacer
                     || name.StartsWith("HorizonIsland"))
                     continue;
 
-                Bounds b = mr.bounds;
+                Bounds b = SceneryChunks.BoxOfPoints(mr);
                 Vector3 sz = b.size;
                 if (sz.x < 0.25f || sz.z < 0.25f || sz.x > 65f || sz.z > 65f) continue;
 

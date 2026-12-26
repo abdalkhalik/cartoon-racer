@@ -73,13 +73,14 @@ Shader "CartoonRacer/TrackSurface"
             #pragma vertex vert
             #pragma fragment frag
 
-            #pragma multi_compile_fragment _ _CR_LIGHT _CR_RICH
+            #pragma multi_compile _ _CR_LIGHT _CR_MID _CR_RICH
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
             #pragma multi_compile _ FOG_LINEAR
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "NoisePicture.hlsl"
             #include "SunGlint.hlsl"
 
             struct Attributes
@@ -91,6 +92,7 @@ Shader "CartoonRacer/TrackSurface"
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
+#if !defined(_CR_MID)
             struct Varyings
             {
                 float4 positionCS  : SV_POSITION;
@@ -105,6 +107,7 @@ Shader "CartoonRacer/TrackSurface"
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
             };
+#endif
 
             float Hash21(float2 p)
             {
@@ -118,20 +121,6 @@ Shader "CartoonRacer/TrackSurface"
                 float3 p3 = frac(float3(p.xyx) * float3(0.1031, 0.1030, 0.0973));
                 p3 += dot(p3, p3.yzx + 33.33);
                 return frac((p3.xx + p3.yz) * p3.zy);
-            }
-
-            float ValueNoise2D(float2 p)
-            {
-                float2 i = floor(p);
-                float2 f = frac(p);
-                float2 u = f * f * (3.0 - 2.0 * f);
-
-                float a = Hash21(i);
-                float b = Hash21(i + float2(1.0, 0.0));
-                float c = Hash21(i + float2(0.0, 1.0));
-                float d = Hash21(i + float2(1.0, 1.0));
-
-                return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
             }
 
             // Concentric expanding raindrop ripple slope on a single tiled grid cell (no ValueNoise lookup).
@@ -193,6 +182,9 @@ Shader "CartoonRacer/TrackSurface"
                 return lightCol * (diffuseColor * diffTerm + f0 * (ggxSpec * ndotl));
             }
 
+#if defined(_CR_MID)
+            #include "TrackMid.hlsl"
+#else
             Varyings vert(Attributes input)
             {
                 Varyings output = (Varyings)0;
@@ -916,6 +908,7 @@ Shader "CartoonRacer/TrackSurface"
                 return half4(color, 1.0h);
             #endif
             }
+#endif
             ENDHLSL
         }
 
@@ -1080,7 +1073,7 @@ Shader "CartoonRacer/TrackSurface"
             {
                 UNITY_SETUP_INSTANCE_ID(input);
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
-                return half4(normalize(input.normalWS), 0.0h);
+                return half4(SafeNormalize(input.normalWS), 0.0h);
             }
             ENDHLSL
         }

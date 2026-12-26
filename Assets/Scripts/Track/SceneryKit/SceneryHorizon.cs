@@ -14,6 +14,14 @@ namespace CartoonRacer
         public static GameObject Build(Transform sceneryRoot, TrackDefinition def,
                                        TrackField field, Material sceneryMat)
         {
+            GameObject ring = Raise(sceneryRoot, def, field, sceneryMat);
+            SceneryChunks.AddLong(ring); // only the mountains in front of the camera need to be drawn
+            return ring;
+        }
+
+        static GameObject Raise(Transform sceneryRoot, TrackDefinition def,
+                                TrackField field, Material sceneryMat)
+        {
             if (field == null) return null;
             if (SceneryMeshBuilder.BakeSurfaces)
                 return BuildRealHorizon(sceneryRoot, def, field, sceneryMat);

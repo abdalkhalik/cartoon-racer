@@ -174,12 +174,12 @@ namespace CartoonRacer
         }
 
         /// <summary>
-        /// Loads the requested rider asset (hi or lo). On Light tier always loads <c>_lo</c>.
+        /// Loads the requested rider asset (hi or lo). On Light tier and for a race at Medium always loads <c>_lo</c>.
         /// If a lo asset is requested and missing while hi exists, falls back to hi; returns null if neither exists.
         /// </summary>
         public static CraftedAsset LoadAsset(string id, bool hi)
         {
-            if (LookSettings.Current == LookTier.Classic) hi = false;
+            if (MachineKit.LightModels || LookSettings.Current == LookTier.Classic) hi = false;
             string baseName = AssetName(id, hi);
             string variant = RealLook.CraftedVariant(baseName);
             if (!string.Equals(variant, baseName, StringComparison.Ordinal))
