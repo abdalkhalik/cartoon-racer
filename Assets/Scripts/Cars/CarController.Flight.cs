@@ -547,6 +547,7 @@ namespace CartoonRacer
 
             // 4. Target bank angle (62 deg normal, 75 deg with SLOW/airbrake).
             float maxPilotBank = airbrake ? FlightMaxBankAirbrakeDeg : FlightMaxBankDeg;
+            if (Machine == MachineId.SportJet) maxPilotBank *= .89f;
             float targetBankDeg = steer * maxPilotBank + corridorBankDeg + cliffBankDeg;
             float bankCap = airbrake
                 ? FlightMaxBankAirbrakeDeg
@@ -672,7 +673,7 @@ namespace CartoonRacer
             float cd0Eff = FlightCd0 * (1f - FlightGroundEffectParasiteCut * groundEffect);
             float cdi = cl * cl * FlightInducedDragK * (1f - FlightGroundEffectInducedCut * groundEffect);
             float cdTotal = cd0Eff + cdi
-                          + (airbrake ? FlightAirbrakeCd : 0f)
+                          + (airbrake ? FlightAirbrakeCd * (Machine == MachineId.SportJet ? .82f : 1f) : 0f)
                           + (Frozen ? FlightFreezeCd : 0f)
                           + FlightStallCd * StallAmount;
 

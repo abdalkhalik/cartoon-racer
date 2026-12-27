@@ -33,12 +33,13 @@ namespace CartoonRacer
         public readonly int Price;           // coins, 0 = everybody has it
         public readonly UpgradeEffects Road;
         public readonly UpgradeEffects Rough;
+        public readonly MachineHandling Handling;
         public readonly float TurretSpeed;   // tanks: how fast the turret turns, 1 = normal
 
         public bool IsModern { get { return Price > 0; } }
 
         public MachineInfo(MachineId id, VehicleFamily family, string key, string name, string line, int price,
-                           UpgradeEffects road, UpgradeEffects rough, float turretSpeed = 1f)
+                           UpgradeEffects road, UpgradeEffects rough, float turretSpeed = 1f, MachineHandling handling = null)
         {
             Id = id;
             Family = family;
@@ -46,8 +47,9 @@ namespace CartoonRacer
             Name = name;
             Line = line;
             Price = price;
-            Road = road;
-            Rough = rough;
+            Handling = handling;
+            Road = handling?.Road ?? road;
+            Rough = handling?.Rough ?? rough;
             TurretSpeed = turretSpeed;
         }
     }
@@ -66,17 +68,16 @@ namespace CartoonRacer
         public static readonly MachineInfo[] All =
         {
             new MachineInfo(MachineId.Roadster, VehicleFamily.Car, "roadster", "Roadster",
-                "Open sports car, good at everything.", 0, Plain, Plain),
+                "Open sports car, good at everything.", 0, Plain, Plain, handling: MachineHandling.Roadster),
             new MachineInfo(MachineId.Pip, VehicleFamily.Car, "pip", "Pip",
-                "Tiny and nimble, pulls with its front wheels.", 0, Plain, Plain),
+                "Tiny and nimble, pulls with its front wheels.", 0, Plain, Plain, handling: MachineHandling.Pip),
             new MachineInfo(MachineId.Cruiser, VehicleFamily.Car, "cruiser", "Cruiser",
-                "Big and strong, loves to slide.", 0, Plain, Plain),
+                "Big and strong, loves to slide.", 0, Plain, Plain, handling: MachineHandling.Cruiser),
             new MachineInfo(MachineId.Buggy, VehicleFamily.Car, "buggy", "Buggy",
-                "Long springs and four driven wheels.", 0, Plain, Plain),
+                "Long springs and four driven wheels.", 0, Plain, Plain, handling: MachineHandling.Buggy),
             new MachineInfo(MachineId.Hypercar, VehicleFamily.Car, "hypercar", "Zipspark",
-                "Fastest start on asphalt, slides on sand and dirt.", 1500,
-                new UpgradeEffects(1.10f, 1.04f, 1.04f, 1f, 1f, 1.10f),
-                new UpgradeEffects(0.95f, 0.97f, 0.92f, 1f, 1f, 1.10f)),
+                "Fastest on long straights. Less grip on loose ground.", 1500,
+                Plain, Plain, handling: MachineHandling.Zipspark),
 
             new MachineInfo(MachineId.Scrambler, VehicleFamily.Bike, "scrambler", "Dirt bike",
                 "Goes everywhere, forgives everything.", 0, Plain, Plain),
@@ -344,12 +345,13 @@ namespace CartoonRacer
         // ---- how they drive -------------------------------------------------------------------
 
         /// <summary>The upgrades of the player together with the character of the picked vehicle.</summary>
-        public static UpgradeEffects WithTraits(UpgradeEffects upgrades, MachineId id, SurfaceType ground)
+        public static UpgradeEffects WithTraits(UpgradeEffects upgrades, MachineId id, SurfaceType ground, string level = null)
         {
             MachineInfo info = Info(id);
             UpgradeEffects t = IsRoad(ground) ? info.Road : info.Rough;
+            float bonus = info.Handling != null && info.Handling.Favoured(ground, level) ? 1.04f : 1f;
             return new UpgradeEffects(
-                upgrades.Power * t.Power, upgrades.TopSpeed * t.TopSpeed, upgrades.Grip * t.Grip,
+                upgrades.Power * t.Power, upgrades.TopSpeed * t.TopSpeed * bonus, upgrades.Grip * t.Grip,
                 upgrades.Landing * t.Landing, upgrades.BoostGain * t.BoostGain, upgrades.Knock * t.Knock);
         }
 
@@ -372,12 +374,13 @@ namespace CartoonRacer
 
         /// <summary>
         /// One rival per race wears the new vehicle of the family, so that players see it before they
-        /// buy it. It drives like the old one. Another rival has it in every level.
+        /// buy it. Its handling follows the displayed body, independently of paint.
         /// </summary>
         public static MachineId ForRival(VehicleType vehicle, int paintIndex, int rivalIndex, int rivalCount, int levelIndex)
         {
             int first = vehicle == VehicleType.Tank ? FirstShowTankLevel : FirstShowLevel;
-            bool shows = !Automated && rivalCount > 0 && levelIndex >= first && rivalIndex == levelIndex % rivalCount;
+            // Preserve the classic screenshot lineup, but exercise the live grid in race audits.
+            bool shows = (!Automated || AutoShot.RaceAudit) && rivalCount > 0 && levelIndex >= first && rivalIndex == levelIndex % rivalCount;
             return shows ? ModernOf(Upgrades.FamilyOf(vehicle)) : DefaultFor(vehicle, paintIndex);
         }
 

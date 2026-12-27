@@ -122,12 +122,33 @@ namespace CartoonRacer
             var car = go.AddComponent<CarController>();
             car.Visual = visual;
             car.Machine = drives;
+            car.Init(); // Edit mode does not invoke Awake when the component is added.
             car.ConfigureVehicle(vehicle);
-            if (vehicle == VehicleType.Car)
+            var info = Machines.Info(drives);
+            info.Handling?.Apply(car);
+            switch (drives)
             {
-                // A rival that shows the new car still drives like the car of its paint.
-                car.TyreDriveFront = CarArchetypes.TyreDriveFrontFor(
-                    isPlayer ? Machines.ArchetypeOf(drives) : CarArchetypes.ForIndex(colorIndex));
+                case MachineId.Superbike:
+                    car.Body.mass = 470f;
+                    car.BrakePower *= 1.14f;
+                    car.TurnSpeed *= 1.04f;
+                    car.BoostMultiplier *= .96f;
+                    break;
+                case MachineId.Hydrofoil:
+                    car.Body.mass *= 0.9f;
+                    car.EnginePower *= 0.91f;
+                    car.BoostMultiplier *= .98f;
+                    break;
+                case MachineId.SportJet:
+                    car.Body.mass *= 1.10f;
+                    car.BoostMultiplier *= .92f;
+                    break;
+                case MachineId.RaceTank:
+                    car.Body.mass = 1850f;
+                    car.TurnSpeed *= 1.18f;
+                    car.BoostMultiplier *= 1.05f;
+                    car.BrakePower *= 0.96f;
+                    break;
             }
             car.DisplayName = displayName;
             car.BodyColor = color;
@@ -143,7 +164,7 @@ namespace CartoonRacer
 
             // Tanks carry a main gun that works during the race, not just in the arena.
             if (vehicle == VehicleType.Tank)
-                go.AddComponent<TankGun>().TurretSpeed = isPlayer ? Machines.Info(drives).TurretSpeed : 1f;
+                go.AddComponent<TankGun>().TurretSpeed = info.TurretSpeed;
 
             bool autopilot = AutoShot.Active;
 #if UNITY_STANDALONE || UNITY_EDITOR

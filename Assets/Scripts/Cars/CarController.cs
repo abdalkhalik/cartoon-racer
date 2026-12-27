@@ -55,7 +55,7 @@ namespace CartoonRacer
         public Color BodyColor = Color.red;
         public bool IsPlayer;
         public VehicleType Vehicle = VehicleType.Car;
-        public MachineId Machine;       // which vehicle of the family; only for looks and sounds
+        public MachineId Machine;       // which vehicle of the family; selects handling, looks and sounds
 
         [Header("Drive")]
         public float TopSpeed = 29f;
@@ -506,9 +506,9 @@ namespace CartoonRacer
             if (Weather.Active && ControlsEnabled && !Frozen)
             {
                 if (Vehicle == VehicleType.Plane && !IsInManoeuvre)
-                    Body.AddForce(Weather.WindVector * 0.35f, ForceMode.Acceleration);
+                    Body.AddForce(Weather.WindVector * (Machine == MachineId.SportJet ? .22f : .35f), ForceMode.Acceleration);
                 else if (Vehicle.IsWater())
-                    Body.AddForce(Weather.WindVector * 0.18f, ForceMode.Acceleration);
+                    Body.AddForce(Weather.WindVector * (Machine == MachineId.Hydrofoil ? .23f : .18f), ForceMode.Acceleration);
             }
             CheckFlipped(dt);
 

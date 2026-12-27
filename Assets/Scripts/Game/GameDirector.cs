@@ -522,8 +522,7 @@ namespace CartoonRacer
             IReadOnlyList<string> rivalGrid = RivalProfiles.Grid(_activePlayerRiderId);
 
             MachineId playerMachine = Machines.ForPlayer(vehicle, _playerCarIndex);
-            UpgradeEffects playerUpgrades = Machines.WithTraits(
-                automated ? UpgradeEffects.Neutral : Upgrades.Effects(vehicle), playerMachine, Track.Definition.Surface);
+            UpgradeEffects playerUpgrades = automated ? UpgradeEffects.Neutral : Upgrades.Effects(vehicle);
             UpgradeEffects rivalUpgrades = automated ? UpgradeEffects.Neutral : Upgrades.RivalEffects(skill);
             int pEng = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Engine);
             int pTyr = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Tyres);
@@ -603,7 +602,8 @@ namespace CartoonRacer
                     body.TrackRef = Track.Waypoints;
                     // Every racer drives the level's surface: ice slides, sand ploughs, rock rumbles.
                     body.Surface = SurfaceProfile.For(Track.Definition.Surface);
-                    body.UpgradeEffects = body.IsPlayer ? playerUpgrades : rivalUpgrades;
+                    body.UpgradeEffects = Machines.WithTraits(body.IsPlayer ? playerUpgrades : rivalUpgrades,
+                        body.Machine, body.Surface.Type, level.Name);
                 }
 
                 var ai = _cars[i].GetComponent<AICarController>();
@@ -786,8 +786,7 @@ namespace CartoonRacer
             IReadOnlyList<string> rivalGrid = RivalProfiles.Grid(_activePlayerRiderId);
 
             MachineId playerMachine = Machines.ForPlayer(vehicle, _playerCarIndex);
-            UpgradeEffects playerUpgrades = Machines.WithTraits(
-                automated ? UpgradeEffects.Neutral : Upgrades.Effects(vehicle), playerMachine, level.MakeDef().Surface);
+            UpgradeEffects playerUpgrades = automated ? UpgradeEffects.Neutral : Upgrades.Effects(vehicle);
             UpgradeEffects rivalUpgrades = automated ? UpgradeEffects.Neutral : Upgrades.RivalEffects(skill);
             int pEng = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Engine);
             int pTyr = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Tyres);
@@ -861,7 +860,8 @@ namespace CartoonRacer
                 {
                     if (vehicle == VehicleType.Plane) body.FlightMaxClimb = 20f;
                     body.Surface = arenaSurface;
-                    body.UpgradeEffects = body.IsPlayer ? playerUpgrades : rivalUpgrades;
+                    body.UpgradeEffects = Machines.WithTraits(body.IsPlayer ? playerUpgrades : rivalUpgrades,
+                        body.Machine, body.Surface.Type, level.Name);
                 }
 
                 var ai = _cars[i].GetComponent<AICarController>();

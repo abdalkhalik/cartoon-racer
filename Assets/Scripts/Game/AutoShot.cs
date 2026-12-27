@@ -69,6 +69,7 @@ namespace CartoonRacer
 
         /// <summary>True only while an "-autoshot" run is active.</summary>
         public static bool Active { get; private set; }
+        public static bool RaceAudit { get; private set; }
 
         /// <summary>
         /// Always true for the full lifetime of an "-autoshot" run (even during replay/podium
@@ -124,6 +125,7 @@ namespace CartoonRacer
         static void ResetStatics()
         {
             Active = false;
+            RaceAudit = false;
             SuppressSaves = false;
         }
 
@@ -169,6 +171,7 @@ namespace CartoonRacer
 
             Active = true;
             SuppressSaves = true;
+            RaceAudit = HasFlag("-powerAudit");
             Application.runInBackground = true;
 
             // Apply quality and non-persistent overrides before GameDirector.Start() runs.

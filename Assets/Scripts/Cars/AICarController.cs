@@ -1420,7 +1420,8 @@ namespace CartoonRacer
                     ? 1f + 0.045f * _profile.BoostLate
                     : 1f - 0.025f * _profile.BoostLate;
 
-            float desired = _car.TopSpeed * SpeedScale * _rubberBand * latePace;
+            float topScale = _car.UpgradeEffects.TopSpeed > 0f ? _car.UpgradeEffects.TopSpeed : 1f;
+            float desired = _car.TopSpeed * topScale * SpeedScale * _rubberBand * latePace;
             minRadiusAhead = 10000f;
 
             int n = _cornerRadius != null ? _cornerRadius.Length : 0;
@@ -1678,7 +1679,10 @@ namespace CartoonRacer
 
             // Reverse with steering set so the nose swings back toward roadFwd (identical sign in Classic & Tyre).
             throttle = -Mathf.Lerp(1.0f, 0.68f, lowGripT);
-            steer = headingErrDeg >= 0f ? 1f : -1f;
+            // Unload the nose before steering. Full lock at rest can keep the
+            // front tyres sliding sideways against the rail on loose ground.
+            steer = _car.Vehicle == VehicleType.Car && revDist < 0.85f
+                ? 0f : (headingErrDeg >= 0f ? 1f : -1f);
             return true;
         }
 

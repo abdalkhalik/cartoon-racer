@@ -120,6 +120,7 @@ namespace CartoonRacer
             BuildGaragePaintBar();
             BuildGarageVehiclePlate();
             BuildGarageUpgrades();
+            BuildMachineStats();
 
             _garageSlide.Clear();
             _garageSlide.Add(_garageBackRt, new Vector2(-100f, 0f));
@@ -130,6 +131,7 @@ namespace CartoonRacer
             _garageSlide.Add(_garageRiderNameRt, new Vector2(-100f, 0f));
             _garageSlide.Add(_garagePaintBarRt, new Vector2(0f, -120f));
             _garageSlide.Add(_vehiclePlateRt, new Vector2(0f, -120f));
+            _garageSlide.Add(_statsPanel, new Vector2(150f, 0f));
             _garageSlide.Add(_garageUpgradesRt, new Vector2(150f, 0f));
             _garageSlide.Add(_garageUpgCaptionRt, new Vector2(150f, 0f));
         }
@@ -362,6 +364,9 @@ namespace CartoonRacer
             if (Levels.All != null && next >= 0 && next < Levels.All.Length)
                 _garageFamily = Upgrades.FamilyOf(Levels.All[next].Vehicle);
             ShowPickedGarageVehicle();
+            _recommendedLevel = Levels.All[Mathf.Clamp(next, 0, Levels.All.Length - 1)];
+            _suggested = Recommend(_recommendedLevel);
+            SetStats(true);
 
             _coinAnimActive = false;
             _coinAnimLastShown = Wallet.Points;
@@ -408,13 +413,16 @@ namespace CartoonRacer
 
             float riderRightEdge = margin + riderSize;
             _garageRiderNameRt.anchoredPosition = new Vector2(riderRightEdge + 22f, -120f);
-            _garageNoteRt.anchoredPosition = new Vector2(riderRightEdge + 22f, -178f);
+            _statsButton.anchoredPosition = new Vector2(riderRightEdge + 22f, -184f);
+            _garageNoteRt.anchoredPosition = new Vector2(riderRightEdge + 22f, -252f);
 
             // Right upgrade cards column: text + pips end cleanly before the right-hand coin button.
             float cardGap = 12f;
             float cardH = Mathf.Clamp(Mathf.Floor((height - 144f - 3f * cardGap) / 4f), 124f, 136f);
             _garageUpgradesRt.anchoredPosition = new Vector2(-margin, -118f);
             _garageUpgradesRt.sizeDelta = new Vector2(upgW, 4f * cardH + 3f * cardGap);
+            _statsPanel.anchoredPosition = _garageUpgradesRt.anchoredPosition;
+            _statsPanel.sizeDelta = _garageUpgradesRt.sizeDelta;
             float textColW = Mathf.Max(184f, upgW - 18f - 156f);
             float pipGap = 8f;
             float pipW = Mathf.Clamp(Mathf.Floor((textColW - pipGap * 2f) / 3f), 44f, 56f);

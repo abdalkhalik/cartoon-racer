@@ -271,7 +271,12 @@ namespace CartoonRacer
             _car.Body.isKinematic = false;
             _car.Body.detectCollisions = true;
             _car.Teleport(end, rotation);
-            _car.Body.linearVelocity = rotation * Vector3.forward * speed;
+            // Forced backward travel isn't a stalled engine. Measure the next
+            // movement window from the landing, and keep the plane's safe launch speed.
+            _progress.StallAnchor = end;
+            _progress.StalledTime = 0f;
+            if (_car.Vehicle != VehicleType.Plane)
+                _car.Body.linearVelocity = rotation * Vector3.forward * speed;
         }
     }
 }

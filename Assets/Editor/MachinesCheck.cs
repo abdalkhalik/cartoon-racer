@@ -696,8 +696,8 @@ namespace CartoonRacerEditor
             var fx = go.GetComponent<CarStatusFX>();
             if (fx != null) UnityEngine.Object.DestroyImmediate(fx);
             var car = go.GetComponent<CarController>();
-            car.Init();
-            car.ConfigureVehicle(vehicle);
+            // CarFactory has already configured the selected machine, including mass.
+            Assert(car.Vehicle == vehicle, "Wrong vehicle supplied to the driving check");
             car.IsPlayer = true;
             car.ControlsEnabled = true;
             car.SetSafePoint(go.transform.position, go.transform.rotation);
@@ -705,7 +705,7 @@ namespace CartoonRacerEditor
             return car;
         }
 
-        /// <summary>Full throttle on a wide flat plain, then a circle with the steering at its end.</summary>
+        /// <summary>Measure drive response, then full speed and full-lock cornering separately.</summary>
         static DriveResult DriveFlat(VehicleType vehicle, MachineId id, SurfaceType ground, UpgradeEffects fx)
         {
             var root = new GameObject("MachinesCheck_Flat");
@@ -728,7 +728,10 @@ namespace CartoonRacerEditor
                 var result = new DriveResult();
                 Step(car, new CarInput(), 1f);
                 float from0 = car.transform.position.z;
-                Step(car, new CarInput { Throttle = 1f }, 2f);
+                // Measure power below wheelspin on loose surfaces. At full throttle a
+                // stronger engine can lose distance to wheelspin despite a higher torque.
+                float launch = vehicle == VehicleType.Car && !Machines.IsRoad(ground) ? .35f : 1f;
+                Step(car, new CarInput { Throttle = launch }, 2f);
                 result.Start = car.transform.position.z - from0;
                 Step(car, new CarInput { Throttle = 1f }, 26f);
                 result.TopSpeed = car.ForwardSpeed;

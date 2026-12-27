@@ -172,7 +172,7 @@ namespace CartoonRacer
                 _vehicleDots[i].color = here ? UiKit.Ink : UiKit.StarOff;
             }
 
-            _garageUpgCaption.text = "Upgrades for all " + GarageFamilyPlural(_garageFamily);
+            RefreshMachineStats(info);
             LayoutGarageVehicleTexts();
         }
 
