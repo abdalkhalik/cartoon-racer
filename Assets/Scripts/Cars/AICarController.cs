@@ -632,6 +632,19 @@ namespace CartoonRacer
 
             // 5. Per-vehicle look-ahead time (shorter in tight bends and during urgent obstacle dodges).
             float lookDist = ComputeLookAheadDistance(fwdSpeed, cornerT, plan.UrgentDodge, lowGripT);
+            // A floating log yields on contact. Maintain rudder authority
+            // instead of waiting for the entire channel to clear.
+            if (_car.Vehicle.IsWater() && !_car.Frozen && _car.SlowTimer <= 0)
+                desired = Mathf.Max(desired, 10f);
+            // The halfway monster reaches across the centre and left lane.
+            // Approach on the right so the lane stays open after the lunge.
+            if (_car.Vehicle != VehicleType.Plane && !plan.UrgentDodge)
+            {
+                float toMonster = Mathf.Repeat(Track.DistanceAlong(Track.Count / 2)
+                    - Track.DistanceAlong(_waypoint), Track.TotalLength);
+                if (toMonster < 66)
+                    targetLateral = Mathf.Lerp(targetLateral, safeHalf * 0.78f, Mathf.InverseLerp(66, 32, toMonster));
+            }
             Vector3 target = SampleTrackOffset(lookDist, targetLateral);
 
             // 6. Model-based steering for ALL vehicles:
@@ -1872,6 +1885,7 @@ namespace CartoonRacer
                 return;
             }
 
+            if (_car.Frozen || _car.Body.isKinematic) { _stuckTimer = 0; return; }
             if (_car.SpeedKmh < 6f)
             {
                 _stuckTimer += dt;

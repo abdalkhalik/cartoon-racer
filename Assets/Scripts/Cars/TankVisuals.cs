@@ -465,12 +465,19 @@ namespace CartoonRacer
             float dt = Time.deltaTime;
             _age += dt;
             if (_age > Life) { Burst(false); return; }
-            transform.position += transform.forward * (Speed * dt);
+            Vector3 step = transform.forward * (Speed * dt);
+            if (RaceField.PaintCrossesWall(transform.position, step)) { Burst(false); return; }
+            transform.position += step;
             if (transform.position.y < -25f) Destroy(gameObject);
         }
 
         void OnTriggerEnter(Collider other)
         {
+            if (other.TryGetComponent<RaceField>(out var foam) && foam.OpenFoam())
+            {
+                Burst(false);
+                return;
+            }
             var rb = other.attachedRigidbody;
             if (rb != null)
             {

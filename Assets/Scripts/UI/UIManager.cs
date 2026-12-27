@@ -60,6 +60,24 @@ namespace CartoonRacer
         CanvasGroup _bannerGroup;
         Image _bannerAccent;
         Text _toastLabel;
+        Image _hitIcon;
+
+        internal void HitToast(string message, PowerUpType type)
+        {
+            Toast(message, PowerUpUser.DisplayColor(type), 1.2f);
+            if (!_bannerPlate) return;
+            if (!_hitIcon)
+            {
+                var icon = UIFactory.Rect("Hit", _bannerPlate, new Vector2(0, 0.5f), new Vector2(0, 0.5f),
+                    new Vector2(17, -18), new Vector2(53, 18));
+                _hitIcon = icon.gameObject.AddComponent<Image>();
+                _hitIcon.raycastTarget = false;
+            }
+            _hitIcon.sprite = PowerUpIcons.Get(type);
+            _hitIcon.enabled = true;
+            _toastLabel.rectTransform.anchoredPosition += Vector2.right * 16;
+            _bannerPlate.sizeDelta += Vector2.right * 48;
+        }
 
         RectTransform _wrongWayPlate;
         Text _wrongWayLabel;
@@ -875,6 +893,11 @@ namespace CartoonRacer
         IEnumerator BannerRoutine(string message, Color accentColor, float duration, bool slideIn)
         {
             _bannerPlate.gameObject.SetActive(true);
+            if (_hitIcon && _hitIcon.enabled)
+            {
+                _hitIcon.enabled = false;
+                _toastLabel.rectTransform.anchoredPosition -= Vector2.right * 16;
+            }
             if (_toastLabel != null)
             {
                 _toastLabel.text = message;

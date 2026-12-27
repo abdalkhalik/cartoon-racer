@@ -25,6 +25,19 @@ namespace CartoonRacer
 
         CarController _car;
         PowerUpUser _power;
+        float _bananaPressed = -1;
+
+        static bool HoldingItem()
+        {
+            if (TouchControls.Instance && TouchControls.Instance.ItemHeld) return true;
+#if ENABLE_INPUT_SYSTEM
+            var keys = Keyboard.current;
+            return (keys != null && (keys.leftShiftKey.isPressed || keys.leftCtrlKey.isPressed))
+                || (Gamepad.current != null && Gamepad.current.buttonWest.isPressed);
+#else
+            return UnityEngine.Input.GetKey(KeyCode.LeftShift) || UnityEngine.Input.GetKey(KeyCode.LeftControl);
+#endif
+        }
         StuntTracker _stunt;
         UIManager _ui;
 
@@ -244,7 +257,21 @@ namespace CartoonRacer
             };
             _car.Input = input;
 
-            if (intent.UsePower && _power != null) _power.TryUse();
+            if (intent.UsePower && _power != null)
+            {
+                if (_power.Held == PowerUpType.Banana && _power.OnRoad) _bananaPressed = Time.time;
+                else _power.TryUse();
+            }
+            if (_bananaPressed >= 0)
+            {
+                bool forward = Time.time - _bananaPressed >= 0.35f;
+                if (_power.Held != PowerUpType.Banana || !_power.OnRoad) _bananaPressed = -1;
+                else if (forward || !HoldingItem())
+                {
+                    _bananaPressed = -1;
+                    _power.TryUse(forward);
+                }
+            }
 
             bool driving = _car.IsPlayer && _car.ControlsEnabled && !_car.Frozen && !_car.IsTumbling;
             if (driving)

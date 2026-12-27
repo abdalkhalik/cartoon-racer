@@ -333,16 +333,17 @@ namespace CartoonRacer
             if (vehicle == VehicleType.Plane)
             {
                 if (rolled == PowerUpType.Banana) rolled = PowerUpType.Freeze;
-                else if (rolled == PowerUpType.Oil) rolled = Random.value > 0.5f ? PowerUpType.Shockwave : PowerUpType.Turbo;
+                else if (rolled == PowerUpType.Oil) rolled = PowerUpType.Thundercloud;
                 else if (rolled == PowerUpType.Mine) rolled = PowerUpType.Tornado;   // twisters fly fine
             }
             else if (vehicle.IsWater())
             {
                 // Peels and oil have nothing to stick to on open water.
                 if (rolled == PowerUpType.Banana) rolled = PowerUpType.Mine;          // floating mine
-                else if (rolled == PowerUpType.Oil) rolled = Random.value > 0.5f ? PowerUpType.Tornado : PowerUpType.Freeze;
+                else if (rolled == PowerUpType.Oil) rolled = PowerUpType.Whirlpool;
             }
 
+            if (vehicle == VehicleType.Tank && rolled == PowerUpType.Oil) rolled = PowerUpType.FoamWall;
             return rolled;
         }
     }

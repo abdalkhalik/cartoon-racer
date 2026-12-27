@@ -22,7 +22,10 @@ namespace CartoonRacer
         Bullets,
         GuidedMissile,
         Arrow,
-        SwordGuard
+        SwordGuard,
+        Whirlpool,
+        Thundercloud,
+        FoamWall
     }
 
     /// <summary>Driving flavour for the AI racers so they do not all feel identical.</summary>

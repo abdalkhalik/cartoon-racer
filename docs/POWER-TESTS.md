@@ -1,0 +1,36 @@
+# Race power checks
+
+Build the Windows player using `CartoonRacerEditor.AndroidBuilder.BuildWindowsShots`. Launch it with `-autoshot` and a writable output folder to enable automatic driving and suppress progression saves. Use a unique log for each run. The checks run locally.
+
+## Full races
+
+From the project root in PowerShell, run the following command for the comparison sample.
+
+```powershell
+$player = Join-Path $PWD 'Builds\Win\CartoonRacer.exe'
+Start-Process -FilePath $player -WindowStyle Hidden -Wait -ArgumentList @(
+    '-batchmode','-nographics','-logFile',"$PWD\Builds\power-races.log",
+    '-autoshot',"$PWD\Builds\power-races",'-powerAudit','-autoshotTier','0',
+    '-autoshotLevels','0,1,2,3,4,5,6,8,10,23,24,27')
+```
+
+Course indices are zero-based. Use `0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27` to cover the campaign. A session sets an initial random seed of 12345 plus the course index. Scene timing, previous races and floating-point physics can still change outcomes.
+
+- Require `AUDIT complete` and one `AUDIT result` per course. Every racer must finish before the 420 second limit. The harness suppresses the normal straggler timeout.
+- Count each `AUDIT shot` once per log and ID. A shot succeeds with at least one matching `AUDIT hit` on another racer. Exclude Teleport because a follow-through is beneficial. Do not treat `AUDIT use` as an additional shot.
+- The first `AUDIT blocked` reason can coexist with a successful hit on another racer. Only summarize reasons for shots with no hits. A shot can also expire as a race ends.
+- Compare the owner and victim grid slots on every hit. Any self-hit fails. Check for warnings shorter than 0.8 seconds and attack success below 55%. Report sample sizes.
+- Review any race with more than two resets or more than five continuous seconds below 7.2 km/h. Resets include monster catches, stalls and out-of-bounds recovery. The sample preceding each reset includes speed, heading and lateral offset.
+
+## Controlled checks
+
+Run the command again with `-autoshotLevels 0` and a different log for each extra flag. Keep `-powerAudit` enabled.
+
+| Extra flag | Expected output |
+| --- | --- |
+| `-powerTrials` | A control and 11 `TRIAL` lines for matched full-throttle Roadsters on flat asphalt. Each direct effect should cost 1.6–2.4 seconds over the 130 m measured section. |
+| `-powerProof` | 17 individual `PROOF PASS` lines and `PROOF COMPLETE failures=0`. Covers defenses, queue transfer, draft, gates, traps and paint. |
+
+For pictures, omit `-batchmode` and `-nographics` in the proof run. Use `-autoshotTier 1` for the Balanced look. The staged images show the warning, hit banner and twister. They do not measure phone frame rate or vibration.
+
+Validate the Android build separately. Use a test phone for held and tapped item input, vibration, audio, smoothness, background/resume and save continuity before release.

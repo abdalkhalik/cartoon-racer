@@ -371,6 +371,9 @@ namespace CartoonRacer
                 MovingObstacle m = found[i];
                 if (m == null) continue;
                 m.EnsureFloatingInitialized();
+                // Start can initialize the buoy before a track revision clears the registry.
+                if (m._floatingKind != FloatingObstacleKind.None && !_floatingRegistry.Contains(m))
+                    _floatingRegistry.Add(m);
             }
         }
 
@@ -1401,10 +1404,12 @@ namespace CartoonRacer
             if (_leanTime > 0.5f) Break(car, collision.GetContact(0).point);
         }
 
+        internal void ClearByWave() => Break(null, transform.position);
+
         void Break(CarController car, Vector3 point)
         {
             // Giant mode smashes through without losing any speed at all.
-            if (car.GiantTimer <= 0f) car.ApplySlow(0.5f, SlowOnBreak);
+            if (car && car.GiantTimer <= 0f) car.ApplySlow(0.5f, SlowOnBreak);
 
             AudioManager.Play(SfxId.Break, point);
 

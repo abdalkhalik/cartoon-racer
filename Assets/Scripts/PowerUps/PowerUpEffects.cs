@@ -18,7 +18,7 @@ namespace CartoonRacer
         }
 
         public static void FireRocket(CarController owner, CarController target,
-                                      float damage = 20f, float turnRate = 145f, float speed = 34f)
+                                      float damage = 20f, float turnRate = 145f, float speed = 34f, RaceAttack race = null)
         {
             var go = new GameObject("Rocket");
             go.transform.position = owner.transform.position + owner.transform.forward * 3.2f + Vector3.up * 1.1f;
@@ -92,6 +92,12 @@ namespace CartoonRacer
                 smoke.Play();
             }
 
+            if (race != null)
+            {
+                col.enabled = false;
+                RaceField.Moving(go, race, target, spinVisual);
+                return;
+            }
             var rocket = go.AddComponent<RocketProjectile>();
             rocket.Owner = owner;
             rocket.Target = target;
@@ -101,7 +107,7 @@ namespace CartoonRacer
             rocket.SpinVisual = spinVisual;
         }
 
-        public static void DropTrap(CarController owner, PowerUpType type)
+        public static void DropTrap(CarController owner, PowerUpType type, RaceAttack race = null, int lane = 0, bool forward = false)
         {
             Vector3 pos = owner.transform.position - owner.transform.forward * 3.4f + Vector3.up * 0.25f;
 
@@ -195,6 +201,12 @@ namespace CartoonRacer
             col.isTrigger = true;
             col.radius = type == PowerUpType.Banana ? 1.2f : 2.4f;
 
+            if (race != null)
+            {
+                col.enabled = false;
+                RaceField.Peel(go, race, lane, forward);
+                return;
+            }
             var trap = go.AddComponent<TrapObject>();
             trap.Type = type;
             trap.Owner = owner;
@@ -202,7 +214,7 @@ namespace CartoonRacer
             trap.OilSheenRend = oilSheenRend;
         }
 
-        public static void Shockwave(CarController owner, float radius, float force)
+        public static void Shockwave(CarController owner, float radius, float force, bool visualOnly = false)
         {
             if (LookSettings.Current == LookTier.Classic)
             {
@@ -221,6 +233,7 @@ namespace CartoonRacer
                 PowerUpVFX.Shockwave(owner.transform.position, owner.GroundNormal, radius);
             }
 
+            if (visualOnly) return;
             var racers = PowerUpUser.ActiveRacers();
             for (int i = 0; i < racers.Count; i++)
             {
@@ -239,7 +252,7 @@ namespace CartoonRacer
             }
         }
 
-        public static void DropMine(CarController owner)
+        public static void DropMine(CarController owner, RaceAttack race = null)
         {
             Vector3 pos = owner.transform.position - owner.transform.forward * 3.6f + Vector3.up * 0.35f;
 
@@ -322,6 +335,12 @@ namespace CartoonRacer
             col.isTrigger = true;
             col.radius = 1.5f;
 
+            if (race != null)
+            {
+                col.enabled = false;
+                RaceField.Mine(go, race);
+                return;
+            }
             var mine = go.AddComponent<MineObject>();
             mine.Owner = owner;
             mine.Lamp = lampRend;
@@ -329,7 +348,7 @@ namespace CartoonRacer
             mine.LampHaloRend = lampHaloRend;
         }
 
-        public static void FireTornado(CarController owner)
+        public static void FireTornado(CarController owner, RaceAttack race = null)
         {
             var go = new GameObject("Tornado");
             go.transform.position = owner.transform.position + owner.transform.forward * 4.5f + Vector3.up * 0.2f;
@@ -408,6 +427,13 @@ namespace CartoonRacer
             rb.isKinematic = true;
             rb.useGravity = false;
 
+            if (race != null)
+            {
+                col.enabled = false;
+                spin.localScale = new Vector3(2, 3.4f, 2);
+                RaceField.Moving(go, race, null, spin);
+                return;
+            }
             var tornado = go.AddComponent<TornadoProjectile>();
             tornado.Owner = owner;
             tornado.Funnel = spin;
@@ -434,7 +460,7 @@ namespace CartoonRacer
 
             var track = manager.Track.Waypoints;
             int here = progress != null ? progress.PlaceOn(track) : track.NearestIndex(car.transform.position);
-            int destination = here + 9;   // a gate that is skipped by this counts (RaceManager.FollowRoad)
+            int destination = here + 27;   // a gate that is skipped by this counts (RaceManager.FollowRoad)
 
             Vector3 startPos = car.transform.position;
             Vector3 startFwd = car.transform.forward;
@@ -714,7 +740,7 @@ namespace CartoonRacer
 
             // Hug the road over crests and dips; in the sky there is no ground, so it keeps altitude.
             RaycastHit hit;
-            if (Physics.Raycast(transform.position + Vector3.up * 5f, Vector3.down, out hit, 14f))
+            if (Physics.Raycast(transform.position + Vector3.up * 5f, Vector3.down, out hit, 14f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
             {
                 float targetY = hit.point.y + 0.2f;
                 transform.position = new Vector3(transform.position.x,

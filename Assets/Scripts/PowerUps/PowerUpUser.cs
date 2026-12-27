@@ -9,7 +9,7 @@ namespace CartoonRacer
     /// current when fired, and tells the AI whether now is a sensible moment to press the button.
     /// </summary>
     [RequireComponent(typeof(CarController))]
-    public class PowerUpUser : MonoBehaviour
+    public partial class PowerUpUser : MonoBehaviour
     {
         public PowerUpType Held = PowerUpType.None;
         public int Rounds;      // shots left on the current power (arena dumb-fire weapons get 5)
@@ -126,7 +126,7 @@ namespace CartoonRacer
         }
         static readonly List<RacerProgress> _empty = new List<RacerProgress>();
 
-        public bool TryUse()
+        public bool TryUse(bool throwForward = false)
         {
             if (!HasPower || _car == null) return false;
 
@@ -135,29 +135,22 @@ namespace CartoonRacer
             if (!racing && !fighting) return false;
 
             PowerUpType type = Held;
-            Rounds--;
-            if (Rounds <= 0)
-            {
-                if (_next != PowerUpType.None)
-                {
-                    Held = _next;
-                    Rounds = _nextRounds;
-                    _next = PowerUpType.None;
-                    _nextRounds = 0;
-                }
-                else
-                {
-                    Held = PowerUpType.None;
-                    Rounds = 0;
-                }
-            }
-
-            Activate(type);
+            SpendRound();
+            if (!racing || !UseRacePower(type, throwForward)) Activate(type);
 
             if (OnPowerUsed != null) OnPowerUsed(type);
             if (OnPowerChanged != null) OnPowerChanged(Held);
             if (OnChanged != null) OnChanged(Held, _next);
             return true;
+        }
+
+        void SpendRound()
+        {
+            if (--Rounds > 0) return;
+            Held = _next;
+            Rounds = _nextRounds;
+            _next = PowerUpType.None;
+            _nextRounds = 0;
         }
 
         void Activate(PowerUpType type)
@@ -263,6 +256,7 @@ namespace CartoonRacer
         {
             if (ActiveRacers().Count == 0) return null;
 
+            if (OnRoad) return Ahead(0, maxDistance, true);
             CarController best = null;
             float bestScore = float.MaxValue;
             var racers = ActiveRacers();
@@ -292,8 +286,10 @@ namespace CartoonRacer
         {
             switch (Held)
             {
-                case PowerUpType.Turbo:
                 case PowerUpType.Giant:
+                    if (OnRoad) return AnyoneWithin(4.2f);
+                    goto case PowerUpType.Turbo;
+                case PowerUpType.Turbo:
                     // Save the speed powers for a straight.
                     return _car.SpeedFactor > 0.55f && Mathf.Abs(_car.Input.Steer) < 0.3f;
 
@@ -302,19 +298,24 @@ namespace CartoonRacer
 
                 case PowerUpType.Rocket:
                 case PowerUpType.Freeze:
-                    return FindTargetAhead(55f) != null;
+                    return FindTargetAhead(OnRoad && Held == PowerUpType.Rocket ? 120 : 55) != null;
 
                 case PowerUpType.Shockwave:
-                    return AnyoneWithin(11f);
+                    return AnyoneWithin(OnRoad ? 18 : 11);
 
                 case PowerUpType.Banana:
                 case PowerUpType.Oil:
                 case PowerUpType.Mine:
+                case PowerUpType.Whirlpool:
+                case PowerUpType.Thundercloud:
+                case PowerUpType.FoamWall:
+                    if (OnRoad && Held == PowerUpType.FoamWall) return CanPlaceFoam();
+                    if (OnRoad) return CloseBehind(Held == PowerUpType.Mine ? 100 : 65);
                     return AnyoneBehind(26f) ||
                            (BattleManager.Instance != null && BattleManager.Instance.Fighting && AnyoneWithin(16f));
 
                 case PowerUpType.Tornado:
-                    return FindTargetAhead(45f) != null;
+                    return FindTargetAhead(OnRoad ? 85 : 45) != null;
 
                 case PowerUpType.Ghost:
                     // Escape button: pop it when rivals are breathing down our neck.
@@ -368,6 +369,9 @@ namespace CartoonRacer
                 case PowerUpType.Shield: return "SHIELD";
                 case PowerUpType.Rocket: return "ROCKET";
                 case PowerUpType.Banana: return "BANANA";
+                case PowerUpType.Whirlpool: return "Whirlpool";
+                case PowerUpType.Thundercloud: return "Storm";
+                case PowerUpType.FoamWall: return "Foam wall";
                 case PowerUpType.Oil: return "OIL SLICK";
                 case PowerUpType.Shockwave: return "SHOCKWAVE";
                 case PowerUpType.Freeze: return "FREEZE";
@@ -393,6 +397,9 @@ namespace CartoonRacer
                 case PowerUpType.Shield: return Palette.Shield;
                 case PowerUpType.Rocket: return new Color(1f, 0.35f, 0.25f);
                 case PowerUpType.Banana: return new Color(1f, 0.87f, 0.20f);
+                case PowerUpType.Whirlpool: return Color.cyan;
+                case PowerUpType.Thundercloud: return new Color(0.65f, 0.48f, 1f);
+                case PowerUpType.FoamWall: return new Color(0.32f, 0.94f, 0.9f);
                 case PowerUpType.Oil: return new Color(0.25f, 0.22f, 0.28f);
                 case PowerUpType.Shockwave: return new Color(0.75f, 0.45f, 1f);
                 case PowerUpType.Freeze: return new Color(0.6f, 0.95f, 1f);

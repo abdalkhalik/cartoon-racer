@@ -18,7 +18,7 @@ namespace CartoonRacer
     /// new tyre model via non-persistent overrides (never writing PlayerPrefs), lets AI drive the
     /// player car, captures the menu and two in-race shots per level, then quits.
     /// </summary>
-    public class AutoShot : MonoBehaviour
+    public partial class AutoShot : MonoBehaviour
     {
         const string ArgFolder = "-autoshot";
         const string ArgLevels = "-autoshotLevels";
@@ -249,6 +249,14 @@ namespace CartoonRacer
                 Debug.Log("[AutoShot] LookTier=" + _lookTier + " (" + (int)_lookTier + ")");
                 director.ApplyLook();
 
+#if UNITY_STANDALONE || UNITY_EDITOR
+                if (HasFlag("-powerAudit"))
+                {
+                    yield return AuditRaces(director);
+                    completed = true;
+                    yield break;
+                }
+#endif
                 yield return StartCoroutine(WaitRealtime(MenuWaitSeconds));
                 yield return StartCoroutine(CaptureShot("00-menu.png"));
 

@@ -863,6 +863,7 @@ namespace CartoonRacer
         }
 
         /// <summary>0 = Item button at rest, 1 = pressed. The HUD moves its item slot with it.</summary>
+        internal bool ItemHeld => _itemBtn != null && _itemBtn.Held;
         internal float ItemPress { get { return _itemBtn != null ? _itemBtn.PressBlend : 0f; } }
 
         /// <summary>Lets touches through to the panel or keeps them out (pause card on top).</summary>

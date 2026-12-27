@@ -427,9 +427,27 @@ namespace CartoonRacer
             }
         }
 
+        internal bool MagnetDraft;
+        internal float SquashedUntil, ShakenUntil, IcyUntil;
+        float _spinEnd, _spinDuration;
+        bool _flip, _visualLifted;
+        Vector3 _preFlipPosition;
+
+        // Spin the model, keeping wheel contacts stable at the edge of the road.
+        internal void RaceSpin(float duration, bool flip)
+        {
+            _spinEnd = Time.time + duration;
+            _spinDuration = duration;
+            _flip = flip;
+        }
+
         void FixedUpdate()
         {
+            if (Body.isKinematic) return;
+            var original = Surface;
+            if (IcyUntil > Time.time) Surface = SurfaceProfile.For(SurfaceType.Ice);
             Step(Time.fixedDeltaTime);
+            Surface = original;
         }
 
         /// <summary>Advances vehicle physics by one fixed step. Exposed for headless editor audits.</summary>
@@ -614,6 +632,11 @@ namespace CartoonRacer
                         ? Mathf.Clamp(_steerDelta / Mathf.Max(0.01f, TyreMaxSteerDeg * Mathf.Deg2Rad), -1f, 1f)
                         : (IsDrifting ? Input.Steer * 1.6f : Input.Steer));
                 float visualWheelSpeed = UseTyreModel ? ForwardSpeed + _tyreWheelSpinBonus : ForwardSpeed;
+                if (_visualLifted && Visual.Root)
+                {
+                    Visual.Root.localPosition = _preFlipPosition;
+                    _visualLifted = false;
+                }
                 Visual.UpdateWheels(visualWheelSpeed, wheelSteer, dt);
                 _stretch = Mathf.Lerp(_stretch, Mathf.Clamp01(Input.Throttle) * SpeedFactor, 5f * dt);
                 _landSquash = Mathf.Lerp(_landSquash, 0f, 6f * dt);
@@ -621,6 +644,23 @@ namespace CartoonRacer
                 Visual.WobbleAntenna(SpeedFactor, dt);
                 Visual.SetBrakeLights(Input.Throttle < -0.05f || Input.Handbrake);
                 Visual.ApplyBank(bankSteer, bankVertVel, bankRollDeg, dt);
+                if (Visual.Root)
+                {
+                    if (_spinEnd > Time.time)
+                    {
+                        float angle = 360f * (1 - (_spinEnd - Time.time) / _spinDuration);
+                        Visual.Root.localRotation *= Quaternion.Euler(_flip ? angle : 0, angle, 0);
+                        if (_flip)
+                        {
+                            // Keep the nose and roof above the road throughout the flip.
+                            _preFlipPosition = Visual.Root.localPosition;
+                            _visualLifted = true;
+                            Visual.Root.position += Vector3.up * (2.6f * Mathf.Sin(angle * Mathf.Deg2Rad * 0.5f));
+                        }
+                    }
+                    if (ShakenUntil > Time.time) Visual.Root.localRotation *= Quaternion.Euler(0, 0, 14 * Mathf.Sin(38 * Time.time));
+                    if (SquashedUntil > Time.time) Visual.Root.localScale = Vector3.Scale(Visual.BaseScale, new Vector3(1.2f, 0.38f, 1.2f));
+                }
                 Visual.UpdateDriver(in _riderState, dt);
             }
         }
@@ -1985,6 +2025,7 @@ namespace CartoonRacer
             if (BoostTimer > 0f) m *= BoostMultiplier;
             if (SlowTimer > 0f) m *= SlowMultiplier;
             if (GiantTimer > 0f) m *= 1.15f;
+            if (MagnetDraft && MagnetTimer > 0) m *= 1.12f;
             return m;
         }
 
@@ -2256,6 +2297,14 @@ namespace CartoonRacer
 
         void OnCollisionEnter(Collision collision)
         {
+            // Water obstacles use their own buoyant response. If a late spawn
+            // missed initial registration, its survey collider must not pin a hull.
+            if (Vehicle.IsWater() && collision.collider.TryGetComponent<MovingObstacle>(out var floating)
+                && floating.IsFloatingWaterObstacle)
+            {
+                if (collision.contactCount > 0) Physics.IgnoreCollision(collision.collider, collision.GetContact(0).thisCollider);
+                return;
+            }
             float impact = collision.relativeVelocity.magnitude;
             if (impact > 6f && OnCrash != null) OnCrash(Mathf.Clamp01(impact / 22f));
 

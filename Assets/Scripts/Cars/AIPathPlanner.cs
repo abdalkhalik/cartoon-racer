@@ -762,7 +762,7 @@ namespace CartoonRacer
                 float edgeNorm = Mathf.Abs(u);
                 float wallPenalty = edgeNorm * edgeNorm * edgeNorm * WallClosenessCost;
 
-                float totalCost = blockCost
+                float totalCost = blockCost + RaceField.LaneCost(car, track, waypoint, laneLat)
                                 + dynamicFrontPenalty
                                 + distFromLine * RacingLineCostPerM
                                 + changeFromLast * hysteresisRate

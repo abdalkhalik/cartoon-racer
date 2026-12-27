@@ -81,6 +81,7 @@ namespace CartoonRacer
     public class TouchControls : MonoBehaviour
     {
         public static TouchControls Instance;
+        internal bool ItemHeld => _panel != null && _panel.ItemHeld;
 
         /// <summary>Shown automatically on mobile; can be forced on with <c>-touchui</c>.</summary>
         public static bool ForceShow;

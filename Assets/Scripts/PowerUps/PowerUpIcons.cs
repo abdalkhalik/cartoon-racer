@@ -32,6 +32,22 @@ namespace CartoonRacer
                 case PowerUpType.Rocket: Rocket(buffer); break;
                 case PowerUpType.Banana: Banana(buffer); break;
                 case PowerUpType.Oil: Oil(buffer); break;
+                case PowerUpType.Whirlpool:
+                    for (float a = 0; a < 16; a += 0.06f)
+                        Circle(buffer, 32 + Mathf.RoundToInt(Mathf.Cos(a) * a * 1.6f),
+                            32 + Mathf.RoundToInt(Mathf.Sin(a) * a * 1.6f), 3);
+                    break;
+                case PowerUpType.Thundercloud:
+                    Circle(buffer, 18, 38, 11);
+                    Circle(buffer, 33, 44, 14);
+                    Circle(buffer, 46, 38, 11);
+                    Tri(buffer, 26, 31, 42, 31, 19, 14);
+                    Tri(buffer, 23, 19, 40, 19, 25, 4);
+                    break;
+                case PowerUpType.FoamWall:
+                    for (int row = 0; row < 3; row++)
+                        for (int col = 0; col < 4; col++) Circle(buffer, 12 + 13 * col, 16 + 14 * row, 6);
+                    break;
                 case PowerUpType.Shockwave: Shockwave(buffer); break;
                 case PowerUpType.Freeze: Freeze(buffer); break;
                 case PowerUpType.Magnet: Magnet(buffer); break;
