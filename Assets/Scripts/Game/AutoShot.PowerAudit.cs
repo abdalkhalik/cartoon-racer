@@ -17,10 +17,14 @@ namespace CartoonRacer
             Application.targetFrameRate = -1;
             Time.captureDeltaTime = 0.02f;
             var levels = ResolveLevels(_levelsArg);
+            int seed = 12345;
+            if (TryGetArg("-auditSeed", out var seedText) && !int.TryParse(seedText, out seed))
+                throw new ArgumentException("Expected an integer after -auditSeed.");
             _safetyDeadline = Time.realtimeSinceStartup + 300f * levels.Count;
             foreach (int level in levels)
             {
-                UnityEngine.Random.InitState(12345 + level);
+                UnityEngine.Random.InitState(seed + level);
+                Debug.Log($"AUDIT seed {level} {seed + level}");
                 SelectLevelForShot(director, level);
                 yield return null;
                 director.StartRace();
@@ -44,7 +48,8 @@ namespace CartoonRacer
                     director.GoToMenu();
                     yield break;
                 }
-                int resets = 0;
+                int resets = 0, flips = 0;
+                var inverted = new bool[rm.Racers.Count];
                 float longest = 0;
                 var stopped = new float[rm.Racers.Count];
                 var samples = new string[rm.Racers.Count];
@@ -61,6 +66,12 @@ namespace CartoonRacer
                     {
                         var r = rm.Racers[i];
                         if (r.Finished) continue;
+                        if (r.Car.Vehicle == VehicleType.Car)
+                        {
+                            bool upsideDown = r.transform.up.y < 0f;
+                            if (upsideDown && !inverted[i]) flips++;
+                            inverted[i] = upsideDown;
+                        }
                         if (Time.frameCount % 12 == 0)
                         {
                             var road = r.Car.TrackRef;
@@ -76,6 +87,14 @@ namespace CartoonRacer
                 }
                 foreach (var r in rm.Racers)
                     Debug.Log($"AUDIT racer {level} {r.GridSlot} {r.Finished} {r.FinishTime:F2} lap={r.Lap} wp={r.RoadIndex}");
+                int aligned = 0, timedOut = 0;
+                foreach (var r in rm.Racers)
+                    if (r.TryGetComponent<AICarController>(out var ai))
+                    {
+                        aligned += ai.TankTurnsCompleted;
+                        timedOut += ai.TankTurnsTimedOut;
+                    }
+                Debug.Log($"AUDIT handling {level} flips={flips} aligned={aligned} timeouts={timedOut}");
                 Debug.Log($"AUDIT result {level} finish={rm.FinishOrder.Count}/{rm.Racers.Count} resets={resets} stopped={longest:F2} time={rm.RaceTime:F2}");
                 director.GoToMenu();
                 yield return null;

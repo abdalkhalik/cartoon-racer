@@ -22,6 +22,20 @@ Course indices are zero-based. Use `0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,
 - Compare the owner and victim grid slots on every hit. Any self-hit fails. Check for warnings shorter than 0.8 seconds and attack success below 55%. Report sample sizes.
 - Review any race with more than two resets or more than five continuous seconds below 7.2 km/h. Resets include monster catches, stalls and out-of-bounds recovery. The sample preceding each reset includes speed, heading and lateral offset.
 
+## Reproduce the 62-race handling check
+
+Run each comma-separated group in its own process using the command above. Add `'-auditSeed','13345'` to the arguments for the second pass. The audit adds the level index to each seed and prints it in `AUDIT seed`.
+
+| Base seed | Groups for `-autoshotLevels` |
+| --- | --- |
+| 12345 | `0,1,2,3,7,9,11` · `4,5,6,8,12,13,14` · `10,23,24,27,15,16,17` · `18,19,20,21,22,25,26` |
+| 13345 | `0,1,2,3,7,9,11,12,13` · `4,5,6,8,14,15,16,17,18` · `10,23,24,27,25,26,19,20,21,22` |
+| 14345 | `24,25` |
+| 14355 | `25,26` |
+| 14365 | `26,24` |
+
+Check for 310 individual `AUDIT racer` finishes. Each `AUDIT handling` line counts car inversions and tank wall turns. A turn succeeds when the tank comes within seven degrees of the inward heading. Review any timeouts at 2.35 seconds. Check the motorcycle levels 2, 9, 20 and 21 and the tank levels 24–26 separately for resets.
+
 ## Controlled checks
 
 Run the command again with `-autoshotLevels 0` and a different log for each extra flag. Keep `-powerAudit` enabled.

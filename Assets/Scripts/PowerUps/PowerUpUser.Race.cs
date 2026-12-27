@@ -146,6 +146,18 @@ namespace CartoonRacer
             }
         }
 
+        internal void TakePaintHit(Vector3 incoming)
+        {
+            if (!OnRoad || _progress.Finished || Busy || _car.IsGhost || _car.IsInManoeuvre ||
+                _car.Body.isKinematic || _car.ConsumeShield()) return;
+            _safeUntil = Time.time + 2.5f;
+            Vector3 lateral = Vector3.ProjectOnPlane(incoming, Vector3.up).normalized;
+            if (lateral.sqrMagnitude < 0.01f) lateral = transform.forward;
+            _car.ApplyKnock(lateral + Vector3.up * 0.25f, 6);
+            _car.RaceSpin(0.9f, false);
+            _car.ApplySlow(1.6f, 0.5f);
+        }
+
         internal bool Warn(RaceAttack shot, float strength = 1)
         {
             if (shot.Owner == this || !OnRoad || _progress.Finished) return false;

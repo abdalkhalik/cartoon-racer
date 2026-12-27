@@ -420,6 +420,7 @@ namespace CartoonRacer
         public float Speed = 62f;
         public float Life = 3.2f;
         public float Damage = 26f;
+        bool _spent;
 
         float _age;
 
@@ -473,6 +474,7 @@ namespace CartoonRacer
 
         void OnTriggerEnter(Collider other)
         {
+            if (_spent) return;
             if (other.TryGetComponent<RaceField>(out var foam) && foam.OpenFoam())
             {
                 Burst(false);
@@ -496,10 +498,19 @@ namespace CartoonRacer
 
         void Burst(bool hitCar, CarController victim = null)
         {
+            // Hull and turret can overlap the same projectile during one physics tick.
+            if (_spent) return;
+            _spent = true;
             FX.Burst(transform.position, new Color(1f, 0.6f, 0.25f), 48, 12f, 0.9f, 0.6f);
             AudioManager.Play(SfxId.Explosion, transform.position, 0.85f);
 
-            if (hitCar && victim != null && !victim.ConsumeShield())
+            if (hitCar && victim && victim.TryGetComponent<PowerUpUser>(out var user) && user.OnRoad)
+            {
+                // A head-on paint hit used to add up to 12 m/s vertically,
+                // launching tanks over the edge and sometimes stacking twice.
+                user.TakePaintHit(transform.forward);
+            }
+            else if (hitCar && victim != null && !victim.ConsumeShield())
             {
                 Vector3 dir = (victim.transform.position - transform.position).normalized;
                 victim.ApplyKnock(dir + Vector3.up * 0.55f, 12f, true);

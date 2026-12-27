@@ -330,6 +330,15 @@ namespace CartoonRacer
                 Wall(lat, centers, rights, -half - 2.0f, def.WallHeight, true), wallMat, true);
             var wallR = Build.MeshObject("Wall_R", walls,
                 Wall(lat, centers, rights, half + 2.0f, def.WallHeight, false), wallMat, true);
+            // Keep the low visual guardrail, but contain airborne land vehicles through
+            // jumps and banked turns. Steel Yard launches can clear 7 m above the road.
+            // Extend below the curb as well so a leaning bike cannot slip underneath.
+            if (def.Vehicle == VehicleType.Bike || def.Vehicle == VehicleType.Tank || def.Vehicle == VehicleType.Car)
+            {
+                const float containmentHeight = 16f; // Dirt Rally bikes exceeded 10 m in jump tests.
+                wallL.GetComponent<MeshCollider>().sharedMesh = Wall(lat, centers, rights, -half - 2f, containmentHeight, true, 1f);
+                wallR.GetComponent<MeshCollider>().sharedMesh = Wall(lat, centers, rights, half + 2f, containmentHeight, false, 1f);
+            }
             if (stylizedWater || stylizedSky || (stylizedTerrain && (def.Theme == TrackTheme.Mesa || def.Theme == TrackTheme.Riverside
                 || def.Theme == TrackTheme.SunnyMeadow || def.Theme == TrackTheme.Forest
                 || def.Theme == TrackTheme.Farm || def.Theme == TrackTheme.Swamp
@@ -792,7 +801,7 @@ namespace CartoonRacer
 
         /// <summary>Vertical closed wall following the track edge, facing the road.</summary>
         static Mesh Wall(System.Func<int, float, float> lat, List<Vector3> centers, List<Vector3> rights,
-                         float offset, float height, bool faceRight)
+                         float offset, float height, bool faceRight, float depth = 0f)
         {
             int n = centers.Count;
             var verts = new Vector3[n * 2];
@@ -803,7 +812,7 @@ namespace CartoonRacer
             for (int i = 0; i < n; i++)
             {
                 Vector3 basePos = centers[i] + rights[i] * lat(i, offset);
-                verts[i * 2] = basePos;
+                verts[i * 2] = basePos - Vector3.up * depth;
                 verts[i * 2 + 1] = basePos + Vector3.up * height;
                 uvs[i * 2] = new Vector2(dist / 4f, 0f);
                 uvs[i * 2 + 1] = new Vector2(dist / 4f, 1f);

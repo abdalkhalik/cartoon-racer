@@ -123,6 +123,8 @@ namespace CartoonRacer
         float _wallContactSide;
         float _tankWallRubTimer;
         bool _tankPivotActive;
+        internal int TankTurnsCompleted { get; private set; }
+        internal int TankTurnsTimedOut { get; private set; }
         float _tankPivotWallSide;
         float _tankPivotTimer;
         float _tankPivotCooldown;
@@ -480,6 +482,8 @@ namespace CartoonRacer
                     {
                         Throttle = pivotThrottle,
                         Steer = pivotSteer,
+                        TankPivot = true,
+                        TankTurnAround = Vector3.Dot(FlatForward(), Track.Forward(_waypoint)) < 0f,
                         Handbrake = false,
                         UsePower = false,
                         Fire = WantsToShoot(),
@@ -1709,7 +1713,9 @@ namespace CartoonRacer
             wallSide = 0f;
             if (_wallContactTimer > 0f)
             {
-                wallSide = _wallContactSide != 0f ? _wallContactSide : (lateralPos >= 0f ? 1f : -1f);
+                // Nose contacts can land on either hull corner. Use the road frame at the edge.
+                wallSide = Mathf.Abs(lateralPos) > Track.Width * 0.35f
+                    ? Mathf.Sign(lateralPos) : _wallContactSide;
                 return true;
             }
 
@@ -1755,7 +1761,7 @@ namespace CartoonRacer
                 bool touching = _tankPivotCooldown <= 0f && DetectTankWallTouch(lateralPos, out wallSide);
                 bool angledIntoWall = touching
                     && Mathf.Abs(headingErrDeg) > TankWallRubHeadingDeg
-                    && (wallSide * headingErrDeg > 6f || Mathf.Abs(headingErrDeg) > 18f);
+                    && (wallSide * headingErrDeg > 6f || Mathf.Abs(headingErrDeg) > 110f);
 
                 if (angledIntoWall)
                 {
@@ -1782,22 +1788,30 @@ namespace CartoonRacer
             Vector3 targetDir = Quaternion.AngleAxis(-_tankPivotWallSide * TankPivotInwardDeg, Vector3.up) * roadFwd;
             float pivotErrDeg = Vector3.SignedAngle(flatFwd, targetDir, Vector3.up);
 
-            // Brake down to near-stop so the front corner stops wedging into the wall, then pivot in place.
+            // A hull pressed nose-first against a wall has no clearance to rotate.
+            // Back off while the tracks rotate the hull independently of travel direction.
             float fwd = _car.ForwardSpeed;
-            if (fwd > 1.2f)
+            bool pinned = _tankPivotWallSide * headingErrDeg > 30f && Mathf.Abs(lateralPos) > safeHalf - 2.0f;
+            if (pinned && _tankPivotTimer < 1.25f)
+                throttle = fwd > -4f ? -1f : 0f;
+            // Once nearly parallel, keep rolling so the rear corner slides along
+            // the rail instead of braking the hull against it.
+            else if (Mathf.Abs(headingErrDeg) < 24f)
+                throttle = Mathf.Clamp((4f - fwd) * 0.25f, -1f, 0.6f);
+            else if (fwd > 1.2f)
                 throttle = -1.0f;
             else if (fwd < -0.3f)
                 throttle = 0.25f;
             else
                 throttle = 0f;
 
-            // Account for CarController.ApplySteering flipping direction below -0.5 m/s.
-            float dirSign = fwd < -0.5f ? -1f : 1f;
-            steer = Mathf.Clamp((pivotErrDeg / 16f) * dirSign, -1f, 1f);
+            steer = Mathf.Clamp(pivotErrDeg / 22f, -1f, 1f);
 
             bool aligned = _tankPivotTimer >= 0.20f && Mathf.Abs(pivotErrDeg) < 7f;
-            if (aligned || _tankPivotTimer >= 1.6f)
+            if (aligned || _tankPivotTimer >= 2.35f)
             {
+                if (aligned) TankTurnsCompleted++;
+                else TankTurnsTimedOut++;
                 _tankPivotActive = false;
                 _tankPivotTimer = 0f;
                 _tankWallRubTimer = 0f;

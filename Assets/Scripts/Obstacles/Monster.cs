@@ -22,7 +22,7 @@ namespace CartoonRacer
         float _blink;
         Transform _body;
         Vector3 _bodyScale = Vector3.one;
-        bool _killActive;
+        readonly System.Collections.Generic.HashSet<CarController> _caught = new System.Collections.Generic.HashSet<CarController>();
 
         void Awake()
         {
@@ -54,7 +54,7 @@ namespace CartoonRacer
                     if (_timer <= 0f)
                     {
                         Enter(Phase.Lunge, LungeTime);
-                        _killActive = true;
+                        _caught.Clear();
                         AudioManager.Play(SfxId.Giant, transform.position, 0.8f);
                     }
                     break;
@@ -72,7 +72,6 @@ namespace CartoonRacer
                     // Sits on the road for a beat, still dangerous, then shuffles home.
                     if (_timer <= 0f)
                     {
-                        _killActive = false;
                         Enter(Phase.Return, 1.4f);
                     }
                     break;
@@ -93,13 +92,16 @@ namespace CartoonRacer
 
         void OnTriggerStay(Collider other)
         {
-            if (!_killActive) return;
+            // Only close the paws at the visibly telegraphed landing spot.
+            // Sweeping the grab trigger across both lanes made the escape lane lethal.
+            if (_phase != Phase.Catch) return;
             var rb = other.attachedRigidbody;
             if (rb == null) return;
             var car = rb.GetComponent<CarController>();
             if (car == null) return;
 
-            if (car.IsGhost) return;   // paws close on thin air
+            if (car.IsGhost || car.IsInManoeuvre || car.Body.isKinematic || !_caught.Add(car)) return;
+            if (car.TryGetComponent<PowerUpUser>(out var user) && user.Protected) return;
             if (car.ConsumeShield())
             {
                 // The bubble takes the hit — just swat the car away.

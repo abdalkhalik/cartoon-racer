@@ -8,6 +8,8 @@ namespace CartoonRacer
     {
         public float Throttle;   // -1 (reverse/brake) .. 1 (accelerate)
         public float Steer;      // -1 (left) .. 1 (right)
+        public bool TankPivot;  // steer by differential track speed, independent of travel direction
+        public bool TankTurnAround; // opposite tracks at full speed when facing backwards
         public bool Handbrake;   // drift
         public bool UsePower;    // fire the held power-up
         public bool Fire;        // tanks only: fire the main gun
@@ -24,6 +26,8 @@ namespace CartoonRacer
         {
             Throttle = 0f;
             Steer = 0f;
+            TankPivot = false;
+            TankTurnAround = false;
             Handbrake = false;
             UsePower = false;
             Fire = false;
@@ -1204,7 +1208,16 @@ namespace CartoonRacer
                 if (SpinTimer > 0f)
                     targetYaw += _spinDirection * SpinStrength * Mathf.Clamp01(SpinTimer / 0.8f);
 
-                av.y = Mathf.Lerp(av.y, targetYaw, response * dt);
+                // Counter-rotating tracks keep their yaw authority at zero speed. Limit angular
+                // acceleration so the hull still has to clear a corner before turning.
+                if (Vehicle == VehicleType.Tank && Input.TankPivot && canSteer && SpinTimer <= 0f)
+                {
+                    float yawLimit = Input.TankTurnAround ? 150f : 95f;
+                    float acceleration = Input.TankTurnAround ? 580f : 360f;
+                    av.y = Mathf.MoveTowards(av.y, steer * yawLimit * Mathf.Deg2Rad, acceleration * Mathf.Deg2Rad * dt);
+                }
+                else
+                    av.y = Mathf.Lerp(av.y, targetYaw, response * dt);
             }
             else
             {
@@ -1260,7 +1273,10 @@ namespace CartoonRacer
             // Scrubbing sideways velocity is what makes the car feel like it has tyres — but it
             // also cancels the impulse that pushes two touching cars apart, which glued rivals
             // together mid-pack. While in contact with another car, let them slide free.
-            if (_carContactTimer > 0f) grip = Mathf.Min(grip, 1.2f);
+            // During a tracked pivot the outer end of the hull needs to skid
+            // sideways as the rail pushes back. Preserve that separation impulse.
+            if (_carContactTimer > 0f || (Vehicle == VehicleType.Tank && Input.TankPivot))
+                grip = Mathf.Min(grip, 1.2f);
             if (SlipperyTimer > 0f) grip = Mathf.Min(grip, 3f);
             Vector3 local = transform.InverseTransformDirection(Body.linearVelocity);
             local.x = Mathf.Lerp(local.x, 0f, Mathf.Clamp01(grip * dt));
@@ -1967,6 +1983,17 @@ namespace CartoonRacer
         {
             if (!IsGrounded && _tyreAirStunt) return;
             float upDot = Vector3.Dot(transform.up, Vector3.up);
+            // A nose-first landing can pitch through vertical without much roll.
+            // Above 40 degrees, brake only the angular component increasing tilt.
+            // Keep the normal steering axis and intentional aerial tricks free.
+            if (upDot < 0.7660444f)
+            {
+                Vector3 uprightAxis = Vector3.Cross(transform.up, Vector3.up).normalized;
+                float rate = Vector3.Dot(Body.angularVelocity, uprightAxis);
+                float correction = Mathf.Clamp((0.7660444f - upDot) * 6f, 0f, 3.5f);
+                if (rate < correction)
+                    Body.angularVelocity += uprightAxis * (correction - rate);
+            }
             float rightDot = Vector3.Dot(transform.right, Vector3.up);
             if (upDot * upDot + rightDot * rightDot <= 1e-6f) return;
 
