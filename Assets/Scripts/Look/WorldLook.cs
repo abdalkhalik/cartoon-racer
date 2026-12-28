@@ -113,6 +113,7 @@ namespace CartoonRacer
         static string _moodSetSpec;
 
         static WeatherKind _appliedWeatherKind;
+        static float _appliedLightShift;
         static float _appliedWeatherIntensity = -1f;
         static float _appliedWeatherWetness = -1f;
         static float _appliedLightningFlash = -1f;
@@ -332,6 +333,7 @@ namespace CartoonRacer
             float wFlash = Weather.Active && _lastTier != LookTier.Classic ? Mathf.Clamp01(Weather.LightningFlash) : 0f;
 
             if (!force
+                && Mathf.Abs(_appliedLightShift - Weather.LightShift) < .0005f
                 && wKind == _appliedWeatherKind
                 && Mathf.Abs(wInt - _appliedWeatherIntensity) < 0.0005f
                 && Mathf.Abs(wWet - _appliedWeatherWetness) < 0.0005f
@@ -340,6 +342,7 @@ namespace CartoonRacer
                 return;
             }
 
+            _appliedLightShift = Weather.LightShift;
             _appliedWeatherKind = wKind;
             _appliedWeatherIntensity = wInt;
             _appliedWeatherWetness = wWet;
@@ -525,6 +528,36 @@ namespace CartoonRacer
                         saturation -= wInt * 5f;
                         break;
                 }
+            }
+
+            // Blend from the authored mood every time, never from the previous
+            // frame. Night keeps enough diffuse light to read the road and walls.
+            float shift = Weather.Active ? Weather.LightShift : 0;
+            if (shift > 0 && isNightOrCave)
+            {
+                sunIntensity *= 1 - .32f*shift;
+                ambSky = Color.Lerp(ambSky,new Color(.26f,.37f,.68f),.44f*shift);
+                sunColor = Color.Lerp(sunColor,new Color(.43f,.61f,1),.6f*shift);
+                postExposure -= .22f*shift;
+            }
+            else if (shift > 0)
+            {
+                float dusk = Mathf.SmoothStep(0,1,shift*2);
+                float night = Mathf.SmoothStep(0,1,(shift-.45f)/.55f);
+                Color Sky(Color original,Color evening,Color moon) =>
+                    Color.Lerp(Color.Lerp(original,evening,dusk),moon,night);
+                topColor = Sky(topColor,new Color(.34f,.27f,.60f),new Color(.018f,.038f,.13f));
+                horizonColor = Sky(horizonColor,new Color(1,.56f,.26f),new Color(.18f,.27f,.48f));
+                bottomColor = Color.Lerp(bottomColor,horizonColor,.7f*shift);
+                cloudColor = Sky(cloudColor,new Color(.96f,.59f,.47f),new Color(.19f,.24f,.4f));
+                sunColor = Sky(sunColor,new Color(1,.76f,.53f),new Color(.56f,.71f,1));
+                skySunColor = Sky(skySunColor,new Color(1,.65f,.31f),new Color(.49f,.62f,.9f));
+                sunIntensity *= 1 - .50f*shift;
+                ambSky = Sky(ambSky,new Color(.72f,.58f,.61f),new Color(.35f,.46f,.7f));
+                ambEq = Sky(ambEq,new Color(.76f,.52f,.41f),new Color(.29f,.37f,.53f));
+                overcast = Mathf.Lerp(overcast,1,Mathf.Min(1,shift*1.7f));
+                postExposure -= shift*.21f;
+                temperature += dusk*9f-night*19f;
             }
 
             // Soft non-strobing storm lightning lift (strictly 0 when reduced effects are on).

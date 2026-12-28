@@ -7,6 +7,7 @@ namespace CartoonRacer
     public class BuiltTrack
     {
         public TrackDefinition Definition;
+        internal TrackWorld World;
         public Transform Root;
         public WaypointTrack Waypoints;
         public List<Checkpoint> Checkpoints = new List<Checkpoint>();

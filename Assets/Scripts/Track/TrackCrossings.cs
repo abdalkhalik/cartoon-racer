@@ -11,6 +11,7 @@ namespace CartoonRacer
         internal readonly List<Vector3> TerrainLine;
         readonly List<Vector3> _road;
         readonly int _top, _bottom;
+        internal int UpperIndex => _top;
 
         internal TrackCrossings(List<Vector3> road)
         {

@@ -125,6 +125,7 @@ namespace CartoonRacer
                     }
                     yield return null;
                 }
+                if (HasFlag("-worldAudit")) CheckWorld(rm,i);
                 director.OnRelaySwitch -= Swap;
                 rm.OnEliminated -= Cut;
                 var report = director.LastReport;
@@ -158,6 +159,7 @@ namespace CartoonRacer
                     if (pictures) PressModeButton(ui,"Content","Retry",false);
                     else director.RestartRace();
                     yield return null;
+                    if (HasFlag("-worldAudit")) CheckWorldReset(rm,i);
                     Check(rm.FinishOrder.Count == 0 && rm.ActiveCount == count && rm.RaceTime == 0 &&
                         rm.PlayerProgress.RelayLeg == 0 && !rm.PlayerProgress.Finished &&
                         rm.Mode == (relay ? RaceMode.Relay : RaceMode.Knockout), "restart");

@@ -650,6 +650,9 @@ namespace CartoonRacer
                 if (toMonster < 66)
                     targetLateral = Mathf.Lerp(targetLateral, safeHalf * 0.78f, Mathf.InverseLerp(66, 32, toMonster));
             }
+            var world = RaceManager.Instance?.Track?.World;
+            if (world != null && !plan.UrgentDodge)
+                targetLateral = world.Guide(_waypoint,targetLateral,safeHalf,_car);
             Vector3 target = SampleTrackOffset(lookDist, targetLateral);
 
             // 6. Model-based steering for ALL vehicles:

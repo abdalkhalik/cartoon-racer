@@ -14,6 +14,25 @@ namespace CartoonRacer
         WaypointTrack _road;
         Transform[] _props;
         GameObject _cover;
+        Transform _foam;
+        internal bool LowTide => _cover != null && !_cover.activeSelf;
+
+        internal void ResetWorld()
+        {
+            _lap = LapMask = TriggerMask = Steps = Choices = 0;
+            _lapStart = 0;
+            _caught = false;
+            if (_cover)
+            {
+                _cover.SetActive(true);
+                _cover.transform.position = Vector3.up*.16f;
+                _foam.gameObject.SetActive(false);
+            }
+            if (_weather) _weather.gameObject.SetActive(false);
+            if (_kind == Event.Lights && _track.Definition.StreetLights)
+                _track.Definition.StreetLights.SetActive(true);
+            if (_kind == Event.Lava) _props[0].position = Vector3.up*-.32f;
+        }
         Transform _weather;
         float _lapStart;
         bool _caught;
@@ -43,7 +62,7 @@ namespace CartoonRacer
                 case "Pine Hollow": kind = Event.Tree; sites = new[] { 190, 523 }; label = "TREE"; break;
                 case "Deep Delve": kind = Event.Cart; sites = new[] { 104, 433 }; label = "CART"; break;
                 case "Harvest Fields": kind = Event.Corn; sites = new[] { 153 }; label = "CORN"; break;
-                case "Candy Bay": kind = Event.Tide; sites = new[] { 104 }; label = "TIDE"; break;
+                case "Candy Bay": kind = Event.Tide; sites = new[] { 533 }; label = "TIDE"; break;
                 case "Palm Cove": kind = Event.Tide; sites = new[] { 597 }; label = "TIDE"; break;
                 case "Croc Creek": kind = Event.Ford; sites = new[] { 369 }; label = "FORK"; break;
                 case "Ember Ridge": kind = Event.Lava; sites = new[] { 237 }; label = "LAVA"; break;
@@ -59,6 +78,18 @@ namespace CartoonRacer
             e.Signs = sites;
             e.Caption = label;
             e.CreateVisuals();
+        }
+
+        // Bias the planner ahead of the exposed sand. Airboats can skim the bank.
+        internal float TideLine(int waypoint, float target, float safeHalf, CarController car)
+        {
+            if (_kind != Event.Tide || car.Machine == MachineId.Airboat) return target;
+            int distance = Signs[0] - waypoint;
+            if (distance > ForkSpan + 23 || distance < -ForkSpan) return target;
+            float blend = Mathf.InverseLerp(ForkSpan+23,ForkSpan+2,distance)
+                * Mathf.InverseLerp(-ForkSpan,-ForkSpan+6,distance);
+            bool inside = car.Vehicle.IsWater() != LowTide;
+            return Mathf.Lerp(target,safeHalf*(inside ? -.48f : .48f),blend*.84f);
         }
 
         internal bool Reserved(int i)
@@ -200,6 +231,21 @@ namespace CartoonRacer
             {
                 _cover = Build.Empty("High tide", transform, Vector3.up * .16f);
                 Strip(_cover.transform, i, ForkSpan, -half, -.25f, river);
+                _foam = Build.Empty("Foam line",transform).transform;
+                var surf = MatFactory.Glow(new Color(.74f,.94f,.96f),1.1f);
+                var buoy = MatFactory.Solid(new Color(1,.36f,.04f));
+                for (int k=-ForkSpan; k<=ForkSpan; ++k)
+                {
+                    int m = i+k;
+                    var marker = Build.Empty("Shore", _foam, _road.Point(m)).transform;
+                    marker.rotation = Quaternion.LookRotation(_road.Forward(m));
+                    Box(marker,new Vector3(-.58f,.24f,0),new Vector3(.44f,.22f,2.85f),surf);
+                    if (k%4 != 0) continue;
+                    Box(marker,new Vector3(-.58f,.62f,0),new Vector3(.38f,.93f,.38f),buoy);
+                    Box(marker,new Vector3(-.58f,1.12f,0),new Vector3(.41f,.19f,.41f),surf);
+                }
+                StaticBatchingUtility.Combine(_foam.gameObject);
+                _foam.gameObject.SetActive(false);
             }
             for (int k = -ForkSpan + 2; k < ForkSpan; k += 3)
             {
@@ -252,12 +298,11 @@ namespace CartoonRacer
         {
             var race = RaceManager.Instance;
             if (race == null || race.Track != _track || race.State != RaceState.Racing) return;
-            int lap = 1;
+            int lap = _track.World?.Stage ?? 1;
             RacerProgress last = null;
             foreach (var r in race.Racers)
             {
                 if (r == null) continue;
-                lap = Mathf.Max(lap, r.Lap);
                 if (!r.Finished && (last == null || r.Position > last.Position)) last = r;
             }
             if (last == null) return;
@@ -272,11 +317,7 @@ namespace CartoonRacer
                     _track.Definition.StreetLights.SetActive(lap != 2);
                     if (!_track.Definition.StreetLights.activeSelf) TriggerMask |= 1;
                 }
-                if (_cover != null)
-                {
-                    _cover.SetActive(lap < 2);
-                    if (!_cover.activeSelf) TriggerMask |= 1;
-                }
+                if (_cover && lap == 2) _foam.gameObject.SetActive(true);
                 if (_kind == Event.Lava)
                 {
                     _props[0].position = Vector3.up * (-.32f + (lap - 1) * .51f);
@@ -284,10 +325,20 @@ namespace CartoonRacer
                 }
             }
 
+            if (_cover && lap >= 2 && _cover.activeSelf)
+            {
+                float ebb = Mathf.SmoothStep(0,1,(now-_lapStart)/2.4f);
+                _cover.transform.position = Vector3.up * Mathf.Lerp(.16f,-.12f,ebb);
+                if (ebb >= 1f)
+                {
+                    _cover.SetActive(false);
+                    TriggerMask |= 1;
+                }
+            }
             if (_kind == Event.Lights) return;
             if (_kind == Event.Snow || _kind == Event.Dust)
             {
-                if (lap == race.TotalLaps) Weather(race, last, now - _lapStart);
+                if (lap == (_track.World?.Stages ?? race.TotalLaps)) Weather(race, last, now - _lapStart);
                 return;
             }
             for (int j = 0; j < Signs.Length; j++)
@@ -333,7 +384,7 @@ namespace CartoonRacer
             if (Fork)
             {
                 if (dist > ForkSpan || side > -.25f) return false;
-                if (_kind == Event.Tide && (car.Vehicle.IsWater() ? _lap < 2 : _lap > 1)) { Choices++; return true; }
+                if (_kind == Event.Tide && (car.Vehicle.IsWater() ? !LowTide : LowTide)) { Choices++; return true; }
                 if (car.IsGhost) return false;
                 if (_kind == Event.Tide && car.Machine == MachineId.Airboat)
                 {
@@ -397,7 +448,7 @@ namespace CartoonRacer
             }
             if (!_weather.gameObject.activeSelf) _weather.gameObject.SetActive(true);
             TriggerMask |= 1;
-            var focus = race.PlayerProgress ?? last;
+            var focus = race.PlayerProgress != null && !race.PlayerProgress.Finished ? race.PlayerProgress : last;
             int ahead = focus.RoadIndex + 4;
             _weather.SetPositionAndRotation(_road.Point(ahead) + _road.Right(ahead) * (Mathf.Sin(elapsed) * 5),
                 Quaternion.LookRotation(_road.Forward(ahead)));

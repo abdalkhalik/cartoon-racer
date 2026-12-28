@@ -1447,11 +1447,7 @@ namespace CartoonRacer
             if (Screen == GameScreen.Racing && _race != null && _race.State == RaceState.Racing)
             {
                 if (Mode == RaceMode.Relay) UpdateRelay();
-                float totalGates = Mathf.Max(1f, _race.TotalLaps * Mathf.Max(1, Track != null ? Track.Checkpoints.Count : 1));
-                float progress01 = _race.PlayerProgress != null
-                    ? Mathf.Clamp01(_race.PlayerProgress.CheckpointsPassed / totalGates)
-                    : 0f;
-                Weather.Tick(progress01, Time.deltaTime);
+                Weather.TickWorld(Track.World,Time.deltaTime);
             }
             else if (Screen == GameScreen.Racing && _battle != null && _battle.Fighting)
             {

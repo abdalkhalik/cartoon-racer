@@ -130,8 +130,15 @@ namespace CartoonRacer
                     rider.GetComponent<PowerUpUser>().OnPowerUsed += p =>
                         Debug.Log($"AUDIT use {level} {rider.GridSlot} {p} {rm.RaceTime:F2}");
                 }
+                bool worldPictures = HasFlag("-worldShots");
+                int captures = 0;
                 while (rm.FinishOrder.Count < rm.Racers.Count && rm.RaceTime < 420f)
                 {
+                    if (worldPictures && ShouldCaptureWorld(rm,captures))
+                    {
+                        yield return CaptureProof($"course-{level}-{++captures}.png");
+                        if (captures >= rm.TotalLaps) worldPictures = false;
+                    }
                     for (int i = 0; i < rm.Racers.Count; ++i)
                     {
                         var r = rm.Racers[i];
@@ -159,6 +166,7 @@ namespace CartoonRacer
                 }
                 foreach (var r in rm.Racers)
                     Debug.Log($"AUDIT racer {level} {r.GridSlot} {r.Finished} {r.FinishTime:F2} lap={r.Lap} wp={r.RoadIndex}");
+                if (HasFlag("-worldAudit")) CheckWorld(rm,level);
                 var events = rm.Track.Root.GetComponent<CourseEvents>();
                 if (events != null && HasFlag("-auditRoute"))
                     Debug.Log($"AUDIT event {level} {events.Caption} lapsSeen={events.LapMask} triggers={events.TriggerMask} effects={events.Steps} openSteps={events.Choices} branches={events.CheckBranches()}");
@@ -174,6 +182,12 @@ namespace CartoonRacer
                     }
                 Debug.Log($"AUDIT handling {level} flips={flips} aligned={aligned} timeouts={timedOut}");
                 Debug.Log($"AUDIT result {level} finish={rm.FinishOrder.Count}/{rm.Racers.Count} resets={resets} stopped={longest:F2} time={rm.RaceTime:F2} drafts={drafts}");
+                if (HasFlag("-worldAudit"))
+                {
+                    director.RestartRace();
+                    yield return null;
+                    CheckWorldReset(rm,level);
+                }
                 director.GoToMenu();
                 yield return null;
                 yield return null;

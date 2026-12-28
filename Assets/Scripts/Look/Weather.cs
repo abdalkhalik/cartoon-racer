@@ -156,6 +156,7 @@ namespace CartoonRacer
         /// <summary>Starts the deterministic weather plan for the given campaign level index.</summary>
         public static void Begin(int levelIndex)
         {
+            LightShift = 0;
             LevelIndex = levelIndex;
             Active = true;
             _activePlan = ResolvePlan(levelIndex);
@@ -200,7 +201,17 @@ namespace CartoonRacer
         /// Advances weather transitions, drying wetness, wind gusts and storm lightning
         /// deterministically from <paramref name="raceProgress01"/> (0..1) and <paramref name="dt"/>.
         /// </summary>
-        public static void Tick(float raceProgress01, float dt)
+        public static void Tick(float raceProgress01, float dt) => Tick(raceProgress01,dt,null);
+
+        internal static float LightShift { get; private set; }
+
+        internal static void TickWorld(TrackWorld world,float dt)
+        {
+            LightShift = world.Light;
+            Tick(world.Progress,dt,world);
+        }
+
+        static void Tick(float raceProgress01, float dt,TrackWorld world)
         {
             if (!Active) return;
 
@@ -210,6 +221,8 @@ namespace CartoonRacer
             WeatherKind targetKind;
             float targetIntensity;
             EvaluateSchedule(_activePlan, p, out targetKind, out targetIntensity);
+            if (!OverrideKind.HasValue && world != null)
+                world.ShapeWeather(_activePlan.Kind,ref targetKind,ref targetIntensity);
             TargetKind = targetKind;
 
             // Smooth intensity & regime transitions without jarring jumps.
@@ -326,6 +339,7 @@ namespace CartoonRacer
         /// <summary>Resets all active weather state, clears shader globals, and tears down weather FX.</summary>
         public static void End()
         {
+            LightShift = 0;
             Active = false;
             Kind = WeatherKind.Clear;
             TargetKind = WeatherKind.Clear;

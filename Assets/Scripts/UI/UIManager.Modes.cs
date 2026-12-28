@@ -153,13 +153,7 @@ namespace CartoonRacer
         bool UpdateModeDisplay(RaceManager manager)
         {
             bool ko = manager.Mode == RaceMode.Knockout;
-            if ((!ko && manager.Mode != RaceMode.Relay) || !_playerProgress) return false;
-            if (_modeChip == null)
-            {
-                _modeChip = UiKit.Box("Mode clock",_hudPanel,new Vector2(.5f,1),0,22,284,50);
-                UiKit.Plate(_modeChip,ModeNavy,23,false);
-                _modeClock = UiKit.Label("Clock",_modeChip,"",21,Color.white,TextAnchor.MiddleCenter);
-            }
+            if (!_playerProgress) return false;
             // Hit alerts, stunts and hints use the same space below the clock.
             if (_bannerPlate != null && _bannerPlate.gameObject.activeSelf)
             {
@@ -168,6 +162,21 @@ namespace CartoonRacer
             }
             else if (_stuntFeedActive && !_hintPlate.gameObject.activeSelf)
                 _stuntPlate.gameObject.SetActive(true);
+            var world = manager.Track?.World;
+            bool special = ko || manager.Mode == RaceMode.Relay;
+            bool notice = world != null && manager.RaceTime < world.NoticeUntil &&
+                manager.State == RaceState.Racing && (!ko || manager.UntilCut > 5f);
+            if (!special && !notice)
+            {
+                if (_modeChip && _modeChip.gameObject.activeSelf) _modeChip.gameObject.SetActive(false);
+                return false;
+            }
+            if (_modeChip == null)
+            {
+                _modeChip = UiKit.Box("Mode clock",_hudPanel,new Vector2(.5f,1),0,22,284,50);
+                UiKit.Plate(_modeChip,ModeNavy,23,false);
+                _modeClock = UiKit.Label("Clock",_modeChip,"",21,Color.white,TextAnchor.MiddleCenter);
+            }
             bool outNow = ko && _playerProgress.Finished;
             if (outNow)
             {
@@ -182,11 +191,23 @@ namespace CartoonRacer
             int left = Mathf.CeilToInt(manager.UntilCut);
             int leg = _playerProgress.RelayLeg;
             int key = ko ? 100*manager.ActiveCount+left+(outNow?1000:0) : 2000+leg;
-            if (_clockKey == key) return true;
+            if (notice) key = 3000 + 100*world.NoticeId + (ko ? left : 0);
+            if (_clockKey == key) return special;
             _modeChip.gameObject.SetActive(true);
             _clockKey = key;
+            _modeChip.sizeDelta = new Vector2(notice ? Mathf.Clamp(_hudPanel.rect.width-670,235,378) : 284,50);
+            _modeClock.resizeTextForBestFit = true;
+            _modeClock.resizeTextMinSize = 13;
+            _modeClock.resizeTextMaxSize = 21;
+            if (notice)
+            {
+                _modeClock.text = world.Notice + (ko ? "   " + left + "s" : "");
+                _modeClock.color = UiKit.Yellow;
+                if (!special) return false;
+            }
             _lapHeaderLabel.text = ko ? "Left" : "Leg";
             _lapLabel.text = ko ? manager.ActiveCount.ToString() : (leg+1)+"/3";
+            if (notice) return true;
             _modeClock.color = ko ? left<=5 ? new Color(1,.42f,.28f) : UiKit.Yellow : new Color(.42f,.89f,1);
             _modeClock.text = ko ? (outNow ? "Spectating" : "Elimination") + "   " + left + "s" :
                 leg == 0 ? "Car   /   Blue gate" : leg == 1 ? "Boat   /   Gold gate" : "Plane   /   Finish";

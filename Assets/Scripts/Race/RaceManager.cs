@@ -57,6 +57,8 @@ namespace CartoonRacer
             _positionTimer = _stallTimer = 0;
             TotalLaps = Mathf.Max(1, laps);
             _checkpointCount = Mathf.Max(1, track.Checkpoints.Count);
+            if (track.World == null) track.World = new TrackWorld(track);
+            track.World.Begin(this);
             Racers.Clear();
             _survivors.Clear();
             FinishOrder.Clear();
@@ -180,6 +182,7 @@ namespace CartoonRacer
                 while (r.CheckpointsPassed != passed);
                 if (State != RaceState.Racing) return;   // that was the last one to finish
             }
+            Track.World?.Step(this,Time.fixedDeltaTime);
         }
 
         /// <summary>
