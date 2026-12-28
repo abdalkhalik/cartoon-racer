@@ -44,6 +44,8 @@ namespace CartoonRacer
                           float pad = 390f, float cellSize = 6f)
         {
             TrackName = def != null ? def.Name : "";
+            if (def?.Crossing != null && def.Crossing.Matches(centers))
+                centers = def.Crossing.TerrainLine;
             _centers = centers;
             _shortcutPoints = shortcutPoints;
             CenterCount = centers != null ? centers.Count : 0;

@@ -718,6 +718,19 @@ namespace CartoonRacer
             }
 
             Vector3 totalAccel = (fLift + fDrag + fSide + fThrust + fGravity + fGear) / mass;
+            // Downhill S-bends can require more bank than a ground pull-up allows.
+            // Add a limited return force only when projected drift leaves the cloud
+            // lane. Never steer a frozen plane, override a stunt or change lap progress.
+            if (hasTrack && TrackRef != null && TrackRef.FlightGrades && canFly && assist > 0f)
+            {
+                Vector3 across = TrackRef.Right(_wpHint);
+                float side = Vector3.Dot(pos - TrackRef.Point(_wpHint), across);
+                float lateralSpeed = Vector3.Dot(vel, across);
+                float projected = side + lateralSpeed * .85f;
+                float margin = TrackRef.Width * .5f - 1.5f;
+                float excess = projected - Mathf.Clamp(projected, -margin, margin);
+                totalAccel -= across * (Mathf.Clamp(excess * 2.8f, -16f, 16f) * assist);
+            }
             if (totalAccel.sqrMagnitude > FlightMaxLinearAccelMs2 * FlightMaxLinearAccelMs2)
                 totalAccel = totalAccel.normalized * FlightMaxLinearAccelMs2;
 

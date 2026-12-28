@@ -413,10 +413,10 @@ namespace CartoonRacer
                 int wp = ((k * n) / nearIceCount + 10) % n;
                 int side = (k & 1) == 0 ? 1 : -1;
                 bool isSerac = (k % 2 == 1);
-                float off = half + (isSerac ? 7.2f : 9.6f) + SceneryNoise.Hash(k, seed, 3) * 4.8f;
+                float off = half + (isSerac ? 11.2f : 15.6f) + SceneryNoise.Hash(k, seed, 3) * 4.8f;
                 Vector3 pos = centers[wp] + rights[wp] * (side * off);
 
-                float roadPad = isSerac ? (half + 5.8f) : (half + 8.0f);
+                float roadPad = isSerac ? (half + 9.8f) : (half + 14.0f);
                 if (!field.IsClearOfRoad(pos, roadPad) || !field.IsClearOfShortcut(pos, 7.5f)) continue;
                 if (BiomePlaceUtil.IsInsideAnyBasin(layout.FrozenLakes, pos.x, pos.z, 3.5f)) continue;
                 if (!BiomePlaceUtil.HasSpace(placed, pos.x, pos.z, isSerac ? 4.4f : 6.2f)) continue;

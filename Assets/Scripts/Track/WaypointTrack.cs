@@ -14,6 +14,7 @@ namespace CartoonRacer
         public List<float> SpeedFactors = new List<float>();
         public float Width = 14f;
         public float TotalLength;
+        public bool FlightGrades;
 
         readonly List<float> _cumulative = new List<float>();
 

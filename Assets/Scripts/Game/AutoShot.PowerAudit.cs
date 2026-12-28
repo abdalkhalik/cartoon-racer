@@ -36,6 +36,28 @@ namespace CartoonRacer
                 }
                 var rm = RaceManager.Instance;
                 rm.DeferFinish();
+                var layout = rm.Track.Definition;
+                Debug.Log($"AUDIT course {level} length={rm.Track.Length:F1} width={layout.Width:F1} points={layout.ControlPoints.Length} start={Vector3.Distance(layout.ControlPoints[0], rm.Track.Waypoints.Point(0)):F2}");
+                if (layout.Vehicle.IsWater())
+                {
+                    int logs = 0;
+                    foreach (var mover in FindObjectsByType<MovingObstacle>())
+                    {
+                        if (mover.name != "FloatingLog") continue;
+                        logs++;
+                        float scale = mover.transform.lossyScale.x;
+                        var boxes = mover.GetComponents<BoxCollider>();
+                        if (boxes.Length != 2 || Mathf.Abs(scale - .5f) > .001f)
+                            throw new InvalidOperationException("Unexpected floating log dimensions");
+                        foreach (var box in boxes)
+                        {
+                            float expected = layout.Width * .25f * (box.isTrigger ? .9f : .78f);
+                            if (Mathf.Abs(box.size.x * scale - expected) > .001f)
+                                throw new InvalidOperationException("Unexpected floating log collision width");
+                        }
+                    }
+                    Debug.Log($"AUDIT logs {level} count={logs} scale=0.5");
+                }
                 if (HasFlag("-powerProof"))
                 {
                     yield return CheckDefences(rm, level);

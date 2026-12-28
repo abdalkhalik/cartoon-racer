@@ -302,6 +302,10 @@ namespace CartoonRacer
         {
             var go = Root("FloatingLog", center + Vector3.up * 0.75f);
             go.transform.rotation = Quaternion.LookRotation(forward, Vector3.up);
+            // Local X spans the channel. Scale the mesh, trigger and solid together,
+            // including the rounded mesh lengths used by the two crafted looks.
+            const float widthScale = 0.5f;
+            go.transform.localScale = new Vector3(widthScale, 1f, 1f);
             if (UseCrafted)
             {
                 if (UseReal)
@@ -330,7 +334,7 @@ namespace CartoonRacer
             var mover = go.AddComponent<MovingObstacle>();
             float logSwingL;
             float logSwingR;
-            ComputeSafeSwingLimits(center + Vector3.up * 0.75f, right, half, half * 0.45f, half * 0.45f, out logSwingL, out logSwingR);
+            ComputeSafeSwingLimits(center + Vector3.up * 0.75f, right, half, half * 0.45f, half * 0.45f * widthScale, out logSwingL, out logSwingR);
             mover.PointA = center + Vector3.up * 0.75f - right * logSwingL;
             mover.PointB = center + Vector3.up * 0.75f + right * logSwingR;
             mover.Speed = Random.Range(2.2f, 3.4f) * _swingSpeedScale;

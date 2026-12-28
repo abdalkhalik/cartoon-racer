@@ -99,6 +99,7 @@ namespace CartoonRacerEditor
                 }
 
                 Physics.SyncTransforms();
+                if (track != null) CheckCourse(track, line);
 
                 // ---- A: spawn clearance ------------------------------------------------------
                 int blockedSpawns = 0;
@@ -260,6 +261,68 @@ namespace CartoonRacerEditor
                 default:
                     half = new Vector3(0.9f, 0.5f, 2.0f); rideY = 0.9f; break;
             }
+        }
+
+        static void CheckCourse(BuiltTrack track, StringBuilder line)
+        {
+            var def = track.Definition;
+            var wp = track.Waypoints;
+            if (def.AuthoredStart)
+            {
+                bool ready = Vector3.Distance(wp.Point(0), def.ControlPoints[0]) < .05f;
+                foreach (var slot in track.StartGrid)
+                    ready &= Vector3.Angle(slot.rotation * Vector3.right, wp.Right(0)) <= 12f;
+                Check(line, ready, "start", "start moved or grid bends");
+            }
+            if (!def.HasOverpass) return;
+
+            int upper = -1, lower = -1;
+            float best = 30 * 30;
+            for (int i = 0; i < wp.Count; i++)
+            {
+                for (int j = i + 35; j <= i + wp.Count - 35; j++)
+                {
+                    Vector3 d = wp.Point(i) - wp.Point(j);
+                    if (d.y < 3.5f) continue;
+                    float dist = d.x * d.x + d.z * d.z;
+                    if (dist >= best) continue;
+                    best = dist;
+                    upper = i;
+                    lower = wp.Wrap(j);
+                }
+            }
+            int supports = 0;
+            foreach (Transform part in track.Root.GetComponentsInChildren<Transform>())
+                if (part.name == "Pier" && part.parent.name == "Overpass") supports++;
+            Check(line, upper >= 0 && supports == 4, "piers", "missing deck or supports");
+            if (upper < 0) return;
+            var field = new TrackField(def, wp.Points, null, 48f);
+            var walls = new[] { FindDeep(track.Root, "Wall_L"), FindDeep(track.Root, "Wall_R") };
+            bool clear = true, correct = true;
+            foreach (int branch in new[] { upper, lower })
+            {
+                for (int i = -6; i <= 6; i++)
+                {
+                    int index = wp.Wrap(branch + i);
+                    Vector3 point = wp.Point(index);
+                    // Respawning three samples ahead at a lateral offset must stay on this branch.
+                    int found = wp.NearestIndex(point + Vector3.up * 1.2f + wp.Right(index) * 3f, wp.Wrap(index - 3), 20);
+                    correct &= Mathf.Abs(found - index) <= 1;
+                    if (branch == lower)
+                    {
+                        field.QueryTrack(point.x, point.z, out _, out float ground, out _);
+                        clear &= ground < point.y + .3f;
+                    }
+                    foreach (var wall in walls)
+                    {
+                        if (wall == null) { clear = false; continue; }
+                        var ray = new Ray(point + Vector3.up, wp.Forward(index));
+                        if (wall.GetComponent<Collider>().Raycast(ray, out _, 5f)) clear = false;
+                    }
+                }
+            }
+            Check(line, clear && wp.Point(upper).y - wp.Point(lower).y > 6, "bridge", "blocked crossing");
+            Check(line, correct, "branch", "reset switched roads");
         }
 
         static void Check(StringBuilder line, bool ok, string label, string failDetail)

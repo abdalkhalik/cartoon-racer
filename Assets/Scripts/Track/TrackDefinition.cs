@@ -13,6 +13,9 @@ namespace CartoonRacer
         public TrackTheme Theme = TrackTheme.SunnyMeadow;
         public VehicleType Vehicle = VehicleType.Car;
         public Vector3[] ControlPoints;
+        public bool AuthoredStart;
+        public bool HasOverpass;
+        internal TrackCrossings Crossing;
         public float Width = 14f;
         public int Laps = 3;
         public float WallHeight = 1.0f;
@@ -46,6 +49,15 @@ namespace CartoonRacer
         }
 
         public static TrackDefinition SunnyMeadow()
+        {
+            var def = LegacySunnyMeadow();
+            def.Width = 17f;
+            def.ControlPoints = CourseLayouts.SunnyMeadow();
+            def.AuthoredStart = true;
+            return def;
+        }
+
+        internal static TrackDefinition LegacySunnyMeadow()
         {
             return new TrackDefinition
             {
@@ -89,6 +101,16 @@ namespace CartoonRacer
         }
 
         public static TrackDefinition CandyCanyon()
+        {
+            var def = LegacyCandyCanyon();
+            def.Width = 15f;
+            def.ControlPoints = CourseLayouts.CandyCanyon();
+            def.AuthoredStart = true;
+            def.HasOverpass = true;
+            return def;
+        }
+
+        internal static TrackDefinition LegacyCandyCanyon()
         {
             return new TrackDefinition
             {
@@ -139,7 +161,7 @@ namespace CartoonRacer
         /// <summary>Plane race above the meadow: tall translucent border keeps the flock inside.</summary>
         public static TrackDefinition SkyMeadow()
         {
-            var def = SunnyMeadow();
+            var def = LegacySunnyMeadow();
             def.Name = "Sky Meadow";
             def.Surface = SurfaceType.Cloud;
             def.Tagline = "Take to the air — bank through the valley in your plane.";
@@ -147,13 +169,15 @@ namespace CartoonRacer
             def.WallHeight = 9f;
             def.Width = 19f;                             // three comfortable air lanes
             def.Road = new Color(0.55f, 0.62f, 0.72f);   // faded guide strip below the flight line
+            def.ControlPoints = CourseLayouts.SkyMeadow();
+            def.AuthoredStart = true;
             return def;
         }
 
         /// <summary>Boat race on a candy-blue waterway boarded with wooden planks.</summary>
         public static TrackDefinition CandyBay()
         {
-            var def = CandyCanyon();
+            var def = LegacyCandyCanyon();
             def.Name = "Candy Bay";
             def.Surface = SurfaceType.Water;
             def.Tagline = "Soda-blue water, wooden boardwalks and bobbing boats.";
@@ -169,7 +193,7 @@ namespace CartoonRacer
         /// <summary>Plane race through the factory gantries.</summary>
         public static TrackDefinition SkyFactory()
         {
-            var def = RobotFactory();
+            var def = LegacyRobotFactory();
             def.Name = "Sky Factory";
             def.Surface = SurfaceType.Cloud;
             def.Tagline = "Thread your plane between the chimneys.";
@@ -183,7 +207,7 @@ namespace CartoonRacer
         /// <summary>Boat race down a chocolate river.</summary>
         public static TrackDefinition ChocoRapids()
         {
-            var def = CandyCanyon();
+            var def = LegacyCandyCanyon();
             def.Name = "Choco Rapids";
             def.Surface = SurfaceType.Water;
             def.Tagline = "Blue rapids between chocolate cliffs.";
@@ -199,7 +223,7 @@ namespace CartoonRacer
         /// <summary>Motorbike scramble on a narrow dirt loop through the meadow.</summary>
         public static TrackDefinition DirtRally()
         {
-            var def = SunnyMeadow();
+            var def = LegacySunnyMeadow();
             def.Name = "Dirt Rally";
             def.Surface = SurfaceType.Dirt;
             def.Tagline = "Kick up dust — a narrow dirt loop built for motorbikes.";
@@ -215,7 +239,7 @@ namespace CartoonRacer
         /// <summary>Motorbike GP around the factory on a tight service road.</summary>
         public static TrackDefinition NeonMotoGP()
         {
-            var def = RobotFactory();
+            var def = LegacyRobotFactory();
             def.Name = "Neon Moto GP";
             def.Surface = SurfaceType.Asphalt;
             def.Tagline = "Full throttle between the machines on a tight service road.";
@@ -229,7 +253,7 @@ namespace CartoonRacer
         /// <summary>Speedboat sprint: a wide-open blue bay with long full-throttle straights.</summary>
         public static TrackDefinition ThunderBay()
         {
-            var def = SunnyMeadow();
+            var def = LegacySunnyMeadow();
             def.Name = "Thunder Bay";
             def.Tagline = "Pin the throttle — the fastest hulls on the widest water.";
             def.Vehicle = VehicleType.Speedboat;
@@ -240,13 +264,15 @@ namespace CartoonRacer
             def.EdgeLine = new Color(0.72f, 0.90f, 1.00f);
             def.Curb = new Color(0.98f, 0.55f, 0.20f);          // floating marker booms
             def.Wall = new Color(0.62f, 0.44f, 0.26f);
+            def.ControlPoints = CourseLayouts.ThunderBay();
+            def.AuthoredStart = true;
             return def;
         }
 
         /// <summary>Speedboat grand prix through the candy canyon's flooded gorge.</summary>
         public static TrackDefinition SugarSprint()
         {
-            var def = CandyCanyon();
+            var def = LegacyCandyCanyon();
             def.Name = "Sugar Sprint";
             def.Tagline = "Wide open throttle between the syrup cliffs.";
             def.Vehicle = VehicleType.Speedboat;
@@ -263,7 +289,7 @@ namespace CartoonRacer
         /// <summary>Tank battle-race across the meadow: three wide lanes, guns free.</summary>
         public static TrackDefinition IronValley()
         {
-            var def = SunnyMeadow();
+            var def = LegacySunnyMeadow();
             def.Name = "Iron Valley";
             def.Tagline = "Three lanes of armour. Shoot your way to the front.";
             def.Vehicle = VehicleType.Tank;
@@ -280,7 +306,7 @@ namespace CartoonRacer
         /// <summary>Tank race through the factory: steel decking and three lanes of shooting.</summary>
         public static TrackDefinition SteelYard()
         {
-            var def = RobotFactory();
+            var def = LegacyRobotFactory();
             def.Name = "Steel Yard";
             def.Tagline = "Armour on steel plate — keep the turret busy.";
             def.Vehicle = VehicleType.Tank;
@@ -294,7 +320,7 @@ namespace CartoonRacer
         /// <summary>Tank race over volcanic rock — the roughest ride in the game.</summary>
         public static TrackDefinition AshBattalion()
         {
-            var def = EmberRidge();
+            var def = LegacyEmberRidge();
             def.Name = "Ash Battalion";
             def.Tagline = "Heavy armour over broken lava rock.";
             def.Vehicle = VehicleType.Tank;
@@ -307,6 +333,15 @@ namespace CartoonRacer
         // ============ Phase 8 environments ============================================
         /// <summary>Lava pools and black rock — mind the rumble strips.</summary>
         public static TrackDefinition EmberRidge()
+        {
+            var def = LegacyEmberRidge();
+            def.Width = 15f;
+            def.ControlPoints = CourseLayouts.EmberRidge();
+            def.AuthoredStart = true;
+            return def;
+        }
+
+        static TrackDefinition LegacyEmberRidge()
         {
             return new TrackDefinition
             {
@@ -364,35 +399,10 @@ namespace CartoonRacer
                 Tagline = "Loose dirt under a giant pine canopy.",
                 Theme = TrackTheme.Forest,
                 Surface = SurfaceType.Dirt,
-                Width = 15.0f,
+                Width = 11.5f,
                 WallHeight = 1.6f,
-                ControlPoints = new[]
-                {
-                    new Vector3(  -17.4f,  3.0f,   -79.0f),
-                    new Vector3(   53.1f,  3.8f,   -64.0f),
-                    new Vector3(  123.5f,  4.5f,   -49.0f),
-                    new Vector3(  226.9f,  5.1f,   -19.9f),
-                    new Vector3(  251.9f,  5.6f,     5.8f),
-                    new Vector3(  265.2f,  5.9f,    39.2f),
-                    new Vector3(  264.8f,  6.0f,    75.1f),
-                    new Vector3(  270.6f,  5.9f,   122.7f),
-                    new Vector3(  261.2f,  5.6f,   167.0f),
-                    new Vector3(  222.3f,  5.1f,   241.1f),
-                    new Vector3(  196.6f,  4.5f,   266.1f),
-                    new Vector3(  163.3f,  3.8f,   279.4f),
-                    new Vector3(  127.4f,  3.0f,   279.0f),
-                    new Vector3(   56.9f,  2.2f,   264.0f),
-                    new Vector3(  -13.5f,  1.5f,   249.0f),
-                    new Vector3( -116.9f,  0.9f,   219.9f),
-                    new Vector3( -141.9f,  0.4f,   194.2f),
-                    new Vector3( -155.2f,  0.1f,   160.8f),
-                    new Vector3( -154.8f,  0.0f,   124.9f),
-                    new Vector3( -160.6f,  0.1f,    77.3f),
-                    new Vector3( -151.2f,  0.4f,    33.0f),
-                    new Vector3( -112.3f,  0.9f,   -41.1f),
-                    new Vector3(  -86.6f,  1.5f,   -66.1f),
-                    new Vector3(  -53.3f,  2.2f,   -79.4f)
-                },
+                AuthoredStart = true,
+                ControlPoints = CourseLayouts.PineHollow(),
                 Ground = new Color(0.24f, 0.52f, 0.26f),
                 GroundAlt = new Color(0.18f, 0.42f, 0.22f),
                 Road = new Color(0.42f, 0.32f, 0.22f),
@@ -414,35 +424,10 @@ namespace CartoonRacer
                 Tagline = "Deep sand ploughs at your wheels between the dunes.",
                 Theme = TrackTheme.Dunes,
                 Surface = SurfaceType.Sand,
-                Width = 17.0f,
+                Width = 26f,
                 WallHeight = 1.4f,
-                ControlPoints = new[]
-                {
-                    new Vector3(  -76.0f,  2.5f,   -50.0f),
-                    new Vector3(   14.7f,  3.1f,   -50.0f),
-                    new Vector3(  105.3f,  3.8f,   -50.0f),
-                    new Vector3(  228.1f,  4.3f,   -43.6f),
-                    new Vector3(  255.4f,  4.7f,   -25.4f),
-                    new Vector3(  273.6f,  4.9f,     1.9f),
-                    new Vector3(  280.0f,  5.0f,    34.0f),
-                    new Vector3(  299.1f,  4.9f,    74.7f),
-                    new Vector3(  299.1f,  4.7f,   115.3f),
-                    new Vector3(  273.6f,  4.3f,   188.1f),
-                    new Vector3(  255.4f,  3.8f,   215.4f),
-                    new Vector3(  228.1f,  3.1f,   233.6f),
-                    new Vector3(  196.0f,  2.5f,   240.0f),
-                    new Vector3(  105.3f,  1.9f,   240.0f),
-                    new Vector3(   14.7f,  1.2f,   240.0f),
-                    new Vector3( -108.1f,  0.7f,   233.6f),
-                    new Vector3( -135.4f,  0.3f,   215.4f),
-                    new Vector3( -153.6f,  0.1f,   188.1f),
-                    new Vector3( -160.0f,  0.0f,   156.0f),
-                    new Vector3( -179.1f,  0.1f,   115.3f),
-                    new Vector3( -179.1f,  0.3f,    74.7f),
-                    new Vector3( -153.6f,  0.7f,     1.9f),
-                    new Vector3( -135.4f,  1.2f,   -25.4f),
-                    new Vector3( -108.1f,  1.9f,   -43.6f)
-                },
+                AuthoredStart = true,
+                ControlPoints = CourseLayouts.SunDunes(),
                 Ground = new Color(0.93f, 0.82f, 0.55f),
                 GroundAlt = new Color(0.85f, 0.72f, 0.45f),
                 Road = new Color(0.78f, 0.66f, 0.42f),
@@ -464,35 +449,10 @@ namespace CartoonRacer
                 Tagline = "Grass, hay bales and long farm straights.",
                 Theme = TrackTheme.Farm,
                 Surface = SurfaceType.Grass,
-                Width = 16.0f,
+                Width = 16f,
                 WallHeight = 1.2f,
-                ControlPoints = new[]
-                {
-                    new Vector3(  -52.6f,  2.0f,   -62.5f),
-                    new Vector3(   31.6f,  2.5f,   -53.6f),
-                    new Vector3(  115.8f,  3.0f,   -44.8f),
-                    new Vector3(  232.8f,  3.4f,   -25.7f),
-                    new Vector3(  259.2f,  3.7f,    -3.8f),
-                    new Vector3(  275.2f,  3.9f,    26.6f),
-                    new Vector3(  278.3f,  4.0f,    60.8f),
-                    new Vector3(  274.0f,  3.9f,   101.9f),
-                    new Vector3(  269.7f,  3.7f,   143.0f),
-                    new Vector3(  255.2f,  3.4f,   216.9f),
-                    new Vector3(  233.2f,  3.0f,   243.3f),
-                    new Vector3(  202.8f,  2.5f,   259.3f),
-                    new Vector3(  168.6f,  2.0f,   262.5f),
-                    new Vector3(   84.4f,  1.5f,   253.6f),
-                    new Vector3(    0.2f,  1.0f,   244.8f),
-                    new Vector3( -116.8f,  0.6f,   225.7f),
-                    new Vector3( -143.2f,  0.3f,   203.8f),
-                    new Vector3( -159.2f,  0.1f,   173.4f),
-                    new Vector3( -162.3f,  0.0f,   139.2f),
-                    new Vector3( -158.0f,  0.1f,    98.1f),
-                    new Vector3( -153.7f,  0.3f,    57.0f),
-                    new Vector3( -139.2f,  0.6f,   -16.9f),
-                    new Vector3( -117.2f,  1.0f,   -43.3f),
-                    new Vector3(  -86.8f,  1.5f,   -59.3f)
-                },
+                AuthoredStart = true,
+                ControlPoints = CourseLayouts.HarvestFields(),
                 Ground = new Color(0.52f, 0.80f, 0.34f),
                 GroundAlt = new Color(0.40f, 0.68f, 0.28f),
                 Road = new Color(0.46f, 0.42f, 0.36f),
@@ -516,33 +476,8 @@ namespace CartoonRacer
                 Surface = SurfaceType.Sand,
                 Width = 16.5f,
                 WallHeight = 1.4f,
-                ControlPoints = new[]
-                {
-                    new Vector3(  -84.4f,  1.5f,   -36.9f),
-                    new Vector3(   -5.9f,  1.9f,   -48.0f),
-                    new Vector3(   72.7f,  2.2f,   -59.0f),
-                    new Vector3(  184.8f,  2.6f,   -68.2f),
-                    new Vector3(  215.0f,  2.8f,   -53.6f),
-                    new Vector3(  237.3f,  2.9f,   -28.5f),
-                    new Vector3(  248.4f,  3.0f,     3.1f),
-                    new Vector3(  268.5f,  2.9f,    46.8f),
-                    new Vector3(  274.9f,  2.8f,    92.3f),
-                    new Vector3(  265.7f,  2.6f,   173.3f),
-                    new Vector3(  251.1f,  2.2f,   203.5f),
-                    new Vector3(  226.1f,  1.9f,   225.9f),
-                    new Vector3(  194.4f,  1.5f,   236.9f),
-                    new Vector3(  115.9f,  1.1f,   248.0f),
-                    new Vector3(   37.3f,  0.7f,   259.0f),
-                    new Vector3(  -74.8f,  0.4f,   268.2f),
-                    new Vector3( -105.0f,  0.2f,   253.6f),
-                    new Vector3( -127.3f,  0.1f,   228.5f),
-                    new Vector3( -138.4f,  0.0f,   196.9f),
-                    new Vector3( -158.5f,  0.1f,   153.2f),
-                    new Vector3( -164.9f,  0.2f,   107.7f),
-                    new Vector3( -155.7f,  0.4f,    26.7f),
-                    new Vector3( -141.1f,  0.7f,    -3.5f),
-                    new Vector3( -116.1f,  1.1f,   -25.9f)
-                },
+                AuthoredStart = true,
+                ControlPoints = CourseLayouts.PalmCove(),
                 Ground = new Color(0.96f, 0.88f, 0.66f),
                 GroundAlt = new Color(0.90f, 0.80f, 0.56f),
                 Road = new Color(0.72f, 0.66f, 0.52f),
@@ -564,35 +499,10 @@ namespace CartoonRacer
                 Tagline = "Sheet ice. Nobody stops here — they slide.",
                 Theme = TrackTheme.Glacier,
                 Surface = SurfaceType.Ice,
-                Width = 18.0f,
+                Width = 18f,
                 WallHeight = 2.0f,
-                ControlPoints = new[]
-                {
-                    new Vector3(  -59.0f,  3.0f,   -52.0f),
-                    new Vector3(   20.3f,  3.8f,   -52.0f),
-                    new Vector3(   99.7f,  4.5f,   -52.0f),
-                    new Vector3(  215.7f,  5.1f,   -44.7f),
-                    new Vector3(  246.9f,  5.6f,   -23.9f),
-                    new Vector3(  267.7f,  5.9f,     7.3f),
-                    new Vector3(  275.0f,  6.0f,    44.0f),
-                    new Vector3(  275.0f,  5.9f,    80.0f),
-                    new Vector3(  275.0f,  5.6f,   116.0f),
-                    new Vector3(  267.7f,  5.1f,   188.7f),
-                    new Vector3(  246.9f,  4.5f,   219.9f),
-                    new Vector3(  215.7f,  3.8f,   240.7f),
-                    new Vector3(  179.0f,  3.0f,   248.0f),
-                    new Vector3(   99.7f,  2.2f,   248.0f),
-                    new Vector3(   20.3f,  1.5f,   248.0f),
-                    new Vector3(  -95.7f,  0.9f,   240.7f),
-                    new Vector3( -126.9f,  0.4f,   219.9f),
-                    new Vector3( -147.7f,  0.1f,   188.7f),
-                    new Vector3( -155.0f,  0.0f,   152.0f),
-                    new Vector3( -155.0f,  0.1f,   116.0f),
-                    new Vector3( -155.0f,  0.4f,    80.0f),
-                    new Vector3( -147.7f,  0.9f,     7.3f),
-                    new Vector3( -126.9f,  1.5f,   -23.9f),
-                    new Vector3(  -95.7f,  2.2f,   -44.7f)
-                },
+                AuthoredStart = true,
+                ControlPoints = CourseLayouts.FrostPeak(),
                 Ground = new Color(0.92f, 0.96f, 1.00f),
                 GroundAlt = new Color(0.80f, 0.88f, 0.96f),
                 Road = new Color(0.72f, 0.86f, 0.95f),
@@ -615,35 +525,10 @@ namespace CartoonRacer
                 Theme = TrackTheme.Swamp,
                 Vehicle = VehicleType.Bike,
                 Surface = SurfaceType.Mud,
-                Width = 14.0f,
+                Width = 13f,
                 WallHeight = 1.6f,
-                ControlPoints = new[]
-                {
-                    new Vector3(  -35.2f,  1.8f,   -67.7f),
-                    new Vector3(   40.3f,  2.2f,   -54.4f),
-                    new Vector3(  115.8f,  2.6f,   -41.1f),
-                    new Vector3(  220.4f,  3.0f,   -16.4f),
-                    new Vector3(  242.9f,  3.3f,     5.1f),
-                    new Vector3(  255.5f,  3.4f,    33.7f),
-                    new Vector3(  256.2f,  3.5f,    64.9f),
-                    new Vector3(  265.1f,  3.4f,   113.9f),
-                    new Vector3(  257.0f,  3.3f,   159.8f),
-                    new Vector3(  220.6f,  3.0f,   231.9f),
-                    new Vector3(  199.0f,  2.6f,   254.4f),
-                    new Vector3(  170.4f,  2.2f,   267.0f),
-                    new Vector3(  139.2f,  1.8f,   267.7f),
-                    new Vector3(   63.7f,  1.3f,   254.4f),
-                    new Vector3(  -11.8f,  0.9f,   241.1f),
-                    new Vector3( -116.4f,  0.5f,   216.4f),
-                    new Vector3( -138.9f,  0.2f,   194.9f),
-                    new Vector3( -151.5f,  0.1f,   166.3f),
-                    new Vector3( -152.2f,  0.0f,   135.1f),
-                    new Vector3( -161.1f,  0.1f,    86.1f),
-                    new Vector3( -153.0f,  0.2f,    40.2f),
-                    new Vector3( -116.6f,  0.5f,   -31.9f),
-                    new Vector3(  -95.0f,  0.9f,   -54.4f),
-                    new Vector3(  -66.4f,  1.3f,   -67.0f)
-                },
+                AuthoredStart = true,
+                ControlPoints = CourseLayouts.CrocCreek(),
                 Ground = new Color(0.30f, 0.38f, 0.24f),
                 GroundAlt = new Color(0.22f, 0.30f, 0.18f),
                 Road = new Color(0.34f, 0.28f, 0.20f),
@@ -666,35 +551,10 @@ namespace CartoonRacer
                 Theme = TrackTheme.Mesa,
                 Vehicle = VehicleType.Bike,
                 Surface = SurfaceType.Gravel,
-                Width = 15.0f,
+                Width = 14f,
                 WallHeight = 1.8f,
-                ControlPoints = new[]
-                {
-                    new Vector3(  -92.9f,  4.0f,   -36.8f),
-                    new Vector3(   -1.4f,  5.0f,   -46.4f),
-                    new Vector3(   90.1f,  6.0f,   -56.0f),
-                    new Vector3(  213.4f,  6.8f,   -62.7f),
-                    new Vector3(  241.7f,  7.5f,   -47.8f),
-                    new Vector3(  262.2f,  7.9f,   -23.2f),
-                    new Vector3(  271.7f,  8.0f,     7.4f),
-                    new Vector3(  288.5f,  7.9f,    51.2f),
-                    new Vector3(  293.2f,  7.5f,    96.3f),
-                    new Vector3(  283.0f,  6.8f,   174.5f),
-                    new Vector3(  268.1f,  6.0f,   202.8f),
-                    new Vector3(  243.5f,  5.0f,   223.3f),
-                    new Vector3(  212.9f,  4.0f,   232.8f),
-                    new Vector3(  121.4f,  3.0f,   242.4f),
-                    new Vector3(   29.9f,  2.0f,   252.0f),
-                    new Vector3(  -93.4f,  1.2f,   258.7f),
-                    new Vector3( -121.7f,  0.5f,   243.8f),
-                    new Vector3( -142.2f,  0.1f,   219.2f),
-                    new Vector3( -151.7f,  0.0f,   188.6f),
-                    new Vector3( -168.5f,  0.1f,   144.8f),
-                    new Vector3( -173.2f,  0.5f,    99.7f),
-                    new Vector3( -163.0f,  1.2f,    21.5f),
-                    new Vector3( -148.1f,  2.0f,    -6.8f),
-                    new Vector3( -123.5f,  3.0f,   -27.3f)
-                },
+                AuthoredStart = true,
+                ControlPoints = CourseLayouts.RedMesa(),
                 Ground = new Color(0.80f, 0.52f, 0.34f),
                 GroundAlt = new Color(0.68f, 0.42f, 0.26f),
                 Road = new Color(0.62f, 0.44f, 0.32f),
@@ -716,35 +576,10 @@ namespace CartoonRacer
                 Tagline = "Rough stone and glowing crystals, far underground.",
                 Theme = TrackTheme.Mine,
                 Surface = SurfaceType.Rock,
-                Width = 15.5f,
+                Width = 13f,
                 WallHeight = 2.4f,
-                ControlPoints = new[]
-                {
-                    new Vector3(  -64.0f,  2.5f,   -49.0f),
-                    new Vector3(   17.3f,  3.1f,   -49.0f),
-                    new Vector3(   98.7f,  3.8f,   -49.0f),
-                    new Vector3(  209.8f,  4.3f,   -43.1f),
-                    new Vector3(  235.2f,  4.7f,   -26.2f),
-                    new Vector3(  252.1f,  4.9f,    -0.8f),
-                    new Vector3(  258.0f,  5.0f,    29.0f),
-                    new Vector3(  273.6f,  4.9f,    73.7f),
-                    new Vector3(  273.6f,  4.7f,   118.3f),
-                    new Vector3(  252.1f,  4.3f,   192.8f),
-                    new Vector3(  235.2f,  3.8f,   218.2f),
-                    new Vector3(  209.8f,  3.1f,   235.1f),
-                    new Vector3(  180.0f,  2.5f,   241.0f),
-                    new Vector3(   98.7f,  1.9f,   241.0f),
-                    new Vector3(   17.3f,  1.2f,   241.0f),
-                    new Vector3(  -93.8f,  0.7f,   235.1f),
-                    new Vector3( -119.2f,  0.3f,   218.2f),
-                    new Vector3( -136.1f,  0.1f,   192.8f),
-                    new Vector3( -142.0f,  0.0f,   163.0f),
-                    new Vector3( -157.6f,  0.1f,   118.3f),
-                    new Vector3( -157.6f,  0.3f,    73.7f),
-                    new Vector3( -136.1f,  0.7f,    -0.8f),
-                    new Vector3( -119.2f,  1.2f,   -26.2f),
-                    new Vector3(  -93.8f,  1.9f,   -43.1f)
-                },
+                AuthoredStart = true,
+                ControlPoints = CourseLayouts.DeepDelve(),
                 Ground = new Color(0.20f, 0.19f, 0.23f),
                 GroundAlt = new Color(0.14f, 0.13f, 0.17f),
                 Road = new Color(0.32f, 0.30f, 0.34f),
@@ -766,35 +601,10 @@ namespace CartoonRacer
                 Tagline = "Perfect asphalt, neon towers, full attack.",
                 Theme = TrackTheme.NeonCity,
                 Surface = SurfaceType.Asphalt,
-                Width = 16.0f,
+                Width = 15f,
                 WallHeight = 1.8f,
-                ControlPoints = new[]
-                {
-                    new Vector3(  -78.2f,  1.0f,   -60.2f),
-                    new Vector3(   22.3f,  1.3f,   -53.1f),
-                    new Vector3(  122.7f,  1.5f,   -46.1f),
-                    new Vector3(  251.0f,  1.7f,   -31.5f),
-                    new Vector3(  273.8f,  1.9f,   -13.8f),
-                    new Vector3(  288.1f,  2.0f,    11.2f),
-                    new Vector3(  291.8f,  2.0f,    39.9f),
-                    new Vector3(  288.2f,  2.0f,    90.4f),
-                    new Vector3(  284.7f,  1.9f,   141.0f),
-                    new Vector3(  273.6f,  1.7f,   219.4f),
-                    new Vector3(  255.9f,  1.5f,   242.2f),
-                    new Vector3(  230.8f,  1.3f,   256.5f),
-                    new Vector3(  202.2f,  1.0f,   260.2f),
-                    new Vector3(  101.7f,  0.7f,   253.1f),
-                    new Vector3(    1.3f,  0.5f,   246.1f),
-                    new Vector3( -127.0f,  0.3f,   231.5f),
-                    new Vector3( -149.8f,  0.1f,   213.8f),
-                    new Vector3( -164.1f,  0.0f,   188.8f),
-                    new Vector3( -167.8f,  0.0f,   160.1f),
-                    new Vector3( -164.2f,  0.0f,   109.6f),
-                    new Vector3( -160.7f,  0.1f,    59.0f),
-                    new Vector3( -149.6f,  0.3f,   -19.4f),
-                    new Vector3( -131.9f,  0.5f,   -42.2f),
-                    new Vector3( -106.8f,  0.7f,   -56.5f)
-                },
+                AuthoredStart = true,
+                ControlPoints = CourseLayouts.NeonDowntown(),
                 Ground = new Color(0.12f, 0.12f, 0.18f),
                 GroundAlt = new Color(0.08f, 0.08f, 0.14f),
                 Road = new Color(0.20f, 0.20f, 0.26f),
@@ -818,31 +628,13 @@ namespace CartoonRacer
                 Vehicle = VehicleType.Car,
                 Surface = SurfaceType.Asphalt,
                 Laps = 3,
-                Width = 15.5f,
+                Width = 15f,
                 WallHeight = 1.6f,
                 // Counter-clockwise loop (~1,210 m): a long straight-and-sweeping run along the
                 // Tigris embankment on the south side (river on the right, houses on the left),
                 // turning north inland through winding old-town lanes and sweeping back to the bank.
-                ControlPoints = new[]
-                {
-                    new Vector3(-115f, 0f,  -55f),   // rejoin the Tigris embankment from west quarter
-                    new Vector3( -40f, 0f,  -55f),   // embankment straight (collinear with neighbours)
-                    new Vector3(  35f, 0f,  -55f),
-                    new Vector3( 110f, 0f,  -55f),   // eastern embankment approaching arched bridge view
-                    new Vector3( 176f, 0f,  -45f),   // sweeping riverside curve
-                    new Vector3( 232f, 0f,  -10f),   // bend turning north into old town
-                    new Vector3( 256f, 0f,   52f),   // east old-town bazaar lane
-                    new Vector3( 244f, 0f,  118f),
-                    new Vector3( 198f, 0f,  174f),   // north-east quarter curve
-                    new Vector3( 130f, 0f,  204f),   // inland old-town lane
-                    new Vector3(  56f, 0f,  188f),   // gentle urban S-bend through market lanes
-                    new Vector3( -20f, 0f,  212f),
-                    new Vector3( -96f, 0f,  206f),   // north-west terrace lane
-                    new Vector3(-162f, 0f,  172f),
-                    new Vector3(-196f, 0f,  110f),   // west old-town lane returning south
-                    new Vector3(-190f, 0f,   38f),
-                    new Vector3(-168f, 0f,  -20f)    // final sweep back onto the river embankment
-                },
+                AuthoredStart = true,
+                ControlPoints = CourseLayouts.TigrisRiverside(),
                 Ground = new Color(0.84f, 0.75f, 0.56f),
                 GroundAlt = new Color(0.74f, 0.64f, 0.46f),
                 Road = new Color(0.66f, 0.60f, 0.50f),
@@ -856,6 +648,16 @@ namespace CartoonRacer
         }
 
         public static TrackDefinition RobotFactory()
+        {
+            var def = LegacyRobotFactory();
+            def.Width = 15f;
+            def.ControlPoints = CourseLayouts.RobotFactory();
+            def.AuthoredStart = true;
+            def.HasOverpass = true;
+            return def;
+        }
+
+        internal static TrackDefinition LegacyRobotFactory()
         {
             return new TrackDefinition
             {

@@ -132,11 +132,11 @@ namespace CartoonRacer
                 SampleClosedSpline(def.ControlPoints, StepsPerSegment), SampleSpacing);
             int n = centers.Count;
 
-            // Rotate the loop so index 0 lands on the straightest stretch. Everything downstream
+            // For legacy loops rotate so index 0 lands on the straightest stretch. Everything downstream
             // (start line, grid, checkpoints, the protected start zone) is anchored to index 0, and
             // if that falls on a hairpin the grid wraps around the corner into the arch and the
             // guard wall instead of lining up behind the line.
-            int straightest = FindStraightestIndex(centers);
+            int straightest = def.AuthoredStart ? 0 : FindStraightestIndex(centers);
             if (straightest > 0)
             {
                 var rotated = new List<Vector3>(n);
@@ -144,6 +144,7 @@ namespace CartoonRacer
                 centers = rotated;
             }
 
+            var crossing = def.Crossing = def.HasOverpass ? new TrackCrossings(centers) : null;
             var rights = new List<Vector3>(n);
             for (int i = 0; i < n; i++)
             {
@@ -168,6 +169,7 @@ namespace CartoonRacer
             wp.Rights = rights;
             wp.SpeedFactors = speeds;
             wp.Width = def.Width;
+            wp.FlightGrades = def.AuthoredStart && def.Vehicle == VehicleType.Plane;
             wp.Rebuild();
             result.Waypoints = wp;
             result.Length = wp.TotalLength;
@@ -240,10 +242,17 @@ namespace CartoonRacer
             // Opaque cloud deck: translucent shoulders under translucent walls flicker-fought on
             // mobile GPUs (transparent sort order is unstable). Boat shoulders are open water.
             Material shoulderMat = MatFactory.TrackGround(def);
+            // Wide off-road skirts would otherwise form a second roof over the underpass.
+            float ShoulderOffset(int i, float offset)
+            {
+                if (crossing != null && crossing.Deck[i])
+                    offset = Mathf.Clamp(offset, -half - 2, half + 2);
+                return lat(i, offset);
+            }
             var shoulderL = Build.MeshObject("Shoulder_L", surfaces,
-                Ribbon(lat, centers, rights, -half - 26f, -half, -0.12f, 8f), shoulderMat, true);
+                Ribbon(ShoulderOffset, centers, rights, -half - 26f, -half, -0.12f, 8f), shoulderMat, true);
             var shoulderR = Build.MeshObject("Shoulder_R", surfaces,
-                Ribbon(lat, centers, rights, half, half + 26f, -0.12f, 8f), shoulderMat, true);
+                Ribbon(ShoulderOffset, centers, rights, half, half + 26f, -0.12f, 8f), shoulderMat, true);
             if (waterFloorColliders != null)
             {
                 var scL = shoulderL.GetComponent<Collider>();
@@ -336,8 +345,8 @@ namespace CartoonRacer
             if (def.Vehicle == VehicleType.Bike || def.Vehicle == VehicleType.Tank || def.Vehicle == VehicleType.Car)
             {
                 const float containmentHeight = 16f; // Dirt Rally bikes exceeded 10 m in jump tests.
-                wallL.GetComponent<MeshCollider>().sharedMesh = Wall(lat, centers, rights, -half - 2f, containmentHeight, true, 1f);
-                wallR.GetComponent<MeshCollider>().sharedMesh = Wall(lat, centers, rights, half + 2f, containmentHeight, false, 1f);
+                wallL.GetComponent<MeshCollider>().sharedMesh = Wall(lat, centers, rights, -half - 2f, containmentHeight, true, 1f, crossing);
+                wallR.GetComponent<MeshCollider>().sharedMesh = Wall(lat, centers, rights, half + 2f, containmentHeight, false, 1f, crossing);
             }
             if (stylizedWater || stylizedSky || (stylizedTerrain && (def.Theme == TrackTheme.Mesa || def.Theme == TrackTheme.Riverside
                 || def.Theme == TrackTheme.SunnyMeadow || def.Theme == TrackTheme.Forest
@@ -356,6 +365,7 @@ namespace CartoonRacer
             }
 
             // ---- start / finish -----------------------------------------------------------
+            crossing?.AddStructure(surfaces, rights, def);
             BuildStartLine(result, centers, rights, 0, def);
 
             // ---- checkpoints ---------------------------------------------------------------
@@ -394,7 +404,8 @@ namespace CartoonRacer
             // the opening stretch, and the grid itself sits on the waypoints *before* the line —
             // an obstacle there spawns on top of a parked car.
             for (int i = StartZoneAfter; i < n - StartZoneBefore; i += Mathf.Max(6, n / 16))
-                result.ObstacleWaypoints.Add(i % n);
+                if (crossing == null || (!crossing.Deck[i] && !crossing.Below[i]))
+                    result.ObstacleWaypoints.Add(i % n);
 
             // ---- shortcut ----------------------------------------------------------------------
             BuildShortcut(result, centers, rights, def);
@@ -517,11 +528,20 @@ namespace CartoonRacer
         static void BuildStartGrid(BuiltTrack track, List<Vector3> centers, List<Vector3> rights, int n)
         {
             // Five staggered slots sitting just behind the start line.
-            int idx0 = 0;
+            // Keep the authored line. On short straights (Ember Ridge), use a
+            // 6 m stagger so the back row clears the preceding hairpin.
+            int spacing = 3;
+            if (track.Definition.AuthoredStart)
+                for (int back = 4; back <= 16; back++)
+                    if (Vector3.Angle(rights[Wrap(-back, n)], rights[0]) > 12f)
+                    {
+                        spacing = 2;
+                        break;
+                    }
             for (int i = 0; i < 5; i++)
             {
-                int back = 4 + i * 3;                     // ~3 samples ≈ 9 m between rows
-                int idx = ((idx0 - back) % n + n) % n;
+                int back = 4 + i * spacing;
+                int idx = Wrap(-back, n);
                 Vector3 right = rights[idx];
                 Vector3 fwd = Vector3.Cross(right, Vector3.up).normalized;
                 float lateral = (i % 2 == 0) ? -2.8f : 2.8f;
@@ -549,6 +569,7 @@ namespace CartoonRacer
             const int window = 7;
             for (int i = 0; i < n; i++)
             {
+                if (def.Crossing != null && (def.Crossing.Deck[i] || def.Crossing.Below[i])) continue;
                 if (InStartZone(i - window - 4, n) || InStartZone(i + window + 4, n) || InStartZone(i, n))
                     continue;
 
@@ -801,7 +822,7 @@ namespace CartoonRacer
 
         /// <summary>Vertical closed wall following the track edge, facing the road.</summary>
         static Mesh Wall(System.Func<int, float, float> lat, List<Vector3> centers, List<Vector3> rights,
-                         float offset, float height, bool faceRight, float depth = 0f)
+                         float offset, float height, bool faceRight, float depth = 0f, TrackCrossings crossing = null)
         {
             int n = centers.Count;
             var verts = new Vector3[n * 2];
@@ -813,7 +834,9 @@ namespace CartoonRacer
             {
                 Vector3 basePos = centers[i] + rights[i] * lat(i, offset);
                 verts[i * 2] = basePos - Vector3.up * depth;
-                verts[i * 2 + 1] = basePos + Vector3.up * height;
+                // The lower road's invisible jump barrier must not pierce the upper lane.
+                float top = crossing != null && crossing.Below[i] ? Mathf.Min(5f, height) : height;
+                verts[i * 2 + 1] = basePos + Vector3.up * top;
                 uvs[i * 2] = new Vector2(dist / 4f, 0f);
                 uvs[i * 2 + 1] = new Vector2(dist / 4f, 1f);
                 dist += Vector3.Distance(centers[i], centers[(i + 1) % n]);

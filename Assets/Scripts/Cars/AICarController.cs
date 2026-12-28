@@ -786,6 +786,14 @@ namespace CartoonRacer
             {
                 throttle = Mathf.Sin(Clock * 0.5f + _altSeed) * 0.3f;
                 drift = _car.ForwardSpeed > desired + 2.5f;
+                // Follow the grade of steep cloud routes before a climb or dive.
+                // Brake ahead of the apex so the bank can turn within the lane.
+                if (Track != null && Track.FlightGrades)
+                {
+                    float altitudeError = Track.Point(_waypoint + 8).y + 4.6f - transform.position.y;
+                    throttle = Mathf.Clamp(altitudeError / 10f, -.8f, .9f);
+                    if (minRadiusAhead < 65f && fwdSpeed > 19f) drift = true;
+                }
                 if (_dodgeCooldown <= 0f && !_car.IsInManoeuvre && RocketProjectile.IsThreatening(_car, 28f))
                 {
                     _dodgeCooldown = 2.6f;
