@@ -22,6 +22,7 @@ namespace CartoonRacer
         public float CurrentLapStartTime;
         public float SortKey;
         public int GridSlot;
+        public int RelayLeg;
         public float StalledTime;
         public Vector3 StallAnchor;
         public float OutOfBoundsTime;

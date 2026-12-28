@@ -77,6 +77,13 @@ namespace CartoonRacer
         public event Action<float> OnBoostFired;
 
         // ---- public read-only state ----------------------------------------------------
+        internal void InheritRelay(StuntTracker previous)
+        {
+            previous.BankChain();
+            BankedScore = previous.TotalScore;
+            BoostBar = previous.BoostBar;
+        }
+
         public float BoostBar { get; private set; }
         public int BankedScore { get; private set; }
         public int UnbankedPoints { get; private set; }

@@ -384,6 +384,12 @@ namespace CartoonRacer
 
         void LaunchSingleRace(int levelIndex)
         {
+            if (_ui == null) { LaunchCampaignRace(levelIndex); return; }
+            _ui.ChooseMode(levelIndex, () => LaunchCampaignRace(levelIndex));
+        }
+
+        void LaunchCampaignRace(int levelIndex)
+        {
             if (Levels.All == null || levelIndex < 0 || levelIndex >= Levels.All.Length) return;
             if (!Levels.IsUnlocked(levelIndex)) return;
 

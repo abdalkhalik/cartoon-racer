@@ -7,7 +7,9 @@ namespace CartoonRacer
     {
         Single = 0,
         Cup = 1,
-        Daily = 2
+        Daily = 2,
+        Knockout = 3,
+        Relay = 4
     }
 
     /// <summary>One row in the finishing order of a completed race or battle.</summary>
@@ -46,6 +48,7 @@ namespace CartoonRacer
     public class RaceReport
     {
         public RaceMode Mode;
+        public string CourseName;
         public int LevelIndex;
         public bool IsBattle;
 

@@ -9,7 +9,7 @@ namespace CartoonRacer
     /// Runs the race: the 3-2-1-GO countdown, lap and checkpoint validation, live positions and
     /// the finishing order that feeds the results screen.
     /// </summary>
-    public class RaceManager : MonoBehaviour
+    public partial class RaceManager : MonoBehaviour
     {
         public static RaceManager Instance { get; private set; }
 
@@ -48,12 +48,17 @@ namespace CartoonRacer
             if (Instance == this) Instance = null;
         }
 
-        public void Setup(BuiltTrack track, int laps)
+        public void Setup(BuiltTrack track, int laps, RaceMode mode = RaceMode.Single)
         {
             Track = track;
+            Mode = mode;
+            PlayerProgress = null;
+            _nextCut = CutInterval;
+            _positionTimer = _stallTimer = 0;
             TotalLaps = Mathf.Max(1, laps);
             _checkpointCount = Mathf.Max(1, track.Checkpoints.Count);
             Racers.Clear();
+            _survivors.Clear();
             FinishOrder.Clear();
             RaceTime = 0f;
             State = RaceState.Idle;
@@ -91,6 +96,7 @@ namespace CartoonRacer
             racer.ResetProgress();
             racer.StallAnchor = racer.transform.position;
             Racers.Add(racer);
+            if (Mode == RaceMode.Knockout) _survivors.Add(racer);
             if (racer.IsPlayer) PlayerProgress = racer;
         }
 
@@ -136,6 +142,11 @@ namespace CartoonRacer
             if (State == RaceState.Racing)
             {
                 RaceTime += Time.deltaTime;
+                if (Mode == RaceMode.Knockout && RaceTime >= _nextCut)
+                {
+                    CutLast();
+                    if (State != RaceState.Racing) return;
+                }
                 _positionTimer -= Time.deltaTime;
                 if (_positionTimer <= 0f)
                 {
@@ -158,7 +169,7 @@ namespace CartoonRacer
             for (int i = 0; i < Racers.Count; i++)
             {
                 var r = Racers[i];
-                if (r == null || r.Car == null) continue;
+                if (r == null || r.Car == null || r.Finished) continue;
                 int from, steps = FollowRoad(r, Track.Waypoints, out from), passed;
                 do
                 {
@@ -319,6 +330,12 @@ namespace CartoonRacer
             racer.LastLapTime = lapTime;
             if (lapTime > 1f && lapTime < racer.BestLapTime) racer.BestLapTime = lapTime;
 
+            if (Mode == RaceMode.Knockout)
+            {
+                // The line still counts distance, but survival decides the winner.
+                racer.Lap++;
+                return;
+            }
             if (racer.Lap >= TotalLaps)
             {
                 FinishRacer(racer);
@@ -454,7 +471,7 @@ namespace CartoonRacer
                 if (r == null) continue;
                 if (r.Finished)
                 {
-                    r.SortKey = 1000000f - r.FinishTime;
+                    r.SortKey = Mode == RaceMode.Knockout ? -1000000f - r.Position : 1000000f - r.FinishTime;
                     continue;
                 }
 
@@ -464,7 +481,8 @@ namespace CartoonRacer
             }
 
             var ordered = new List<RacerProgress>(Racers);
-            ordered.Sort((a, b) => b.SortKey.CompareTo(a.SortKey));
+            ordered.Sort((a, b) => a.SortKey == b.SortKey
+                ? a.GridSlot.CompareTo(b.GridSlot) : b.SortKey.CompareTo(a.SortKey));
             for (int i = 0; i < ordered.Count; i++)
                 if (!ordered[i].Finished) ordered[i].Position = i + 1;
         }

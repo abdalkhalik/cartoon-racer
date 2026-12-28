@@ -12,7 +12,7 @@ namespace CartoonRacer
     /// The spine of the game. Creates the managers, generates the chosen track, spawns the field of
     /// cars, and moves between the menu, the race and the results board.
     /// </summary>
-    public class GameDirector : MonoBehaviour
+    public partial class GameDirector : MonoBehaviour
     {
         [Header("Race setup")]
         public int Laps = 3;
@@ -275,7 +275,7 @@ namespace CartoonRacer
             _obstacles.Clear();
 
             var level = Levels.All[CurrentLevel];
-            var def = level.MakeDef();
+            var def = Mode == RaceMode.Relay ? RelayCourse.Create(RelayIndex) : level.MakeDef();
             DeviceTier.CommitPending(); // the last race asked for a lower graphics level
             _worldTier = LookSettings.Current;
             RealLook.Begin(def);
@@ -291,8 +291,9 @@ namespace CartoonRacer
             }
             else
             {
-                def.Laps = Laps;
+                def.Laps = Mode == RaceMode.Relay ? 1 : Laps;
                 Track = TrackBuilder.Generate(def, _trackRoot);
+                if (def.RelayIndex >= 0) RelayCourse.BuildRoute(Track);
                 if (_camera != null) _camera.StartOrbit(Track.Waypoints.Point(0) + Vector3.up * 2f, 34f, 16f);
                 _worldBounds = WorldLook.ComputeWorldBounds(Track.Root, Track.Waypoints);
             }
@@ -357,6 +358,7 @@ namespace CartoonRacer
 
         public void GoToMenu()
         {
+            LeaveSpecialRace();
             CancelPresentation();
             Weather.End();
             if (DeviceTier.CommitPending()) ApplyLook(); // the last race asked for a lower level
@@ -506,9 +508,10 @@ namespace CartoonRacer
 
             ClearCars();
             _powerUps.BuildFor(Track);
-            _obstacles.BuildFor(Track);
+            if (Mode == RaceMode.Relay) _obstacles.Clear();
+            else _obstacles.BuildFor(Track);
 
-            _race.Setup(Track, Laps);
+            _race.Setup(Track, Mode == RaceMode.Relay ? 1 : Laps, Mode);
             _playerCrossedFinish = false;
             _reportRaisedThisRace = false;
             _playerPowerUpsUsed = 0;
@@ -517,8 +520,8 @@ namespace CartoonRacer
 
             bool automated = IsAutomatedRun();
             LevelDef level = Levels.All[CurrentLevel];
-            VehicleType vehicle = Track.Definition.Vehicle;
-            float skill = level.AISkill;
+            VehicleType vehicle = Mode == RaceMode.Relay ? VehicleType.Car : Track.Definition.Vehicle;
+            float skill = Mode == RaceMode.Relay ? RelayCourse.Skill(RelayIndex) : level.AISkill;
 
             _activePlayerRiderId = ResolveActivePlayerRiderId(automated);
             IReadOnlyList<string> rivalGrid = RivalProfiles.Grid(_activePlayerRiderId);
@@ -603,7 +606,7 @@ namespace CartoonRacer
                 {
                     body.TrackRef = Track.Waypoints;
                     // Every racer drives the level's surface: ice slides, sand ploughs, rock rumbles.
-                    body.Surface = SurfaceProfile.For(Track.Definition.Surface);
+                    body.Surface = SurfaceProfile.For(Mode == RaceMode.Relay ? SurfaceType.Asphalt : Track.Definition.Surface);
                     body.UpgradeEffects = Machines.WithTraits(body.IsPlayer ? playerUpgrades : rivalUpgrades,
                         body.Machine, body.Surface.Type, level.Name);
                 }
@@ -656,14 +659,14 @@ namespace CartoonRacer
 
             _ui.SetTrack(Track);
             _ui.ShowHud();
-            _ui.SetVehicle(Track.Definition.Vehicle);
-            _ui.SetHint(HintFor(Track.Definition.Vehicle));
-            _ui.SetLiveLevelGoals(CurrentLevel, false);
-
-            ShowPreRaceInfo();
+            _ui.SetVehicle(vehicle);
+            _ui.SetHint(IsSpecialRace ? Mode == RaceMode.Relay ? "Drive through the blue gate to switch to a boat" :
+                "Every 30 seconds the last racer drops out" : HintFor(vehicle));
+            _ui.SetLiveLevelGoals(IsSpecialRace ? -1 : CurrentLevel, false);
+            if (!IsSpecialRace) ShowPreRaceInfo();
 
             Screen = GameScreen.Racing;
-            Weather.Begin(CurrentLevel);
+            Weather.Begin(Mode == RaceMode.Relay ? RelayCourse.ThemeLevel(RelayIndex) : CurrentLevel);
             _race.BeginCountdown();
         }
 
@@ -1037,6 +1040,7 @@ namespace CartoonRacer
             if (_hooked) return;
             _hooked = true;
 
+            _race.OnEliminated += ShowElimination;
             _race.OnCountdownTick += value => _ui.PlayCountdown(value);
             _race.OnOutOfBounds += racer =>
             {
@@ -1065,7 +1069,7 @@ namespace CartoonRacer
                     FX.Confetti(Track.Waypoints.Point(0) + Vector3.up * 2f,
                                 new Color(1f, 0.8f, 0.2f), new Color(0.4f, 0.8f, 1f));
 
-                if (!IsAutomatedRun() && _replay != null && PlayerCar != null && _camera != null)
+                if (!IsSpecialRace && !IsAutomatedRun() && _replay != null && PlayerCar != null && _camera != null)
                 {
                     _race.DeferFinish();
                     _ui.ShowFinishReplayOverlay(racer.Position, () =>
@@ -1096,6 +1100,12 @@ namespace CartoonRacer
 
                 Screen = GameScreen.Results;
                 if (PlayerStunt != null) PlayerStunt.BankChain();
+
+                if (IsSpecialRace)
+                {
+                    FinishSpecialRace();
+                    return;
+                }
 
                 var finishOrder = _race.FinishOrder;
                 for (int i = 0; i < finishOrder.Count; i++)
@@ -1202,6 +1212,14 @@ namespace CartoonRacer
                 unlockPts = unlockedNew ? 100 : 0;
                 int baseEarned = Wallet.RaceReward(player.Position, coins, unlockedNew);
                 if (!automated) Wallet.Add(baseEarned);
+            }
+
+            if (IsSpecialRace)
+            {
+                report.CourseName = Track.Definition.Name;
+                report.Points = new RacePointsBreakdown { Place = placePts, Coins = coinPts };
+                starResults = default;
+                return report;
             }
 
             // 2. Stars (win, time, stunts)
@@ -1428,6 +1446,7 @@ namespace CartoonRacer
 
             if (Screen == GameScreen.Racing && _race != null && _race.State == RaceState.Racing)
             {
+                if (Mode == RaceMode.Relay) UpdateRelay();
                 float totalGates = Mathf.Max(1f, _race.TotalLaps * Mathf.Max(1, Track != null ? Track.Checkpoints.Count : 1));
                 float progress01 = _race.PlayerProgress != null
                     ? Mathf.Clamp01(_race.PlayerProgress.CheckpointsPassed / totalGates)

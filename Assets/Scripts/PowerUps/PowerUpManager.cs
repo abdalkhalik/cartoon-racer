@@ -36,8 +36,8 @@ namespace CartoonRacer
                 int index = track.PowerUpWaypoints[i];
                 for (int lane = -1; lane <= 1; lane++)
                 {
-                    if (lane == 0 && !sky) continue;
-                    Vector3 pos = wp.PointOffset(index, lane * (wp.Width * 0.30f)) + Vector3.up * boxHeight;
+                    if (lane == 0 && !sky && RelayCourse.PickupRise(track, index) < 3f) continue;
+                    Vector3 pos = wp.PointOffset(index, lane * (wp.Width * 0.30f)) + Vector3.up * (boxHeight + RelayCourse.PickupRise(track, index));
                     Boxes.Add(CreateBox(pos, _root));
                 }
             }
@@ -53,7 +53,7 @@ namespace CartoonRacer
                 float lane = Mathf.Sin(i * 0.35f) * (wp.Width * 0.30f);
                 for (int k = 0; k < 3; k++)
                 {
-                    Vector3 pos = wp.PointOffset(i + k, lane) + Vector3.up * coinHeight;
+                    Vector3 pos = wp.PointOffset(i + k, lane) + Vector3.up * (coinHeight + RelayCourse.PickupRise(track, i + k));
                     Coins.Add(CreateCoin(pos, _root));
                 }
             }
@@ -74,7 +74,7 @@ namespace CartoonRacer
             _magnetTimer = 0.15f;
 
             if (RaceManager.Instance == null || Coins.Count == 0) return;
-            var racers = RaceManager.Instance.Racers;
+            var racers = RaceManager.Instance.Competitors;
 
             for (int i = 0; i < racers.Count; i++)
             {

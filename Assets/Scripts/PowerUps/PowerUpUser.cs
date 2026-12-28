@@ -29,6 +29,15 @@ namespace CartoonRacer
 
         PowerUpType _next = PowerUpType.None;
         int _nextRounds;
+
+        internal void InheritRelay(PowerUpUser previous)
+        {
+            Held = previous.Held;
+            Rounds = previous.Rounds;
+            _next = previous.Next;
+            _nextRounds = previous.NextRounds;
+            Coins = previous.Coins;
+        }
         CarController _car;
         RacerProgress _progress;
 
@@ -121,7 +130,7 @@ namespace CartoonRacer
         {
             if (BattleManager.Instance != null && BattleManager.Instance.Fighters.Count > 0)
                 return BattleManager.Instance.Fighters;
-            if (RaceManager.Instance != null) return RaceManager.Instance.Racers;
+            if (RaceManager.Instance != null) return RaceManager.Instance.Competitors;
             return _empty;
         }
         static readonly List<RacerProgress> _empty = new List<RacerProgress>();

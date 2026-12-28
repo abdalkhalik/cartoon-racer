@@ -13,6 +13,7 @@ namespace CartoonRacer
         public TrackTheme Theme = TrackTheme.SunnyMeadow;
         public VehicleType Vehicle = VehicleType.Car;
         public Vector3[] ControlPoints;
+        public int RelayIndex = -1;
         public bool AuthoredStart;
         public bool CloseGrid;
         public bool NightFactory;

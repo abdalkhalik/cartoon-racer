@@ -317,6 +317,12 @@ namespace CartoonRacer
 
         public bool HandleBack()
         {
+            if (_modeScreen != null)
+            {
+                if (_showingStandings) OnBackToMenu?.Invoke();
+                else CloseModeScreen();
+                return true;
+            }
             if (ControlsPage.IsOpen)
             {
                 ControlsPage.CloseTop();
@@ -370,7 +376,10 @@ namespace CartoonRacer
 
         void HandleDirectorReport(RaceReport report)
         {
-            if (report != null) ShowResults(report);
+            if (report == null) return;
+            if (report.Mode == RaceMode.Knockout || report.Mode == RaceMode.Relay)
+                ShowModeResults(report);
+            else ShowResults(report);
         }
 
         // ==============================================================================
@@ -601,6 +610,7 @@ namespace CartoonRacer
 
         void PrepareMenuTransition()
         {
+            CloseModeScreen();
             CloseControlsIfOpen();
             SetPaused(false);
             if (_touch != null) _touch.ReleaseAll();
@@ -675,6 +685,7 @@ namespace CartoonRacer
 
         public void ShowHud()
         {
+            CloseModeScreen();
             SetPaused(false);
             HideFinishReplayOverlay();
             StopResultsAnimations();

@@ -80,6 +80,7 @@ namespace CartoonRacer
         PowerUpUser _power;
         RacerProgress _progress;
         Transform _playerTransform;
+        internal void Retarget(Transform target) => _playerTransform = target;
 
         int _waypoint;
         float _lateralBias;

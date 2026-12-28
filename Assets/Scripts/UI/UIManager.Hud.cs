@@ -1722,14 +1722,14 @@ namespace CartoonRacer
             if (manager == null) return;
 
             UpdatePosition(manager);
-            UpdateLap(manager);
+            if (!UpdateModeDisplay(manager)) UpdateLap(manager);
             UpdateRaceProgress(manager, dt);
             UpdateLiveStars(manager);
             UpdateTimers(manager);
             UpdateGhostDelta();
             UpdateCoins();
             if (_minimap != null) _minimap.RefreshRacers(manager.Racers);
-            UpdateWrongWay(manager, dt);
+            if (!_spectating) UpdateWrongWay(manager, dt);
         }
 
         void UpdatePreRaceCard(float udt)
@@ -1816,7 +1816,9 @@ namespace CartoonRacer
             if (_playerProgress == null || _raceProgressFill == null) return;
 
             float rawProgress;
-            if (_playerProgress.Finished)
+            if (manager.Mode == RaceMode.Knockout)
+                rawProgress = Mathf.Clamp01(manager.RaceTime / (RaceManager.CutInterval * Mathf.Max(1,manager.Racers.Count-1)));
+            else if (_playerProgress.Finished)
             {
                 rawProgress = 1f;
             }

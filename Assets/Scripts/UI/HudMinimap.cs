@@ -225,7 +225,7 @@ namespace CartoonRacer
                 for (int i = 0; i < racers.Count; i++)
                 {
                     RacerProgress racer = racers[i];
-                    if (racer == null) continue;
+                    if (racer == null || !racer.gameObject.activeInHierarchy) continue;
 
                     Vector3 worldPos = racer.transform.position;
                     float uiX = Mathf.Clamp((worldPos.x - _worldCenterX) * _worldToUiScaleX, -maxX, maxX);
