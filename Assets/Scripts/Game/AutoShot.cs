@@ -175,7 +175,7 @@ namespace CartoonRacer
             Application.runInBackground = true;
 
             // Apply quality and non-persistent overrides before GameDirector.Start() runs.
-            SwitchToMobileQuality();
+            SelectCaptureQuality();
             LookSettings.Override = lookTier;
             LookSettings.LevelOverride = level;
             PhysicsSettings.TyreModelOverride = true;
@@ -245,7 +245,7 @@ namespace CartoonRacer
                 }
 
                 var director = GameDirector.Instance;
-                SwitchToMobileQuality();
+                SelectCaptureQuality();
                 LookSettings.Override = _lookTier;
                 LookSettings.LevelOverride = _level;
                 PhysicsSettings.TyreModelOverride = true;
@@ -1520,30 +1520,31 @@ namespace CartoonRacer
                 Debug.LogError("[AutoShot] Could not invoke GameDirector.RebuildTrack.");
         }
 
-        static void SwitchToMobileQuality()
+        static void SelectCaptureQuality()
         {
+            string profile = HasFlag("-pcFps") || HasFlag("-pcAudit") ? "PC" : MobileQualityName;
             string[] names = QualitySettings.names;
-            int mobileIndex = -1;
+            int qualityIndex = -1;
             if (names != null)
             {
                 for (int i = 0; i < names.Length; i++)
                 {
-                    if (string.Equals(names[i], MobileQualityName, StringComparison.Ordinal))
+                    if (string.Equals(names[i], profile, StringComparison.Ordinal))
                     {
-                        mobileIndex = i;
+                        qualityIndex = i;
                         break;
                     }
                 }
             }
 
-            if (mobileIndex >= 0)
+            if (qualityIndex >= 0)
             {
-                if (QualitySettings.GetQualityLevel() != mobileIndex)
-                    QualitySettings.SetQualityLevel(mobileIndex, true);
+                if (QualitySettings.GetQualityLevel() != qualityIndex)
+                    QualitySettings.SetQualityLevel(qualityIndex, true);
             }
             else
             {
-                Debug.LogWarning("[AutoShot] Quality level '" + MobileQualityName + "' not found; available=["
+                Debug.LogWarning("[AutoShot] Quality level '" + profile + "' not found; available=["
                     + (names != null ? string.Join(",", names) : "") + "]");
             }
 

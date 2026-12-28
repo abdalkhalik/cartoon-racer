@@ -56,7 +56,11 @@ namespace CartoonRacer
         RectTransform _powerKeyDotsRoot;
         Image[] _powerKeyDots;
         Vector3 _powerSlotBaseScale = Vector3.one;
-        float _powerNameTimer;
+        RectTransform _effectPlate, _effectBar;
+        Text _effectText;
+        Image _effectSymbol;
+        PowerUpType _shownEffect;
+        bool _shownWarning;
 
         RectTransform _nextPowerSlot, _nextPowerIconRt, _nextPowerAmmoBadge;
         Image _nextPowerTint, _nextPowerIcon;
@@ -179,9 +183,6 @@ namespace CartoonRacer
         const float RouletteDuration = 0.65f;
         const float PowerLandPopDuration = 0.22f;
         const float PromoteSlideDuration = 0.22f;
-        const float PowerNameHoldDuration = 2.0f;
-        const float PowerNameFadeDuration = 0.30f;
-
         const float PrimaryPowerSize = 98f;    // radius 49
         const float SecondaryPowerSize = 54f;  // radius 27
         const float SecondaryOffsetX = -50f;
@@ -237,6 +238,23 @@ namespace CartoonRacer
             // 4. Primary + secondary held power-up slots + slide proxy + desktop boost/fire sign.
             BuildPowerSlots(_hudPanel);
             BuildDesktopActionSign(_hudPanel);
+            var bottom = new Vector2(.5f, 0);
+            _effectPlate = UIFactory.Rect("Power effect", _hudPanel, bottom, bottom,
+                new Vector2(-141, 111), new Vector2(141, 157));
+            Glass.Plate(_effectPlate, true);
+            _effectPlate.gameObject.AddComponent<CanvasGroup>().blocksRaycasts = false;
+            var icon = UIFactory.Rect("Icon", _effectPlate, Vector2.zero, Vector2.zero,
+                new Vector2(12, 6), new Vector2(46, 40));
+            _effectSymbol = icon.gameObject.AddComponent<Image>();
+            var message = UIFactory.Rect("Message", _effectPlate, Vector2.zero, Vector2.one,
+                new Vector2(47, 4), new Vector2(-12, 0));
+            _effectText = Glass.Label("Effect", message, "", 19, Color.white, TextAnchor.MiddleCenter);
+            _effectBar = UIFactory.Rect("Remaining", _effectPlate, Vector2.zero, Vector2.zero,
+                new Vector2(26, 2), new Vector2(256, 5));
+            _effectBar.pivot = new Vector2(0, .5f);
+            _effectBar.anchoredPosition = new Vector2(26, 3.5f);
+            _effectBar.gameObject.AddComponent<Image>().color = ControlArt.Amber;
+            _effectPlate.gameObject.SetActive(false);
 
             // 5. Stunt messages under the top-centre (<= 420 units wide).
             BuildStuntFeed(_hudPanel);
@@ -594,7 +612,7 @@ namespace CartoonRacer
             _powerKeyHintPlate = BuildKeyHintPill("KeyHint", _powerSlot, "Shift",
                 out _powerKeyHintLabel, out _powerKeyDotsRoot, out _powerKeyDots);
 
-            // Item name glass pill (shows for 2 s after landing, then fades in 0.3 s).
+            // Keep the resolved item name visible until it is used.
             _powerNamePlate = UIFactory.Rect("PowerName", _powerSlot, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
                 Vector2.zero, Vector2.zero);
             _powerNamePlate.pivot = new Vector2(1f, 0.5f);
@@ -1061,12 +1079,12 @@ namespace CartoonRacer
             {
                 _playerPower.OnChanged += HandlePowersChanged;
                 _playerPower.OnPowerUsed += HandlePowerUsed;
-                ApplyPowerSlotImmediate(_playerPower.Current, showNamePill: false);
+                ApplyPowerSlotImmediate(_playerPower.Current);
                 ApplyNextPowerImmediate(_playerPower.Next);
             }
             else
             {
-                ApplyPowerSlotImmediate(PowerUpType.None, showNamePill: false);
+                ApplyPowerSlotImmediate(PowerUpType.None);
                 ApplyNextPowerImmediate(PowerUpType.None);
             }
 
@@ -1343,7 +1361,6 @@ namespace CartoonRacer
             _promoteActive = false;
             if (_promoteProxy != null) _promoteProxy.gameObject.SetActive(false);
             _powerLandPopTimer = 0f;
-            _powerNameTimer = 0f;
             if (_powerNamePlate != null) _powerNamePlate.gameObject.SetActive(false);
             _lastHeldPower = PowerUpType.None;
             _lastNextPower = PowerUpType.None;
@@ -1467,7 +1484,7 @@ namespace CartoonRacer
                 _promoteActive = false;
                 if (_promoteProxy != null) _promoteProxy.gameObject.SetActive(false);
                 _powerLandPopTimer = 0f;
-                ApplyPowerSlotImmediate(PowerUpType.None, showNamePill: false);
+                ApplyPowerSlotImmediate(PowerUpType.None);
                 return;
             }
 
@@ -1481,7 +1498,7 @@ namespace CartoonRacer
             if (_hudPanel != null && _hudPanel.gameObject.activeInHierarchy)
                 StartPowerRoulette(current);
             else
-                ApplyPowerSlotImmediate(current, showNamePill: false);
+                ApplyPowerSlotImmediate(current);
         }
 
         void SetPowerSlotEmptyVisual(bool empty)
@@ -1540,7 +1557,7 @@ namespace CartoonRacer
             if (_powerAmmoBadge != null) _powerAmmoBadge.gameObject.SetActive(false);
         }
 
-        void ApplyPowerSlotImmediate(PowerUpType type, bool showNamePill)
+        void ApplyPowerSlotImmediate(PowerUpType type)
         {
             _lastHeldPower = type;
             bool hasPower = type != PowerUpType.None;
@@ -1561,7 +1578,7 @@ namespace CartoonRacer
                 }
             }
 
-            if (hasPower && showNamePill)
+            if (hasPower)
                 ShowPowerNamePill(PowerDisplayTitle(type));
             else
                 HidePowerNamePill();
@@ -1575,14 +1592,12 @@ namespace CartoonRacer
             if (_powerLabel != null) _powerLabel.text = title;
             float w = Mathf.Clamp(title.Length * 11f + 34f, 92f, 164f);
             _powerNamePlate.sizeDelta = new Vector2(w, 32f);
-            _powerNameTimer = PowerNameHoldDuration + PowerNameFadeDuration;
             if (_powerNameGroup != null) _powerNameGroup.alpha = 1f;
             _powerNamePlate.gameObject.SetActive(true);
         }
 
         void HidePowerNamePill()
         {
-            _powerNameTimer = 0f;
             if (_powerNamePlate != null && _powerNamePlate.gameObject.activeSelf)
                 _powerNamePlate.gameObject.SetActive(false);
             if (_powerNameGroup != null) _powerNameGroup.alpha = 1f;
@@ -1649,7 +1664,10 @@ namespace CartoonRacer
                 case PowerUpType.Giant: return "Giant";
                 case PowerUpType.Teleport: return "Warp";
                 case PowerUpType.Mine: return "Mine";
-                case PowerUpType.Tornado: return "Twister";
+                case PowerUpType.Tornado: return "Tornado";
+                case PowerUpType.Thundercloud: return "Storm";
+                case PowerUpType.Whirlpool: return "Whirlpool";
+                case PowerUpType.FoamWall: return "Foam wall";
                 case PowerUpType.Ghost: return "Ghost";
                 case PowerUpType.Bullets: return "Bullets";
                 case PowerUpType.GuidedMissile: return "Missile";
@@ -2413,21 +2431,52 @@ namespace CartoonRacer
             }
         }
 
-        void UpdatePowerSlot(float udt)
+        void UpdateEffectReadout()
         {
-            // Name pill lifetime: visible 2 s, then fades in 0.3 s.
-            if (_powerNameTimer > 0f)
+            var type = _playerPower ? _playerPower.Incoming : PowerUpType.None;
+            bool warning = type != PowerUpType.None;
+            float fraction = 1;
+            if (!warning && _playerPower && _playerCar)
             {
-                _powerNameTimer -= udt;
-                if (_powerNameTimer <= 0f)
+                float elapsed = Time.time - _playerPower.ImpactStart;
+                var hit = _playerPower.LastImpact;
+                if (hit == PowerUpType.Tornado && _playerCar.Body.isKinematic && elapsed < 1.3f)
                 {
-                    HidePowerNamePill();
+                    type = hit;
+                    fraction = 1 - elapsed / 1.3f;
                 }
-                else if (_powerNameTimer < PowerNameFadeDuration && _powerNameGroup != null)
+                else if (_playerCar.IcyUntil > Time.time)
+                    type = PowerUpType.Freeze;
+                else if (_playerCar.SlowTimer > 0 && hit != PowerUpType.None && elapsed < 4.2f)
                 {
-                    _powerNameGroup.alpha = Mathf.Clamp01(_powerNameTimer / PowerNameFadeDuration);
+                    type = hit;
+                    fraction = _playerCar.SlowTimer / (elapsed + _playerCar.SlowTimer);
                 }
             }
+            bool visible = type != PowerUpType.None;
+            if (_effectPlate.gameObject.activeSelf != visible) _effectPlate.gameObject.SetActive(visible);
+            if (!visible) { _shownEffect = PowerUpType.None; return; }
+            _effectBar.localScale = new Vector3(Mathf.Clamp01(fraction), 1, 1);
+            if (_shownEffect == type && _shownWarning == warning) return;
+            _shownEffect = type;
+            _shownWarning = warning;
+            _effectSymbol.sprite = PowerUpIcons.Get(type);
+            _effectText.color = warning ? new Color(1, .74f, .32f) : Color.white;
+            if (warning)
+                _effectText.text = PowerDisplayTitle(type) + (type == PowerUpType.Tornado ? "  /  Dodge!" : "  /  Incoming!");
+            else switch (type)
+            {
+                case PowerUpType.Oil: _effectText.text = "Oil slick  /  Sliding"; break;
+                case PowerUpType.Freeze: _effectText.text = "Ice  /  Low grip"; break;
+                case PowerUpType.Tornado: _effectText.text = "Tornado  /  Airborne"; break;
+                case PowerUpType.Banana: _effectText.text = "Banana  /  Skidding"; break;
+                default: _effectText.text = PowerDisplayTitle(type) + "  /  Slowed"; break;
+            }
+        }
+
+        void UpdatePowerSlot(float udt)
+        {
+            UpdateEffectReadout();
 
             // The slot goes down under the finger like every other button.
             float press = _touch != null && _usingTouchLayout ? _touch.ItemPress : 0f;
@@ -2453,7 +2502,7 @@ namespace CartoonRacer
                 {
                     _promoteActive = false;
                     if (_promoteProxy != null) _promoteProxy.gameObject.SetActive(false);
-                    ApplyPowerSlotImmediate(_promoteTarget, showNamePill: true);
+                    ApplyPowerSlotImmediate(_promoteTarget);
                     _powerLandPopTimer = PowerLandPopDuration;
                 }
                 return;
@@ -2465,7 +2514,7 @@ namespace CartoonRacer
                 if (_rouletteElapsed >= RouletteDuration)
                 {
                     _rouletteActive = false;
-                    ApplyPowerSlotImmediate(_rouletteTarget, showNamePill: true);
+                    ApplyPowerSlotImmediate(_rouletteTarget);
                     _powerLandPopTimer = PowerLandPopDuration;
                 }
                 else

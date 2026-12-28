@@ -59,7 +59,9 @@ namespace CartoonRacer
 
         internal void ShowRaceHit(RacerProgress owner, RacerProgress victim, PowerUpType type)
         {
-            if (_ui) _ui.HitToast(owner.Car.IsPlayer ? "You hit " + victim.RacerName : owner.RacerName + " hit you", type);
+            if (!_ui) return;
+            string power = PowerUpUser.DisplayName(type);
+            _ui.HitToast(owner.Car.IsPlayer ? power + " hit " + victim.RacerName : owner.RacerName + " hit you with " + power, type);
         }
         CameraFollow _camera;
         Light _sun;

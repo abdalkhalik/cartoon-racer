@@ -26,7 +26,9 @@ namespace CartoonRacer
         }
 
         public void Hit(PowerUpUser victim, float warning) =>
-            Log("hit", $"{victim.Progress.GridSlot} warn={warning:F3}");
+            Log("hit", Type == PowerUpType.Tornado
+                ? $"{victim.Progress.GridSlot} contact=immediate"
+                : $"{victim.Progress.GridSlot} warn={warning:F3}");
 
         public void Miss(string reason)
         {

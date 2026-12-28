@@ -14,8 +14,9 @@ namespace CartoonRacer
         {
             Application.runInBackground = true;
             QualitySettings.vSyncCount = 0;
-            Application.targetFrameRate = -1;
-            Time.captureDeltaTime = 0.02f;
+            bool measure = HasFlag("-pcFps");
+            Application.targetFrameRate = measure ? 60 : -1;
+            Time.captureDeltaTime = measure ? 0 : .02f;
             var levels = ResolveLevels(_levelsArg);
             int seed = 12345;
             if (TryGetArg("-auditSeed", out var seedText) && !int.TryParse(seedText, out seed))
@@ -84,6 +85,14 @@ namespace CartoonRacer
                     director.GoToMenu();
                     yield break;
                 }
+                if (measure)
+                {
+                    yield return SampleRaceFrames(level);
+                    director.GoToMenu();
+                    yield return null;
+                    yield return null;
+                    continue;
+                }
                 int resets = 0, flips = 0;
                 var inverted = new bool[rm.Racers.Count];
                 float longest = 0;
@@ -143,6 +152,94 @@ namespace CartoonRacer
                 yield return null;
             }
             Debug.Log("AUDIT complete");
+        }
+
+        IEnumerator SampleRaceFrames(int level)
+        {
+            // A background window can be occluded. Drive the actual camera and HUD
+            // into a 1080p target, counting render callbacks against wall time.
+            if (Time.captureDeltaTime != 0 || SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                throw new InvalidOperationException("FPS test requires graphics and a real-time clock");
+            var cam = Camera.main;
+            if (!cam) throw new InvalidOperationException("Missing race camera");
+            var original = cam.targetTexture;
+            var target = RenderTexture.GetTemporary(1920, 1080, 24, RenderTextureFormat.ARGB32,
+                RenderTextureReadWrite.Default, Mathf.Max(1, GraphicsQuality.Asset.msaaSampleCount));
+            var overlay = new List<Canvas>();
+            foreach (var canvas in FindObjectsByType<Canvas>(FindObjectsSortMode.None))
+            {
+                if (!canvas.isRootCanvas || canvas.renderMode != RenderMode.ScreenSpaceOverlay) continue;
+                overlay.Add(canvas);
+                canvas.renderMode = RenderMode.ScreenSpaceCamera;
+                canvas.worldCamera = cam;
+                canvas.planeDistance = cam.nearClipPlane + .1f;
+            }
+            cam.targetTexture = target;
+            var samples = new List<float>(512);
+            int renders = 0;
+            void EndCamera(UnityEngine.Rendering.ScriptableRenderContext context, Camera camera)
+            {
+                if (camera == cam) ++renders;
+            }
+            UnityEngine.Rendering.RenderPipelineManager.endCameraRendering += EndCamera;
+            try
+            {
+                double start = 0, last = 0, warmup = Time.realtimeSinceStartupAsDouble;
+                int previous = renders;
+                do
+                {
+                    yield return null;
+                    // In batch mode there may be no automatic render at all.
+                    if (renders == previous)
+                    {
+                        Canvas.ForceUpdateCanvases();
+                        cam.Render();
+                    }
+                    if (renders != previous + 1) throw new InvalidOperationException($"Unexpected camera render count {renders-previous}");
+                    previous = renders;
+                    double now = Time.realtimeSinceStartupAsDouble;
+                    if (start == 0)
+                    {
+                        if (now - warmup >= 3)
+                        {
+                            SaveSampleFrame(target, level);
+                            start = last = Time.realtimeSinceStartupAsDouble;
+                        }
+                        continue;
+                    }
+                    samples.Add((float)((now - last) * 1000));
+                    last = now;
+                } while (start == 0 || last - start < 6);
+                samples.Sort();
+                int n = samples.Count;
+                float p95 = samples[Mathf.CeilToInt(.95f * n) - 1];
+                float p99 = samples[Mathf.CeilToInt(.99f * n) - 1];
+                Debug.Log($"FPS {level} frames={n} seconds={last - start:F3} average={n / (last - start):F2} p95ms={p95:F2} p99ms={p99:F2} worstms={samples[n-1]:F2} " +
+                    $"resolution={cam.pixelWidth}x{cam.pixelHeight} scale={GraphicsQuality.Asset.renderScale:F2} quality={GraphicsQuality.Applied} pipeline={GraphicsQuality.Asset.name} cap={Application.targetFrameRate}");
+            }
+            finally
+            {
+                UnityEngine.Rendering.RenderPipelineManager.endCameraRendering -= EndCamera;
+                cam.targetTexture = original;
+                foreach (var canvas in overlay)
+                    if (canvas) { canvas.renderMode = RenderMode.ScreenSpaceOverlay; canvas.worldCamera = null; }
+                RenderTexture.ReleaseTemporary(target);
+            }
+        }
+
+        void SaveSampleFrame(RenderTexture target, int level)
+        {
+            var previous = RenderTexture.active;
+            var copy = RenderTexture.GetTemporary(640, 360, 0, RenderTextureFormat.ARGB32);
+            Graphics.Blit(target, copy);
+            RenderTexture.active = copy;
+            var texture = new Texture2D(640, 360, TextureFormat.RGB24, false);
+            texture.ReadPixels(new Rect(0, 0, 640, 360), 0, 0);
+            texture.Apply();
+            RenderTexture.active = previous;
+            RenderTexture.ReleaseTemporary(copy);
+            System.IO.File.WriteAllBytes(System.IO.Path.Combine(_outDir, $"sample-{level}.jpg"), texture.EncodeToJPG(90));
+            Destroy(texture);
         }
 
         IEnumerator CaptureProof(string name)
@@ -289,6 +386,21 @@ namespace CartoonRacer
                 }
             yield return new WaitForSeconds(0.28f);
             Check(!road.transform.Find("FoamWall"), "Paint opens foam");
+            Place(player, 35);
+            Place(rival, 50);
+            yield return new WaitForSeconds(3);
+            var tornado = new RaceAttack(rival, PowerUpType.Tornado);
+            player.TwisterApproaching();
+            yield return new WaitForSeconds(.92f);
+            Check(!player.Car.Body.isKinematic && player.Incoming == PowerUpType.None && !tornado.Marked(player), "Near miss never lifts");
+            player.Car.ShieldTimer = 3;
+            Check(!player.TouchTornado(tornado, Vector3.right) && !player.Car.ShieldActive && !player.Car.Body.isKinematic, "Shield blocks tornado");
+            Check(!player.TouchTornado(tornado, Vector3.right), "Same tornado cannot hit after shield");
+            var direct = new RaceAttack(rival, PowerUpType.Tornado);
+            Check(!rival.TouchTornado(direct, Vector3.right), "Tornado owner safe");
+            Check(player.TouchTornado(direct, Vector3.right) && player.Car.Body.isKinematic && player.Protected, "Tornado lifts on contact");
+            yield return new WaitForSeconds(1.5f);
+            Check(!player.Car.Body.isKinematic && player.Car.Body.detectCollisions, "Tornado releases car");
             Debug.Log($"PROOF COMPLETE failures={failures}");
         }
 

@@ -158,6 +158,32 @@ namespace CartoonRacer
             _car.ApplySlow(1.6f, 0.5f);
         }
 
+        // The approach cue is advisory only. Never reserve a hit on a prediction.
+        float _twisterNearUntil;
+        internal PowerUpType Incoming => _pending != null ? _pending.Type :
+            Time.time < _twisterNearUntil ? PowerUpType.Tornado : PowerUpType.None;
+        internal PowerUpType LastImpact { get; private set; }
+        internal float ImpactStart { get; private set; }
+
+        internal void TwisterApproaching()
+        {
+            if (!_car.IsPlayer || Busy || _car.IsGhost || _car.IsInManoeuvre) return;
+            if (Time.time >= _twisterNearUntil) AudioManager.Play(SfxId.CountdownBeep, transform.position);
+            _twisterNearUntil = Time.time + .15f;
+        }
+
+        internal bool TouchTornado(RaceAttack shot, Vector3 delta)
+        {
+            if (shot.Owner == this || shot.Cancelled || !shot.Owner || !OnRoad || _progress.Finished ||
+                _car.Body.isKinematic || Busy || _car.IsGhost || _car.IsInManoeuvre || !shot.Mark(this)) return false;
+            _twisterNearUntil = 0;
+            if (_car.ConsumeShield()) { shot.Miss("shield"); return false; }
+            // Resolve in the physics step that detected overlap. The moving field
+            // can travel 32 metres during the normal targeted warning delay.
+            LandHit(shot, 1, delta, 0);
+            return true;
+        }
+
         internal bool Warn(RaceAttack shot, float strength = 1, Vector3 incoming = default)
         {
             if (shot.Owner == this || !OnRoad || _progress.Finished) return false;
@@ -192,8 +218,15 @@ namespace CartoonRacer
             if (!OnRoad || !shot.Owner || _progress.Finished || shot.Cancelled) { shot.Miss("cancelled"); yield break; }
             if (dodged || _car.IsGhost || _car.IsInManoeuvre) { shot.Miss("evaded"); yield break; }
             if (_car.ConsumeShield()) { shot.Miss("shield"); yield break; }
+            LandHit(shot, strength, incoming, Time.time - start);
+        }
+
+        void LandHit(RaceAttack shot, float strength, Vector3 incoming, float warning)
+        {
             _safeUntil = Time.time + 2.5f;
-            shot.Hit(this, Time.time - start);
+            LastImpact = shot.Type;
+            ImpactStart = Time.time;
+            shot.Hit(this, warning);
             ApplyRaceHit(shot, strength, incoming);
             if (_car.IsPlayer || shot.Owner.Car.IsPlayer)
             {

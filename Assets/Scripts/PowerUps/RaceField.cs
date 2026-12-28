@@ -10,6 +10,7 @@ namespace CartoonRacer
         RaceAttack _shot;
         WaypointTrack _road;
         int _index;
+        const float VortexRadius = 2.65f; // funnel at chassis height plus half a car
         float _age, _life, _length, _left, _right, _travel;
         Vector3 _launch, _landing;
         Transform _spin;
@@ -76,6 +77,8 @@ namespace CartoonRacer
         public static void Moving(GameObject go, RaceAttack shot, CarController target, Transform spin)
         {
             var f = Create(shot, shot.Type == PowerUpType.Rocket ? 8 : 7, go);
+            if (shot.Type == PowerUpType.Tornado)
+                Ring(go.transform, VortexRadius, new Color(.3f, .88f, 1f));
             f._target = target;
             f._spin = spin;
             f._index = f._road.Wrap(f._index + 1);
@@ -276,6 +279,9 @@ namespace CartoonRacer
             return x >= _left && x <= _right;
         }
 
+        internal static float TornadoRadius(float height) =>
+            Mathf.Lerp(VortexRadius, 5.7f, Mathf.InverseLerp(2, 15, height));
+
         void Fly(float dt)
         {
             bool rocket = Type == PowerUpType.Rocket;
@@ -314,6 +320,7 @@ namespace CartoonRacer
         {
             if (_spent) return;
             if (!Owner || !Owner.OnRoad) { End(); return; }
+            Vector3 previous = transform.position;
             _age += Time.fixedDeltaTime;
             if (_flash)
             {
@@ -387,8 +394,23 @@ namespace CartoonRacer
                         if (dist <= 20) user.Warn(_shot, Mathf.Lerp(1, 0.7f, (dist - 14) / 6), delta);
                         break;
                     case PowerUpType.Tornado:
-                        if (delta.y >= -2 && delta.y <= 15 && Vector3.ProjectOnPlane(delta, Vector3.up).sqrMagnitude < 16)
-                            user.Warn(_shot, incoming: delta);
+                        // Include the wider upper cone for aircraft and high jumps.
+                        if (delta.y < -1.5f || delta.y > 16) break;
+                        float radius = TornadoRadius(delta.y);
+                        Vector3 offsetXZ = Vector3.ProjectOnPlane(delta, Vector3.up);
+                        if (offsetXZ.sqrMagnitude <= radius * radius)
+                        {
+                            if (user.TouchTornado(_shot, delta) && AutoShot.RaceAudit)
+                                Debug.Log($"CONTACT tornado distance={offsetXZ.magnitude:F3} radius={radius:F3} lifting={r.Car.Body.isKinematic}");
+                        }
+                        else if (r.Car.IsPlayer)
+                        {
+                            Vector3 closing = Vector3.ProjectOnPlane((transform.position - previous) /
+                                Time.fixedDeltaTime - r.Car.Body.linearVelocity, Vector3.up);
+                            float eta = Vector3.Dot(offsetXZ, closing) / Mathf.Max(.01f, closing.sqrMagnitude);
+                            if (eta > 0 && eta <= .85f && (offsetXZ - closing * eta).sqrMagnitude < (radius + .8f) * (radius + .8f))
+                                user.TwisterApproaching();
+                        }
                         if (_shot.Count >= 3) { End(); return; }
                         break;
                     case PowerUpType.Banana:

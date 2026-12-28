@@ -380,7 +380,7 @@ namespace CartoonRacer
                 case PowerUpType.Giant: return "GIANT";
                 case PowerUpType.Teleport: return "WARP";
                 case PowerUpType.Mine: return "MINE";
-                case PowerUpType.Tornado: return "TWISTER";
+                case PowerUpType.Tornado: return "TORNADO";
                 case PowerUpType.Ghost: return "GHOST";
                 case PowerUpType.Bullets: return "BULLETS";
                 case PowerUpType.GuidedMissile: return "MISSILE";

@@ -19,7 +19,7 @@ Course indices are zero-based. Use `0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,
 - Require `AUDIT complete` and one `AUDIT result` per course. Every racer must finish before the 420 second limit. The harness suppresses the normal straggler timeout.
 - Count each `AUDIT shot` once per log and ID. A shot succeeds with at least one matching `AUDIT hit` on another racer. Exclude Teleport because a follow-through is beneficial. Do not treat `AUDIT use` as an additional shot.
 - The first `AUDIT blocked` reason can coexist with a successful hit on another racer. Only summarize reasons for shots with no hits. A shot can also expire as a race ends.
-- Compare the owner and victim grid slots on every hit. Any self-hit fails. Check for warnings shorter than 0.8 seconds and attack success below 55%. Report sample sizes.
+- Compare the owner and victim grid slots on every hit. Any self-hit fails. Check for targeted warnings shorter than 0.8 seconds and attack success below 55%. Tornado proximity warnings are predictions. A tornado applies only on physical overlap and records `contact=immediate`. Each such hit needs a matching `CONTACT tornado` line with distance inside the radius and `lifting=True`. Report sample sizes.
 - Review any race with more than two resets or more than five continuous seconds below 7.2 km/h. Resets include monster catches, stalls and out-of-bounds recovery. The sample preceding each reset includes speed, heading and lateral offset.
 
 ## Reproduce the 62-race handling check
@@ -36,6 +36,26 @@ Run each comma-separated group in its own process using the command above. Add `
 
 Check for 310 individual `AUDIT racer` finishes. Each `AUDIT handling` line counts car inversions and tank wall turns. A turn succeeds when the tank comes within seven degrees of the inward heading. Review any timeouts at 2.35 seconds. Check the motorcycle levels 2, 9, 20 and 21 and the tank levels 24–26 separately for resets.
 
+## Windows Medium graphics
+
+Use two passes so the simulated race clock never supplies an FPS reading. Each pass uses the PC render pipeline, Medium graphics and five drivers. Keep the graphics device enabled even in batch mode.
+
+```powershell
+$player = Join-Path $PWD 'Builds\Windows-PowerClarity\CartoonRacer.exe'
+foreach ($mode in @('-pcFps', '-pcAudit')) {
+    $out = Join-Path $PWD "Builds\Check$mode"
+    Start-Process -FilePath $player -WindowStyle Hidden -Wait -ArgumentList @(
+        '-batchmode','-job-worker-count','2','-noaudio','-logFile',"$out.log",
+        '-autoshot',$out,'-powerAudit',$mode,'-autoshotTier','medium',
+        '-screen-width','1920','-screen-height','1080','-screen-fullscreen','0',
+        '-autoshotLevels','0,1,2,3,4,5,6')
+}
+```
+
+Repeat for the remaining indices with new output paths. The `-pcFps` pass measures six real seconds near the start of each race after at least three seconds of warm-up. It checks that the main camera renders once per measured frame to a 1920 × 1080 target with the HUD and writes a 640 × 360 preview before measurement. Inspect `FPS` lines for the preset, resolution, render scale, mean FPS and frame times in milliseconds. The target is 60 FPS. Offscreen rendering omits Windows presentation and does not measure the entire race. Background scheduling and other applications affect the results.
+
+The `-pcAudit` pass runs each race to completion using a fixed simulation clock. Check the finish, reset, contact and handling logs described above. Do not use the duration of that process to estimate FPS.
+
 ## Controlled checks
 
 Run the command again with `-autoshotLevels 0` and a different log for each extra flag. Keep `-powerAudit` enabled.
@@ -46,7 +66,7 @@ Run the command again with `-autoshotLevels 0` and a different log for each extr
 | `-powerTrials -playerTrials` | Use the player steering assist of 0.7 instead of AI assist. |
 | `-powerTrials -noAssistTrials` | Use the player steering with assist at zero. |
 | `-powerTrials -classicTrials` | Run with classic handling. The overrides do not write saved settings. |
-| `-powerProof` | 17 individual `PROOF PASS` lines and `PROOF COMPLETE failures=0`. Covers defenses, queue transfer, draft, gates, traps and paint. |
+| `-powerProof` | 23 individual `PROOF PASS` lines and `PROOF COMPLETE failures=0`. Covers defenses, queue transfer, draft, gates, traps, paint, tornado near misses, shields, contact timing and release. |
 
 The impact test logs minimum speed in km/h, signed peak slip in degrees, peak yaw rate in degrees per second and final slip. Slip measures the angle between travel and the car’s nose. Look for `TRIAL FAIL` and check the 11 direct times separately. OilMirror reverses the impact side. OilCounter steers against the slide from 0.08 to 0.48 seconds. IcePatch simulates 1.7 seconds of contact with the residual ice sheet. BananaSlow starts at half speed. The variations have different inputs and do not share the direct time target. The tornado uses guided travel and records zero speed while carried.
 
