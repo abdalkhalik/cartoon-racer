@@ -636,7 +636,13 @@ namespace CartoonRacer
                 if (Visual.Root)
                 {
                     if (ShakenUntil > Time.time) Visual.Root.localRotation *= Quaternion.Euler(0, 0, 14 * Mathf.Sin(38 * Time.time));
-                    if (SquashedUntil > Time.time) Visual.Root.localScale = Vector3.Scale(Visual.BaseScale, new Vector3(1.2f, 0.38f, 1.2f));
+                    if (SquashedUntil > Time.time)
+                    {
+                        float left = SquashedUntil - Time.time;
+                        float compression = Mathf.SmoothStep(0,1,(1.2f-left)/.14f) * Mathf.SmoothStep(0,1,left/.39f);
+                        Visual.Root.localScale = Vector3.Scale(Visual.BaseScale, new Vector3(
+                            1 + .15f * compression, 1 - .58f * compression, 1 + .16f * compression));
+                    }
                 }
                 Visual.UpdateDriver(in _riderState, dt);
             }

@@ -1485,6 +1485,8 @@ namespace CartoonRacer
         }
 
         /// <summary>True while the ghost power makes the body see-through.</summary>
+        Renderer[] _ghostDriver;
+        Material[][] _driverPaint;
         public bool IsGhosted { get { return _isGhosted; } }
 
         /// <summary>Ghost power: body goes see-through, restored to the solid paint after.</summary>
@@ -1498,6 +1500,18 @@ namespace CartoonRacer
             if (on)
             {
                 var mat = MatFactory.GhostBody(bodyColor);
+                if (Driver && _ghostDriver == null)
+                {
+                    _ghostDriver = Driver.GetComponentsInChildren<Renderer>(true);
+                    _driverPaint = new Material[_ghostDriver.Length][];
+                    for (int i=0; i<_ghostDriver.Length; i++)
+                    {
+                        _driverPaint[i] = _ghostDriver[i].sharedMaterials;
+                        var ghost = new Material[_driverPaint[i].Length];
+                        for (int j=0; j<ghost.Length; j++) ghost[j]=mat;
+                        _ghostDriver[i].sharedMaterials=ghost;
+                    }
+                }
                 for (int i = 0; i < BodyRenderers.Length; i++)
                     if (BodyRenderers[i] != null) BodyRenderers[i].sharedMaterial = mat;
                 if (CraftedBody && CraftedGlassRenderers != null)
@@ -1508,6 +1522,13 @@ namespace CartoonRacer
             }
             else
             {
+                if (_ghostDriver != null)
+                {
+                    for (int i=0; i<_ghostDriver.Length; i++)
+                        if (_ghostDriver[i]) _ghostDriver[i].sharedMaterials = _driverPaint[i];
+                    _ghostDriver = null;
+                    _driverPaint = null;
+                }
                 SetBodyColor(bodyColor);
                 if (CraftedBody && CraftedGlassRenderers != null && CraftedGlassRenderers.Length > 0)
                 {

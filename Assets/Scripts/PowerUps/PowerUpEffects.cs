@@ -39,17 +39,19 @@ namespace CartoonRacer
             var trail = FX.Flames(go.transform, new Vector3(0f, 0f, flameZ), new Color(1f, 0.6f, 0.2f));
             trail.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
             trail.Play();
+            ImpactFX.Tracer(go.transform,new Color(1,.45f,.08f),.28f,3.7f);
 
+            ParticleSystem smoke = null;
             if (LookSettings.Current != LookTier.Classic)
             {
-                var smoke = PowerUpVFX.CreateRocketSmoke(go.transform, new Vector3(0f, 0f, -0.92f));
+                smoke = PowerUpVFX.CreateRocketSmoke(go.transform, new Vector3(0f, 0f, -0.92f));
                 smoke.Play();
             }
 
             if (race != null)
             {
                 col.enabled = false;
-                RaceField.Moving(go, race, target, spinVisual);
+                RaceField.Moving(go, race, target, spinVisual, smoke);
                 return;
             }
             var rocket = go.AddComponent<RocketProjectile>();
@@ -403,6 +405,7 @@ namespace CartoonRacer
                 PowerUpVFX.TeleportPortal(startPos + Vector3.up * 0.45f, startFwd, false);
                 car.Teleport(pos, rot);
                 PowerUpVFX.TeleportPortal(pos + Vector3.up * 0.25f, rot * Vector3.forward, true);
+                ImpactFX.Warp(car);
             }
         }
     }
@@ -517,7 +520,11 @@ namespace CartoonRacer
                 float dist = Vector3.Distance(car.transform.position, transform.position);
                 if (dist > 6.5f) continue;
                 if (car.IsGhost || car.IsInManoeuvre) continue;
-                if (car.ConsumeShield()) continue;
+                if (car.ConsumeShield())
+                {
+                    ImpactFX.Deflect(car,car.transform.position-transform.position);
+                    continue;
+                }
                 Vector3 dir = (car.transform.position - transform.position).normalized;
                 car.ApplyKnock(dir + Vector3.up * 0.6f, car == victim ? 11f : 7f);
                 car.BreakTraction(dir, car == victim ? 4.1f : 2f, 1.8f, .2f);

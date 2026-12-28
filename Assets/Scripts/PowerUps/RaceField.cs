@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -14,8 +15,13 @@ namespace CartoonRacer
         float _age, _life, _length, _left, _right, _travel;
         Vector3 _launch, _landing;
         Transform _spin;
-        CarController _target;
+        ParticleSystem _smoke;
+        CarController _target, _carried;
+        const float ChargeSeconds = .35f;
+        float _front, _lastFront;
+        bool _released;
         bool _spent, _wallContact;
+        HashSet<CarController> _passed;
         BoxCollider _foam;
         readonly Dictionary<CarController, Collider[]> _hulls = new Dictionary<CarController, Collider[]>();
         PowerUpType Type => _shot.Type;
@@ -46,6 +52,12 @@ namespace CartoonRacer
         void End()
         {
             _spent = true;
+            if (_smoke)
+            {
+                _smoke.Stop(true, ParticleSystemStopBehavior.StopEmitting);
+                _smoke.transform.SetParent(_road.transform, true);
+                Destroy(_smoke.gameObject, 1);
+            }
             Destroy(gameObject);
         }
 
@@ -74,13 +86,14 @@ namespace CartoonRacer
             return road.Wrap(index);
         }
 
-        public static void Moving(GameObject go, RaceAttack shot, CarController target, Transform spin)
+        public static void Moving(GameObject go, RaceAttack shot, CarController target, Transform spin, ParticleSystem smoke = null)
         {
             var f = Create(shot, shot.Type == PowerUpType.Rocket ? 8 : 7, go);
             if (shot.Type == PowerUpType.Tornado)
                 Ring(go.transform, VortexRadius, new Color(.3f, .88f, 1f));
             f._target = target;
             f._spin = spin;
+            f._smoke = smoke;
             f._index = f._road.Wrap(f._index + 1);
         }
 
@@ -111,10 +124,44 @@ namespace CartoonRacer
 
         public static void Wave(RaceAttack shot)
         {
-            var f = Create(shot, 0.85f);
+            var f = Create(shot, ChargeSeconds + PowerUpVFX.WaveSeconds + .05f);
             f.transform.position = shot.Owner.transform.position;
             f._spin = Ring(f.transform, 2, new Color(.18f, .76f, 1f));
             AudioManager.Play(SfxId.Shockwave, f.transform.position);
+        }
+
+        // A barrier has a solid collider. Use the actual hull contact, including
+        // grazing hits and shield blocks, instead of a timer based on road distance.
+        void OnCollisionEnter(Collision collision)
+        {
+            if (!_foam || _spent || !collision.rigidbody || !Owner || !Owner.OnRoad) return;
+            var user = collision.rigidbody.GetComponent<PowerUpUser>();
+            if (!user || user == Owner || collision.contactCount == 0) return;
+            var point = collision.GetContact(0).point;
+            bool shield = user.Car.ShieldActive;
+            if (!user.TouchSurface(_shot, user.transform.position - point))
+            {
+                if (shield && !user.Car.ShieldActive) _passed.Add(user.Car);
+                return;
+            }
+            _wallContact = true;
+            if (transform.childCount == 0) return;
+            float x = transform.InverseTransformPoint(point).x / _foam.size.x + .5f;
+            int j = Mathf.Clamp((int)(x * transform.childCount), 0, transform.childCount-1);
+            StartCoroutine(Compress(transform.GetChild(j)));
+            ImpactFX.Sparks(point, -transform.forward);
+        }
+
+        static IEnumerator Compress(Transform panel)
+        {
+            for (float t = 0; t < .6f && panel; t += Time.deltaTime)
+            {
+                float c = Mathf.SmoothStep(0,1,t/.1f) * Mathf.SmoothStep(0,1,(.6f-t)/.5f);
+                panel.localScale = new Vector3(1,1-.04f*c,1-.65f*c);
+                panel.localPosition = new Vector3(0,.08f*c,.36f*c);
+                yield return null;
+            }
+            if (panel) { panel.localScale = Vector3.one; panel.localPosition = Vector3.zero; }
         }
 
         void ClearRadius()
@@ -167,11 +214,12 @@ namespace CartoonRacer
                     box.size = new Vector3(road.Width, 4, 1.6f);
                     box.center = Vector3.up * 2;
                     f._foam = box;
+                    f._passed = new HashSet<CarController>();
                     foreach (var racer in PowerUpUser.ActiveRacers())
                     {
                         if (!racer || !racer.Car) continue;
                         f._hulls[racer.Car] = racer.Car.GetComponentsInChildren<Collider>();
-                        f.FoamPass(racer.Car, racer == source || racer.Car.IsGhost || racer.Car.ShieldActive);
+                        f.FoamPass(racer.Car, racer == source || racer.Car.IsGhost);
                     }
                     PowerSurfaces.ImpactBarrier(f.transform, road.Width);
                     break;
@@ -338,6 +386,24 @@ namespace CartoonRacer
         {
             if (_spent) return;
             if (!Owner || !Owner.OnRoad) { End(); return; }
+            // Keep the visible funnel and its collision centre together during
+            // capture. Resume along the course from the release point.
+            if (_carried)
+            {
+                if (_carried.Body.isKinematic)
+                {
+                    var p = _carried.transform.position;
+                    _index = _road.NearestIndex(p, _index);
+                    p.y = _road.Point(_index).y + .1f;
+                    transform.position = Vector3.Lerp(transform.position, p, .48f);
+                    _spin.Rotate(Vector3.up, 620 * Time.fixedDeltaTime);
+                    _age += Time.fixedDeltaTime;
+                    return;
+                }
+                _carried = null;
+                _travel = 0;
+                if (_shot.Count >= 3) { End(); return; }
+            }
             Vector3 previous = transform.position;
             _age += Time.fixedDeltaTime;
             if (_flash)
@@ -356,7 +422,19 @@ namespace CartoonRacer
                 case PowerUpType.Tornado: Fly(Time.fixedDeltaTime); break;
                 case PowerUpType.Mine:
                     _spin.gameObject.SetActive(_age >= 1 && Mathf.Repeat(_age, 0.43f) < 0.31f);
-                    if (_age < 1) return;
+                    // Give an approaching player the cue even while the mine arms.
+                    if (_age < 1)
+                    {
+                        var player = RaceManager.Instance.PlayerProgress;
+                        if (player && player != Owner.Progress)
+                        {
+                            var toMine = transform.position - player.transform.position;
+                            if (toMine.sqrMagnitude < 32*32 && Vector3.Dot(toMine, player.Car.Body.linearVelocity)>0
+                                && Mathf.Abs(Vector3.Dot(toMine, player.transform.right)) < 5)
+                                player.GetComponent<PowerUpUser>().Approach(Type);
+                        }
+                        return;
+                    }
                     break;
                 case PowerUpType.Banana:
                     float t = Mathf.Clamp01(_age / 0.45f);
@@ -365,14 +443,21 @@ namespace CartoonRacer
                     if (t < 1 && _launch != _landing) return;
                     break;
                 case PowerUpType.Shockwave:
-                    transform.position = Owner.transform.position;
-                    _spin.localScale = Vector3.one * Mathf.Lerp(1, 10, _age / 0.35f);
-                    if (_age >= 0.35f)
+                    if (!_released)
                     {
-                        PowerUpEffects.Shockwave(Owner.Car, 20, 0, true);
-                        ClearRadius();
-                        End();
+                        transform.position = Owner.transform.position;
+                        _spin.localScale = Vector3.one * Mathf.Lerp(1, .5f, _age / ChargeSeconds);
+                        if (_age >= ChargeSeconds)
+                        {
+                            _released = true;
+                            _spin.gameObject.SetActive(false);
+                            PowerUpEffects.Shockwave(Owner.Car, 20, 0, true);
+                            ClearRadius();
+                        }
                     }
+                    _lastFront = _front;
+                    if (_released) _front = PowerUpVFX.WaveRadius(
+                        (_age - ChargeSeconds) / PowerUpVFX.WaveSeconds, 20);
                     break;
             }
             foreach (var r in PowerUpUser.ActiveRacers())
@@ -388,24 +473,29 @@ namespace CartoonRacer
                 }
                 if (Type == PowerUpType.FoamWall)
                 {
-                    FoamPass(r.Car, user.Protected || r.Car.IsGhost || r.Car.IsInManoeuvre || r.Car.ShieldActive);
-                    float ahead = Vector3.Dot(-delta, transform.forward);
-                    if (ahead >= -1 && ahead <= 3.5f && _shot.Marked(user)) _wallContact = true;
-                    if (ahead >= -1 && ahead <= Mathf.Max(6, r.Car.ForwardSpeed * 0.9f)
-                        && Mathf.Abs(Vector3.Dot(delta, transform.right)) <= _road.Width / 2) user.Warn(_shot, incoming: delta);
-                    continue;
+                    // Shielded tanks contact the wall once to consume the shield,
+                    // then pass through for the rest of this wall's lifetime.
+                    FoamPass(r.Car, user.Protected || r.Car.IsGhost || r.Car.IsInManoeuvre ||
+                        _passed.Contains(r.Car));
                 }
                 if (_shot.Marked(user)) continue;
+                if (r.Car.IsPlayer && dist < 42 && Type != PowerUpType.Teleport && Type != PowerUpType.Shockwave
+                    && Type != PowerUpType.Tornado && Vector3.Dot(delta, r.Car.Body.linearVelocity -
+                        (transform.position - previous) / Time.fixedDeltaTime) < 0
+                    && Mathf.Abs(Vector3.Dot(delta, r.transform.right)) < (Type == PowerUpType.FoamWall ? _road.Width / 2 : 5))
+                    user.Approach(Type);
                 switch (Type)
                 {
                     case PowerUpType.Teleport:
                         if (dist < 3.5f && _shot.Mark(user)) PowerUpEffects.Teleport(r.Car, r);
                         break;
                     case PowerUpType.Thundercloud:
-                        if (dist < 12.5f) user.Warn(_shot, incoming: delta);
+                        if (dist < 12.5f) user.TouchSurface(_shot, delta);
                         break;
                     case PowerUpType.Shockwave:
-                        if (dist <= 20) user.Warn(_shot, Mathf.Lerp(1, 0.7f, (dist - 14) / 6), delta);
+                        if (dist <= 20 && !_released) user.Approach(Type);
+                        if (_released && dist <= _front && dist >= _lastFront - 1.2f)
+                            user.TouchSurface(_shot, delta, Mathf.Lerp(1, .7f, (dist - 14) / 6));
                         break;
                     case PowerUpType.Tornado:
                         // Include the wider upper cone for aircraft and high jumps.
@@ -414,8 +504,12 @@ namespace CartoonRacer
                         Vector3 offsetXZ = Vector3.ProjectOnPlane(delta, Vector3.up);
                         if (offsetXZ.sqrMagnitude <= radius * radius)
                         {
-                            if (user.TouchSurface(_shot, delta) && AutoShot.RaceAudit)
-                                Debug.Log($"CONTACT tornado distance={offsetXZ.magnitude:F3} radius={radius:F3} lifting={r.Car.Body.isKinematic}");
+                            if (user.TouchSurface(_shot, delta))
+                            {
+                                _carried = r.Car;
+                                if (AutoShot.RaceAudit) Debug.Log($"CONTACT tornado distance={offsetXZ.magnitude:F3} radius={radius:F3} lifting={r.Car.Body.isKinematic}");
+                                return;
+                            }
                         }
                         else if (r.Car.IsPlayer)
                         {
@@ -423,28 +517,38 @@ namespace CartoonRacer
                                 Time.fixedDeltaTime - r.Car.Body.linearVelocity, Vector3.up);
                             float eta = Vector3.Dot(offsetXZ, closing) / Mathf.Max(.01f, closing.sqrMagnitude);
                             if (eta > 0 && eta <= .85f && (offsetXZ - closing * eta).sqrMagnitude < (radius + .8f) * (radius + .8f))
-                                user.TwisterApproaching();
+                                user.Approach(Type);
                         }
                         if (_shot.Count >= 3) { End(); return; }
                         break;
                     case PowerUpType.Banana:
-                        if (Vector3.ProjectOnPlane(delta, Vector3.up).sqrMagnitude <= 2.56f && Mathf.Abs(delta.y) < 2 && user.Warn(_shot, incoming: delta))
+                        if (Vector3.ProjectOnPlane(delta, Vector3.up).sqrMagnitude <= 2.56f && Mathf.Abs(delta.y) < 2 && user.TouchSurface(_shot, delta))
                         { End(); return; }
                         break;
                     case PowerUpType.Mine:
                     case PowerUpType.Rocket:
                         bool rocket = Type == PowerUpType.Rocket;
                         if (dist > (rocket ? 2.2f : 4.5f) || r.Car.IsGhost) continue;
-                        user.Warn(_shot, incoming: delta);
-                        foreach (var other in PowerUpUser.ActiveRacers())
-                            if (other && other != r && other != Owner.Progress &&
-                                Vector3.Distance(other.transform.position, transform.position) < (rocket ? 5 : 7))
-                                other.GetComponent<PowerUpUser>().Warn(_shot, rocket ? 0.5f : 1, other.transform.position - transform.position);
-                        FX.Burst(transform.position, new Color(1, 0.42f, 0.08f), 32, 8, 0.55f, 0.85f);
+                        if (r.Car.IsInManoeuvre || user.Busy || r.Car.Body.isKinematic) continue;
+                        bool landed = user.TouchSurface(_shot, delta);
+                        if (!_shot.Marked(user)) continue;
+                        if (landed)
+                        {
+                            foreach (var other in PowerUpUser.ActiveRacers())
+                                if (other && other != r && other != Owner.Progress &&
+                                    Vector3.Distance(other.transform.position, transform.position) < (rocket ? 5 : 7))
+                                    other.GetComponent<PowerUpUser>().TouchSurface(_shot,
+                                        other.transform.position - transform.position, rocket ? .5f : .8f);
+                            Vector3 centre = transform.position + Vector3.up * (rocket ? 0 : .42f);
+                            PowerUpVFX.Explosion(centre, rocket ? 1.52f : 2.08f);
+                            if (!rocket) PowerUpVFX.GiantThud(centre, Vector3.up, new Color(.48f,.35f,.22f), 1.4f);
+                            AudioManager.Play(SfxId.Explosion, centre);
+                        }
                         End();
                         return;
                 }
             }
+            if (Type == PowerUpType.Shockwave && _front >= 20) End();
         }
     }
 }

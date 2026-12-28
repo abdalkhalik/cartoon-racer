@@ -90,7 +90,11 @@ namespace CartoonRacer
                     break;
                 case PowerUpType.Freeze:
                     var target = FindTargetAhead();
-                    if (target) target.GetComponent<PowerUpUser>().Warn(shot);
+                    if (target)
+                    {
+                        var victim = target.GetComponent<PowerUpUser>();
+                        if (victim.Warn(shot)) StartCoroutine(ImpactFX.Charge(_car, victim, shot));
+                    }
                     else shot.Miss("no-target");
                     AudioManager.Play(SfxId.Freeze, transform.position);
                     break;
@@ -129,6 +133,7 @@ namespace CartoonRacer
 
         void LateUpdate()
         {
+            UpdatePowerVisuals();
             var film = _car ? _car.TyreFilm : PowerUpType.None;
             if (film == PowerUpType.None && _trackFilm == PowerUpType.None) return;
             if (!_car || _car.Vehicle != VehicleType.Car) return;
@@ -162,9 +167,9 @@ namespace CartoonRacer
                 if (!track.emitting || _trackFilm != film || (track.transform.position - point).sqrMagnitude > 36)
                 {
                     track.Clear();
-                    track.time = ice ? .5f : .85f;
-                    track.startWidth = ice ? .24f : .39f;
-                    track.endWidth = ice ? .065f : .22f;
+                    track.time = ice ? .94f : .85f;
+                    track.startWidth = ice ? .46f : .39f;
+                    track.endWidth = ice ? .18f : .22f;
                     track.sharedMaterial = MatFactory.SkidMark(Texture2D.whiteTexture);
                     track.startColor = ice ? new Color(.58f,.94f,1,.93f) : new Color(.045f,.025f,.08f,.95f);
                     track.endColor = ice ? new Color(.34f,.83f,1,0) : new Color(.18f,.08f,.21f,0);
@@ -184,18 +189,29 @@ namespace CartoonRacer
             {
                 if (!r || r == _progress || r.Finished || r.Car.IsGhost) continue;
                 var offset = transform.InverseTransformPoint(r.transform.position);
+                var other = r.GetComponent<PowerUpUser>();
+                if (_car.GiantTimer > 0 && _giant != null && !_giant.Marked(other)
+                    && offset.z > 0 && offset.z < 15 && Mathf.Abs(offset.x) < 3.5f)
+                    other.Approach(PowerUpType.Giant);
                 float size = _car.GiantTimer > 0 ? 1.35f : 1;
                 if (Mathf.Abs(offset.y) > 2.5f || Mathf.Abs(offset.z) > 4 * size || Mathf.Abs(offset.x) > 2.2f * size) continue;
-                var other = r.GetComponent<PowerUpUser>();
                 if (_car.IsGhost && !_stole && other.HasPower && !IsFull && !r.Car.IsInManoeuvre)
                 {
-                    if (r.Car.ConsumeShield() || !TryPickup(other.Held)) continue;
+                    if (r.Car.ConsumeShield())
+                    {
+                        ImpactFX.Deflect(r.Car, r.transform.position - transform.position);
+                        _stole = true;
+                        continue;
+                    }
+                    if (!TryPickup(other.Held)) continue;
                     _stole = true;
+                    StartCoroutine(ImpactFX.Transfer(r.Car, _car));
                     other.SpendRound();
                     other.OnPowerChanged?.Invoke(other.Held);
                     other.OnChanged?.Invoke(other.Held, other._next);
                 }
-                if (_car.GiantTimer > 0 && _giant != null) other.Warn(_giant);
+                if (_car.GiantTimer > 0 && _giant != null)
+                    other.TouchSurface(_giant, r.transform.position - transform.position);
             }
         }
 
@@ -212,31 +228,43 @@ namespace CartoonRacer
         }
 
         // The approach cue is advisory only. Never reserve a hit on a prediction.
-        float _twisterNearUntil;
+        float _approachUntil;
+        PowerUpType _approaching;
+        internal bool Charging(RaceAttack shot) => _pending == shot;
         internal PowerUpType Incoming => _pending != null ? _pending.Type :
-            Time.time < _twisterNearUntil ? PowerUpType.Tornado : PowerUpType.None;
+            Time.time < _approachUntil ? _approaching : PowerUpType.None;
         internal PowerUpType LastImpact { get; private set; }
         internal float ImpactStart { get; private set; }
 
-        internal void TwisterApproaching()
+        internal void Approach(PowerUpType kind)
         {
             if (!_car.IsPlayer || Busy || _car.IsGhost || _car.IsInManoeuvre) return;
-            if (Time.time >= _twisterNearUntil) AudioManager.Play(SfxId.CountdownBeep, transform.position);
-            _twisterNearUntil = Time.time + .15f;
+            if (Time.time >= _approachUntil) AudioManager.Play(SfxId.CountdownBeep, transform.position);
+            _approachUntil = Time.time + .15f;
+            _approaching = kind;
         }
 
-        internal bool TouchSurface(RaceAttack shot, Vector3 delta)
+        internal bool TouchSurface(RaceAttack shot, Vector3 delta, float strength = 1)
         {
             if (shot.Owner == this || shot.Cancelled || !shot.Owner || !OnRoad || _progress.Finished ||
                 _car.Body.isKinematic || Busy || _car.IsGhost || _car.IsInManoeuvre || !shot.Mark(this)) return false;
-            if (shot.Type == PowerUpType.Tornado) _twisterNearUntil = 0;
-            if (_car.ConsumeShield()) { shot.Miss("shield"); return false; }
+            _approachUntil = 0;
+            if (Block(shot, delta)) return false;
             // Resolve contact now. A delayed hit can land long after leaving the patch.
-            LandHit(shot, 1, delta, 0);
+            LandHit(shot, strength, delta, 0);
             return true;
         }
 
-        internal bool Warn(RaceAttack shot, float strength = 1, Vector3 incoming = default)
+        bool Block(RaceAttack shot, Vector3 delta)
+        {
+            if (!_car.ConsumeShield()) return false;
+            ImpactFX.Deflect(_car, delta);
+            shot.Miss("shield");
+            return true;
+        }
+
+        // Only lock-on attacks have a reserved victim. Travelling hazards use Approach.
+        internal bool Warn(RaceAttack shot)
         {
             if (shot.Owner == this || !OnRoad || _progress.Finished) return false;
             if (Busy || _car.IsGhost || _car.IsInManoeuvre)
@@ -246,11 +274,11 @@ namespace CartoonRacer
             }
             if (!shot.Mark(this)) return false;
             _pending = shot;
-            StartCoroutine(Resolve(shot, strength, incoming));
+            StartCoroutine(Resolve(shot));
             return true;
         }
 
-        IEnumerator Resolve(RaceAttack shot, float strength, Vector3 incoming)
+        IEnumerator Resolve(RaceAttack shot)
         {
             if (!_warning) _warning = RaceField.Ring(transform, 2.6f, new Color(1, 0.03f, 0.02f));
             _warning.gameObject.SetActive(true);
@@ -269,8 +297,9 @@ namespace CartoonRacer
             _pending = null;
             if (!OnRoad || !shot.Owner || _progress.Finished || shot.Cancelled) { shot.Miss("cancelled"); yield break; }
             if (dodged || _car.IsGhost || _car.IsInManoeuvre) { shot.Miss("evaded"); yield break; }
-            if (_car.ConsumeShield()) { shot.Miss("shield"); yield break; }
-            LandHit(shot, strength, incoming, Time.time - start);
+            Vector3 incoming = transform.position - shot.Owner.transform.position;
+            if (Block(shot, incoming)) yield break;
+            LandHit(shot, 1, incoming, Time.time - start);
         }
 
         void LandHit(RaceAttack shot, float strength, Vector3 incoming, float warning)
@@ -302,19 +331,26 @@ namespace CartoonRacer
                     return;
                 case PowerUpType.Rocket:
                     _car.ApplySlow(2.86f * strength, 1 - 0.65f * strength);
-                    _car.BreakTraction(incoming, 4.1f * strength, 1.8f * strength, .33f * strength, .94f, 3.1f * strength);
+                    _car.BreakTraction(incoming, 4.1f * strength, 1.8f * strength, .33f * strength, .94f, 4.25f * strength);
+                    ImpactFX.Skid(_car, incoming);
                     break;
                 case PowerUpType.Banana:
-                    _car.ApplySlow(3.15f, 0.45f);
-                    _car.BreakTraction(incoming, 4.65f, 2.15f, .2f, .96f);
+                    PowerUpVFX.BananaPop(transform.position + Vector3.up * .3f);
+                    ImpactFX.Skid(_car, incoming);
+                    _car.ApplySlow(3.15f, .45f);
+                    _car.BreakTraction(incoming, 4.95f, 1.65f, .18f, .96f);
                     break;
                 case PowerUpType.Shockwave:
-                    _car.BreakTraction(incoming, 3.3f * strength, 1.8f, .22f * strength, .9f, 4.6f * strength);
+                    _car.BreakTraction(incoming, 2.4f * strength, 1.65f, .18f * strength, .88f, 2.9f * strength);
+                    if (!_car.OwnsDynamics)
+                        _car.Body.AddForce(Vector3.ProjectOnPlane(incoming, Vector3.up).normalized * (5.2f * strength), ForceMode.VelocityChange);
+                    ImpactFX.Skid(_car, incoming);
                     _car.ApplySlow(3.4f, 0.45f);
                     break;
                 case PowerUpType.Mine:
                     _car.ApplySlow(3.65f, 0.5f);
-                    _car.BreakTraction(incoming, 3.7f, 1.65f, .3f, .9f, 3.8f);
+                    _car.BreakTraction(incoming, 3.7f, 1.65f, .3f, .9f, 5.6f * strength);
+                    ImpactFX.Skid(_car, incoming);
                     break;
                 case PowerUpType.Oil:
                     _car.ApplySlow(4.15f, .53f);
@@ -324,15 +360,19 @@ namespace CartoonRacer
                     _car.ApplySlow(3.5f, 0.5f);
                     _car.BreakTraction(incoming, 1.45f, 1.25f, .4f, .55f);
                     _car.SquashedUntil = Time.time + 1.2f;
+                    PowerUpVFX.GiantThud(transform.position, Vector3.up, new Color(.48f,.38f,.25f));
                     break;
                 case PowerUpType.Thundercloud:
                     _car.ApplySlow(3.25f, 0.45f);
                     _car.BreakTraction(incoming, 2.4f, 1.6f, .31f, .78f);
                     _car.ShakenUntil = Time.time + 1.5f;
+                    StartCoroutine(ImpactFX.Discharge(_car, transform.position - incoming + Vector3.up * 5));
                     break;
                 case PowerUpType.Whirlpool:
                     _car.BreakTraction(incoming, 4f, 2.2f, .24f, .93f);
                     _car.ApplySlow(3, 0.4f);
+                    _car.CatchCurrent();
+                    ImpactFX.Spray(_car);
                     break;
                 case PowerUpType.FoamWall:
                     _car.ApplySlow(2.8f, 0.35f);
@@ -352,6 +392,8 @@ namespace CartoonRacer
             var end = road.Point(destination) + Vector3.up * 1.1f;
             var rotation = Quaternion.LookRotation(road.Forward(destination));
             float speed = _car.Body.linearVelocity.magnitude * 0.4f;
+            var drift = Vector3.ProjectOnPlane(_car.Body.linearVelocity, Vector3.up);
+            var orbit = rotation * Vector3.right * Mathf.Clamp(incoming.magnitude, .65f, 1.9f);
             // The vortex carries the car to a safe section of road. Integrate
             // angular momentum separately so the entry angle and speed matter.
             float offset = Vector3.SignedAngle(rotation * Vector3.forward, transform.forward, Vector3.up);
@@ -362,7 +404,10 @@ namespace CartoonRacer
             _car.Body.isKinematic = true;
             for (float t = 0; t < 1 && OnRoad; t += Time.fixedDeltaTime / 1.3f)
             {
-                _car.Body.MovePosition(Vector3.Lerp(start, end, t) + Vector3.up * (20 * t * (1 - t)));
+                float carry = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.23f, 1, t));
+                var sweep = Quaternion.AngleAxis(390 * t, Vector3.up) * orbit;
+                _car.Body.MovePosition(Vector3.Lerp(start, end, carry)
+                    + (sweep + drift * .14f) * Mathf.Sin(t * Mathf.PI) + Vector3.up * (20 * t * (1 - t)));
                 float rate = Mathf.Lerp(1.4f, 12, Mathf.SmoothStep(0, 1, t));
                 yaw -= rate * (rate * offset + 2 * yaw) * Time.fixedDeltaTime;
                 offset += yaw * Time.fixedDeltaTime;
@@ -373,6 +418,7 @@ namespace CartoonRacer
             _car.Body.isKinematic = false;
             _car.Body.detectCollisions = true;
             _car.Teleport(end, rotation);
+            PowerUpVFX.GiantThud(end - Vector3.up, Vector3.up, new Color(.46f,.4f,.32f), .75f);
             // Forced backward travel isn't a stalled engine. Measure the next
             // movement window from the landing, and keep the plane's safe launch speed.
             _progress.StallAnchor = end;

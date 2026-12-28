@@ -4,6 +4,9 @@ namespace CartoonRacer
 {
     public partial class CarController
     {
+        float _currentUntil;
+        internal void CatchCurrent() => _currentUntil = Time.time + 1.05f;
+
         static readonly bool WaterOwnsDynamics = true;
 
         // =================================================================================
@@ -1154,6 +1157,8 @@ namespace CartoonRacer
                 float turnDeg = (TurnSpeed + (IsDrifting ? DriftTurnBonus : 0f)) * (1f - 0.24f * SpeedFactor);
                 float targetYaw = steer * turnDeg * rudderAuth * direction * Mathf.Deg2Rad;
 
+                float swirl = Mathf.SmoothStep(0,1,(_currentUntil - Time.time) / .8f);
+                targetYaw += swirl * 2.45f;
                 if (SpinTimer > 0f)
                     targetYaw += _spinDirection * SpinStrength * Mathf.Clamp01(SpinTimer / 0.8f);
                 if (_wallContactTimer > 0f)
@@ -1175,7 +1180,7 @@ namespace CartoonRacer
                 float bankGate = (inBoatContact || _carContactTimer > 0f)
                     ? 0.25f
                     : (1f - Mathf.Clamp01((Mathf.Abs(LeanDeg) - 30f) / 14f));
-                float targetLeanRad = steer * bankSign * bankTargetDeg * turnAuthority * driftBankBoost
+                float targetLeanRad = Mathf.Clamp(steer + swirl, -1, 1) * bankSign * bankTargetDeg * turnAuthority * driftBankBoost
                                       * bankGate * Mathf.Deg2Rad;
 
                 // Negative torque around +fwd banks RIGHT (LeanDeg > 0).
@@ -1502,6 +1507,7 @@ namespace CartoonRacer
         void ResetWaterState()
         {
             _bowWasDry = false;
+            _currentUntil = 0;
             _bowSlamCooldownTimer = 0f;
             _bowSlamDecelTimer = 0f;
             _bowSlamDecelStrength = 0f;

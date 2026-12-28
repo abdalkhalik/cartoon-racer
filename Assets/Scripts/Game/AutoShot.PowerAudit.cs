@@ -367,13 +367,13 @@ namespace CartoonRacer
                 if (!ok) failures++;
                 Debug.Log($"PROOF {(ok ? "PASS" : "FAIL")} {name}");
             }
-            var attack = new RaceAttack(rival, PowerUpType.Rocket);
+            var attack = new RaceAttack(rival, PowerUpType.Freeze);
             Check(!rival.Warn(attack), "No self-hit");
             Check(player.Warn(attack), "Warning accepted");
             yield return null;
             if (proof) yield return CaptureProof($"warning-{level}.png");
             yield return new WaitForSeconds(0.9f);
-            Check(player.Protected && player.Car.SlowTimer > 0, "Rocket lands");
+            Check(player.Protected && player.Car.SlowTimer > 0, "Freeze lands after warning");
             Check(!player.Warn(new RaceAttack(rival, PowerUpType.Freeze)), "Repeat hit blocked");
             if (proof) yield return CaptureProof($"impact-{level}.png");
             yield return new WaitForSeconds(2.6f);
@@ -460,7 +460,7 @@ namespace CartoonRacer
             Place(rival, 50);
             yield return new WaitForSeconds(3);
             var tornado = new RaceAttack(rival, PowerUpType.Tornado);
-            player.TwisterApproaching();
+            player.Approach(PowerUpType.Tornado);
             yield return new WaitForSeconds(.92f);
             Check(!player.Car.Body.isKinematic && player.Incoming == PowerUpType.None && !tornado.Marked(player), "Near miss never lifts");
             player.Car.ShieldTimer = 3;
@@ -471,6 +471,19 @@ namespace CartoonRacer
             Check(player.TouchSurface(direct, Vector3.right) && player.Car.Body.isKinematic && player.Protected, "Tornado lifts on contact");
             yield return new WaitForSeconds(1.5f);
             Check(!player.Car.Body.isKinematic && player.Car.Body.detectCollisions, "Tornado releases car");
+            yield return new WaitForSeconds(1.2f);
+            var close = new RaceAttack(rival, PowerUpType.Rocket);
+            player.Approach(close.Type);
+            Check(player.Incoming == close.Type && !close.Marked(player), "Approach never reserves the hit");
+            player.Car.ShieldTimer = 3;
+            Check(!player.TouchSurface(close, Vector3.forward) && !player.Car.ShieldActive
+                && player.Incoming == PowerUpType.None, "Rocket absorbed on contact");
+            Check(!player.TouchSurface(close, Vector3.forward), "Shielded rocket cannot hit again");
+            var mine = new RaceAttack(rival, PowerUpType.Mine);
+            Check(player.TouchSurface(mine, Vector3.forward) && player.Car.SlowTimer > 0
+                && player.LastImpact == mine.Type && player.ImpactStart == Time.time, "Mine reacts in contact tick");
+            Check(!player.TouchSurface(new RaceAttack(rival, PowerUpType.Banana),Vector3.right),
+                "Contact cannot bypass recovery");
             Debug.Log($"PROOF COMPLETE failures={failures}");
         }
 

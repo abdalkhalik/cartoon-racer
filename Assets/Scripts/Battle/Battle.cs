@@ -210,6 +210,17 @@ namespace CartoonRacer
         public float Damage = 8f;
         public float Life = 2f;
         public float KnockForce = 2f;
+        public bool IsArrow;
+
+        System.Collections.IEnumerator SettleArrow()
+        {
+            var rest = transform.localRotation;
+            for (float t=0; t<.46f; t+=Time.deltaTime)
+            {
+                transform.localRotation = rest * Quaternion.Euler(8f * Mathf.Sin(65*t) * Mathf.Exp(-9*t),0,0);
+                yield return null;
+            }
+        }
 
         float _age;
 
@@ -223,6 +234,7 @@ namespace CartoonRacer
 
         void OnTriggerEnter(Collider other)
         {
+            if (!enabled) return;
             var rb = other.attachedRigidbody;
             if (rb != null)
             {
@@ -232,8 +244,25 @@ namespace CartoonRacer
                     if (car == Owner) return;
                     if (car.IsGhost || car.IsInManoeuvre) return;
                     var hp = rb.GetComponent<VehicleHealth>();
-                    if (hp != null) hp.TakeDamage(Damage, Owner);
-                    car.ApplyKnock(transform.forward + Vector3.up * 0.15f, KnockForce);
+                    if (car.ConsumeShield()) ImpactFX.Deflect(car,transform.forward);
+                    else
+                    {
+                        if (hp != null) hp.TakeDamage(Damage, Owner);
+                        car.ApplyKnock(transform.forward + Vector3.up * 0.15f, KnockForce);
+                        ImpactFX.Sparks(transform.position, -transform.forward);
+                        if (IsArrow)
+                        {
+                            // Keep the spent shaft at the actual impact for a brief vibration.
+                            enabled = false;
+                            GetComponent<Collider>().enabled = false;
+                            var tracer = GetComponentInChildren<LineRenderer>();
+                            if (tracer) tracer.enabled = false;
+                            transform.SetParent(car.transform, true);
+                            Destroy(gameObject, .48f);
+                            StartCoroutine(SettleArrow());
+                            return;
+                        }
+                    }
                     FX.Burst(transform.position, new Color(1f, 0.8f, 0.3f), 10, 4f, 0.3f, 0.3f);
                     Destroy(gameObject);
                     return;
@@ -273,6 +302,8 @@ namespace CartoonRacer
             col.isTrigger = true;
             var dart = go.AddComponent<DartProjectile>();
             dart.Owner = _car;
+            ImpactFX.Tracer(go.transform,new Color(1,.65f,.14f),.165f,3.4f);
+            PowerUpVFX.BananaPop(go.transform.position);
             dart.Speed = 46f;
             dart.Damage = 8f;
             AudioManager.Play(SfxId.Click, _car.transform.position, 0.8f, 1.4f);
@@ -303,9 +334,11 @@ namespace CartoonRacer
             col.isTrigger = true;
             var dart = go.AddComponent<DartProjectile>();
             dart.Owner = owner;
+            ImpactFX.Tracer(go.transform,new Color(.08f,.94f,.85f),.22f,4.3f);
             dart.Speed = 60f;
             dart.Damage = 25f;
             dart.KnockForce = 5f;
+            dart.IsArrow = true;
             dart.Life = 2.5f;
             AudioManager.Play(SfxId.Drop, owner.transform.position, 0.9f, 1.6f);
         }
@@ -342,7 +375,13 @@ namespace CartoonRacer
                 arm.localRotation = Quaternion.Euler(0f, a * Mathf.Rad2Deg, 0f);
                 var blade = Build.Part("Blade", PrimitiveType.Cube, arm,
                     new Vector3(0f, 0f, 3.1f), new Vector3(0.18f, 0.5f, 1.6f),
-                    MatFactory.Glow(Palette.Chrome, 1.2f));
+                    PowerHardware.Steel);
+                Build.Part("Edge",PrimitiveType.Cube,arm,new Vector3(.105f,0,3.1f),
+                    new Vector3(.055f,.22f,1.62f),PowerHardware.Energy);
+                Build.Part("Hilt",PrimitiveType.Cube,arm,new Vector3(0,0,2.32f),
+                    new Vector3(.57f,.62f,.26f),PowerHardware.Copper);
+                Build.Part("Spine",PrimitiveType.Cube,arm,new Vector3(-.105f,0,3.04f),
+                    new Vector3(.085f,.43f,1.48f),PowerHardware.Graphite);
                 var col = blade.AddComponent<BoxCollider>();
                 col.isTrigger = true;
                 col.size = new Vector3(1.4f, 1.6f, 1.15f);
@@ -394,7 +433,9 @@ namespace CartoonRacer
             if (car == null || car == Owner) return;
             if (car.IsGhost || car.IsInManoeuvre) return;
             var hp = rb.GetComponent<VehicleHealth>();
+            if (car.ConsumeShield()) { ImpactFX.Deflect(car, car.transform.position - transform.position); return; }
             if (hp != null) hp.TakeDamage(12f, Owner, this, 1.0f);
+            ImpactFX.Sparks(transform.position, -transform.right);
             car.ApplyKnock((car.transform.position - Owner.transform.position).normalized, 6f);
         }
     }

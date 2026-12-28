@@ -172,6 +172,17 @@ namespace CartoonRacer
         float _hidden;
         float _phase;
         Transform _magnetTarget;
+        CarController _collector;
+        Vector3 _coinHome;
+        LineRenderer _pull;
+
+        void ReleaseCoin()
+        {
+            if (_pull) _pull.enabled = false;
+            if (_collector || _magnetTarget || _pull) transform.position = _coinHome;
+            _magnetTarget = null;
+            _collector = null;
+        }
 
         void Awake()
         {
@@ -193,17 +204,43 @@ namespace CartoonRacer
             if (_visual != null)
                 _visual.localRotation = Quaternion.Euler(90f, 0f, _phase * 180f);
 
+            if (_pull && _pull.enabled && !_magnetTarget) ReleaseCoin();
             // Magnet power drags nearby coins toward the car holding it.
             if (_magnetTarget != null)
             {
-                transform.position = Vector3.MoveTowards(transform.position, _magnetTarget.position + Vector3.up * 0.8f, 22f * dt);
-                if (Vector3.Distance(transform.position, _magnetTarget.position) < 1.6f) _magnetTarget = null;
+                if (!_collector || _collector.MagnetTimer <= 0 ||
+                    (_collector.transform.position-transform.position).sqrMagnitude > 42*42)
+                {
+                    ReleaseCoin();
+                    return;
+                }
+                Vector3 goal = _magnetTarget.position + Vector3.up * .8f;
+                float speed = 22 + _collector.Body.linearVelocity.magnitude;
+                transform.position = Vector3.MoveTowards(transform.position, goal, speed * dt);
+                for(int j=0;j<9;j++)
+                {
+                    float f=j/8f;
+                    var p=Vector3.Lerp(transform.position,goal,f);
+                    p.y+=Mathf.Sin(f*Mathf.PI)*Mathf.Min(1.8f,(goal-transform.position).magnitude*.22f);
+                    _pull.SetPosition(j,p);
+                }
+                if ((transform.position-goal).sqrMagnitude < .85f)
+                    Collect(_collector.GetComponent<PowerUpUser>());
             }
         }
 
         public void PullTowards(Transform target)
         {
-            if (_hidden <= 0f) _magnetTarget = target;
+            if (_hidden > 0 || _magnetTarget || !target) return;
+            _coinHome = transform.position;
+            _magnetTarget = target;
+            _collector = target.GetComponent<CarController>();
+            if (!_pull)
+            {
+                _pull = ImpactFX.Line(transform, new Color(.12f,.86f,1), .095f, 9);
+                _pull.useWorldSpace = true;
+            }
+            _pull.enabled = true;
         }
 
         void OnTriggerEnter(Collider other)
@@ -212,14 +249,18 @@ namespace CartoonRacer
             var rb = other.attachedRigidbody;
             if (rb == null) return;
             var user = rb.GetComponent<PowerUpUser>();
-            if (user == null) return;
+            Collect(user);
+        }
 
+        void Collect(PowerUpUser user)
+        {
+            if (!user || _hidden > 0) return;
             user.AddCoins(Value);
             FX.Burst(transform.position, Palette.Gold, 14, 4f, 0.3f, 0.4f);
             AudioManager.Play(SfxId.Coin, transform.position, 0.5f);
 
             _hidden = RespawnDelay;
-            _magnetTarget = null;
+            ReleaseCoin();
             if (_visual != null) _visual.gameObject.SetActive(false);
         }
     }

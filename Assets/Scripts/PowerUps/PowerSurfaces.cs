@@ -183,16 +183,17 @@ namespace CartoonRacer
             for(int j=0;j<count;j++)
             {
                 float x=(j+.5f)*pitch-width*.5f;
-                var block=Build.MeshObject("Absorber",root,pad,bumper,false);
+                var panel=Build.Empty("Panel",root).transform;
+                var block=Build.MeshObject("Absorber",panel,pad,bumper,false);
                 block.transform.localPosition=new Vector3(x,1.91f,0);
                 block.transform.localScale=new Vector3(pitch-.055f,3.72f,1.32f);
                 for(int s=-1;s<=1;s+=2)
                 {
-                    Build.Part("Band",PrimitiveType.Cube,root,new Vector3(x,1.9f+s*1.37f,0),
+                    Build.Part("Band",PrimitiveType.Cube,panel,new Vector3(x,1.9f+s*1.37f,0),
                         new Vector3(pitch-.04f,.31f,1.44f),PowerHardware.Graphite);
-                    Build.Part("Reflector",PrimitiveType.Cube,root,new Vector3(x,1.9f+s*1.37f,-.73f),
+                    Build.Part("Reflector",PrimitiveType.Cube,panel,new Vector3(x,1.9f+s*1.37f,-.73f),
                         new Vector3(pitch*.72f,.058f,.035f),PowerHardware.Energy);
-                    Build.Part("Marking",PrimitiveType.Cube,root,new Vector3(x,1.9f+s*.42f,-.68f),
+                    Build.Part("Marking",PrimitiveType.Cube,panel,new Vector3(x,1.9f+s*.42f,-.68f),
                         new Vector3(.3f,1.22f,.052f),stripe,Vector3.forward*(s*42));
                 }
             }

@@ -930,7 +930,7 @@ namespace CartoonRacer
 
             e.Active = true;
             e.Age = 0f;
-            e.Duration = 0.50f;
+            e.Duration = WaveSeconds;
             e.MaxRadius = Mathf.Max(2f, maxRadius);
             e.Origin = groundPos;
 
@@ -2094,6 +2094,10 @@ namespace CartoonRacer
             }
         }
 
+        internal const float WaveSeconds = .5f;
+        internal static float WaveRadius(float t, float max) =>
+            Mathf.Lerp(.85f, max, 1f - Mathf.Pow(1f - Mathf.Clamp01(t), 2.2f));
+
         static void TickShockwaves(float dt)
         {
             for (int i = 0; i < _shockwavePool.Length; i++)
@@ -2104,8 +2108,7 @@ namespace CartoonRacer
 
                 e.Age += dt;
                 float t = Mathf.Clamp01(e.Age / e.Duration);
-                float ease = 1f - Mathf.Pow(1f - t, 2.2f);
-                float radius = Mathf.Lerp(0.85f, e.MaxRadius, ease);
+                float radius = WaveRadius(t, e.MaxRadius);
                 float fade = (1f - t) * (1f - t);
 
                 if (t < 1f)

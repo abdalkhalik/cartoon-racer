@@ -19,7 +19,8 @@ Course indices are zero-based. Use `0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,
 - Require `AUDIT complete` and one `AUDIT result` per course. Every racer must finish before the 420 second limit. The harness suppresses the normal straggler timeout.
 - Count each `AUDIT shot` once per log and ID. A shot succeeds with at least one matching `AUDIT hit` on another racer. Exclude Teleport because a follow-through is beneficial. Do not treat `AUDIT use` as an additional shot.
 - The first `AUDIT blocked` reason can coexist with a successful hit on another racer. Only summarize reasons for shots with no hits. A shot can also expire as a race ends.
-- Compare the owner and victim grid slots on every hit. Any self-hit fails. Check for targeted warnings shorter than 0.8 seconds and attack success below 55%. Oil takes effect immediately at contact. Check `CONTACT oil grip=True` for a matching hit. Tornado proximity warnings are predictions. A tornado applies only on physical overlap and records `contact=immediate`. Each tornado hit needs a matching `CONTACT tornado` line with distance inside the radius and `lifting=True`. Report sample sizes.
+- Compare the owner and victim grid slots on every hit. Any self-hit fails. Flag attack success below 55% and report sample sizes. The targeted Freeze charge should last at least 0.8 seconds. All other race hits should record `contact=immediate`. Their approach cues can expire without a hit and must never reserve a target.
+- Check each oil hit for `CONTACT oil grip=True` and each tornado hit for a matching `CONTACT tornado` line with distance inside the radius and `lifting=True`. Check that a blocked rocket spends the shield without applying a second hit. The shockwave should reach the racer at the visible edge after its charge. A missed peel or a missed projectile must not cause a delayed reaction.
 - Review any race with more than two resets or more than five continuous seconds below 7.2 km/h. Resets include monster catches, stalls and out-of-bounds recovery. The sample preceding each reset includes speed, heading and lateral offset.
 
 ## Reproduce the 62-race handling check
@@ -41,7 +42,7 @@ Check for 310 individual `AUDIT racer` finishes. Each `AUDIT handling` line coun
 Use two passes so the simulated race clock never supplies an FPS reading. Each pass uses the PC render pipeline, Medium graphics and five drivers. Keep the graphics device enabled even in batch mode.
 
 ```powershell
-$player = Join-Path $PWD 'Builds\Windows-PowerClarity\CartoonRacer.exe'
+$player = Join-Path $PWD 'Builds\Windows-Impact\CartoonRacer.exe'
 foreach ($mode in @('-pcFps', '-pcAudit')) {
     $out = Join-Path $PWD "Builds\Check$mode"
     Start-Process -FilePath $player -WindowStyle Hidden -Wait -ArgumentList @(
@@ -72,9 +73,11 @@ Run the command again with `-autoshotLevels 0` and a different log for each extr
 | `-powerTrials -playerTrials` | Use the player steering assist of 0.7 instead of AI assist. |
 | `-powerTrials -noAssistTrials` | Use the player steering with assist at zero. |
 | `-powerTrials -classicTrials` | Run with classic handling. The overrides do not write saved settings. |
-| `-powerProof` | 23 individual `PROOF PASS` lines and `PROOF COMPLETE failures=0`. Covers defenses, queue transfer, draft, gates, traps, paint, tornado near misses, shields, contact timing and release. |
+| `-powerProof` | 28 individual `PROOF PASS` lines and `PROOF COMPLETE failures=0`. Covers defenses, queue transfer, draft, gates, traps, paint, tornado near misses, shield consumption, same-tick mine response and protection after a hit. |
 
 The impact test logs minimum speed in km/h, signed peak slip in degrees, peak yaw rate in degrees per second and final slip. Slip measures the angle between travel and the car’s nose. Look for `TRIAL FAIL` and check the 11 direct times separately. OilMirror reverses the impact side. OilCounter steers against the slide from 0.08 to 0.48 seconds. IcePatch simulates 1.7 seconds of contact with the residual ice sheet. BananaSlow starts at half speed. The variations have different inputs and do not share the direct time target. The tornado uses guided travel and records zero speed while carried.
+
+Use the same steering assist for each comparison. The player trials start on a straight under full throttle. They test the car controller, even for powers that normally target a plane, tank or boat. Check those vehicles on their own tracks. A peak slip reading is the largest angle between the nose and the velocity vector during the test. It cannot tell you how far a vehicle moved across the road. Review the contact and the recovery separately in the race footage.
 
 For pictures, omit `-batchmode` and `-nographics` in the proof run. Use `-autoshotTier 1` for the Balanced look. The staged images show the warning, hit banner and twister. They do not measure phone frame rate or vibration.
 
