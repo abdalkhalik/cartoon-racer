@@ -177,7 +177,13 @@ namespace CartoonRacer
             bool post = level != GraphicsLevel.Low && !light;
             data.renderPostProcessing = post;
             data.antialiasing = post ? AntialiasingMode.FastApproximateAntialiasing : AntialiasingMode.None;
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            // PC_Renderer already includes ambient occlusion. Only the mobile
+            // pipeline has a separate Ultra renderer in slot 1.
+            data.SetRenderer(0);
+#else
             data.SetRenderer(level == GraphicsLevel.Ultra ? 1 : 0);
+#endif
         }
 
         static void SetKeyword(string keyword, bool on)
