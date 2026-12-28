@@ -372,7 +372,7 @@ namespace CartoonRacer
             float saturation = mood.Saturation;
             float temperature = mood.Temperature;
 
-            bool isNightOrCave = def.Theme == TrackTheme.NeonCity
+            bool isNightOrCave = def.NightFactory || def.Theme == TrackTheme.NeonCity
                               || def.Theme == TrackTheme.Mine
                               || (_realActive && def.Name == "Neon Moto GP");
 
@@ -881,8 +881,8 @@ namespace CartoonRacer
             if (def == null) return RealRiversideMood();
             if (def.Theme == TrackTheme.Riverside) return RealRiversideMood();
 
-            // Neon Moto GP runs on RobotFactory geometry under the night city sky.
-            if (def.Name == "Neon Moto GP")
+            // Both night races use the city lighting profile.
+            if (def.NightFactory || def.Name == "Neon Moto GP")
                 return RealNightCityMood();
 
             if (def.Vehicle.IsWater())
@@ -1697,6 +1697,7 @@ namespace CartoonRacer
         static WorldMood MoodFor(TrackDefinition def)
         {
             if (def == null) return MoodFor(TrackTheme.SunnyMeadow);
+            if (def.NightFactory) return MoodFor(TrackTheme.NeonCity);
 
             if (def.Vehicle.IsWater())
             {

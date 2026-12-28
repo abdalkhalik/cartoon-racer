@@ -366,6 +366,7 @@ namespace CartoonRacer
 
             // ---- start / finish -----------------------------------------------------------
             crossing?.AddStructure(surfaces, rights, def);
+            VariantFeatures.BuildFor(result);
             BuildStartLine(result, centers, rights, 0, def);
 
             // ---- checkpoints ---------------------------------------------------------------
@@ -530,7 +531,7 @@ namespace CartoonRacer
             // Five staggered slots sitting just behind the start line.
             // Keep the authored line. On short straights (Ember Ridge), use a
             // 6 m stagger so the back row clears the preceding hairpin.
-            int spacing = 3;
+            int spacing = track.Definition.CloseGrid ? 2 : 3;
             if (track.Definition.AuthoredStart)
                 for (int back = 4; back <= 16; back++)
                     if (Vector3.Angle(rights[Wrap(-back, n)], rights[0]) > 12f)

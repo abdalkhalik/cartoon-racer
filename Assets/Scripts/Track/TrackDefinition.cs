@@ -14,6 +14,9 @@ namespace CartoonRacer
         public VehicleType Vehicle = VehicleType.Car;
         public Vector3[] ControlPoints;
         public bool AuthoredStart;
+        public bool CloseGrid;
+        public bool NightFactory;
+        public bool RiverCurrent;
         public bool HasOverpass;
         internal TrackCrossings Crossing;
         public float Width = 14f;
@@ -48,16 +51,94 @@ namespace CartoonRacer
             get { return new[] { TrackTheme.SunnyMeadow, TrackTheme.CandyCanyon, TrackTheme.RobotFactory }; }
         }
 
+        public static TrackDefinition SunnyMeadowGP()
+        {
+            var def = SunnyMeadow();
+            def.Name = "Sunny Meadow GP";
+            def.Tagline = "Reverse the meadow circuit from a tightly packed grid.";
+            def.ControlPoints = Reverse(def.ControlPoints);
+            def.CloseGrid = true;
+            return def;
+        }
+
+        public static TrackDefinition CandyCanyonGP()
+        {
+            var def = CandyCanyon();
+            def.Name = "Candy Canyon GP";
+            def.Tagline = "Race the figure eight in reverse, over the bridge and back underneath.";
+            def.ControlPoints = Reverse(def.ControlPoints);
+            return def;
+        }
+
+        public static TrackDefinition RobotFactoryGP()
+        {
+            var def = RobotFactory();
+            def.Name = "Robot Factory GP";
+            def.Tagline = "Take the fast conveyor lanes on the night shift.";
+            def.NightFactory = true;
+            def.Sky = new Color(.035f, .065f, .16f);
+            def.EdgeLine = new Color(.15f, .93f, 1f);
+            return def;
+        }
+
+        // CourseLayouts returns a fresh array. Keep the supplied finish line at index zero.
+        static Vector3[] Reverse(Vector3[] points)
+        {
+            System.Array.Reverse(points, 1, points.Length - 1);
+            return points;
+        }
+
+        static Vector3[] FlatLoop(Vector3[] points, float scale)
+        {
+            for (int i = 0; i < points.Length; i++)
+                points[i] = new Vector3(points[i].x * scale, 0, points[i].z * scale);
+            return points;
+        }
+
+        static Vector3[] SteelLoop()
+        {
+            // Reconnect opposite pairs of the factory crossing with two rounded turns.
+            // Traversing the east lobe backwards keeps both lobes without a junction.
+            var p = CourseLayouts.RobotFactory();
+            var loop = new System.Collections.Generic.List<Vector3>(p.Length);
+            for (int i = 0; i <= 16; i++) loop.Add(p[i]);
+            loop.Add(new Vector3(123, 0, 26));
+            loop.Add(new Vector3(133, 0, 44));
+            loop.Add(new Vector3(149, 0, 56));
+            for (int i = 56; i >= 22; i--) loop.Add(p[i]);
+            loop.Add(new Vector3(116, 0, 92));
+            loop.Add(new Vector3(105, 0, 75));
+            loop.Add(new Vector3(88, 0, 64));
+            for (int i = 62; i < p.Length; i++) loop.Add(p[i]);
+            return FlatLoop(loop.ToArray(), 1f);
+        }
+
+        static Vector3[] OuterRidge()
+        {
+            // Stay on the outer rim. A sloped west link bypasses the entire inner spiral.
+            var p = CourseLayouts.EmberRidge();
+            var loop = new System.Collections.Generic.List<Vector3>();
+            for (int i = 153; i <= 171; i++) loop.Add(p[i]);
+            loop.Add(new Vector3(-213, 31, -100));
+            loop.Add(new Vector3(-188, 29, -91));
+            loop.Add(new Vector3(-165, 26, -77));
+            loop.Add(new Vector3(-148, 23, -57));
+            loop.Add(new Vector3(-139, 21, -32));
+            loop.Add(new Vector3(-137, 20, -14));
+            for (int i = 102; i < 153; i++) loop.Add(p[i]);
+            return loop.ToArray();
+        }
+
         public static TrackDefinition SunnyMeadow()
         {
-            var def = LegacySunnyMeadow();
+            var def = SunnyMeadowTheme();
             def.Width = 17f;
             def.ControlPoints = CourseLayouts.SunnyMeadow();
             def.AuthoredStart = true;
             return def;
         }
 
-        internal static TrackDefinition LegacySunnyMeadow()
+        static TrackDefinition SunnyMeadowTheme()
         {
             return new TrackDefinition
             {
@@ -69,25 +150,6 @@ namespace CartoonRacer
                 // bottom, a climbing right side, a fast back straight and a flowing left return.
                 // Collinear runs of control points render as genuine straights.
                 Width = 17f,
-                ControlPoints = new[]
-                {
-                    new Vector3( -80f, 0f,  -40f),   // pit straight (collinear, ~330 m)
-                    new Vector3(  20f, 0f,  -40f),
-                    new Vector3( 120f, 0f,  -40f),
-                    new Vector3( 200f, 0f,  -40f),
-                    new Vector3( 262f, 0.5f,-18f),   // sweeping right-hander
-                    new Vector3( 300f, 2f,   50f),
-                    new Vector3( 308f, 3f,  130f),   // right-side run
-                    new Vector3( 282f, 3.5f,205f),
-                    new Vector3( 205f, 4f,  252f),   // back straight (near-collinear)
-                    new Vector3( 110f, 4f,  260f),
-                    new Vector3(  15f, 3f,  262f),
-                    new Vector3( -75f, 2f,  250f),
-                    new Vector3(-152f, 1.5f,205f),   // top-left sweeper
-                    new Vector3(-190f, 1f,  125f),   // left straight (collinear)
-                    new Vector3(-192f, 0.5f, 45f),
-                    new Vector3(-162f, 0f,  -18f)    // gentle return onto the pit straight
-                },
                 Ground = Palette.Grass,
                 GroundAlt = Palette.GrassDark,
                 Road = new Color(0.36f, 0.37f, 0.44f),
@@ -102,7 +164,7 @@ namespace CartoonRacer
 
         public static TrackDefinition CandyCanyon()
         {
-            var def = LegacyCandyCanyon();
+            var def = CandyCanyonTheme();
             def.Width = 15f;
             def.ControlPoints = CourseLayouts.CandyCanyon();
             def.AuthoredStart = true;
@@ -110,7 +172,7 @@ namespace CartoonRacer
             return def;
         }
 
-        internal static TrackDefinition LegacyCandyCanyon()
+        static TrackDefinition CandyCanyonTheme()
         {
             return new TrackDefinition
             {
@@ -122,30 +184,6 @@ namespace CartoonRacer
                 // canyon-rim run, a high top straight past the gumdrop peaks and a swooping
                 // descent home through gentle esses.
                 Width = 14.5f,
-                ControlPoints = new[]
-                {
-                    new Vector3( -90f, 0f,  -60f),   // start straight (collinear, ~270 m)
-                    new Vector3(  10f, 0f,  -60f),
-                    new Vector3( 110f, 0f,  -60f),
-                    new Vector3( 180f, 0.5f,-58f),
-                    new Vector3( 245f, 1.5f,-25f),   // canyon-mouth right-hander
-                    new Vector3( 278f, 3f,   45f),
-                    new Vector3( 272f, 5f,  120f),   // rim climb with a slight kink
-                    new Vector3( 296f, 6f,  190f),
-                    new Vector3( 252f, 7f,  248f),   // over the top
-                    new Vector3( 165f, 7f,  278f),   // high top straight (near-collinear)
-                    new Vector3(  70f, 7f,  282f),
-                    new Vector3( -25f, 6.5f,280f),
-                    new Vector3(-115f, 5.5f,252f),   // start of the descent
-                    new Vector3(-172f, 4f,  185f),
-                    new Vector3(-150f, 3f,  112f),   // esses through the gumdrops
-                    new Vector3(-198f, 2f,   42f),
-                    new Vector3(-172f, 1f,  -28f)    // final sweeper onto the straight
-                    // NOTE: no extra closing point here. A control point within ~10 m of the
-                    // first one makes the closed spline double back in a cusp, and the lateral
-                    // clamp then drags the guard walls across the road (see PhysicsAudit's
-                    // corridor check). The loop closes cleanly straight into point 0.
-                },
                 Ground = new Color(0.98f, 0.62f, 0.78f),
                 GroundAlt = new Color(0.92f, 0.45f, 0.66f),
                 Road = new Color(0.55f, 0.32f, 0.22f),
@@ -161,7 +199,7 @@ namespace CartoonRacer
         /// <summary>Plane race above the meadow: tall translucent border keeps the flock inside.</summary>
         public static TrackDefinition SkyMeadow()
         {
-            var def = LegacySunnyMeadow();
+            var def = SunnyMeadowTheme();
             def.Name = "Sky Meadow";
             def.Surface = SurfaceType.Cloud;
             def.Tagline = "Take to the air — bank through the valley in your plane.";
@@ -177,7 +215,7 @@ namespace CartoonRacer
         /// <summary>Boat race on a candy-blue waterway boarded with wooden planks.</summary>
         public static TrackDefinition CandyBay()
         {
-            var def = LegacyCandyCanyon();
+            var def = CandyCanyonTheme();
             def.Name = "Candy Bay";
             def.Surface = SurfaceType.Water;
             def.Tagline = "Soda-blue water, wooden boardwalks and bobbing boats.";
@@ -187,13 +225,15 @@ namespace CartoonRacer
             def.Road = new Color(0.22f, 0.52f, 0.88f);   // the "road" ribbon is the water
             def.EdgeLine = new Color(0.65f, 0.85f, 1f);
             def.Wall = new Color(0.62f, 0.44f, 0.26f);   // boardwalk planks
+            def.ControlPoints = FlatLoop(CourseLayouts.PalmCove(), .9f);
+            def.AuthoredStart = true;
             return def;
         }
 
         /// <summary>Plane race through the factory gantries.</summary>
         public static TrackDefinition SkyFactory()
         {
-            var def = LegacyRobotFactory();
+            var def = RobotFactoryTheme();
             def.Name = "Sky Factory";
             def.Surface = SurfaceType.Cloud;
             def.Tagline = "Thread your plane between the chimneys.";
@@ -201,13 +241,15 @@ namespace CartoonRacer
             def.WallHeight = 9f;
             def.Width = 19f;
             def.Road = new Color(0.30f, 0.33f, 0.40f);
+            def.ControlPoints = Reverse(CourseLayouts.SkyMeadow());
+            def.AuthoredStart = true;
             return def;
         }
 
         /// <summary>Boat race down a chocolate river.</summary>
         public static TrackDefinition ChocoRapids()
         {
-            var def = LegacyCandyCanyon();
+            var def = CandyCanyonTheme();
             def.Name = "Choco Rapids";
             def.Surface = SurfaceType.Water;
             def.Tagline = "Blue rapids between chocolate cliffs.";
@@ -217,13 +259,16 @@ namespace CartoonRacer
             def.Road = new Color(0.20f, 0.48f, 0.86f);   // water is always blue
             def.EdgeLine = new Color(0.65f, 0.85f, 1f);
             def.Wall = new Color(0.55f, 0.38f, 0.22f);
+            def.RiverCurrent = true;
+            def.ControlPoints = FlatLoop(CourseLayouts.CrocCreek(), 1f);
+            def.AuthoredStart = true;
             return def;
         }
 
         /// <summary>Motorbike scramble on a narrow dirt loop through the meadow.</summary>
         public static TrackDefinition DirtRally()
         {
-            var def = LegacySunnyMeadow();
+            var def = SunnyMeadowTheme();
             def.Name = "Dirt Rally";
             def.Surface = SurfaceType.Dirt;
             def.Tagline = "Kick up dust — a narrow dirt loop built for motorbikes.";
@@ -233,27 +278,31 @@ namespace CartoonRacer
             def.EdgeLine = new Color(0.82f, 0.72f, 0.52f);      // dusty verge
             def.Curb = new Color(0.68f, 0.50f, 0.30f);
             def.Wall = new Color(0.60f, 0.44f, 0.26f);          // earth berms
+            def.ControlPoints = CourseLayouts.PineHollow();
+            def.AuthoredStart = true;
             return def;
         }
 
         /// <summary>Motorbike GP around the factory on a tight service road.</summary>
         public static TrackDefinition NeonMotoGP()
         {
-            var def = LegacyRobotFactory();
+            var def = NeonDowntown();
             def.Name = "Neon Moto GP";
             def.Surface = SurfaceType.Asphalt;
-            def.Tagline = "Full throttle between the machines on a tight service road.";
+            def.Tagline = "Take the downtown turns in reverse under the neon signs.";
             def.Vehicle = VehicleType.Bike;
             def.Width = 11.5f;
             def.EdgeLine = new Color(0.35f, 0.95f, 1.00f);      // neon lane glow
             def.Curb = new Color(0.20f, 0.80f, 1.00f);
+            def.ControlPoints = Reverse(CourseLayouts.NeonDowntown());
+            def.AuthoredStart = true;
             return def;
         }
 
         /// <summary>Speedboat sprint: a wide-open blue bay with long full-throttle straights.</summary>
         public static TrackDefinition ThunderBay()
         {
-            var def = LegacySunnyMeadow();
+            var def = SunnyMeadowTheme();
             def.Name = "Thunder Bay";
             def.Tagline = "Pin the throttle — the fastest hulls on the widest water.";
             def.Vehicle = VehicleType.Speedboat;
@@ -272,7 +321,7 @@ namespace CartoonRacer
         /// <summary>Speedboat grand prix through the candy canyon's flooded gorge.</summary>
         public static TrackDefinition SugarSprint()
         {
-            var def = LegacyCandyCanyon();
+            var def = CandyCanyonTheme();
             def.Name = "Sugar Sprint";
             def.Tagline = "Wide open throttle between the syrup cliffs.";
             def.Vehicle = VehicleType.Speedboat;
@@ -283,30 +332,34 @@ namespace CartoonRacer
             def.EdgeLine = new Color(0.80f, 0.94f, 1.00f);
             def.Curb = new Color(0.98f, 0.35f, 0.55f);
             def.Wall = new Color(0.52f, 0.28f, 0.18f);
+            def.ControlPoints = Reverse(CourseLayouts.ThunderBay());
+            def.AuthoredStart = true;
             return def;
         }
 
         /// <summary>Tank battle-race across the meadow: three wide lanes, guns free.</summary>
         public static TrackDefinition IronValley()
         {
-            var def = LegacySunnyMeadow();
+            var def = SunnyMeadowTheme();
             def.Name = "Iron Valley";
             def.Tagline = "Three lanes of armour. Shoot your way to the front.";
             def.Vehicle = VehicleType.Tank;
             def.Surface = SurfaceType.Dirt;
-            def.Width = 24f;                                    // three tank-wide lanes
+            def.Width = 20f;                                    // three tank-wide lanes
             def.WallHeight = 2.4f;
             def.Road = new Color(0.46f, 0.40f, 0.28f);          // churned track
             def.EdgeLine = new Color(0.88f, 0.84f, 0.62f);
             def.Curb = new Color(0.55f, 0.58f, 0.32f);
             def.Wall = new Color(0.42f, 0.44f, 0.34f);          // sandbag revetments
+            def.ControlPoints = CourseLayouts.HarvestFields();
+            def.AuthoredStart = true;
             return def;
         }
 
         /// <summary>Tank race through the factory: steel decking and three lanes of shooting.</summary>
         public static TrackDefinition SteelYard()
         {
-            var def = LegacyRobotFactory();
+            var def = RobotFactoryTheme();
             def.Name = "Steel Yard";
             def.Tagline = "Armour on steel plate — keep the turret busy.";
             def.Vehicle = VehicleType.Tank;
@@ -314,19 +367,23 @@ namespace CartoonRacer
             def.Width = 24f;
             def.WallHeight = 2.6f;
             def.Curb = new Color(0.95f, 0.62f, 0.12f);
+            def.ControlPoints = SteelLoop();
+            def.AuthoredStart = true;
             return def;
         }
 
         /// <summary>Tank race over volcanic rock — the roughest ride in the game.</summary>
         public static TrackDefinition AshBattalion()
         {
-            var def = LegacyEmberRidge();
+            var def = EmberRidgeTheme();
             def.Name = "Ash Battalion";
             def.Tagline = "Heavy armour over broken lava rock.";
             def.Vehicle = VehicleType.Tank;
             def.Surface = SurfaceType.Rock;
             def.Width = 24f;
             def.WallHeight = 2.6f;
+            def.ControlPoints = OuterRidge();
+            def.AuthoredStart = true;
             return def;
         }
 
@@ -334,14 +391,14 @@ namespace CartoonRacer
         /// <summary>Lava pools and black rock — mind the rumble strips.</summary>
         public static TrackDefinition EmberRidge()
         {
-            var def = LegacyEmberRidge();
+            var def = EmberRidgeTheme();
             def.Width = 15f;
             def.ControlPoints = CourseLayouts.EmberRidge();
             def.AuthoredStart = true;
             return def;
         }
 
-        static TrackDefinition LegacyEmberRidge()
+        static TrackDefinition EmberRidgeTheme()
         {
             return new TrackDefinition
             {
@@ -351,33 +408,6 @@ namespace CartoonRacer
                 Surface = SurfaceType.Rock,
                 Width = 16.0f,
                 WallHeight = 2.2f,
-                ControlPoints = new[]
-                {
-                    new Vector3(  -72.0f,  3.5f,   -50.0f),
-                    new Vector3(   16.0f,  4.4f,   -50.0f),
-                    new Vector3(  104.0f,  5.2f,   -50.0f),
-                    new Vector3(  221.8f,  6.0f,   -44.1f),
-                    new Vector3(  247.2f,  6.5f,   -27.2f),
-                    new Vector3(  264.1f,  6.9f,    -1.8f),
-                    new Vector3(  270.0f,  7.0f,    28.0f),
-                    new Vector3(  270.0f,  6.9f,    76.0f),
-                    new Vector3(  270.0f,  6.5f,   124.0f),
-                    new Vector3(  264.1f,  6.0f,   201.8f),
-                    new Vector3(  247.2f,  5.2f,   227.2f),
-                    new Vector3(  221.8f,  4.4f,   244.1f),
-                    new Vector3(  192.0f,  3.5f,   250.0f),
-                    new Vector3(  104.0f,  2.6f,   250.0f),
-                    new Vector3(   16.0f,  1.7f,   250.0f),
-                    new Vector3( -101.8f,  1.0f,   244.1f),
-                    new Vector3( -127.2f,  0.5f,   227.2f),
-                    new Vector3( -144.1f,  0.1f,   201.8f),
-                    new Vector3( -150.0f,  0.0f,   172.0f),
-                    new Vector3( -150.0f,  0.1f,   124.0f),
-                    new Vector3( -150.0f,  0.5f,    76.0f),
-                    new Vector3( -144.1f,  1.0f,    -1.8f),
-                    new Vector3( -127.2f,  1.7f,   -27.2f),
-                    new Vector3( -101.8f,  2.6f,   -44.1f)
-                },
                 Ground = new Color(0.22f, 0.16f, 0.16f),
                 GroundAlt = new Color(0.16f, 0.12f, 0.13f),
                 Road = new Color(0.24f, 0.21f, 0.24f),
@@ -649,7 +679,7 @@ namespace CartoonRacer
 
         public static TrackDefinition RobotFactory()
         {
-            var def = LegacyRobotFactory();
+            var def = RobotFactoryTheme();
             def.Width = 15f;
             def.ControlPoints = CourseLayouts.RobotFactory();
             def.AuthoredStart = true;
@@ -657,7 +687,7 @@ namespace CartoonRacer
             return def;
         }
 
-        internal static TrackDefinition LegacyRobotFactory()
+        static TrackDefinition RobotFactoryTheme()
         {
             return new TrackDefinition
             {
@@ -668,25 +698,6 @@ namespace CartoonRacer
                 // Big industrial loop (~3x the original lap), laid out like a test circuit:
                 // three long drag-strip straights joined by wide machine-yard corners.
                 Width = 15f,
-                ControlPoints = new[]
-                {
-                    new Vector3( -90f, 0f,  -50f),   // main conveyor straight (collinear, ~290 m)
-                    new Vector3(   0f, 0f,  -50f),
-                    new Vector3(  95f, 0f,  -50f),
-                    new Vector3( 185f, 0f,  -50f),
-                    new Vector3( 245f, 0.5f,-28f),   // loading-dock corner
-                    new Vector3( 268f, 1.5f, 45f),   // right wall straight (collinear)
-                    new Vector3( 270f, 2.5f,115f),
-                    new Vector3( 246f, 3f,  182f),   // gantry corner
-                    new Vector3( 168f, 3f,  228f),
-                    new Vector3(  75f, 3f,  234f),   // top straight (near-collinear)
-                    new Vector3( -25f, 2.5f,234f),
-                    new Vector3(-118f, 2f,  212f),   // chimney corner
-                    new Vector3(-170f, 1f,  142f),   // left wall straight (collinear)
-                    new Vector3(-172f, 0.5f, 70f),
-                    new Vector3(-148f, 0f,    2f)    // sweeps straight back onto the conveyor
-                    // (no closing point — see the note on Candy Canyon above)
-                },
                 Ground = new Color(0.34f, 0.36f, 0.42f),
                 GroundAlt = new Color(0.26f, 0.28f, 0.34f),
                 Road = new Color(0.24f, 0.25f, 0.30f),

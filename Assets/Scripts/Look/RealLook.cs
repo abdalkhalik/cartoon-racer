@@ -459,7 +459,7 @@ namespace CartoonRacer
         {
             if (def == null) return "Afternoon";
 
-            if (string.Equals(def.Name, "Neon Moto GP", StringComparison.Ordinal))
+            if (def.NightFactory || string.Equals(def.Name, "Neon Moto GP", StringComparison.Ordinal))
                 return "Night";
 
             if (def.Vehicle.IsWater())

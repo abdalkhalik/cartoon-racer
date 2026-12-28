@@ -38,6 +38,20 @@ namespace CartoonRacer
                 rm.DeferFinish();
                 var layout = rm.Track.Definition;
                 Debug.Log($"AUDIT course {level} length={rm.Track.Length:F1} width={layout.Width:F1} points={layout.ControlPoints.Length} start={Vector3.Distance(layout.ControlPoints[0], rm.Track.Waypoints.Point(0)):F2}");
+                if (HasFlag("-auditRoute"))
+                {
+                    var route = new System.Text.StringBuilder($"AUDIT route {level} ");
+                    foreach (var point in rm.Track.Waypoints.Points)
+                        route.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,
+                            "{0:F2},{1:F2},{2:F2} ", point.x, point.y, point.z);
+                    Debug.Log(route.ToString());
+                    int stacks = 0;
+                    var gates = rm.Track.Root.Find("Factory towers");
+                    if (gates != null) stacks = gates.childCount;
+                    float span = Vector3.Distance(rm.Track.StartGrid[0].position,
+                        rm.Track.StartGrid[rm.Track.StartGrid.Count - 1].position);
+                    Debug.Log($"AUDIT variant {level} towers={stacks} night={(layout.NightFactory ? 1 : 0)} grid={span:F1} bridge={(layout.HasOverpass ? 1 : 0)}");
+                }
                 if (layout.Vehicle.IsWater())
                 {
                     int logs = 0;
@@ -109,6 +123,9 @@ namespace CartoonRacer
                 }
                 foreach (var r in rm.Racers)
                     Debug.Log($"AUDIT racer {level} {r.GridSlot} {r.Finished} {r.FinishTime:F2} lap={r.Lap} wp={r.RoadIndex}");
+                var flow = rm.Track.Root.GetComponent<VariantFeatures>();
+                if (flow != null)
+                    Debug.Log($"AUDIT flow {level} belts={flow.BeltCount} steps={flow.PushSteps}");
                 int aligned = 0, timedOut = 0;
                 foreach (var r in rm.Racers)
                     if (r.TryGetComponent<AICarController>(out var ai))
