@@ -73,6 +73,14 @@ namespace CartoonRacer
                     }
                     Debug.Log($"AUDIT logs {level} count={logs} scale=0.5");
                 }
+                if (HasFlag("-handlingProbe"))
+                {
+                    yield return ProbeHit(rm,level);
+                    director.GoToMenu();
+                    yield return null;
+                    yield return null;
+                    continue;
+                }
                 if (HasFlag("-powerProof"))
                 {
                     yield return CheckDefences(rm, level);
@@ -279,6 +287,51 @@ namespace CartoonRacer
             RenderTexture.ReleaseTemporary(target);
             System.IO.File.WriteAllBytes(System.IO.Path.Combine(_outDir, name), texture.EncodeToPNG());
             Destroy(texture);
+        }
+
+        // Measure the same side strike while each vehicle uses its normal course controller.
+        IEnumerator ProbeHit(RaceManager race, int level)
+        {
+            var player = race.PlayerProgress;
+            var car = player.Car;
+            var road = car.TrackRef;
+            PowerUpUser owner = null;
+            int n = 0;
+            foreach (var rider in race.Racers)
+            {
+                rider.GetComponent<AICarController>().enabled = false;
+                rider.Car.Input = default;
+                if (rider == player) continue;
+                if (!owner) owner = rider.GetComponent<PowerUpUser>();
+                int park = RaceField.Offset(road, 0, 230 + n++ * 12);
+                rider.Car.Teleport(road.Point(park) + Vector3.up, Quaternion.LookRotation(road.Forward(park)));
+                rider.RoadIndex = park;
+            }
+            PhysicsSettings.AssistOverride = .7f;
+            car.IsPlayer = true;
+            car.ControlsEnabled = true;
+            car.Input = new CarInput { Throttle = car.Vehicle == VehicleType.Plane ? .28f : 1 };
+            // Keep the measurement on the start straight, clear of the first bend.
+            yield return new WaitForSeconds(2.35f);
+            PowerUpType type = car.Vehicle == VehicleType.Plane ? PowerUpType.Thundercloud :
+                car.Vehicle.IsWater() ? PowerUpType.Whirlpool :
+                car.Vehicle == VehicleType.Tank ? PowerUpType.FoamWall :
+                car.Vehicle == VehicleType.Bike ? PowerUpType.Banana : PowerUpType.Rocket;
+            float start = Time.time, entry = car.SpeedKmh, low = entry, yaw = 0, roll = 0, slip = 0;
+            var facing = car.transform.forward;
+            car.Input = new CarInput { Throttle = car.Vehicle == VehicleType.Plane ? 0 : 1 };
+            if (!HasFlag("-coastProbe"))
+                player.GetComponent<PowerUpUser>().ApplyRaceHit(new RaceAttack(owner, type), 1, car.transform.right);
+            while (Time.time - start < 1.2f)
+            {
+                yield return null;
+                low = Mathf.Min(low, car.SpeedKmh);
+                yaw = Mathf.Max(yaw, Mathf.Abs(Vector3.SignedAngle(Vector3.ProjectOnPlane(facing,Vector3.up),
+                    Vector3.ProjectOnPlane(car.transform.forward,Vector3.up),Vector3.up)));
+                roll = Mathf.Max(roll, car.Vehicle == VehicleType.Bike ? Mathf.Abs(car.LeanDeg) : Mathf.Abs(Mathf.Asin(Mathf.Clamp(car.transform.right.y,-1,1)) * Mathf.Rad2Deg));
+                slip = Mathf.Max(slip, Mathf.Abs(Mathf.Atan2(car.LateralSpeed,car.ForwardSpeed)*Mathf.Rad2Deg));
+            }
+            Debug.Log($"RESPONSE {level} vehicle={car.Vehicle} kind={type} start={entry:F1} min={low:F1} final={car.SpeedKmh:F1} heading={yaw:F1} bank={roll:F1} slip={slip:F1}");
         }
 
         IEnumerator DrivePatches(RaceManager race)
@@ -512,6 +565,10 @@ namespace CartoonRacer
             var speedMin = new float[cars.Length];
             var peakYaw = new float[cars.Length];
             var recovered = new float[cars.Length];
+            bool steering = HasFlag("-steerTrials");
+            bool centred = HasFlag("-centreTrials");
+            var response = new float[cars.Length];
+            var speedAtOne = new float[cars.Length];
             var labels = new[] { "OilMirror", "OilCounter", "IcePatch", "BananaSlow" };
             for (int i = 0; i < cars.Length; i++)
             {
@@ -534,7 +591,7 @@ namespace CartoonRacer
             {
                 var user = cars[i].GetComponent<PowerUpUser>();
                 user.Progress.RoadIndex = 300;
-                var from = i == 12 ? Vector3.left : Vector3.right;
+                var from = i == 12 ? Vector3.left : centred && i < 12 && i != 3 ? Vector3.forward : Vector3.right;
                 if (i == 15) cars[i].Body.linearVelocity *= .5f;
                 if (i == 14) cars[i].TouchIce(from);
                 else user.ApplyRaceHit(new RaceAttack(owner, powers[i]), 1, from);
@@ -550,6 +607,10 @@ namespace CartoonRacer
                     done = false;
                     var car = cars[i];
                     float elapsed = Time.time - start;
+                    if (steering && i < 12)
+                        car.Input.Steer = elapsed >= .12f && elapsed < .60f ? .8f : 0;
+                    if (elapsed <= 1f) speedAtOne[i] = car.SpeedKmh;
+                    if (elapsed <= .72f) response[i] = Mathf.DeltaAngle(0,car.transform.eulerAngles.y);
                     if (i == 13) car.Input.Steer = elapsed > .08f && elapsed < .48f ? 1 : 0;
                     if (i == 14 && elapsed < 1.7f) car.TouchIce(Vector3.right);
                     float slip = Mathf.Atan2(car.LateralSpeed, car.ForwardSpeed) * Mathf.Rad2Deg;
@@ -565,7 +626,13 @@ namespace CartoonRacer
             for (int i = 0; i < cars.Length; i++)
             {
                 string label = i < 12 ? powers[i].ToString() : labels[i - 12];
-                Debug.Log($"TRIAL {label} time={results[i]:F2} lost={results[i] - results[0]:F2} min={speedMin[i]:F1} slip={peakSlip[i]:F1} yaw={peakYaw[i]:F1} end={recovered[i]:F1}");
+                Debug.Log($"TRIAL {label} time={results[i]:F2} lost={results[i] - results[0]:F2} min={speedMin[i]:F1} slip={peakSlip[i]:F1} yaw={peakYaw[i]:F1} end={recovered[i]:F1} heading={response[i]:F1} speed1={speedAtOne[i]:F1}");
+            }
+            if (steering || centred)
+            {
+                if (playerTrial) PhysicsSettings.AssistOverride = null;
+                Destroy(root);
+                yield break;
             }
             if (peakSlip[3] * peakSlip[12] >= 0 || Mathf.Abs(peakSlip[13]) >= Mathf.Abs(peakSlip[3])
                 || Mathf.Abs(peakSlip[15]) >= Mathf.Abs(peakSlip[2]) || speedMin[3] > 70

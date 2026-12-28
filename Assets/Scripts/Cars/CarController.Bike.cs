@@ -365,7 +365,7 @@ namespace CartoonRacer
             // ---- Inputs ----------------------------------------------------------------------
             bool canControl = ControlsEnabled && !Frozen;
             float rawThrottle = canControl ? Mathf.Clamp(Input.Throttle, -1f, 1f) : 0f;
-            float rawSteer = canControl ? Mathf.Clamp(Input.Steer, -1f, 1f) : 0f;
+            float rawSteer = canControl ? ImpactSteer(Mathf.Clamp(Input.Steer, -1f, 1f)) : 0f;
             bool handbrake = canControl && Input.Handbrake;
 
             float speedCap = TopSpeed * SpeedMultiplier();
@@ -492,6 +492,10 @@ namespace CartoonRacer
             if (supermotoDrift) maxCmdLeanDeg *= BikeDriftLeanScale;
 
             float leanTarget = Mathf.Clamp(leanAskDeg, -maxCmdLeanDeg, maxCmdLeanDeg) * leanSpeedGate;
+            // The chassis controller owns roll and yaw. Let a loaded rear tyre
+            // step out, then let the rider steer the bike back underneath them.
+            if (_impactLeft > 0)
+                leanTarget = Mathf.Clamp(leanTarget - SideLoad * 15 * leanSpeedGate, -BikeMaxPhysicalLeanDeg, BikeMaxPhysicalLeanDeg);
             if (SpinTimer > 0f) leanTarget *= 0.35f;
 
             // Critically damped second-order roll-in: 0.35 s at low speed, 0.60 s at top speed.
@@ -645,6 +649,8 @@ namespace CartoonRacer
                 targetYaw += Mathf.Sign(slipRad) * overSlipRad * BikeSlipAssistGain * (0.6f + 0.8f * assist);
             }
 
+            if (_impactLeft > 0)
+                targetYaw -= SideLoad * Mathf.Clamp01(planarFwd / 9) * .56f;
             targetYaw = Mathf.Clamp(targetYaw, -BikeMaxYawRateRad, BikeMaxYawRateRad);
 
             if (SpinTimer > 0f)

@@ -42,7 +42,7 @@ Check for 310 individual `AUDIT racer` finishes. Each `AUDIT handling` line coun
 Use two passes so the simulated race clock never supplies an FPS reading. Each pass uses the PC render pipeline, Medium graphics and five drivers. Keep the graphics device enabled even in batch mode.
 
 ```powershell
-$player = Join-Path $PWD 'Builds\Windows-Impact\CartoonRacer.exe'
+$player = Join-Path $PWD 'Builds\Windows-Handling\CartoonRacer.exe'
 foreach ($mode in @('-pcFps', '-pcAudit')) {
     $out = Join-Path $PWD "Builds\Check$mode"
     Start-Process -FilePath $player -WindowStyle Hidden -Wait -ArgumentList @(
@@ -63,6 +63,12 @@ Use the Windows PC commands above with `-autoshotLevels 0`, `-pcAudit -powerTria
 
 The surface check places the same car on Sunny Meadow and drives through a deployed oil slick followed by a deployed ice patch. The two `PATCH` lines report first affected speed, minimum speed in km/h, peak absolute slip angle in degrees, seconds above eight degrees of slip, total seconds of reduced grip and owner immunity. Check the saved PNGs and watch for `PATCH FAIL`. The flat-road trials follow these checks. They also cover the targeted freeze hit, which differs from crossing leftover ice.
 
+## Vehicle response
+
+Use the Windows player with `-pcAudit -handlingProbe -autoshotLevels 0,2,3,5,6,24` and the same `-powerAudit`, `-autoshot` and batch-mode options above. Repeat with `-coastProbe` for the no-hit control. AI drivers park ahead of the test. The measured vehicle accelerates on the starting straight. After 2.35 seconds, the test passes a side impact to the normal hit handler. It measures the next 1.2 seconds with no steering correction. This test isolates the reaction and skips projectile travel.
+
+Read the six `RESPONSE` lines for entry and minimum speed in km/h, peak heading change, bank and slip in degrees. Bank uses rider lean on the bike. Check that the control stays on the straight. A wall strike in the control invalidates a comparison. Compare the ordinary boat and speedboat individually. Use full races to check stability, respawns, tank pivots and completion.
+
 ## Controlled checks
 
 Run the command again with `-autoshotLevels 0` and a different log for each extra flag. Keep `-powerAudit` enabled.
@@ -73,6 +79,8 @@ Run the command again with `-autoshotLevels 0` and a different log for each extr
 | `-powerTrials -playerTrials` | Use the player steering assist of 0.7 instead of AI assist. |
 | `-powerTrials -noAssistTrials` | Use the player steering with assist at zero. |
 | `-powerTrials -classicTrials` | Run with classic handling. The overrides do not write saved settings. |
+| `-powerTrials -playerTrials -centreTrials` | Apply a centred hit on a straight. A level car should have near-zero yaw after a centred rocket. Oil and the four variations keep their side offsets. |
+| `-powerTrials -playerTrials -centreTrials -steerTrials` | Apply 80% steering between 0.12 and 0.60 seconds. Compare heading at 0.72 seconds and speed after one second with the unhit car. Omit `-centreTrials` to test countersteering into a side strike. |
 | `-powerProof` | 28 individual `PROOF PASS` lines and `PROOF COMPLETE failures=0`. Covers defenses, queue transfer, draft, gates, traps, paint, tornado near misses, shield consumption, same-tick mine response and protection after a hit. |
 
 The impact test logs minimum speed in km/h, signed peak slip in degrees, peak yaw rate in degrees per second and final slip. Slip measures the angle between travel and the car’s nose. Look for `TRIAL FAIL` and check the 11 direct times separately. OilMirror reverses the impact side. OilCounter steers against the slide from 0.08 to 0.48 seconds. IcePatch simulates 1.7 seconds of contact with the residual ice sheet. BananaSlow starts at half speed. The variations have different inputs and do not share the direct time target. The tornado uses guided travel and records zero speed while carried.

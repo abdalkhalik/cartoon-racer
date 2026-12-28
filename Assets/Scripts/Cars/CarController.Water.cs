@@ -734,7 +734,7 @@ namespace CartoonRacer
             // 10. Controls, stern-only thrust, forward drag & top-speed governor.
             bool canDrive = ControlsEnabled && !Frozen;
             float throttle = canDrive ? Mathf.Clamp(Input.Throttle, -1f, 1f) : 0f;
-            float steer = canDrive ? Mathf.Clamp(Input.Steer, -1f, 1f) : 0f;
+            float steer = canDrive ? ImpactSteer(Mathf.Clamp(Input.Steer, -1f, 1f)) : 0f;
             float assist = Mathf.Clamp01(AssistStrength);
 
             ApplyWaterThrustAndDrag(throttle, steer, flatFwd, sternWet, upDot, isSpeedboat, dt);
@@ -1158,7 +1158,13 @@ namespace CartoonRacer
                 float targetYaw = steer * turnDeg * rudderAuth * direction * Mathf.Deg2Rad;
 
                 float swirl = Mathf.SmoothStep(0,1,(_currentUntil - Time.time) / .8f);
-                targetYaw += swirl * 2.45f;
+                // A current catches the side nearest the centre. A fast hull
+                // needs a smaller heading change to carry it across a lane.
+                if (_impactLeft > 0 && _impactKind == PowerUpType.Whirlpool && Mathf.Abs(_impactSide) > .12f)
+                    swirl *= -Mathf.Sign(_impactSide);
+                targetYaw += swirl * (isSpeedboat ? 1.5f : 1.88f);
+                if (_impactLeft > 0 && _impactKind != PowerUpType.Whirlpool)
+                    targetYaw -= SideLoad * .85f;
                 if (SpinTimer > 0f)
                     targetYaw += _spinDirection * SpinStrength * Mathf.Clamp01(SpinTimer / 0.8f);
                 if (_wallContactTimer > 0f)
@@ -1180,7 +1186,7 @@ namespace CartoonRacer
                 float bankGate = (inBoatContact || _carContactTimer > 0f)
                     ? 0.25f
                     : (1f - Mathf.Clamp01((Mathf.Abs(LeanDeg) - 30f) / 14f));
-                float targetLeanRad = Mathf.Clamp(steer + swirl, -1, 1) * bankSign * bankTargetDeg * turnAuthority * driftBankBoost
+                float targetLeanRad = Mathf.Clamp(steer + swirl * 1.5f, -1, 1) * bankSign * bankTargetDeg * turnAuthority * driftBankBoost
                                       * bankGate * Mathf.Deg2Rad;
 
                 // Negative torque around +fwd banks RIGHT (LeanDeg > 0).

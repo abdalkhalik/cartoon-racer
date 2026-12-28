@@ -331,25 +331,25 @@ namespace CartoonRacer
                     return;
                 case PowerUpType.Rocket:
                     _car.ApplySlow(2.86f * strength, 1 - 0.65f * strength);
-                    _car.BreakTraction(incoming, 4.1f * strength, 1.8f * strength, .33f * strength, .94f, 4.25f * strength);
+                    _car.BreakTraction(incoming, 4.4f * strength, 2.05f * strength, .41f * strength, .95f, 4.45f * strength, shot.Type, strength);
                     ImpactFX.Skid(_car, incoming);
                     break;
                 case PowerUpType.Banana:
                     PowerUpVFX.BananaPop(transform.position + Vector3.up * .3f);
                     ImpactFX.Skid(_car, incoming);
-                    _car.ApplySlow(3.15f, .45f);
-                    _car.BreakTraction(incoming, 4.95f, 1.65f, .18f, .96f);
+                    _car.ApplySlow(2.8f, .45f);
+                    _car.BreakTraction(incoming, 4.8f, 1.5f, .34f, .97f, kind: shot.Type);
                     break;
                 case PowerUpType.Shockwave:
-                    _car.BreakTraction(incoming, 2.4f * strength, 1.65f, .18f * strength, .88f, 2.9f * strength);
+                    _car.BreakTraction(incoming, 3.6f * strength, 1.85f, .34f * strength, .91f, 2.5f * strength, shot.Type, strength);
                     if (!_car.OwnsDynamics)
-                        _car.Body.AddForce(Vector3.ProjectOnPlane(incoming, Vector3.up).normalized * (5.2f * strength), ForceMode.VelocityChange);
+                        _car.Body.AddForce(Vector3.ProjectOnPlane(incoming, Vector3.up).normalized * (6.5f * strength), ForceMode.VelocityChange);
                     ImpactFX.Skid(_car, incoming);
-                    _car.ApplySlow(3.4f, 0.45f);
+                    _car.ApplySlow(3.4f, Mathf.Lerp(1, .42f, strength));
                     break;
                 case PowerUpType.Mine:
-                    _car.ApplySlow(3.65f, 0.5f);
-                    _car.BreakTraction(incoming, 3.7f, 1.65f, .3f, .9f, 5.6f * strength);
+                    _car.ApplySlow(3.32f * strength, Mathf.Lerp(1, .46f, strength));
+                    _car.BreakTraction(incoming, 4.25f * strength, 2, .41f * strength, .94f, 5.75f * strength, shot.Type, strength);
                     ImpactFX.Skid(_car, incoming);
                     break;
                 case PowerUpType.Oil:
@@ -358,25 +358,25 @@ namespace CartoonRacer
                     break;
                 case PowerUpType.Giant:
                     _car.ApplySlow(3.5f, 0.5f);
-                    _car.BreakTraction(incoming, 1.45f, 1.25f, .4f, .55f);
+                    _car.BreakTraction(incoming, 2.15f, 1.7f, .53f, .68f, kind: shot.Type);
                     _car.SquashedUntil = Time.time + 1.2f;
                     PowerUpVFX.GiantThud(transform.position, Vector3.up, new Color(.48f,.38f,.25f));
                     break;
                 case PowerUpType.Thundercloud:
                     _car.ApplySlow(3.25f, 0.45f);
-                    _car.BreakTraction(incoming, 2.4f, 1.6f, .31f, .78f);
+                    _car.BreakTraction(incoming, 3.1f, 1.8f, .39f, .85f, kind: shot.Type);
                     _car.ShakenUntil = Time.time + 1.5f;
                     StartCoroutine(ImpactFX.Discharge(_car, transform.position - incoming + Vector3.up * 5));
                     break;
                 case PowerUpType.Whirlpool:
-                    _car.BreakTraction(incoming, 4f, 2.2f, .24f, .93f);
+                    _car.BreakTraction(incoming, 4.35f, 2.2f, .33f, .93f, kind: shot.Type);
                     _car.ApplySlow(3, 0.4f);
                     _car.CatchCurrent();
                     ImpactFX.Spray(_car);
                     break;
                 case PowerUpType.FoamWall:
                     _car.ApplySlow(2.8f, 0.35f);
-                    _car.BreakTraction(incoming, 1.2f, 1.1f, .48f, .6f);
+                    _car.BreakTraction(incoming, 2.5f, 1.5f, .53f, .73f, kind: shot.Type);
                     break;
             }
             FX.Burst(transform.position + Vector3.up, DisplayColor(shot.Type), 26, 6, 0.5f, 0.7f);
@@ -417,14 +417,21 @@ namespace CartoonRacer
             if (!_car.Body) yield break;
             _car.Body.isKinematic = false;
             _car.Body.detectCollisions = true;
-            _car.Teleport(end, rotation);
+            // Preserve a little of the lateral entry motion through touchdown.
+            // Keep a safe alignment on the road and never force an aircraft down.
+            float lateral = Mathf.Clamp(Vector3.Dot(drift, rotation * Vector3.right) * .22f - side, -3, 3);
+            float bank = _car.Vehicle == VehicleType.Car ? lateral * 1.8f : 0;
+            _car.Teleport(end, rotation * Quaternion.Euler(0, 0, bank));
             PowerUpVFX.GiantThud(end - Vector3.up, Vector3.up, new Color(.46f,.4f,.32f), .75f);
             // Forced backward travel isn't a stalled engine. Measure the next
             // movement window from the landing, and keep the plane's safe launch speed.
             _progress.StallAnchor = end;
             _progress.StalledTime = 0f;
             if (_car.Vehicle != VehicleType.Plane)
-                _car.Body.linearVelocity = rotation * Vector3.forward * speed;
+            {
+                _car.Body.linearVelocity = rotation * new Vector3(lateral, _car.Vehicle == VehicleType.Car ? -2.8f : 0, speed);
+                _car.Disrupt(PowerUpType.Tornado, incoming);
+            }
         }
     }
 }

@@ -1132,7 +1132,7 @@ namespace CartoonRacer
         void ApplySteering(float dt)
         {
             bool canSteer = ControlsEnabled && !Frozen;
-            float steer = canSteer ? Input.Steer : 0f;
+            float steer = canSteer ? ImpactSteer(Input.Steer) : 0f;
 
             IsDrifting = canSteer && Input.Handbrake && IsGrounded &&
                          Mathf.Abs(ForwardSpeed) > 6f && Mathf.Abs(steer) > 0.15f;
@@ -1332,7 +1332,7 @@ namespace CartoonRacer
         void ApplyTyreForces(float dt)
         {
             bool canSteer = ControlsEnabled && !Frozen;
-            float steer = canSteer ? Input.Steer : 0f;
+            float steer = canSteer ? ImpactSteer(Input.Steer) : 0f;
             float throttle = canSteer ? Input.Throttle : 0f;
             bool handbrake = canSteer && Input.Handbrake;
 
@@ -1756,7 +1756,7 @@ namespace CartoonRacer
                 float planarSq = local.x * local.x + local.z * local.z;
                 if (planarSq > 4f && Mathf.Abs(local.x) > 0.02f)
                 {
-                    float keep = Mathf.Exp(-TyreTouchdownAbsorbRate * touchdownAbsorb * dt);
+                    float keep = Mathf.Exp(-TyreTouchdownAbsorbRate * touchdownAbsorb * (1 - ImpactLoad) * dt);
                     float newX = local.x * keep;
                     float newZ = Mathf.Sign(local.z) * Mathf.Sqrt(Mathf.Max(0f, planarSq - newX * newX));
                     local.x = newX;
@@ -2044,6 +2044,7 @@ namespace CartoonRacer
             float m = Surface.Power * (UpgradeEffects.Power > 0f ? UpgradeEffects.Power : 1f);   // loose ground robs drive before anything else
             if (BoostTimer > 0f) m *= 2.4f;
             if (SlowTimer > 0f) m *= 0.5f;
+            if (_impactLeft > 0) m *= 1 - _driveLoss * ImpactLoad;
             return m;
         }
 
@@ -2143,7 +2144,7 @@ namespace CartoonRacer
             _hitLocal = Vector3.zero;
             FrontCompression = 0f;
             RearCompression = 0f;
-            _filmTime = _slideTime = IcyUntil = 0;
+            _filmTime = _slideTime = _impactLeft = IcyUntil = 0;
             ResetVehicleState();
             if (OnRespawned != null) OnRespawned();
         }
@@ -2219,7 +2220,7 @@ namespace CartoonRacer
             _hitLocal = Vector3.zero;
             FrontCompression = 0f;
             RearCompression = 0f;
-            _filmTime = _slideTime = IcyUntil = 0;
+            _filmTime = _slideTime = _impactLeft = IcyUntil = 0;
             ResetVehicleState();
         }
 

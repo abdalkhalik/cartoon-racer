@@ -497,7 +497,7 @@ namespace CartoonRacer
             float assist = Mathf.Clamp01(AssistStrength);
             bool canFly = ControlsEnabled && !Frozen;
 
-            float steer = canFly ? Mathf.Clamp(Input.Steer, -1f, 1f) : 0f;
+            float steer = canFly ? ImpactSteer(Mathf.Clamp(Input.Steer, -1f, 1f)) : 0f;
             float climbInput = canFly ? Mathf.Clamp(Input.Throttle, -1f, 1f) : 0f;
             bool airbrake = canFly && Input.Handbrake;
 
@@ -549,6 +549,16 @@ namespace CartoonRacer
             float maxPilotBank = airbrake ? FlightMaxBankAirbrakeDeg : FlightMaxBankDeg;
             if (Machine == MachineId.SportJet) maxPilotBank *= .89f;
             float targetBankDeg = steer * maxPilotBank + corridorBankDeg + cliffBankDeg;
+            // Shed the disturbance near the deck. Existing cliff, stall and
+            // corridor limits always get the final say on bank and pitch.
+            float hitBank = Mathf.InverseLerp(.7f, 5, agl) * airBlend;
+            if (_impactLeft > 0)
+            {
+                float side = _impactSide;
+                if (_impactKind == PowerUpType.Thundercloud && Mathf.Abs(side) < .4f)
+                    side = Vector3.Dot(right, Vector3.up) > 0 ? -1 : 1;
+                targetBankDeg -= side * hitBank * ImpactLoad * 24;
+            }
             float bankCap = airbrake
                 ? FlightMaxBankAirbrakeDeg
                 : Mathf.Max(FlightMaxBankDeg, Mathf.Abs(corridorBankDeg) > 0.1f ? FlightMaxCorridorBankDeg : FlightMaxBankDeg);

@@ -527,7 +527,8 @@ namespace CartoonRacer
                 }
                 Vector3 dir = (car.transform.position - transform.position).normalized;
                 car.ApplyKnock(dir + Vector3.up * 0.6f, car == victim ? 11f : 7f);
-                car.BreakTraction(dir, car == victim ? 4.1f : 2f, 1.8f, .2f);
+                car.BreakTraction(dir, car == victim ? 4.4f : 2f, 1.9f, car == victim ? .43f : .22f,
+                    kind: PowerUpType.GuidedMissile, strength: car == victim ? 1 : .55f);
                 car.ApplySlow(1.2f, 0.55f);
 
                 // In battle, rockets do real damage — direct hits hurt more than splash.

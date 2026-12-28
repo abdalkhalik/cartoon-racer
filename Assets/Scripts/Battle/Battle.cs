@@ -248,6 +248,7 @@ namespace CartoonRacer
                     else
                     {
                         if (hp != null) hp.TakeDamage(Damage, Owner);
+                        car.WeaponHit(IsArrow ? PowerUpType.Arrow : PowerUpType.Bullets, car.transform.position - transform.position);
                         car.ApplyKnock(transform.forward + Vector3.up * 0.15f, KnockForce);
                         ImpactFX.Sparks(transform.position, -transform.forward);
                         if (IsArrow)
@@ -436,6 +437,7 @@ namespace CartoonRacer
             if (car.ConsumeShield()) { ImpactFX.Deflect(car, car.transform.position - transform.position); return; }
             if (hp != null) hp.TakeDamage(12f, Owner, this, 1.0f);
             ImpactFX.Sparks(transform.position, -transform.right);
+            car.WeaponHit(PowerUpType.SwordGuard, car.transform.position - transform.position);
             car.ApplyKnock((car.transform.position - Owner.transform.position).normalized, 6f);
         }
     }
