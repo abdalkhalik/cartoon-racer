@@ -47,7 +47,10 @@ neon city, meadow, candy canyon, robot factory, open sky, open water, and old Ba
 - **Materials come from templates.** Runtime `new Material(Shader.Find(...))` renders as nothing
   in an Android build because the shader variants get stripped, so `MatFactory` clones template
   assets in `Assets/Resources/CRMats/` instead.
-- **The app icon is drawn in code**: `Assets/Editor/IconBuilder.cs` rasterises it at 512×512.
+- **The Rivals launcher icon** uses the artwork in `Assets/Icons`. The square icon is
+  512×512. Android adaptive icons use two 432×432 layers, with the cars centered in
+  the foreground. Android builds apply these assets automatically. To reapply them
+  in the editor, select Android and choose **Cartoon Racer → Apply App Icon**.
 
 ## Automated checks
 

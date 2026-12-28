@@ -41,7 +41,7 @@ namespace CartoonRacerEditor
             MaterialTemplates.EnsureTemplates();
             LookSetup.EnsureAssets();
 
-            // The app icon is generated in code too — no imported art anywhere in this project.
+            // Apply the same launcher artwork as the Play bundle.
             IconBuilder.EnsureIcons();
 
             // GLES3 only: safer than Vulkan on older Mali drivers (Redmi Note 8 Pro, Mali-G76).
