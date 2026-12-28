@@ -32,11 +32,15 @@ namespace CartoonRacer
                 int original = director.CurrentLevel;
                 director.HideStage();
                 var ui = director.GetComponent<UIManager>();
+                bool cross = pictures && !relay && HasFlag("-crossAudit");
+                var extra = i == 19 ? MachineId.Snowmobile : MachineId.Airboat;
+                if (cross) Machines.Force(Machines.Info(extra).Key);
                 if (pictures)
                 {
-                    ui.ChooseMode(0, () => {});
+                    ui.ChooseMode(0, _ => {});
                     yield return null;
                     for (int step=0; step<i; step++) PressModeButton(ui,mode,"Cycle",true);
+                    if (cross) PressModeButton(ui,mode,"Vehicle",false);
                     yield return CaptureProof("selector.png");
                     PressModeButton(ui,mode,"Race",false);
                 }
@@ -47,6 +51,11 @@ namespace CartoonRacer
                 while (rm.State != RaceState.Racing && Time.time < deadline) yield return null;
                 if (rm.State != RaceState.Racing) throw new InvalidOperationException("Missing mode start");
                 if (relay) rm.DeferFinish();
+                if (cross)
+                {
+                    if (rm.PlayerProgress.Car.Machine != extra) throw new InvalidOperationException("Vehicle selection failed");
+                    Debug.Log($"CROSS START {i} {extra} mode={rm.Mode}");
+                }
                 int changes = 0, cuts = 0, resets = 0, shots = 0, errors = 0;
                 int count = rm.Racers.Count;
                 var clocks = new List<string>();

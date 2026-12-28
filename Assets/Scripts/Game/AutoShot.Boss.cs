@@ -26,12 +26,16 @@ namespace CartoonRacer
                     Debug.LogError($"BOSS CHECK {i} {why}");
                 }
                 var ui = director.GetComponent<UIManager>();
+                bool cross = pictures && HasFlag("-crossAudit");
+                var extra = i == 19 ? MachineId.Snowmobile : MachineId.Airboat;
+                if (cross) Machines.Force(Machines.Info(extra).Key);
                 director.HideStage();
                 if (pictures)
                 {
-                    ui.ChooseMode((i+Levels.All.Length-1)%Levels.All.Length, () => {});
+                    ui.ChooseMode((i+Levels.All.Length-1)%Levels.All.Length, _ => {});
                     yield return null;
                     PressModeButton(ui,"Boss Battle","Cycle",true);
+                    if (cross) PressModeButton(ui,"Boss Battle","Vehicle",false);
                     yield return CaptureProof("selector.png");
                     PressModeButton(ui,"Boss Battle","Race",false);
                 }
@@ -42,6 +46,11 @@ namespace CartoonRacer
                 if (rm.State != RaceState.Racing) throw new InvalidOperationException("Missing boss start");
                 // Do not credit a trailing driver with a finish by timeout.
                 rm.DeferFinish();
+                if (cross)
+                {
+                    if (rm.PlayerProgress.Car.Machine != extra) throw new InvalidOperationException("Vehicle selection failed");
+                    Debug.Log($"CROSS START {i} {extra} mode={rm.Mode}");
+                }
                 var duel = rm.Duel;
                 var p = rm.PlayerProgress;
                 var r = duel.Rival;

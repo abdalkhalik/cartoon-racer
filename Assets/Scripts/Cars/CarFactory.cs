@@ -46,7 +46,8 @@ namespace CartoonRacer
             go.transform.SetPositionAndRotation(pose.position, pose.rotation);
 
             Color color = Palette.BodyColor(colorIndex);
-            MachineId drives = machine.HasValue && Machines.Fits(machine.Value, vehicle)
+            MachineId drives = machine.HasValue && (Machines.Fits(machine.Value, vehicle) ||
+                (machine.Value == MachineId.Airboat && vehicle == VehicleType.Car))
                 ? machine.Value
                 : Machines.DefaultFor(vehicle, colorIndex);
 
@@ -128,6 +129,7 @@ namespace CartoonRacer
             car.ConfigureVehicle(vehicle);
             var info = Machines.Info(drives);
             info.Handling?.Apply(car);
+            car.FitMachine();
             switch (drives)
             {
                 case MachineId.Superbike:

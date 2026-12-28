@@ -12,6 +12,8 @@ namespace CartoonRacer
         public static CarVisual Create(Transform parent, Color color, VehicleType vehicle, MachineId machine,
                                        string name = "Visual")
         {
+            // The land hull uses road suspension but keeps the fan, boat seat and propeller.
+            if (machine == MachineId.Airboat && vehicle == VehicleType.Car) vehicle = VehicleType.Boat;
             if (!Machines.Fits(machine, vehicle)) machine = Machines.DefaultFor(vehicle, 0);
 
             CarVisual visual = FleetVisual.Create(parent, color, vehicle, machine, name);

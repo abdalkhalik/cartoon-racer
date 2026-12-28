@@ -385,7 +385,9 @@ namespace CartoonRacer
                 Vector3 side = Vector3.Cross(Vector3.up, level);
                 Body.linearVelocity = Vector3.MoveTowards(Body.linearVelocity, side * (12 * ImpactSteer(Input.Steer)), 32 * dt);
                 Body.angularVelocity *= Mathf.Exp(-10 * dt);
-                Body.MoveRotation(Quaternion.Slerp(Body.rotation, Quaternion.LookRotation(level), 5 * dt));
+                float tilt = -Input.Steer * 9f;
+                Body.MoveRotation(Quaternion.Slerp(Body.rotation, Quaternion.LookRotation(level) *
+                    Quaternion.AngleAxis(tilt,Vector3.forward), 5 * dt));
                 return;
             }
             if (_takeoffGraceTimer > 0f) _takeoffGraceTimer = Mathf.Max(0f, _takeoffGraceTimer - dt);
@@ -783,6 +785,10 @@ namespace CartoonRacer
             float bankProgress = Mathf.Clamp01(Mathf.Abs(currentBankDeg) / FlightMaxBankDeg);
             float rudderLeadRad = steer * FlightRudderTapLeadDegPerSec * Mathf.Deg2Rad * (1f - 0.65f * bankProgress);
             if (!canFly) rudderLeadRad = 0f;
+            // The helicopter's tail rotor supplies yaw even at low airspeed.
+            if (Machine == MachineId.Helicopter && canFly)
+                rudderLeadRad += Mathf.Clamp(targetBankDeg/55f,-1,1)*Mathf.Lerp(.27f,.07f,SpeedFactor);
+            rudderLeadRad *= UpgradeEffects.Grip;
             float yawRateLimitRad = FlightMaxYawRateDegPerSec * Mathf.Deg2Rad;
             float wantOmegaY = Mathf.Clamp(sideTurnRate + FlightBetaGainPerSec * betaRad + rudderLeadRad,
                 -yawRateLimitRad, yawRateLimitRad);

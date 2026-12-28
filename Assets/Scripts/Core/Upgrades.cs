@@ -5,7 +5,7 @@ using UnityEngine;
 namespace CartoonRacer
 {
     /// <summary>
-    /// Shared upgrade family for vehicles. Boats and Speedboats share the <see cref="Boat"/> family.
+    /// Garage category for vehicles. Boats and Speedboats share the <see cref="Boat"/> family.
     /// </summary>
     public enum VehicleFamily
     {
@@ -60,7 +60,7 @@ namespace CartoonRacer
     }
 
     /// <summary>
-    /// Per-vehicle-family upgrades (steps 0..3 across Engine, Tyres, Springs, Body), bought with
+    /// Per-machine upgrades (steps 0..3 across Engine, Tyres, Springs, Body), bought with
     /// <see cref="Wallet"/> points and persisted in PlayerPrefs. Per-frame getters read from a
     /// small static cache with zero allocations.
     /// </summary>
@@ -141,8 +141,8 @@ namespace CartoonRacer
             }
         };
 
-        static readonly int[] _levels = new int[FamilyCount * KindCount];
-        static readonly UpgradeEffects[] _cachedEffects = new UpgradeEffects[FamilyCount];
+        static readonly int[] _levels = new int[Machines.All.Length * KindCount];
+        static readonly UpgradeEffects[] _cachedEffects = new UpgradeEffects[Machines.All.Length];
         static bool _loaded;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -164,7 +164,7 @@ namespace CartoonRacer
 #endif
         }
 
-        /// <summary>Maps any <see cref="VehicleType"/> to its shared upgrade family.</summary>
+        /// <summary>Maps any <see cref="VehicleType"/> to its garage category.</summary>
         public static VehicleFamily FamilyOf(VehicleType vehicle)
         {
             switch (vehicle)
@@ -193,6 +193,30 @@ namespace CartoonRacer
             return PartNames[f, k];
         }
 
+        public static string Name(MachineId id, UpgradeKind kind)
+        {
+            switch (id)
+            {
+                case MachineId.Snowmobile:
+                    if (kind == UpgradeKind.Tyres) return "Skis";
+                    if (kind == UpgradeKind.Springs) return "Track shocks";
+                    break;
+                case MachineId.Airboat:
+                    if (kind == UpgradeKind.Tyres) return "Hull strakes";
+                    if (kind == UpgradeKind.Springs) return "Skid plates";
+                    break;
+                case MachineId.Helicopter:
+                    if (kind == UpgradeKind.Tyres) return "Rotor blades";
+                    if (kind == UpgradeKind.Springs) return "Landing skids";
+                    break;
+                case MachineId.Quffa:
+                    if (kind == UpgradeKind.Tyres) return "Keel fins";
+                    if (kind == UpgradeKind.Body) return "Hull rim";
+                    break;
+            }
+            return Name(Machines.Info(id).Family,kind);
+        }
+
         public static string Name(VehicleType vehicle, UpgradeKind kind)
         {
             return Name(FamilyOf(vehicle), kind);
@@ -211,47 +235,40 @@ namespace CartoonRacer
             return Description(FamilyOf(vehicle), kind);
         }
 
-        /// <summary>Current upgrade step (0..3) for a vehicle family and upgrade kind.</summary>
-        public static int Level(VehicleFamily family, UpgradeKind kind)
+        // Family overloads follow the equipped machine. The garage passes the
+        // preview ID explicitly so a locked preview can never upgrade a different car.
+        public static int Level(MachineId id, UpgradeKind kind)
         {
-            if (!IsValidFamily(family) || !IsValidKind(kind)) return 0;
+            int index = IndexOf(id);
+            if (index < 0 || !IsValidKind(kind)) return 0;
             EnsureLoaded();
-            return _levels[Slot((int)family, (int)kind)];
+            return _levels[Slot(index, (int)kind)];
         }
 
-        public static int Level(VehicleType vehicle, UpgradeKind kind)
-        {
-            return Level(FamilyOf(vehicle), kind);
-        }
+        public static int Level(VehicleFamily family, UpgradeKind kind) =>
+            IsValidFamily(family) ? Level(Machines.Selected(family),kind) : 0;
 
-        /// <summary>Sum of all four upgrade steps (0..12) for a vehicle family.</summary>
-        public static int TotalLevel(VehicleFamily family)
+        public static int Level(VehicleType vehicle, UpgradeKind kind) => Level(FamilyOf(vehicle),kind);
+
+        public static int TotalLevel(MachineId id)
         {
-            if (!IsValidFamily(family)) return 0;
-            EnsureLoaded();
-            int f = (int)family;
             int sum = 0;
-            for (int k = 0; k < KindCount; k++)
-                sum += _levels[Slot(f, k)];
+            for (int k = 0; k < KindCount; k++) sum += Level(id,(UpgradeKind)k);
             return sum;
         }
 
-        public static int TotalLevel(VehicleType vehicle)
-        {
-            return TotalLevel(FamilyOf(vehicle));
-        }
+        public static int TotalLevel(VehicleFamily family) =>
+            IsValidFamily(family) ? TotalLevel(Machines.Selected(family)) : 0;
 
-        /// <summary>Price for the next step (150, 350, 700), or -1 when already at max step.</summary>
-        public static int Price(VehicleFamily family, UpgradeKind kind)
-        {
-            if (!IsValidFamily(family) || !IsValidKind(kind)) return -1;
-            return PriceForStep(Level(family, kind));
-        }
+        public static int TotalLevel(VehicleType vehicle) => TotalLevel(FamilyOf(vehicle));
 
-        public static int Price(VehicleType vehicle, UpgradeKind kind)
-        {
-            return Price(FamilyOf(vehicle), kind);
-        }
+        public static int Price(MachineId id, UpgradeKind kind) =>
+            IndexOf(id) < 0 || !IsValidKind(kind) ? -1 : PriceForStep(Level(id,kind));
+
+        public static int Price(VehicleFamily family, UpgradeKind kind) =>
+            IsValidFamily(family) ? Price(Machines.Selected(family),kind) : -1;
+
+        public static int Price(VehicleType vehicle, UpgradeKind kind) => Price(FamilyOf(vehicle),kind);
 
         public static int PriceForStep(int currentStep)
         {
@@ -259,58 +276,45 @@ namespace CartoonRacer
             return StepPrices[currentStep];
         }
 
-        public static bool CanBuy(VehicleFamily family, UpgradeKind kind)
+        public static bool CanBuy(MachineId id, UpgradeKind kind)
         {
-            int price = Price(family, kind);
-            return price > 0 && Wallet.Points >= price;
+            int price = Price(id,kind);
+            return price > 0 && Machines.Owns(id) && Wallet.Points >= price;
         }
 
-        /// <summary>
-        /// Buys the next step using <see cref="Wallet"/> points. Returns true on purchase.
-        /// </summary>
-        public static bool TryBuy(VehicleFamily family, UpgradeKind kind)
+        public static bool CanBuy(VehicleFamily family, UpgradeKind kind) =>
+            IsValidFamily(family) && CanBuy(Machines.Selected(family),kind);
+
+        public static bool TryBuy(MachineId id, UpgradeKind kind)
         {
-            if (IsPromoActive()) return false;
-            if (!IsValidFamily(family) || !IsValidKind(kind)) return false;
-
-            EnsureLoaded();
-            int f = (int)family;
-            int k = (int)kind;
-            int slot = Slot(f, k);
-            int cur = _levels[slot];
-            int price = PriceForStep(cur);
-            if (price < 0) return false;
-
-            if (!Wallet.Spend(price)) return false;
-
-            int next = Mathf.Clamp(cur + 1, 0, MaxStep);
-            _levels[slot] = next;
-            RebuildFamilyCache(f);
-
-            PlayerPrefs.SetInt(PrefKey(f, k), next);
+            if (IsPromoActive() || !CanBuy(id,kind)) return false;
+            int index = IndexOf(id);
+            int slot = Slot(index,(int)kind);
+            if (!Wallet.Spend(PriceForStep(_levels[slot]))) return false;
+            _levels[slot]++;
+            RebuildCache(index);
+            PlayerPrefs.SetInt(MachineKey(Machines.All[index],(int)kind),_levels[slot]);
             PlayerPrefs.Save();
             return true;
         }
 
-        public static bool TryBuy(VehicleType vehicle, UpgradeKind kind)
-        {
-            return TryBuy(FamilyOf(vehicle), kind);
-        }
+        public static bool TryBuy(VehicleFamily family, UpgradeKind kind) =>
+            IsValidFamily(family) && TryBuy(Machines.Selected(family),kind);
 
-        /// <summary>
-        /// Current upgrade effects for the player's vehicle family. Zero allocations per call.
-        /// </summary>
-        public static UpgradeEffects Effects(VehicleFamily family)
+        public static bool TryBuy(VehicleType vehicle, UpgradeKind kind) => TryBuy(FamilyOf(vehicle),kind);
+
+        public static UpgradeEffects Effects(MachineId id)
         {
-            if (!IsValidFamily(family)) return UpgradeEffects.Neutral;
+            int index = IndexOf(id);
+            if (index < 0) return UpgradeEffects.Neutral;
             EnsureLoaded();
-            return _cachedEffects[(int)family];
+            return _cachedEffects[index];
         }
 
-        public static UpgradeEffects Effects(VehicleType vehicle)
-        {
-            return Effects(FamilyOf(vehicle));
-        }
+        public static UpgradeEffects Effects(VehicleFamily family) =>
+            IsValidFamily(family) ? Effects(Machines.Selected(family)) : UpgradeEffects.Neutral;
+
+        public static UpgradeEffects Effects(VehicleType vehicle) => Effects(FamilyOf(vehicle));
 
         /// <summary>
         /// Matching upgrade effects for AI rivals derived from level <paramref name="aiSkill"/> (0..1),
@@ -334,23 +338,36 @@ namespace CartoonRacer
             return new UpgradeEffects(power, topSpeed, grip, landing, boostGain, knock);
         }
 
+        static int IndexOf(MachineId id)
+        {
+            for (int i = 0; i < Machines.All.Length; i++)
+                if (Machines.All[i].Id == id) return i;
+            return -1;
+        }
+
+        static string MachineKey(MachineInfo machine, int kind) =>
+            KeyPrefix + "upg_machine_" + machine.Key + "_" + KindKeys[kind];
+
         static void EnsureLoaded()
         {
             if (_loaded) return;
-            _loaded = true;
-
-            for (int f = 0; f < FamilyCount; f++)
+            for (int i = 0; i < Machines.All.Length; i++)
             {
+                var info = Machines.All[i];
                 for (int k = 0; k < KindCount; k++)
                 {
-                    int saved = PlayerPrefs.GetInt(PrefKey(f, k), 0);
-                    _levels[Slot(f, k)] = Mathf.Clamp(saved, 0, MaxStep);
+                    // Prior purchases are the baseline for every member of that family.
+                    // Leave the legacy keys intact and never write them during play.
+                    int inherited = PlayerPrefs.GetInt(PrefKey((int)info.Family,k),0);
+                    int saved = PlayerPrefs.GetInt(MachineKey(info,k),inherited);
+                    _levels[Slot(i,k)] = Mathf.Clamp(saved,0,MaxStep);
                 }
-                RebuildFamilyCache(f);
+                RebuildCache(i);
             }
+            _loaded = true;
         }
 
-        static void RebuildFamilyCache(int f)
+        static void RebuildCache(int f)
         {
             int e = _levels[Slot(f, (int)UpgradeKind.Engine)];
             int t = _levels[Slot(f, (int)UpgradeKind.Tyres)];
@@ -409,6 +426,9 @@ namespace CartoonRacer
         [EditorBrowsable(EditorBrowsableState.Never)]
         public static void ClearCurrentPrefixKeys()
         {
+            foreach (var info in Machines.All)
+                for (int k = 0; k < KindCount; k++)
+                    PlayerPrefs.DeleteKey(MachineKey(info,k));
             for (int f = 0; f < FamilyCount; f++)
             {
                 for (int k = 0; k < KindCount; k++)

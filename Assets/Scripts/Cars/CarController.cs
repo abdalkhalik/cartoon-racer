@@ -174,7 +174,7 @@ namespace CartoonRacer
         public float BendAheadDeg { get { return _bendAheadDeg; } }
         public bool HasBendAhead { get { return _hasBendAhead; } }
         public float AssistStrength { get { return IsPlayer ? PhysicsSettings.PlayerAssist : 1f; } }
-        bool UseTyreModel { get { return Vehicle == VehicleType.Car && PhysicsSettings.UseTyreModel; } }
+        bool UseTyreModel { get { return Vehicle == VehicleType.Car && !LandAirboat && PhysicsSettings.UseTyreModel; } }
         public bool OwnsDynamics
         {
             get
@@ -480,7 +480,12 @@ namespace CartoonRacer
             if (!OwnsSuspension)
                 ApplySuspension(dt);
             ApplyWeightTransfer(dt);
-            if (ownsDynamics)
+            if (LandAirboat)
+            {
+                StepLandHull(dt);
+                ApplySelfLeveling(dt);
+            }
+            else if (ownsDynamics)
             {
                 StepOwnDynamics(dt);
             }
@@ -2047,7 +2052,8 @@ namespace CartoonRacer
             if (MagnetDraft && MagnetTimer > 0) m *= 1.12f;
             if (DraftSeconds > 0) m *= 1.12f;
             if (Machine == MachineId.Snowmobile && Surface.Type == SurfaceType.Asphalt) m *= .92f;
-            if (SkimmingLand) m *= .9f;
+            if (LandAirboat) m *= Mathf.Lerp(.9f,1f,WaterContact);
+            else if (SkimmingLand) m *= .9f;
             return m;
         }
 

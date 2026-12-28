@@ -59,7 +59,7 @@ namespace CartoonRacer
             return content;
         }
 
-        internal void ChooseMode(int level,Action campaign)
+        internal void ChooseMode(int level,Action<MachineId?> campaign)
         {
             if (level < 0 || level >= Levels.All.Length) return;
             var panel = ModePanel(false);
@@ -91,16 +91,42 @@ namespace CartoonRacer
                 ModeText(card,title,31,tint,-59,244);
                 var detail = ModeText(card,description,18,Color.white,-18,246,semi:true);
                 var award = ModeText(card,rules,16,ModeMuted,12,246,semi:true);
-                var course = ModeText(card,"",20,UiKit.White,82,standard ? 242 : 151);
+                var course = ModeText(card,"",20,UiKit.White,67,standard ? 242 : 151);
                 course.resizeTextForBestFit = true;
                 course.resizeTextMinSize = 13;
                 course.resizeTextMaxSize = 20;
                 var number = ModeText(card,"",15,ModeMuted,114,180,semi:true);
                 int selected = start;
+                MachineId? pick = null;
+                var swap = ModeBox(card,"Vehicle",0,116,222,40);
+                Text vehicleLabel = null;
+                void RefreshRide()
+                {
+                    bool snow = Machines.CanChoose(selected,MachineId.Snowmobile);
+                    bool hull = Machines.CanChoose(selected,MachineId.Airboat);
+                    bool show = !relay && (snow || hull);
+                    swap.gameObject.SetActive(show);
+                    number.gameObject.SetActive(!show);
+                    if (!show) return;
+                    var id = pick ?? Machines.ForPlayer(Levels.All[selected].Vehicle,0);
+                    vehicleLabel.text = "<   " + Machines.Info(id).Name + "   >";
+                    vehicleLabel.color = pick.HasValue ? tint : UiKit.White;
+                }
+                UiKit.PlateButton(swap,"",16,ModeNavy,UiKit.White,() =>
+                {
+                    if (!pick.HasValue && Machines.CanChoose(selected,MachineId.Snowmobile)) pick = MachineId.Snowmobile;
+                    else if (pick != MachineId.Airboat && Machines.CanChoose(selected,MachineId.Airboat)) pick = MachineId.Airboat;
+                    else pick = null;
+                    RefreshRide();
+                });
+                vehicleLabel = ModeText(swap,"",16,UiKit.White,0,216);
+                vehicleLabel.raycastTarget = false;
                 int count = relay ? RelayCourse.Names.Length : Levels.All.Length;
                 void Select(int step)
                 {
                     selected = (selected+step+count)%count;
+                    pick = null;
+                    RefreshRide();
                     course.text = relay ? RelayCourse.Names[selected] : Levels.All[selected].Name;
                     number.text = standard ? "Campaign" : $"{selected+1} / {count}";
                     int scene = relay ? RelayCourse.ThemeLevel(selected) : selected;
@@ -120,17 +146,17 @@ namespace CartoonRacer
                 if (!standard)
                 {
                     foreach (int dir in new[]{-1,1})
-                        UiKit.PlateButton(ModeBox(card,"Cycle",dir*102,82,44,48),dir<0 ? "<" : ">",25,ModeNavy,UiKit.White,()=>Select(dir));
+                        UiKit.PlateButton(ModeBox(card,"Cycle",dir*102,67,44,48),dir<0 ? "<" : ">",25,ModeNavy,UiKit.White,()=>Select(dir));
                 }
                 UiKit.PlateButton(ModeBox(card,"Race",0,178,226,63),standard ? "Race" : boss ? "Challenge" : relay ? "Start relay" : "Start knockout",
                     22,tint,UiKit.Ink,()=>
                     {
                         CloseModeScreen();
-                        if (standard) { campaign(); return; }
+                        if (standard) { campaign(pick); return; }
                         HideMenus();
-                        if (boss) GameDirector.Instance.StartBoss(selected);
+                        if (boss) GameDirector.Instance.StartBoss(selected,pick);
                         else if (relay) GameDirector.Instance.StartRelay(selected);
-                        else GameDirector.Instance.StartKnockout(selected);
+                        else GameDirector.Instance.StartKnockout(selected,pick);
                     });
             }
             Card(0,"Classic","Cross the finish line first","Earn stars and unlock tracks",UiKit.Yellow,level);

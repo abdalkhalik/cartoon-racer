@@ -62,7 +62,7 @@ namespace CartoonRacer
         void RefreshMachineStats(MachineInfo info)
         {
             if (!_statsPanel) return;
-            _garageUpgCaption.text = _showRatings ? "Base ratings out of 10" : "Upgrades for all " + GarageFamilyPlural(_garageFamily);
+            _garageUpgCaption.text = _showRatings ? "Base ratings out of 10" : Machines.Owns(info.Id) ? info.Name + " upgrades" : "Unlock " + info.Name + " first";
             _statsName.text = info.Name;
             _terrainLabel.text = info.Family == VehicleFamily.Boat ? "Waves" :
                 info.Family == VehicleFamily.Plane ? "Wind" : "Loose ground";
@@ -111,6 +111,8 @@ namespace CartoonRacer
 
         static MachineInfo Recommend(LevelDef level)
         {
+            if (level.Name == "Frost Peak") return Machines.Info(MachineId.Snowmobile);
+            if (level.Name == "Croc Creek") return Machines.Info(MachineId.Airboat);
             var surface = level.MakeDef().Surface;
             switch (level.Vehicle)
             {

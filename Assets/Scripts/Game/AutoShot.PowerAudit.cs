@@ -39,7 +39,24 @@ namespace CartoonRacer
                 if (HasFlag("-fleetAudit")) Machines.Force(FleetKey(level));
                 SelectLevelForShot(director, level);
                 yield return null;
-                director.StartRace();
+                bool cross = HasFlag("-crossAudit");
+                MachineId extra = level == 19 && !HasFlag("-landOnly") ? MachineId.Snowmobile : MachineId.Airboat;
+                if (cross)
+                {
+                    Machines.Force(Machines.Info(extra).Key);
+                    if (HasFlag("-crossPictures"))
+                    {
+                        director.HideStage();
+                        var ui = director.GetComponent<UIManager>();
+                        ui.ChooseMode(level, id => director.StartSelectedRace(id));
+                        yield return null;
+                        PressModeButton(ui,"Classic","Vehicle",false);
+                        yield return CaptureProof("ride-" + level + ".png");
+                        PressModeButton(ui,"Classic","Race",false);
+                    }
+                    else director.StartSelectedRace(extra);
+                }
+                else director.StartRace();
                 float timeout = Time.time + 15;
                 while (RaceManager.Instance == null || RaceManager.Instance.State != RaceState.Racing)
                 {
@@ -48,6 +65,18 @@ namespace CartoonRacer
                 }
                 var rm = RaceManager.Instance;
                 rm.DeferFinish();
+                if (cross)
+                {
+                    var testCar = rm.PlayerProgress.Car;
+                    if (testCar.Machine != extra || (extra == MachineId.Airboat && !testCar.LandAirboat))
+                        throw new InvalidOperationException("Missing cross-class vehicle");
+                    Debug.Log($"CROSS START {level} {testCar.Machine} surface={testCar.Surface.Type}");
+                    if (HasFlag("-crossPictures"))
+                    {
+                        while (rm.RaceTime < 3f) yield return null;
+                        yield return CaptureProof("race-" + level + ".png");
+                    }
+                }
                 var layout = rm.Track.Definition;
                 Debug.Log($"AUDIT course {level} length={rm.Track.Length:F1} width={layout.Width:F1} points={layout.ControlPoints.Length} start={Vector3.Distance(layout.ControlPoints[0], rm.Track.Waypoints.Point(0)):F2}");
                 if (HasFlag("-auditRoute"))
@@ -192,6 +221,8 @@ namespace CartoonRacer
                     director.RestartRace();
                     yield return null;
                     CheckWorldReset(rm,level);
+                    if (cross && rm.PlayerProgress.Car.Machine != extra)
+                        throw new InvalidOperationException("Lost machine on retry");
                 }
                 director.GoToMenu();
                 yield return null;

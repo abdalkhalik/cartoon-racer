@@ -1410,7 +1410,7 @@ namespace CartoonRacer
         void Break(CarController car, Vector3 point)
         {
             // Giant mode smashes through without losing any speed at all.
-            if (car && car.GiantTimer <= 0f) car.ApplySlow(0.5f, SlowOnBreak);
+            if (car && car.GiantTimer <= 0f && car.Machine != MachineId.MonsterTruck) car.ApplySlow(0.5f, SlowOnBreak);
 
             AudioManager.Play(SfxId.Break, point);
 

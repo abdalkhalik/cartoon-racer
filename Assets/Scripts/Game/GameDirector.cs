@@ -205,12 +205,12 @@ namespace CartoonRacer
                 : VehicleType.Car;
             bool automated = IsAutomatedRun();
             string riderId = automated ? RiderCatalog.All[0].Id : RiderCatalog.Selected;
-            int eng = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Engine);
-            int tyr = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Tyres);
-            int spr = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Springs);
-            int bod = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Body);
-
             MachineId machine = Machines.ForPlayer(vehicle, _playerCarIndex);
+            int eng = automated ? 0 : Upgrades.Level(machine, UpgradeKind.Engine);
+            int tyr = automated ? 0 : Upgrades.Level(machine, UpgradeKind.Tyres);
+            int spr = automated ? 0 : Upgrades.Level(machine, UpgradeKind.Springs);
+            int bod = automated ? 0 : Upgrades.Level(machine, UpgradeKind.Body);
+
             _stage.Show(scene, vehicle, machine, _playerCarIndex, riderId, eng, tyr, spr, bod);
 
             Camera cam = _camera != null ? _camera.GetComponent<Camera>() : null;
@@ -360,6 +360,7 @@ namespace CartoonRacer
 
         public void GoToMenu()
         {
+            _racePick = null;
             LeaveSpecialRace();
             CancelPresentation();
             Weather.End();
@@ -400,8 +401,11 @@ namespace CartoonRacer
         }
 
         /// <summary>Starts a single race (or battle) on <see cref="CurrentLevel"/>.</summary>
-        public void StartRace()
+        public void StartRace() => StartSelectedRace(null);
+
+        internal void StartSelectedRace(MachineId? pick)
         {
+            _racePick = pick;
             Mode = RaceMode.Single;
             _cupRaceRecorded = false;
             LaunchCurrentLevel();
@@ -527,18 +531,21 @@ namespace CartoonRacer
             float skill = Mode == RaceMode.Relay ? RelayCourse.Skill(RelayIndex) : level.AISkill;
             // Test with the same boss upgrades as in play, even against a stock vehicle.
             bool stockRivals = automated && !boss;
+            bool cross = (boss || Mode == RaceMode.Single || Mode == RaceMode.Knockout) &&
+                _racePick.HasValue && Machines.CanChoose(CurrentLevel,_racePick.Value);
+            VehicleType pilotType = !cross ? vehicle : _racePick == MachineId.Snowmobile ? VehicleType.Bike : VehicleType.Car;
             float tuning = boss ? Mathf.Lerp(.32f,.76f,skill) : skill;
 
             _activePlayerRiderId = ResolveActivePlayerRiderId(automated);
             IReadOnlyList<string> rivalGrid = RivalProfiles.Grid(_activePlayerRiderId);
 
-            MachineId playerMachine = Machines.ForPlayer(vehicle, _playerCarIndex);
-            UpgradeEffects playerUpgrades = automated ? UpgradeEffects.Neutral : Upgrades.Effects(vehicle);
+            MachineId playerMachine = cross ? _racePick.Value : Machines.ForPlayer(vehicle, _playerCarIndex);
+            UpgradeEffects playerUpgrades = automated ? UpgradeEffects.Neutral : Upgrades.Effects(playerMachine);
             UpgradeEffects rivalUpgrades = stockRivals ? UpgradeEffects.Neutral : Upgrades.RivalEffects(tuning);
-            int pEng = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Engine);
-            int pTyr = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Tyres);
-            int pSpr = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Springs);
-            int pBod = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Body);
+            int pEng = automated ? 0 : Upgrades.Level(playerMachine, UpgradeKind.Engine);
+            int pTyr = automated ? 0 : Upgrades.Level(playerMachine, UpgradeKind.Tyres);
+            int pSpr = automated ? 0 : Upgrades.Level(playerMachine, UpgradeKind.Springs);
+            int pBod = automated ? 0 : Upgrades.Level(playerMachine, UpgradeKind.Body);
             int rStep = stockRivals ? 0 : Mathf.Clamp(Mathf.RoundToInt(tuning * Upgrades.MaxStep), 0, Upgrades.MaxStep);
 
             bool hasDailyFastRival = Mode == RaceMode.Daily && !automated
@@ -572,7 +579,7 @@ namespace CartoonRacer
                 {
                     riderId = _activePlayerRiderId;
                     carGo = CarFactory.Spawn(_playerCarIndex, Palette.CarName(_playerCarIndex), true,
-                        AIPersonality.Speedy, pose, _carRoot, vehicle, riderId,
+                        AIPersonality.Speedy, pose, _carRoot, pilotType, riderId,
                         engineUpgrade: pEng, tyresUpgrade: pTyr, springsUpgrade: pSpr, bodyUpgrade: pBod,
                         machine: playerMachine);
                     PlayerCar = carGo.GetComponent<CarController>();
@@ -677,10 +684,10 @@ namespace CartoonRacer
 
             _ui.SetTrack(Track);
             _ui.ShowHud();
-            _ui.SetVehicle(vehicle);
+            _ui.SetVehicle(pilotType);
             _ui.SetHint(boss ? "Hit " + _race.Duel.Champion.Name + " during the charge to stop the boost" :
                 IsSpecialRace ? Mode == RaceMode.Relay ? "Drive through the blue gate to switch to a boat" :
-                "Every 30 seconds the last racer drops out" : HintFor(vehicle));
+                "Every 30 seconds the last racer drops out" : HintFor(pilotType));
             _ui.SetLiveLevelGoals(IsSpecialRace ? -1 : CurrentLevel, false);
             if (!IsSpecialRace) ShowPreRaceInfo();
 
@@ -810,12 +817,12 @@ namespace CartoonRacer
             IReadOnlyList<string> rivalGrid = RivalProfiles.Grid(_activePlayerRiderId);
 
             MachineId playerMachine = Machines.ForPlayer(vehicle, _playerCarIndex);
-            UpgradeEffects playerUpgrades = automated ? UpgradeEffects.Neutral : Upgrades.Effects(vehicle);
+            UpgradeEffects playerUpgrades = automated ? UpgradeEffects.Neutral : Upgrades.Effects(playerMachine);
             UpgradeEffects rivalUpgrades = automated ? UpgradeEffects.Neutral : Upgrades.RivalEffects(skill);
-            int pEng = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Engine);
-            int pTyr = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Tyres);
-            int pSpr = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Springs);
-            int pBod = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Body);
+            int pEng = automated ? 0 : Upgrades.Level(playerMachine, UpgradeKind.Engine);
+            int pTyr = automated ? 0 : Upgrades.Level(playerMachine, UpgradeKind.Tyres);
+            int pSpr = automated ? 0 : Upgrades.Level(playerMachine, UpgradeKind.Springs);
+            int pBod = automated ? 0 : Upgrades.Level(playerMachine, UpgradeKind.Body);
             int rStep = automated ? 0 : Mathf.Clamp(Mathf.RoundToInt(skill * Upgrades.MaxStep), 0, Upgrades.MaxStep);
 
             bool hasDailyFastRival = Mode == RaceMode.Daily && !automated

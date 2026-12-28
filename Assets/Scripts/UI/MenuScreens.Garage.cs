@@ -583,7 +583,12 @@ namespace CartoonRacer
         {
             if (rowIdx < 0 || rowIdx >= GarageKinds.Length) return;
             UpgradeKind kind = GarageKinds[rowIdx];
-            int price = Upgrades.Price(_garageFamily, kind);
+            if (!Machines.Owns(_garageMachine))
+            {
+                ShowGarageNote("Unlock this vehicle first", UiKit.GoodText);
+                return;
+            }
+            int price = Upgrades.Price(_garageMachine, kind);
             if (price < 0) return;
 
             int have = Wallet.Points;
@@ -594,9 +599,9 @@ namespace CartoonRacer
                 return;
             }
 
-            if (!Upgrades.TryBuy(_garageFamily, kind)) return;
+            if (!Upgrades.TryBuy(_garageMachine, kind)) return;
 
-            int newStep = Upgrades.Level(_garageFamily, kind);
+            int newStep = Upgrades.Level(_garageMachine, kind);
             AudioManager.Play(SfxId.Coin);
             StartCoinCountDown(have, Wallet.Points);
             ClearGarageNote();
@@ -733,12 +738,13 @@ namespace CartoonRacer
             for (int i = 0; i < GarageKinds.Length; i++)
             {
                 UpgradeKind kind = GarageKinds[i];
-                int step = Upgrades.Level(_garageFamily, kind);
-                int price = Upgrades.Price(_garageFamily, kind);
+                int step = Upgrades.Level(_garageMachine, kind);
+                int price = Upgrades.Price(_garageMachine, kind);
                 bool full = price < 0;
+                bool owned = Machines.Owns(_garageMachine);
 
                 if (_garageUpgNameLabels[i] != null)
-                    _garageUpgNameLabels[i].text = Upgrades.Name(_garageFamily, kind);
+                    _garageUpgNameLabels[i].text = Upgrades.Name(_garageMachine, kind);
                 if (_garageUpgDescLabels[i] != null)
                     _garageUpgDescLabels[i].text = GarageUpgradeSummary(kind);
 
@@ -748,7 +754,7 @@ namespace CartoonRacer
                     if (pip != null) pip.color = s < step ? UiKit.Green : UiKit.PipOff;
                 }
 
-                if (_garageUpgBuyRts[i] != null) _garageUpgBuyRts[i].gameObject.SetActive(!full);
+                if (_garageUpgBuyRts[i] != null) _garageUpgBuyRts[i].gameObject.SetActive(owned && !full);
                 if (_garageUpgFullLabels[i] != null) _garageUpgFullLabels[i].transform.parent.gameObject.SetActive(full);
 
                 if (!full)

@@ -384,6 +384,12 @@ namespace CartoonRacer
             if (Fork)
             {
                 if (dist > ForkSpan || side > -.25f) return false;
+                if (car.LandAirboat && (_kind == Event.Ford || _kind == Event.Tide))
+                {
+                    if (_kind == Event.Ford || !LowTide) car.EnterFord();
+                    Choices++;
+                    return true;
+                }
                 if (_kind == Event.Tide && (car.Vehicle.IsWater() ? !LowTide : LowTide)) { Choices++; return true; }
                 if (car.IsGhost) return false;
                 if (_kind == Event.Tide && car.Machine == MachineId.Airboat)

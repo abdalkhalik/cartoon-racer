@@ -626,6 +626,12 @@ namespace CartoonRacer
             float yawBike = (gEff * tanLean) / Mathf.Max(planarFwd, BikeYawBlendLowSpeed);
             float bikeBlend = Mathf.InverseLerp(BikeYawBlendLowSpeed, BikeYawBlendHighSpeed, planarFwd);
             float targetYaw = Mathf.Lerp(yawLow, yawBike, bikeBlend);
+            if (Machine == MachineId.Snowmobile)
+            {
+                // Twin skis can carve before a bike could lean into the same turn.
+                float skiYaw = yawLow * (1 - .47f*speedFactor);
+                targetYaw = Mathf.Lerp(targetYaw,skiYaw,.26f*lowAuth);
+            }
 
             // Supermoto drift backs the rear in cleanly; natural step-out adds mild oversteer kick.
             if (supermotoDrift)
@@ -674,6 +680,8 @@ namespace CartoonRacer
             if (SpinTimer > 0f) latGrip = Mathf.Min(latGrip, 2.5f);
             if (_carContactTimer > 0f) latGrip = Mathf.Min(latGrip, BikeContactLateralGripCap);
 
+            if (Machine == MachineId.Snowmobile && !sliding && SlipperyTimer <= 0 && SpinTimer <= 0)
+                latGrip *= 1.12f;
             float rawLatAccel = -planarLat * latGrip;
             float stabCap = BikeLateralStabilityCap * Mathf.Abs(planarLat) / dt;
             float latAccel = Mathf.Clamp(rawLatAccel, -Mathf.Min(stabCap, BikeMaxLateralAccel), Mathf.Min(stabCap, BikeMaxLateralAccel));

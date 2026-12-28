@@ -283,6 +283,10 @@ namespace CartoonRacer
             float halfW = (isSpeedboat ? SpeedboatHullWidth : BoatHullWidth) * 0.5f;
             float keelY = isSpeedboat ? SpeedboatKeelY : BoatKeelY;
 
+            // The coracle's bow sits much closer to the centre than a planing hull.
+            if (Machine == MachineId.Quffa) halfW = halfL = 1.14f;
+            if (Machine == MachineId.Airboat) { halfW = 1.02f; halfL = 2.27f; }
+
             // 8 float points: bow, two forward, two mid, two aft, stern.
             _waterLocalPts[0] = new Vector3( 0f,             keelY + BowRakeY,   halfL);
             _waterLocalPts[1] = new Vector3(-halfW * 0.86f,  keelY + FwdRakeY,   halfL * 0.50f);
@@ -1004,6 +1008,9 @@ namespace CartoonRacer
             float hullHalfL = (isSpeedboat ? SpeedboatHullLength : BoatHullLength) * 0.5f;
             Vector3 sternApplyPt = Body.worldCenterOfMass - flatFwd * (hullHalfL * 0.65f) - Vector3.up * 0.04f;
 
+            // Fan thrust persists even when the stern lifts out of the water.
+            if (Machine == MachineId.Airboat && WaterContact > .04f)
+                sternWet = Mathf.Max(sternWet, Mathf.Lerp(.62f,1f,WaterContact));
             if (sternWet > 0.01f && upDot > 0.20f)
             {
                 if (throttle > 0.01f)
@@ -1042,6 +1049,9 @@ namespace CartoonRacer
                 float hullDrag = (WaterLinearDrag * absFwd + WaterQuadDrag * absFwd * absFwd * dragScale)
                                  * WaterContact;
 
+                // The stunt spins the bowl around its velocity vector. Keep impact,
+                // landing and speed-cap losses, but no hull drag during the spin.
+                if (_riverSpin > 0 && throttle > 0 && !Frozen) hullDrag = 0;
                 // Coasting rolling drag + off-road shallow drag + bow-slam pulse + hard-carve scrub.
                 bool coasting = Mathf.Abs(throttle) < 0.01f || Frozen;
                 if (coasting && upDot >= 0.35f)
@@ -1052,7 +1062,7 @@ namespace CartoonRacer
                     hullDrag += BowSlamDecelMax * _bowSlamDecelStrength * WaterContact;
 
                 float carveBite = Mathf.Abs(steer) * Mathf.Clamp01(absFwd / 8f);
-                if (carveBite > 0.05f && upDot >= 0.35f)
+                if (_riverSpin <= 0 && carveBite > 0.05f && upDot >= 0.35f)
                     hullDrag += carveBite * WaterTurnSpeedDrag * WaterContact;
 
                 if (Frozen)
@@ -1109,6 +1119,9 @@ namespace CartoonRacer
                     ? WaterDriftKeelGrip
                     : (isSpeedboat ? SpeedboatKeelGrip : BoatKeelGrip);
                 if (SlipperyTimer > 0f) baseKeel *= WaterSlipperyGripScale;
+                baseKeel *= UpgradeEffects.Grip;
+                if (Machine == MachineId.Airboat) baseKeel *= .9f;
+                if (Machine == MachineId.Quffa) baseKeel *= 1.1f;
                 if (SkimmingLand) baseKeel *= .48f;
                 if (_carContactTimer > 0f) baseKeel = Mathf.Min(baseKeel, WaterContactGripCap);
 
@@ -1155,6 +1168,7 @@ namespace CartoonRacer
                     rudderAuth = Mathf.Clamp01(Mathf.Max(flowAuth, propWash)) * (0.18f + 0.82f * sternWet);
                 }
 
+                if (Machine == MachineId.Airboat) rudderAuth = Mathf.Max(rudderAuth,.72f*Mathf.Abs(throttle));
                 float turnDeg = (TurnSpeed + (IsDrifting ? DriftTurnBonus : 0f)) * (1f - 0.24f * SpeedFactor);
                 float targetYaw = steer * turnDeg * rudderAuth * direction * Mathf.Deg2Rad;
 

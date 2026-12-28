@@ -8,13 +8,15 @@ namespace CartoonRacer
         public bool IsSpecialRace => Mode == RaceMode.Relay || Mode == RaceMode.Knockout || Mode == RaceMode.Boss;
         int _returnLevel;
 
-        public void StartBoss(int level) => StartSpecial(level, RaceMode.Boss);
-        public void StartKnockout(int level) => StartSpecial(level, RaceMode.Knockout);
+        MachineId? _racePick;
+        public void StartBoss(int level, MachineId? pick = null) => StartSpecial(level, RaceMode.Boss, pick);
+        public void StartKnockout(int level, MachineId? pick = null) => StartSpecial(level, RaceMode.Knockout, pick);
 
-        void StartSpecial(int level, RaceMode mode)
+        void StartSpecial(int level, RaceMode mode, MachineId? pick)
         {
             if (level < 0 || level >= Levels.All.Length || Levels.All[level].Battle) return;
             _returnLevel = CurrentLevel;
+            _racePick = pick;
             Mode = mode;
             _cupRaceRecorded = false;
             LoadLevelForMode(level);
@@ -100,10 +102,10 @@ namespace CartoonRacer
             float speed = Vector3.Dot(old.Car.Body.linearVelocity,forward);
             float skill = RelayCourse.Skill(RelayIndex);
             int step = Mathf.RoundToInt(skill * Upgrades.MaxStep);
-            int Upgrade(UpgradeKind kind) => automated ? 0 : pilot ? Upgrades.Level(vehicle,kind) : step;
             var profile = RivalProfiles.For(old.RiderId);
             var machine = pilot ? Machines.ForPlayer(vehicle,old.CarIndex) :
                 Machines.ForRival(vehicle,old.CarIndex,old.GridSlot,_race.Racers.Count-1,RelayIndex);
+            int Upgrade(UpgradeKind kind) => automated ? 0 : pilot ? Upgrades.Level(machine,kind) : step;
             old.gameObject.SetActive(false);
             var go = CarFactory.Spawn(old.CarIndex,old.RacerName,pilot,
                 pilot ? AIPersonality.Speedy : PersonalityFromProfile(profile),pose,_carRoot,vehicle,old.RiderId,
@@ -113,7 +115,7 @@ namespace CartoonRacer
             var car = next.Car;
             car.TrackRef = road;
             car.Surface = SurfaceProfile.For(flight ? SurfaceType.Cloud : SurfaceType.Water);
-            var effects = automated ? UpgradeEffects.Neutral : pilot ? Upgrades.Effects(vehicle) : Upgrades.RivalEffects(skill);
+            var effects = automated ? UpgradeEffects.Neutral : pilot ? Upgrades.Effects(machine) : Upgrades.RivalEffects(skill);
             car.UpgradeEffects = Machines.WithTraits(effects,machine,car.Surface.Type,Track.Definition.Name);
             car.Body.linearVelocity = forward * Mathf.Max(flight ? 23f : 12f,speed);
             car.ControlsEnabled = true;

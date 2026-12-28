@@ -776,7 +776,7 @@ namespace CartoonRacer
                 if (Mathf.Abs(steer) < 0.30f || _car.SpeedKmh < 35f || absLat > safeHalf * 0.88f)
                     _driftTimer = 0f;
             }
-            if (approachingRamp) _driftTimer = 0f;
+            if (approachingRamp || _car.LandAirboat) _driftTimer = 0f;
             bool drift = _driftTimer > 0f && _car.Vehicle == VehicleType.Car;
 
             HandleStuck(dt, lateralPos, lowGripT, ref throttle, ref steer);
@@ -1105,6 +1105,15 @@ namespace CartoonRacer
 
                 default: // Car
                 {
+                    if (_car.LandAirboat)
+                    {
+                        // A fan steers the hull even at low speed. Budget room for the
+                        // sideways slide while the rudder and hull catch up to the turn.
+                        float authority = Mathf.Clamp01(speed * .16f + .35f);
+                        fullSteerYawRate = _car.TurnSpeed * Mathf.Deg2Rad * authority * (1f - .22f * speedFactor);
+                        maxLateralG = Mathf.Clamp(Mathf.Lerp(.95f,1.32f,_car.WaterContact) * upgradeGrip, .4f,1.45f);
+                        return;
+                    }
                     if (PhysicsSettings.UseTyreModel)
                     {
                         float gEff = Gravity + _car.DownForce * (0.55f + 0.85f * speedFactor);
@@ -1267,7 +1276,7 @@ namespace CartoonRacer
                     minLook = 5.5f;
                     break;
                 default:
-                    lookTime = Mathf.Lerp(CarLookAheadSec, IceCarLookAheadSec, lowGripT);
+                    lookTime = _car.LandAirboat ? .86f : Mathf.Lerp(CarLookAheadSec, IceCarLookAheadSec, lowGripT);
                     minLook = 4.5f;
                     break;
             }

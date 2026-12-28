@@ -15,20 +15,25 @@ namespace CartoonRacer
         LineRenderer[] _wind;
         RacerProgress _progress;
         bool _fleetReady;
-        internal bool SkimmingLand => _landTime > 0;
+        internal bool SkimmingLand => LandAirboat ? !InFord : _landTime > 0;
         internal void EnterSandBank() => _landTime = .12f;
+
+        Crushable[] _breakables;
+        Collider _truckShell;
+        internal int Crushed { get; private set; }
 
         void Start()
         {
             if (Machine != MachineId.MonsterTruck) return;
+            _truckShell = GetComponent<BoxCollider>();
             var chassis = GetComponentsInChildren<Collider>();
-            foreach (var obstacle in FindObjectsByType<Crushable>())
-                foreach (var other in obstacle.GetComponentsInChildren<Collider>())
-                    foreach (var part in chassis) Physics.IgnoreCollision(part, other);
+            _breakables = FindObjectsByType<Crushable>();
+            foreach (var obstacle in _breakables) obstacle.Bind(chassis);
         }
 
         void ResetFleet()
         {
+            if (LandAirboat) WaterContact = _fordTimer = _fanSteer = 0;
             DraftSeconds = DraftCharge = _swerve = _landTime = _riverSpin = Splashed = 0;
             _leader = null;
             SetWind(false);
@@ -56,6 +61,9 @@ namespace CartoonRacer
                 if (DraftSeconds > 0 || DraftCharge > 0 || _swerve > 0) ResetFleet();
                 return;
             }
+            if (_breakables != null && _truckShell && !IsGhost)
+                foreach (var obstacle in _breakables)
+                    if (obstacle && !obstacle.Broken && obstacle.RollOver(this,_truckShell)) Crushed++;
             if (_swerve > 0)
             {
                 _swerve = Mathf.Max(0, _swerve - dt);

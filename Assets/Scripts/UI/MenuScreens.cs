@@ -316,15 +316,15 @@ namespace CartoonRacer
             GarageStage stage = EnsureStage();
             if (stage == null) return;
 
-            int eng = Upgrades.Level(vehicle, UpgradeKind.Engine);
-            int tyr = Upgrades.Level(vehicle, UpgradeKind.Tyres);
-            int spr = Upgrades.Level(vehicle, UpgradeKind.Springs);
-            int bod = Upgrades.Level(vehicle, UpgradeKind.Body);
-
             // The garage may show a vehicle that is not bought yet; the menu shows the picked one.
             MachineId machine = scene == GarageStage.Scene.Garage
                 ? _garageMachine
                 : Machines.ForPlayer(vehicle, _paintIndex);
+            int eng = Upgrades.Level(machine, UpgradeKind.Engine);
+            int tyr = Upgrades.Level(machine, UpgradeKind.Tyres);
+            int spr = Upgrades.Level(machine, UpgradeKind.Springs);
+            int bod = Upgrades.Level(machine, UpgradeKind.Body);
+
             stage.Show(scene, vehicle, machine, _paintIndex, RiderCatalog.Selected, eng, tyr, spr, bod);
 
             if (!_stageCameraApplied)
@@ -385,10 +385,10 @@ namespace CartoonRacer
         void LaunchSingleRace(int levelIndex)
         {
             if (_ui == null) { LaunchCampaignRace(levelIndex); return; }
-            _ui.ChooseMode(levelIndex, () => LaunchCampaignRace(levelIndex));
+            _ui.ChooseMode(levelIndex, pick => LaunchCampaignRace(levelIndex,pick));
         }
 
-        void LaunchCampaignRace(int levelIndex)
+        void LaunchCampaignRace(int levelIndex,MachineId? pick = null)
         {
             if (Levels.All == null || levelIndex < 0 || levelIndex >= Levels.All.Length) return;
             if (!Levels.IsUnlocked(levelIndex)) return;
@@ -405,7 +405,8 @@ namespace CartoonRacer
                     else director.SelectLevel(levelIndex);
                 }
 
-                if (_ui != null && _ui.OnStartRace != null) _ui.OnStartRace();
+                if (pick.HasValue) director.StartSelectedRace(pick);
+                else if (_ui != null && _ui.OnStartRace != null) _ui.OnStartRace();
                 else director.StartRace();
             }
             else if (_ui != null)

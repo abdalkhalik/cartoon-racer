@@ -184,18 +184,6 @@ namespace CartoonRacer
             RefreshGaragePaints();
         }
 
-        static string GarageFamilyPlural(VehicleFamily family)
-        {
-            switch (family)
-            {
-                case VehicleFamily.Bike: return "bikes";
-                case VehicleFamily.Boat: return "boats";
-                case VehicleFamily.Plane: return "planes";
-                case VehicleFamily.Tank: return "tanks";
-                default: return "cars";
-            }
-        }
-
         /// <summary>Shows the vehicle the player drives in this family; also puts away one that was only looked at.</summary>
         void ShowPickedGarageVehicle()
         {
@@ -209,6 +197,7 @@ namespace CartoonRacer
             if (Machines.Owns(_garageMachine)) Machines.Select(_garageMachine);
             ClearGarageNote();
             RefreshGarageVehicle();
+            RefreshGarageUpgrades();
             UiKit.Pop(_vehicleNameLabel.transform.parent, 0.10f);
             ShowStage(GarageStage.Scene.Garage, RepresentativeVehicle(_garageFamily));
         }

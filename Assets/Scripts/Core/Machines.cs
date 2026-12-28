@@ -64,7 +64,7 @@ namespace CartoonRacer
 
     /// <summary>
     /// Which vehicles exist, which the player owns and which one is picked per family. A paint only
-    /// recolours; upgrades belong to the whole family. Nothing is saved in automated runs, and those
+    /// recolours; upgrades belong to the chosen machine. Nothing is saved in automated runs, and those
     /// runs drive the old vehicles unless the test switch <c>-machine &lt;key&gt;[,&lt;key&gt;]</c> is given.
     /// </summary>
     public static class Machines
@@ -106,7 +106,7 @@ namespace CartoonRacer
                 new UpgradeEffects(1.06f, 1.05f, 1.03f, 1.20f, 1f, 1.10f),
                 new UpgradeEffects(0.96f, 0.97f, 0.90f, 1.20f, 1f, 1.10f)),
             new MachineInfo(MachineId.Snowmobile, VehicleFamily.Bike, "snow", "Snowmobile",
-                "Grips ice and snow. Slower on asphalt.", 1500,
+                "Grip on ice. Try it on Frost Peak.", 1500,
                 new UpgradeEffects(1f, 1f, 1f, 1f, 1f, 1f),
                 new UpgradeEffects(1f, 1f, 1f, 1f, 1f, 1f)),
 
@@ -117,7 +117,7 @@ namespace CartoonRacer
                 new UpgradeEffects(0.94f, 1.06f, 1f, 1f, 1f, 1.10f),
                 new UpgradeEffects(0.94f, 1.06f, 1f, 1f, 1f, 1.10f)),
             new MachineInfo(MachineId.Airboat, VehicleFamily.Boat, "airboat", "Swamp airboat",
-                "Skims over water and dry shortcuts.", 1500,
+                "Ride over water, mud and dry roads.", 1500,
                 new UpgradeEffects(1.03f, 1f, 1f, 1f, 1f, 1f),
                 new UpgradeEffects(1.03f, 1f, 1f, 1f, 1f, 1f)),
             new MachineInfo(MachineId.Quffa, VehicleFamily.Boat, "quffa", "River coracle",
@@ -289,6 +289,24 @@ namespace CartoonRacer
         public static bool Fits(MachineId id, VehicleType vehicle)
         {
             return Info(id).Family == Upgrades.FamilyOf(vehicle);
+        }
+
+        // A cross-class choice lasts for this event and its retries only.
+        internal static bool CanCross(int level, MachineId id)
+        {
+            if (level < 0 || level >= Levels.All.Length) return false;
+            var course = Levels.All[level];
+            if (course.Battle) return false;
+            if (id == MachineId.Snowmobile) return course.Name == "Frost Peak";
+            return id == MachineId.Airboat && (course.Vehicle == VehicleType.Car || course.Vehicle == VehicleType.Bike);
+        }
+
+        internal static bool CanChoose(int level, MachineId id)
+        {
+            if (!CanCross(level,id)) return false;
+            if (!Automated) return Owns(id);
+            ReadSwitchOnce();
+            return _forced[(int)Info(id).Family] == id;
         }
 
         // ---- owning and picking ---------------------------------------------------------------

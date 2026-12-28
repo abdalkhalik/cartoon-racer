@@ -33,7 +33,8 @@ namespace CartoonRacer
             var key = Machines.Info(car.Machine).Key;
             void Check(bool ok, string what) =>
                 Debug.Log($"FLEET {(ok ? "PASS" : "FAIL")} {key} {what}");
-            Check(key == FleetKey(level) && car.Visual && car.Visual.CraftedMachineName == key, "body");
+            Check((key == FleetKey(level) || Machines.CanChoose(level,car.Machine)) && car.Visual && car.Visual.CraftedMachineName == key, "body");
+            Check(car.Visual && car.Visual.Driver != null && car.Visual.Machine == car.Machine, "driver and rig");
             CarController rival = null;
             int n = 0;
             foreach (var r in race.Racers)
@@ -87,6 +88,26 @@ namespace CartoonRacer
                     rival.Body.linearVelocity = Vector3.zero;
                     yield return new WaitForSeconds(.3f);
                     Check(rival.SquashedUntil > Time.time && Mathf.Approximately(rival.SlowMultiplier,.6f), "light contact");
+                    var shell = car.GetComponent<BoxCollider>();
+                    var seen = new System.Collections.Generic.HashSet<Type>();
+                    foreach (var item in FindObjectsByType<Crushable>())
+                    {
+                        if (!item || item.Broken) continue;
+                        var core = Array.Find(item.GetComponents<Collider>(), c => !c.isTrigger && c.enabled);
+                        if (!core || !seen.Add(core.GetType())) continue;
+                        var velocity = car.Body.linearVelocity;
+                        var target = shell.bounds.center;
+                        item.transform.position += target - core.bounds.center + car.transform.forward * 10;
+                        Physics.SyncTransforms();
+                        bool far = !item.RollOver(car,shell);
+                        item.transform.position += target - core.bounds.center;
+                        Physics.SyncTransforms();
+                        bool broken = item.RollOver(car,shell);
+                        Check(far && broken && item.Broken && !core.gameObject.activeInHierarchy &&
+                            !item.RollOver(car,shell) && car.Body.linearVelocity == velocity,
+                            "crushed once " + core.GetType().Name);
+                    }
+                    Check(seen.Count > 0, "debris contact");
                     break;
                 case MachineId.IceVan:
                     Place(-9);
@@ -119,6 +140,29 @@ namespace CartoonRacer
                     Check(car.FilmRemaining == 0 && car.IcyUntil <= Time.time && !car.Frozen, "ice protection");
                     break;
                 case MachineId.Airboat:
+                    if (car.LandAirboat)
+                    {
+                        Check(car.SkimmingLand && car.WaterContact == 0, "fan drive on land");
+                        if (level != 20) break;
+                        int ford = race.Track.Root.GetComponent<CourseEvents>().Signs[0];
+                        void MoveToLane(float side)
+                        {
+                            car.Teleport(road.PointOffset(ford,side) + Vector3.up * .28f,
+                                Quaternion.LookRotation(road.Forward(ford)));
+                            player.RoadIndex = ford;
+                            car.Input = new CarInput { Throttle = 1 };
+                            Physics.SyncTransforms();
+                        }
+                        MoveToLane(-3f);
+                        yield return new WaitForSeconds(.35f);
+                        Check(car.InFord && car.WaterContact > .9f, "wet lane");
+                        if (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
+                            yield return CaptureProof("ford.png");
+                        MoveToLane(3f);
+                        yield return new WaitForSeconds(.35f);
+                        Check(car.SkimmingLand && car.WaterContact < .1f, "dry lane");
+                        break;
+                    }
                     car.EnterSandBank();
                     Check(car.SkimmingLand, "dry bank");
                     yield return new WaitForSeconds(.25f);
@@ -145,6 +189,11 @@ namespace CartoonRacer
                     Check(tracker && tracker.TotalScore >= before + 400, "spin points");
                     break;
             }
+            int standard = car.Visual.GetComponentsInChildren<MeshRenderer>().Length;
+            UpgradeParts.Apply(car.Visual,3,3,3,3);
+            int added = car.Visual.GetComponentsInChildren<MeshRenderer>().Length - standard;
+            Check(added > 0, $"upgrade meshes={added}");
+            car.Visual.ClearUpgradeParts();
         }
     }
 }
