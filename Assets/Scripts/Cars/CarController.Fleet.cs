@@ -8,7 +8,11 @@ namespace CartoonRacer
             Machine == MachineId.IceVan ? "Scoops" : Machine == MachineId.Quffa ? "Spin" : null;
         public float TrickCooldown { get; private set; }
         public float Splashed { get; private set; }
+        public float DraftSeconds { get; private set; }
+        public float DraftCharge { get; private set; }
         float _swerve, _lane, _landTime, _riverSpin;
+        CarController _leader;
+        LineRenderer[] _wind;
         RacerProgress _progress;
         bool _fleetReady;
         internal bool SkimmingLand => _landTime > 0;
@@ -25,7 +29,9 @@ namespace CartoonRacer
 
         void ResetFleet()
         {
-            _swerve = _landTime = _riverSpin = Splashed = 0;
+            DraftSeconds = DraftCharge = _swerve = _landTime = _riverSpin = Splashed = 0;
+            _leader = null;
+            SetWind(false);
         }
 
         void StepFleet(float dt)
@@ -47,7 +53,7 @@ namespace CartoonRacer
             if (!race || race.State != RaceState.Racing || !TrackRef || !ControlsEnabled ||
                 Frozen || !_progress || _progress.Finished)
             {
-                if (_swerve > 0) ResetFleet();
+                if (DraftSeconds > 0 || DraftCharge > 0 || _swerve > 0) ResetFleet();
                 return;
             }
             if (_swerve > 0)
@@ -62,6 +68,64 @@ namespace CartoonRacer
                 if (room > 0 && (Mathf.Abs(x) < room || x * a < 0))
                     Body.AddForce(right * Mathf.Clamp(a, -14, 14), ForceMode.Acceleration);
             }
+            if (DraftSeconds > 0)
+            {
+                DraftSeconds = Mathf.Max(0, DraftSeconds - dt);
+                if (DraftSeconds == 0) SetWind(false);
+                return;
+            }
+
+            CarController ahead = null;
+            float nearest = 14;
+            if (ForwardSpeed > 5 && !IsGhost)
+            {
+                var forward = transform.forward;
+                foreach (var rival in race.Racers)
+                {
+                    if (!rival || rival == _progress || rival.Finished) continue;
+                    var other = rival.Car;
+                    if (!other || other.IsGhost || other.TrackRef != TrackRef || other.ForwardSpeed < 5) continue;
+                    var delta = other.transform.position - transform.position;
+                    float gap = Vector3.Dot(delta, forward);
+                    if (gap < 4 || gap > nearest || (delta - forward * gap).sqrMagnitude > 5.76f ||
+                        Vector3.Dot(forward, other.transform.forward) < .86f) continue;
+                    ahead = other;
+                    nearest = gap;
+                }
+            }
+            ChargeDraft(ahead, dt);
+        }
+
+        internal void ChargeDraft(CarController ahead, float dt)
+        {
+            if (!ahead || ahead != _leader) DraftCharge = 0;
+            _leader = ahead;
+            if (!ahead) return;
+            DraftCharge += dt;
+            if (DraftCharge < 1.2f - .00001f) return;
+            DraftSeconds = 2;
+            DraftCharge = 0;
+            _leader = null;
+            SetWind(true);
+            if (IsPlayer) AudioManager.Play(SfxId.Slipstream);
+        }
+
+        void SetWind(bool active)
+        {
+            if (active && _wind == null && Visual && SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
+            {
+                _wind = new LineRenderer[6];
+                for (int i = 0; i < _wind.Length; i++)
+                {
+                    float side = (i % 2 == 0 ? -1 : 1) * (1.25f + i * .075f);
+                    var line = ImpactFX.Line(transform, new Color(.32f,.76f,.98f,.52f), .026f, 3);
+                    line.SetPosition(0, new Vector3(side, .38f + i * .2f, .5f));
+                    line.SetPosition(1, new Vector3(side * 1.13f, .5f + i * .2f, -2));
+                    line.SetPosition(2, new Vector3(side * 1.18f, .72f + i * .2f, -3.65f - i % 3 * .43f));
+                    _wind[i] = line;
+                }
+            }
+            if (_wind != null) foreach (var line in _wind) if (line) line.enabled = active;
         }
 
         public bool UseTrick()

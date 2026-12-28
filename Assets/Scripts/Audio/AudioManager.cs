@@ -5,6 +5,7 @@ namespace CartoonRacer
 {
     public enum SfxId
     {
+        Slipstream,
         Horn,
         Pickup,
         Coin,
@@ -87,6 +88,13 @@ namespace CartoonRacer
         // ==================================================================================
         void BuildClips()
         {
+            var noise = new System.Random(284);
+            float gust = 0;
+            _clips[SfxId.Slipstream] = Synth("slipstream", 2f, (t, seconds) =>
+            {
+                gust = Mathf.Lerp(gust, (float)noise.NextDouble() * 2 - 1, .16f);
+                return gust * Mathf.Sin(t * Mathf.PI) * (1.25f + .3f * Mathf.Sin(seconds * 13));
+            });
             _clips[SfxId.Horn] = Synth("horn", .52f, (t, seconds) =>
                 (t < .32f || t > .4f ? 1 : 0) * Mathf.Min(1, (1 - t) * 20) *
                 (.38f * Mathf.Sin(2 * Mathf.PI * 342 * seconds) + .29f * Mathf.Sin(2 * Mathf.PI * 431 * seconds)));

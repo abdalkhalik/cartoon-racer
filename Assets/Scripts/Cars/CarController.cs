@@ -2045,6 +2045,7 @@ namespace CartoonRacer
             if (SlowTimer > 0f) m *= SlowMultiplier;
             if (GiantTimer > 0f) m *= 1.15f;
             if (MagnetDraft && MagnetTimer > 0) m *= 1.12f;
+            if (DraftSeconds > 0) m *= 1.12f;
             if (Machine == MachineId.Snowmobile && Surface.Type == SurfaceType.Asphalt) m *= .92f;
             if (SkimmingLand) m *= .9f;
             return m;
@@ -2057,6 +2058,7 @@ namespace CartoonRacer
         {
             float m = Surface.Power * (UpgradeEffects.Power > 0f ? UpgradeEffects.Power : 1f);   // loose ground robs drive before anything else
             if (BoostTimer > 0f) m *= 2.4f;
+            if (DraftSeconds > 0) m *= 1.12f;
             if (SlowTimer > 0f) m *= 0.5f;
             if (_impactLeft > 0) m *= 1 - _driveLoss * ImpactLoad;
             return m;

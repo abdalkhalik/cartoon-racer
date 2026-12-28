@@ -15,6 +15,8 @@ The garage has 21 choices. Each family remembers its own selection. The followin
 
 Press **H** or click the action button for the horn, scoops or spin. On a gamepad press the right stick. On touch screens tap the named button. Hold **Space** to hover on a keyboard.
 
+All racers can follow the same moving rival 4-14 m ahead for 1.2 continuous seconds. Matching direction and a narrow wake prevent activation on adjacent or crossing roads. Wind streaks and a rush of air mark 2 s of increased drive and 12% higher top speed. Losing the wake or changing targets resets the charge.
+
 Frost Peak runs cars and Croc Creek runs bikes in the current level list. These assignments preserve existing family selections. The airboat uses a tidal fork on Candy Bay, a boat course.
 
 ### Original vehicles

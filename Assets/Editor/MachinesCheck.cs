@@ -73,6 +73,7 @@ namespace CartoonRacerEditor
                 RunCheck("laps_count_by_the_road", CheckGates);
                 RunCheck("back_up_where_it_fell", CheckFalls);
                 RunCheck("engine_sounds", CheckSounds);
+                RunCheck("draft_boundaries", CheckDraft);
             }
             finally
             {
@@ -1237,6 +1238,46 @@ namespace CartoonRacerEditor
             double sum = 0.0;
             for (int i = 0; i < d.Length; i++) sum += d[i] * d[i];
             return Mathf.Sqrt((float)(sum / d.Length));
+        }
+
+        static string CheckDraft()
+        {
+            var root = new GameObject("Slipstream check");
+            try
+            {
+                CarController Make(int i)
+                {
+                    var go = CarFactory.Spawn(i, "Draft", false, AIPersonality.Speedy,
+                        new Pose(Vector3.forward * (i * 10), Quaternion.identity), root.transform, VehicleType.Car);
+                    return go.GetComponent<CarController>();
+                }
+
+                var follower = Make(0);
+                var first = Make(1);
+                var second = Make(2);
+                var charge = typeof(CarController).GetMethod("ChargeDraft", Hidden);
+                var cap = typeof(CarController).GetMethod("SpeedMultiplier", Hidden);
+                float Multiplier() => (float)cap.Invoke(follower, null);
+                void Follow(CarController who, int steps)
+                {
+                    for (int i = 0; i < steps; i++) charge.Invoke(follower, new object[] { who, Dt });
+                }
+                float normal = Multiplier();
+                Follow(first, 40);
+                Follow(second, 40);
+                Assert(follower.DraftSeconds == 0, "credit carried across rivals");
+                Follow(null, 1);
+                Assert(follower.DraftCharge == 0, "leaving the wake kept charge");
+                Follow(first, 59);
+                Assert(follower.DraftSeconds == 0, "boost before 1.2 seconds");
+                Follow(first, 1);
+                Assert(follower.DraftSeconds == 2 && normal > 0 && Mathf.Abs(Multiplier()/normal - 1.12f) < .0001f,
+                    "wrong slipstream duration or speed multiplier");
+                follower.Teleport(Vector3.zero,Quaternion.identity);
+                Assert(follower.DraftSeconds == 0 && follower.DraftCharge == 0, "respawn has stale charge");
+                return "single rival, interrupted charge, 60 ticks to 1.12x for 2 s, cleared on respawn";
+            }
+            finally { Discard(root); }
         }
 
         static string CheckSounds()

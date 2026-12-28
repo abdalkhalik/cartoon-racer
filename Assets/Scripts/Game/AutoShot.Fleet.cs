@@ -98,6 +98,20 @@ namespace CartoonRacer
                     break;
                 case MachineId.Kart:
                     Check(Mathf.Approximately(car.DriftChargeRate,.95f), "charge rate");
+                    Place(9);
+                    for (int step = 0; step < 85 && car.DraftSeconds <= 0; step++)
+                    {
+                        rival.Body.position = car.Body.position + car.transform.forward * 9;
+                        rival.Body.rotation = car.Body.rotation;
+                        rival.Body.linearVelocity = car.Body.linearVelocity;
+                        yield return new WaitForFixedUpdate();
+                    }
+                    Check(car.DraftSeconds >= 1.95f, $"draft remaining={car.DraftSeconds:F2}");
+                    if (car.DraftSeconds > 0 && SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
+                        yield return CaptureProof("slipstream.png");
+                    Place(-15);
+                    yield return new WaitForSeconds(2.1f);
+                    Check(car.DraftSeconds == 0, "draft expired");
                     break;
                 case MachineId.Snowmobile:
                     car.TouchIce(Vector3.right);

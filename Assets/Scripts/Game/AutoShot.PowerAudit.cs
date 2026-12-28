@@ -117,6 +117,8 @@ namespace CartoonRacer
                 var stopped = new float[rm.Racers.Count];
                 var samples = new string[rm.Racers.Count];
                 Debug.Log($"AUDIT start {level} {Levels.All[level].Name} machine={rm.PlayerProgress.Car.Machine}");
+                int drafts = 0;
+                float[] previousDraft = new float[rm.Racers.Count];
                 foreach (var rider in rm.Racers)
                 {
                     rider.Car.OnRespawned += () => { resets++; Debug.Log($"AUDIT reset {level} {rider.GridSlot} {rider.RoadIndex} {rm.RaceTime:F2} {samples[rider.GridSlot]}"); };
@@ -129,6 +131,8 @@ namespace CartoonRacer
                     {
                         var r = rm.Racers[i];
                         if (r.Finished) continue;
+                        if (previousDraft[i] <= 0 && r.Car.DraftSeconds > 0) drafts++;
+                        previousDraft[i] = r.Car.DraftSeconds;
                         if (r.Car.Vehicle == VehicleType.Car)
                         {
                             bool upsideDown = r.transform.up.y < 0f;
@@ -164,7 +168,7 @@ namespace CartoonRacer
                         timedOut += ai.TankTurnsTimedOut;
                     }
                 Debug.Log($"AUDIT handling {level} flips={flips} aligned={aligned} timeouts={timedOut}");
-                Debug.Log($"AUDIT result {level} finish={rm.FinishOrder.Count}/{rm.Racers.Count} resets={resets} stopped={longest:F2} time={rm.RaceTime:F2}");
+                Debug.Log($"AUDIT result {level} finish={rm.FinishOrder.Count}/{rm.Racers.Count} resets={resets} stopped={longest:F2} time={rm.RaceTime:F2} drafts={drafts}");
                 director.GoToMenu();
                 yield return null;
                 yield return null;
