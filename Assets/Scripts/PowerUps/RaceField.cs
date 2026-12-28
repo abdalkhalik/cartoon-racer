@@ -33,7 +33,14 @@ namespace CartoonRacer
             return f;
         }
 
-        void OnDestroy() => Fields.Remove(this);
+        Mesh _strip;
+        GameObject _flash;
+
+        void OnDestroy()
+        {
+            Fields.Remove(this);
+            if (_strip != null) Build.SafeDestroy(_strip);
+        }
 
         void End()
         {
@@ -43,19 +50,12 @@ namespace CartoonRacer
 
         internal static Transform Ring(Transform parent, float radius, Color color)
         {
-            var go = new GameObject("Ring");
-            go.transform.SetParent(parent, false);
-            var line = go.AddComponent<LineRenderer>();
-            line.useWorldSpace = false;
-            line.loop = true;
-            line.positionCount = 48;
-            line.widthMultiplier = 0.21f;
-            line.sharedMaterial = MatFactory.Glow(color, 1.8f);
-            for (int i = 0; i < 48; i++)
-            {
-                float a = i * Mathf.PI / 24;
-                line.SetPosition(i, new Vector3(radius * Mathf.Cos(a), 0.12f, radius * Mathf.Sin(a)));
-            }
+            var go = Build.Empty("Range", parent);
+            var rim = Build.MeshObject("Segments",go.transform,PowerHardware.Sweep(),MatFactory.Glow(color,1.35f),false);
+            rim.transform.localPosition=Vector3.up*.12f;
+            rim.transform.localScale=Vector3.one*radius;
+            rim.transform.localRotation=Quaternion.Euler(90,0,0);
+            Build.NoShadowRecursive(rim);
             return go.transform;
         }
 
@@ -110,7 +110,7 @@ namespace CartoonRacer
         {
             var f = Create(shot, 0.85f);
             f.transform.position = shot.Owner.transform.position;
-            f._spin = Ring(f.transform, 2, new Color(0.8f, 0.36f, 1));
+            f._spin = Ring(f.transform, 2, new Color(.18f, .76f, 1f));
             AudioManager.Play(SfxId.Shockwave, f.transform.position);
         }
 
@@ -153,21 +153,11 @@ namespace CartoonRacer
             {
                 case PowerUpType.Whirlpool:
                     f.gameObject.AddComponent<WhirlpoolCurrent>().Shot = shot;
-                    for (int i = 0; i < 6; i++)
-                    {
-                        var ring = Ring(f.transform, 14 - i * 2, i % 2 == 0 ? Color.cyan : Color.blue);
-                        ring.localPosition = Vector3.up * (0.22f + 0.05f * i) + Vector3.right * (i % 2);
-                    }
+                    PowerSurfaces.Whirlpool(f.transform);
                     break;
                 case PowerUpType.Thundercloud:
                     f.transform.position += Vector3.up * source.transform.position.y - Vector3.up * f.transform.position.y;
-                    for (int i = -3; i <= 3; i++)
-                    {
-                        Build.Part("Cloud", PrimitiveType.Sphere, f.transform, new Vector3(3 * i, 4 + i % 2, 0),
-                            new Vector3(7, 4, 6), MatFactory.Solid(new Color(0.35f, 0.32f, 0.58f)));
-                        Build.Part("Flash", PrimitiveType.Cube, f.transform, new Vector3(i * 3, 1, 0),
-                            new Vector3(0.25f, 3.4f, 0.25f), MatFactory.Glow(Color.yellow, 2), new Vector3(0, 0, -24));
-                    }
+                    f._flash = PowerSurfaces.Storm(f.transform);
                     break;
                 case PowerUpType.FoamWall:
                     var box = f.gameObject.AddComponent<BoxCollider>();
@@ -180,9 +170,7 @@ namespace CartoonRacer
                         f._hulls[racer.Car] = racer.Car.GetComponentsInChildren<Collider>();
                         f.FoamPass(racer.Car, racer == source || racer.Car.IsGhost || racer.Car.ShieldActive);
                     }
-                    for (int i = 0; i < 3; i++)
-                        Build.Part("Foam", PrimitiveType.Cube, f.transform, Vector3.up * (0.65f + i * 1.24f),
-                            new Vector3(road.Width, 1.26f, 1.4f), MatFactory.Solid(i == 1 ? Color.white : Color.cyan));
+                    PowerSurfaces.ImpactBarrier(f.transform, road.Width);
                     break;
                 default: f.Strip(source); break;
             }
@@ -229,29 +217,41 @@ namespace CartoonRacer
             _left = ice ? -width / 2 : Vector3.Dot(source.transform.position - transform.position,
                 _road.Right(_index)) < 0 ? -half : half - width;
             _right = _left + width;
-            var mat = MatFactory.Solid(ice ? new Color(0.52f, 0.91f, 1) : new Color(0.08f, 0.045f, 0.14f), 0.96f);
-            float remaining = _length;
-            for (int i = _index; remaining > 0 && i > _index - _road.Count; --i)
+            // One connected surface with UVs along the actual field instead of one box per road sample.
+            var verts = new List<Vector3>();
+            var uv = new List<Vector2>();
+            var tris = new List<int>();
+            void Row(int i,int next,float t,float distance)
             {
-                float center = (_left + _right) / 2;
-                var a = _road.PointOffset(i, center);
-                var b = _road.PointOffset(i - 1, center);
-                float len = Mathf.Min(remaining, Vector3.Distance(a, b));
-                if (len < 0.01f) continue;
-                var dir = (b - a).normalized;
-                var tile = Build.Part("Strip", PrimitiveType.Cube, transform, Vector3.zero, new Vector3(width, 0.07f, len + 0.42f), mat);
-                tile.transform.SetPositionAndRotation(a + dir * (len / 2) + Vector3.up * 0.055f, Quaternion.LookRotation(dir));
-                if (ice)
-                {
-                    foreach (float side in new[] { _left, _right })
-                    {
-                        var shard = Build.Part("Crystal", PrimitiveType.Cube, transform, Vector3.zero,
-                            new Vector3(0.38f, 1.2f, 0.38f), MatFactory.Glow(Color.cyan, 1.3f), new Vector3(15, 30, 20));
-                        shard.transform.position = _road.PointOffset(i, side) + Vector3.up * 0.32f;
-                    }
-                }
-                remaining -= len;
+                Vector3 Point(float side) => transform.InverseTransformPoint(
+                    Vector3.Lerp(_road.PointOffset(i,side), _road.PointOffset(next,side),t) + Vector3.up*.105f);
+                int n=verts.Count;
+                verts.Add(Point(_left));
+                verts.Add(Point(_right));
+                uv.Add(new Vector2(0,distance/_length));
+                uv.Add(new Vector2(1,distance/_length));
+                if(n==0) return;
+                tris.Add(n-2); tris.Add(n-1); tris.Add(n);
+                tris.Add(n-1); tris.Add(n+1); tris.Add(n);
             }
+            Row(_index,_index,0,0);
+            float remaining = _length;
+            for(int i=_index; remaining>0 && i>_index-_road.Count;i--)
+            {
+                float mid=(_left+_right)*.5f;
+                float len=Vector3.Distance(_road.PointOffset(i,mid),_road.PointOffset(i-1,mid));
+                if(len<.01f) continue;
+                float step=Mathf.Min(remaining,len);
+                remaining-=step;
+                Row(i,i-1,step/len,_length-remaining);
+            }
+            _strip = new Mesh { name = "Road film" };
+            _strip.SetVertices(verts);
+            _strip.SetUVs(0,uv);
+            _strip.SetTriangles(tris,0);
+            _strip.RecalculateNormals();
+            var film = Build.MeshObject("Surface",transform,_strip,PowerSurfaces.Track(ice),false);
+            Build.NoShadowRecursive(film);
         }
 
         public static float LaneCost(CarController car, WaypointTrack road, int index, float lateral)
@@ -315,11 +315,17 @@ namespace CartoonRacer
             if (_spent) return;
             if (!Owner || !Owner.OnRoad) { End(); return; }
             _age += Time.fixedDeltaTime;
+            if (_flash)
+            {
+                float t = Mathf.Repeat(_age,1.35f);
+                bool lit = t<.17f || (t>.29f && t<.38f);
+                if (_flash.activeSelf != lit) _flash.SetActive(lit);
+            }
             if (_age > _life) { if (_shot.Count == 0) _shot.Miss("expired"); End(); return; }
             switch (Type)
             {
                 case PowerUpType.Whirlpool:
-                    transform.Rotate(Vector3.up, 150 * Time.fixedDeltaTime);
+                    transform.Rotate(Vector3.up, 68 * Time.fixedDeltaTime);
                     return;
                 case PowerUpType.Rocket:
                 case PowerUpType.Tornado: Fly(Time.fixedDeltaTime); break;

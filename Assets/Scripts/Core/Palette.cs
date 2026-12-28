@@ -276,6 +276,16 @@ namespace CartoonRacer
             return m;
         }
 
+        internal static Material BrushedSteel(Texture2D grain)
+        {
+            const string key = "SatinSteel";
+            if (Cache.TryGetValue(key, out var cached) && cached != null) return cached;
+            var m = new Material(Solid(new Color(.72f,.78f,.83f),.68f,.67f)) { name = key };
+            SetTexture(m,grain);
+            Cache[key]=m;
+            return m;
+        }
+
         /// <summary>Emissive material for headlights, neon trim and power-up boxes.</summary>
         public static Material Glow(Color c, float intensity = 2.5f)
         {

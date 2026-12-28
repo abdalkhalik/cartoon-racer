@@ -99,25 +99,8 @@ namespace CartoonRacer
             if (parent != null) go.transform.SetParent(parent, false);
             go.transform.position = position;
 
-            // Smaller and more see-through than it used to be — a row of the old fat cubes at
-            // windshield height could hide the obstacle right behind it.
             var visual = Build.Empty("Visual", go.transform);
-            Build.Part("Cube", PrimitiveType.Cube, visual.transform, Vector3.zero,
-                new Vector3(1.15f, 1.15f, 1.15f), MatFactory.Glass(new Color(1f, 0.85f, 0.25f), 0.30f));
-            Build.Part("Core", PrimitiveType.Sphere, visual.transform, Vector3.zero,
-                new Vector3(0.68f, 0.68f, 0.68f), MatFactory.Glow(new Color(1f, 0.55f, 0.15f), 2.5f));
-
-            // Four glowing question-mark bars so the box reads at speed.
-            for (int face = 0; face < 4; face++)
-            {
-                float angle = face * 90f;
-                var mark = Build.Empty("Mark" + face, visual.transform);
-                mark.transform.localRotation = Quaternion.Euler(0f, angle, 0f);
-                Build.Part("Bar", PrimitiveType.Cube, mark.transform, new Vector3(0f, 0.11f, 0.60f),
-                    new Vector3(0.15f, 0.50f, 0.04f), MatFactory.Glow(Color.white, 2f));
-                Build.Part("Dot", PrimitiveType.Cube, mark.transform, new Vector3(0f, -0.34f, 0.60f),
-                    new Vector3(0.15f, 0.15f, 0.04f), MatFactory.Glow(Color.white, 2f));
-            }
+            PowerHardware.Module(visual.transform);
 
             var col = go.AddComponent<BoxCollider>();
             col.size = new Vector3(2.1f, 2.1f, 2.1f);

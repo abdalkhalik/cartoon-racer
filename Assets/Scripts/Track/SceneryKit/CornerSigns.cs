@@ -460,8 +460,6 @@ namespace CartoonRacer
         Transform _directorRoot;
         Transform _lastObstacles;
         int _lastObsCount = -1;
-        Transform _lastPowerUps;
-        int _lastPuCount = -1;
         int _boulderSeq;
 
         void LateUpdate()
@@ -500,21 +498,6 @@ namespace CartoonRacer
                 _lastObsCount = count;
             }
 
-            if (!isLight) return;
-
-            Transform pus = _directorRoot.Find("PowerUps");
-            if (pus != null && (pus != _lastPowerUps || pus.childCount != _lastPuCount))
-            {
-                int count = pus.childCount;
-                for (int i = 0; i < count; i++)
-                {
-                    Transform child = pus.GetChild(i);
-                    if (child != null && child.name == "PowerUpBox")
-                        UpgradeLightPowerUpBox(child);
-                }
-                _lastPowerUps = pus;
-                _lastPuCount = count;
-            }
         }
 
         void UpgradeLightBoulder(Transform boulder)
@@ -561,23 +544,6 @@ namespace CartoonRacer
                         MatFactory.Glow(new Color(0.58f, 0.88f, 1.0f), 1.65f), 1f);
                 }
             }
-        }
-
-        static void UpgradeLightPowerUpBox(Transform boxRoot)
-        {
-            Transform vis = boxRoot.Find("Visual");
-            if (vis == null || vis.Find("LightItemCube") != null) return;
-
-            var existing = vis.GetComponentsInChildren<MeshRenderer>(true);
-            for (int i = 0; i < existing.Length; i++)
-            {
-                if (existing[i] != null) existing[i].enabled = false;
-            }
-
-            AttachLightMesh("LightItemCube", vis, PowerUpMeshes.ItemBoxCube(),
-                MatFactory.Solid(new Color(1.00f, 0.77f, 0.14f), 0.92f, 0.18f), 0.85f);
-            AttachLightMesh("LightItemEmblems", vis, PowerUpMeshes.ItemBoxEmblems(),
-                MatFactory.Glow(new Color(0.56f, 0.96f, 1.00f), 1.85f), 0.85f);
         }
 
         static void DisableNamedRenderer(Transform child)

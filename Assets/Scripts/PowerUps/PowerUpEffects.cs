@@ -24,54 +24,8 @@ namespace CartoonRacer
             go.transform.position = owner.transform.position + owner.transform.forward * 3.2f + Vector3.up * 1.1f;
             go.transform.rotation = owner.transform.rotation;
 
-            Transform spinVisual = null;
-            if (LookSettings.Current == LookTier.Classic)
-            {
-                Build.Part("Hull", PrimitiveType.Capsule, go.transform, Vector3.zero,
-                    new Vector3(0.42f, 0.55f, 0.42f), MatFactory.Solid(new Color(1f, 0.35f, 0.25f), 0.6f),
-                    new Vector3(90f, 0f, 0f));
-                Build.Part("Nose", PrimitiveType.Sphere, go.transform, new Vector3(0f, 0f, 0.55f),
-                    new Vector3(0.4f, 0.4f, 0.4f), MatFactory.Glow(Palette.Gold, 2f));
-                Build.Part("Fin_L", PrimitiveType.Cube, go.transform, new Vector3(-0.3f, 0f, -0.45f),
-                    new Vector3(0.06f, 0.34f, 0.34f), MatFactory.Solid(Color.white, 0.4f));
-                Build.Part("Fin_R", PrimitiveType.Cube, go.transform, new Vector3(0.3f, 0f, -0.45f),
-                    new Vector3(0.06f, 0.34f, 0.34f), MatFactory.Solid(Color.white, 0.4f));
-            }
-            else
-            {
-                spinVisual = Build.Empty("Visual", go.transform).transform;
-
-                // Lofted cartoon rocket body + white racing stripe band.
-                Build.MeshObject("Hull", spinVisual, PowerUpMeshes.RocketBody(),
-                    MatFactory.Solid(new Color(0.96f, 0.24f, 0.20f), 0.72f, 0.10f), false);
-                var band = Build.MeshObject("Band", spinVisual, PowerUpMeshes.RocketBand(),
-                    MatFactory.Solid(new Color(0.96f, 0.97f, 0.98f), 0.65f), false);
-                Build.NoShadowRecursive(band);
-
-                // Lathed ogive nose cone aimed along +Z.
-                var nose = Build.MeshObject("Nose", spinVisual, PowerUpMeshes.RocketNose(),
-                    MatFactory.Glow(Palette.Gold, 1.35f), false);
-                nose.transform.localPosition = new Vector3(0f, 0f, 0.35f);
-                nose.transform.localRotation = Quaternion.Euler(0f, -90f, 0f);
-                Build.NoShadowRecursive(nose);
-
-                // Four swept airfoil fins around the tail.
-                Material finMat = MatFactory.Solid(new Color(0.95f, 0.96f, 0.98f), 0.55f);
-                Mesh finMesh = PowerUpMeshes.RocketFin();
-                for (int fi = 0; fi < 4; fi++)
-                {
-                    var fin = Build.MeshObject("Fin" + fi, spinVisual, finMesh, finMat, false);
-                    fin.transform.localRotation = Quaternion.Euler(0f, 0f, 45f + fi * 90f);
-                    Build.NoShadowRecursive(fin);
-                }
-
-                // Exhaust nozzle bell aimed backward along -Z.
-                var nozzle = Build.MeshObject("Nozzle", spinVisual, PowerUpMeshes.RocketNozzle(),
-                    MatFactory.Solid(new Color(0.22f, 0.24f, 0.28f), 0.72f, 0.65f), false);
-                nozzle.transform.localPosition = new Vector3(0f, 0f, -0.70f);
-                nozzle.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
-                Build.NoShadowRecursive(nozzle);
-            }
+            var spinVisual = Build.Empty("Visual", go.transform).transform;
+            PowerHardware.Rocket(spinVisual);
 
             var col = go.AddComponent<SphereCollider>();
             col.radius = 0.55f;
@@ -81,7 +35,7 @@ namespace CartoonRacer
             rb.isKinematic = true;
             rb.useGravity = false;
 
-            float flameZ = LookSettings.Current == LookTier.Classic ? -0.7f : -0.76f;
+            const float flameZ = -.8f;
             var trail = FX.Flames(go.transform, new Vector3(0f, 0f, flameZ), new Color(1f, 0.6f, 0.2f));
             trail.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
             trail.Play();
@@ -263,23 +217,6 @@ namespace CartoonRacer
             Transform lampHalo = null;
             MeshRenderer lampHaloRend = null;
 
-            if (LookSettings.Current == LookTier.Classic)
-            {
-                // Spiky black ball with a blinking fuse light — unmistakably a cartoon bomb.
-                Build.Part("Ball", PrimitiveType.Sphere, go.transform, Vector3.zero,
-                    new Vector3(0.9f, 0.9f, 0.9f), MatFactory.Solid(new Color(0.16f, 0.15f, 0.20f), 0.5f));
-                var spikeMat = MatFactory.Solid(new Color(0.35f, 0.34f, 0.42f), 0.6f);
-                for (int i = 0; i < 6; i++)
-                {
-                    Vector3 dir = Quaternion.Euler(0f, i * 60f, 0f) * Vector3.forward;
-                    Build.Part("Spike" + i, PrimitiveType.Cube, go.transform, dir * 0.5f,
-                        new Vector3(0.16f, 0.16f, 0.34f), spikeMat, Quaternion.LookRotation(dir).eulerAngles);
-                }
-                var lamp = Build.Part("Lamp", PrimitiveType.Sphere, go.transform, new Vector3(0f, 0.52f, 0f),
-                    new Vector3(0.24f, 0.24f, 0.24f), MatFactory.Glow(new Color(1f, 0.25f, 0.2f), 3f));
-                lampRend = lamp.GetComponent<MeshRenderer>();
-            }
-            else
             {
                 var mineRoot = Build.Empty("MineVisual", go.transform).transform;
                 RaycastHit groundHit;
@@ -360,30 +297,17 @@ namespace CartoonRacer
             float[] ringBaseY = null;
             float[] ringSpeeds = null;
 
-            if (LookSettings.Current == LookTier.Classic)
-            {
-                // Stacked, widening discs that spin — a cartoon twister.
-                var mat = MatFactory.Glass(new Color(0.75f, 0.82f, 0.92f), 0.55f);
-                for (int i = 0; i < 5; i++)
-                {
-                    float h = 0.5f + i * 0.85f;
-                    float w = 0.9f + i * 0.75f;
-                    Build.Part("Disc" + i, PrimitiveType.Cylinder, spin, new Vector3((i % 2) * 0.18f, h, 0f),
-                        new Vector3(w, 0.34f, w), mat);
-                }
-            }
-            else
             {
                 // Twisting funnel built from stacked, rotating, tapering soft vortex rings.
-                int count = LookSettings.Current == LookTier.Best ? 9 : 7;
+                int count = LookSettings.Current == LookTier.Best ? 9 : LookSettings.Current == LookTier.Classic ? 5 : 7;
                 rings = new Transform[count];
                 ringBaseY = new float[count];
                 ringSpeeds = new float[count];
 
                 Material discMat = MatFactory.TransparentSurface(
-                    FXTextures.VortexRing, new Color(0.84f, 0.90f, 0.97f, 0.46f) * PowerUpVFX.AirTint(), false, true, 2, 2.2f, 4.2f);
+                    FXTextures.VortexRing, new Color(0.53f, 0.60f, 0.68f, 0.38f) * PowerUpVFX.AirTint(), false, true, 2, 2.2f, 4.2f);
                 Material bandMat = MatFactory.TransparentSurface(
-                    Texture2D.whiteTexture, new Color(0.82f, 0.88f, 0.96f, 0.22f) * PowerUpVFX.AirTint(), false, true, 1, 2.2f, 4.2f);
+                    PowerSurfaces.Vortex, new Color(.86f,.9f,.96f,.86f) * PowerUpVFX.AirTint(), false, true, 1, 2.2f, 4.2f);
                 Mesh bandMesh = PowerUpMeshes.TornadoBand();
                 Mesh quadMesh = FX.HorizontalQuadMesh();
 
@@ -402,7 +326,7 @@ namespace CartoonRacer
                     Build.NoShadowRecursive(discGo);
 
                     var bandGo = Build.MeshObject("Band", ringPivot, bandMesh, bandMat, false);
-                    bandGo.transform.localScale = new Vector3(r, Mathf.Lerp(0.58f, 1.05f, frac), r);
+                    bandGo.transform.localScale = new Vector3(r, Mathf.Lerp(1.14f, 1.85f, frac), r);
                     Build.NoShadowRecursive(bandGo);
 
                     rings[i] = ringPivot;

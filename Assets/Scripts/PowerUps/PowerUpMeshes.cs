@@ -11,87 +11,6 @@ namespace CartoonRacer
     public static class PowerUpMeshes
     {
         // =====================================================================================
-        //  ITEM BOX — glossy rounded cube + a question-free star on all six faces
-        // =====================================================================================
-
-        public static Mesh ItemBoxCube()
-        {
-            return MeshKit.GetOrCreateShared("PowerUp_ItemBoxCube", () =>
-                MeshKit.RoundedBox(new Vector3(1.36f, 1.36f, 1.36f), 0.24f, 2));
-        }
-
-        public static Mesh ItemBoxEmblems()
-        {
-            return MeshKit.GetOrCreateShared("PowerUp_ItemBoxEmblems", BuildItemBoxEmblems);
-        }
-
-        static Mesh BuildItemBoxEmblems()
-        {
-            var verts = new List<Vector3>(256);
-            var uvs = new List<Vector2>(256);
-            var tris = new List<int>(384);
-
-            Vector3[] normals =
-            {
-                Vector3.forward, Vector3.back,
-                Vector3.right,   Vector3.left,
-                Vector3.up,      Vector3.down
-            };
-            Vector3[] axisU =
-            {
-                Vector3.right,   Vector3.left,
-                Vector3.back,    Vector3.forward,
-                Vector3.right,   Vector3.right
-            };
-            Vector3[] axisV =
-            {
-                Vector3.up,      Vector3.up,
-                Vector3.up,      Vector3.up,
-                Vector3.back,    Vector3.forward
-            };
-
-            const float faceDist = 0.684f;
-            const float starOuter = 0.47f;
-            const float starWaist = 0.205f;
-            const float starApex = 0.060f;
-            const float starRimLift = 0.012f;
-
-            for (int f = 0; f < 6; f++)
-            {
-                Vector3 fn = normals[f];
-                Vector3 fu = axisU[f];
-                Vector3 fv = axisV[f];
-                Vector3 center = fn * faceDist - fv * 0.035f;
-
-                // Plump five-pointed star, one tip up (center apex + 10 rim points, tip and waist in turn).
-                // Never four points: from far away that reads as a cross.
-                int apexIdx = verts.Count;
-                verts.Add(center + fn * starApex);
-                uvs.Add(new Vector2(0.5f, 0.5f));
-
-                int rimStart = verts.Count;
-                for (int k = 0; k < 10; k++)
-                {
-                    float ang = Mathf.PI * 0.5f + (k / 10f) * (Mathf.PI * 2f);
-                    bool isTip = (k & 1) == 0;
-                    float rad = isTip ? starOuter : starWaist;
-                    float lift = isTip ? starRimLift : starRimLift + 0.012f;
-                    Vector3 pt = center + fu * (Mathf.Cos(ang) * rad) + fv * (Mathf.Sin(ang) * rad) + fn * lift;
-                    verts.Add(pt);
-                    uvs.Add(new Vector2(0.5f + Mathf.Cos(ang) * 0.5f, 0.5f + Mathf.Sin(ang) * 0.5f));
-                }
-
-                for (int k = 0; k < 10; k++)
-                {
-                    int kNext = (k + 1) % 10;
-                    AddTriOutward(verts, tris, apexIdx, rimStart + k, rimStart + kNext, fn);
-                }
-            }
-
-            return FinalizeFlatMesh("PowerUp_ItemBoxEmblems", verts, uvs, tris);
-        }
-
-        // =====================================================================================
         //  ROCKET — lofted fuselage, racing collar, ogive nose cone, 4 swept fins & nozzle
         // =====================================================================================
 
@@ -974,7 +893,7 @@ namespace CartoonRacer
                     float cx = Mathf.Cos(ang);
                     float sz = Mathf.Sin(ang);
                     int idx = r * cols + c;
-                    verts[idx] = new Vector3(cx * radii[r], ys[r], sz * radii[r]);
+                    verts[idx] = new Vector3(cx * radii[r], ys[r] + .135f * Mathf.Cos(ang*2f), sz * radii[r]);
                     norms[idx] = new Vector3(cx, -0.25f, sz).normalized;
                     uvs[idx] = new Vector2(u, v);
                     colors[idx] = new Color32(255, 255, 255, alphas[r]);

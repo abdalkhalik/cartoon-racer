@@ -116,6 +116,7 @@ namespace CartoonRacer
                     MatFactory.Glass(new Color(0.7f, 0.95f, 1f), 0.45f));
                 _iceBlock = ice.transform;
                 _iceBlock.gameObject.SetActive(false);
+                BuildInductor(visualRoot);
                 return;
             }
 
@@ -164,25 +165,21 @@ namespace CartoonRacer
             _frostSparkles = PowerUpVFX.CreateFrostSparkles(_iceBlock);
             _iceBlock.gameObject.SetActive(false);
 
-            // ---- Crafted Magnet: cartoon horseshoe magnet + pulsing field arcs ---------------
-            var magRootGo = Build.Empty("MagnetFX", visualRoot, new Vector3(0f, 2.85f, 0.15f));
-            _magnetRoot = magRootGo.transform;
+            BuildInductor(visualRoot);
+        }
 
-            var magBodyPivot = Build.Empty("Horseshoe", _magnetRoot).transform;
-            magBodyPivot.localRotation = Quaternion.Euler(20f, 0f, 0f);
-            _magnetBody = magBodyPivot;
-
-            Build.MeshObject("Arch", _magnetBody, PowerUpMeshes.MagnetBody(),
-                MatFactory.Solid(new Color(0.95f, 0.18f, 0.22f), 0.78f, 0.10f), false);
-            var tipsGo = Build.MeshObject("PoleTips", _magnetBody, PowerUpMeshes.MagnetTips(),
-                MatFactory.Solid(new Color(0.88f, 0.90f, 0.96f), 0.90f, 0.78f), false);
-            Build.NoShadowRecursive(tipsGo);
+        void BuildInductor(Transform visualRoot)
+        {
+            // Compact rear-mounted induction unit.
+            _magnetRoot = Build.Empty("MagnetFX", visualRoot).transform;
+            _magnetBody = Build.Empty("Inductor", _magnetRoot).transform;
+            PowerHardware.Magnet(_magnetBody);
 
             const int arcCount = 3;
             _magnetArcs = new Transform[arcCount];
             _magnetArcRends = new MeshRenderer[arcCount];
             Material arcMat = MatFactory.TransparentSurface(Texture2D.whiteTexture, Color.white, true, true, 5, FadeNear, FadeFar);
-            Mesh arcMesh = PowerUpMeshes.MagnetFieldArc();
+            Mesh arcMesh = PowerHardware.Sweep();
             for (int k = 0; k < arcCount; k++)
             {
                 var arcGo = Build.MeshObject("FieldArc" + k, _magnetBody, arcMesh, arcMat, false);
@@ -572,7 +569,7 @@ namespace CartoonRacer
 
         void UpdateMagnetVisual(float dt)
         {
-            if (_builtTier == LookTier.Classic || _magnetRoot == null) return;
+            if (_magnetRoot == null) return;
 
             bool magOn = _car.MagnetTimer > 0f;
             if (magOn && !_wasMagnet)
@@ -592,32 +589,26 @@ namespace CartoonRacer
             {
                 _magnetPopT = Mathf.Min(1f, _magnetPopT + dt / 0.30f);
                 float u = _magnetPopT;
-                popScale = Mathf.Max(0.05f, 1f - (1f - u) * (1f - u) + Mathf.Sin(u * Mathf.PI) * 0.22f);
+                popScale = Mathf.Max(0.05f, 1f - (1f - u) * (1f - u));
             }
 
-            _magnetRoot.localPosition = new Vector3(0f, 2.85f + Mathf.Sin(_magnetPhase * 4.2f) * 0.16f, 0.15f);
-            _magnetRoot.localScale = Vector3.one * popScale;
-            if (_magnetBody != null)
-            {
-                _magnetBody.localRotation = Quaternion.Euler(
-                    20f + Mathf.Sin(_magnetPhase * 3.1f) * 6f,
-                    Mathf.Sin(_magnetPhase * 2.4f) * 18f,
-                    Mathf.Cos(_magnetPhase * 3.6f) * 8f);
-            }
+            bool narrow = _car.Vehicle == VehicleType.Bike;
+            _magnetRoot.localPosition = narrow ? new Vector3(0,.91f,-.89f) : new Vector3(0,1.32f,-1.58f);
+            _magnetRoot.localScale = Vector3.one * (popScale * (narrow ? .58f : .9f));
+            _magnetBody.localRotation = Quaternion.Euler(8,0,0);
 
             if (_magnetArcs != null)
             {
                 float camFade = PowerUpVFX.CameraProximityFade(_magnetRoot.position, 1.8f, 3.2f);
                 for (int k = 0; k < _magnetArcs.Length; k++)
                 {
-                    float u = Mathf.Repeat(_magnetPhase * 1.45f + k / (float)_magnetArcs.Length, 1f);
-                    float s = Mathf.Lerp(0.68f, 1.55f, u);
-                    _magnetArcs[k].localPosition = new Vector3(0f, -0.06f - u * 0.26f, 0f);
-                    _magnetArcs[k].localScale = new Vector3(s, s, 1f);
-                    bool real = RealLook.Active;
-                    float a = Mathf.Sin(u * Mathf.PI) * (real ? 0.16f : 0.68f) * camFade;
-                    Color arcCol = real ? new Color(0.80f, 0.88f, 1.00f, a)
-                        : (k & 1) == 0 ? new Color(1.00f, 0.50f, 0.68f, a) : new Color(0.55f, 0.92f, 1.00f, a);
+                    float u = Mathf.Repeat(_magnetPhase * .68f + k / (float)_magnetArcs.Length, 1f);
+                    float s = Mathf.Lerp(2.9f, .32f, u);
+                    _magnetArcs[k].localPosition = new Vector3(0,-.46f,-.4f);
+                    _magnetArcs[k].localRotation = Quaternion.Euler(82,0,u*20);
+                    _magnetArcs[k].localScale = Vector3.one * s;
+                    float a = Mathf.Sin(u * Mathf.PI) * .54f * camFade;
+                    Color arcCol = new Color(.23f, .8f, 1f, a);
                     PowerUpVFX.SetRendererColor(_magnetArcRends[k], arcCol);
                 }
             }

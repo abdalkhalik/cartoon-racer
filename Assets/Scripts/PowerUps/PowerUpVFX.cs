@@ -330,8 +330,8 @@ namespace CartoonRacer
 
         public static void BoxCollectPop(Vector3 pos, Color tint)
         {
-            Color bright = Color.Lerp(tint, Palette.Gold, 0.42f);
-            PlaySparkleBurst(pos, bright, IsBest ? 24 : 16, 6.2f, 0.55f, 0.52f, true);
+            Color bright = Color.Lerp(tint, new Color(.54f,.88f,1f), .72f);
+            PlaySparkleBurst(pos, bright, IsBest ? 14 : 9, 5f, .28f, .24f, false);
         }
 
         public static void ShieldAbsorbSpark(Vector3 pos)
