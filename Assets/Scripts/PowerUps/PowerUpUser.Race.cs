@@ -219,6 +219,10 @@ namespace CartoonRacer
         {
             if (!OnRoad || _progress.Finished || Busy || _car.IsGhost || _car.IsInManoeuvre ||
                 _car.Body.isKinematic || _car.ConsumeShield()) return;
+            // A paint shell bypasses the normal item toast. Count it only after shield and dodge checks.
+            var race = RaceManager.Instance;
+            if (race && race.Mode == RaceMode.Boss && race.Duel?.Rival == _progress)
+                race.Duel.Hit(race.RaceTime);
             _safeUntil = Time.time + 2.5f;
             Vector3 lateral = Vector3.ProjectOnPlane(incoming, Vector3.up).normalized;
             if (lateral.sqrMagnitude < 0.01f) lateral = transform.forward;

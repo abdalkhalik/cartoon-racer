@@ -331,6 +331,12 @@ namespace CartoonRacer
             return true;
         }
 
+        // Part of the boss reward transaction. The caller saves after crediting the wallet.
+        internal static void Award(MachineId id)
+        {
+            if (!Automated && !Owns(id)) PlayerPrefs.SetInt(OwnKey(Info(id)), 1);
+        }
+
         /// <summary>Pays with coins, then picks the vehicle. Returns false when there are not enough coins.</summary>
         public static bool TryBuy(MachineId id)
         {

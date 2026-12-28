@@ -377,7 +377,7 @@ namespace CartoonRacer
         void HandleDirectorReport(RaceReport report)
         {
             if (report == null) return;
-            if (report.Mode == RaceMode.Knockout || report.Mode == RaceMode.Relay)
+            if (report.Mode == RaceMode.Knockout || report.Mode == RaceMode.Relay || report.Mode == RaceMode.Boss)
                 ShowModeResults(report);
             else ShowResults(report);
         }

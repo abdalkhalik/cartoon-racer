@@ -51,10 +51,11 @@ namespace CartoonRacer
             _modeScreen = UiKit.Stretch("Race modes",_safeRoot);
             var backdrop = _modeScreen.gameObject.AddComponent<Image>();
             backdrop.color = new Color(.043f,.068f,.122f,1f);
-            var content = ModeBox(_modeScreen,"Content",0,0,1000,640);
+            float width = standings ? 1000 : 1140;
+            var content = ModeBox(_modeScreen,"Content",0,0,width,640);
             Vector2 size = _safeRoot.rect.size;
             if (size.x > 1 && size.y > 1)
-                content.localScale = Vector3.one*Mathf.Min(1f,size.x/1000f,size.y/640f);
+                content.localScale = Vector3.one*Mathf.Min(1f,size.x/width,size.y/640f);
             return content;
         }
 
@@ -63,37 +64,38 @@ namespace CartoonRacer
             if (level < 0 || level >= Levels.All.Length) return;
             var panel = ModePanel(false);
             ModeText(panel,"Choose your race",46,UiKit.White,-246,750);
-            UiKit.PlateButton(ModeBox(panel,"Back",-414,-246,122,50),"Back",21,ModeSlate,UiKit.White,CloseModeScreen);
+            UiKit.PlateButton(ModeBox(panel,"Back",-486,-246,122,50),"Back",21,ModeSlate,UiKit.White,CloseModeScreen);
             void Card(int column,string title,string description,string rules,Color tint,int start)
             {
-                bool standard = column == 0, relay = column == 2;
-                var card = ModeBox(panel,title,(column-1)*324,30,304,463);
-                UiKit.Plate(card,ModeSlate,26);
+                bool standard = column == 0, relay = column == 2, boss = column == 3;
+                var card = ModeBox(panel,title,(column-1.5f)*278,30,264,463);
+                UiKit.Plate(card,boss ? new Color(.19f,.15f,.29f) : ModeSlate,26);
                 Texture Preview(int index) => UiKit.LevelPicture(index) ?? UiKit.LevelPlaceholderTexture(index);
-                var photo = ModeBox(card,"Scenery",0,-150,282,141);
+                var photo = ModeBox(card,"Scenery",0,-157,244,123);
                 var picture = UiKit.Picture(photo,Preview(level),18);
+                Text status = null;
                 if (relay)
                 {
                     // Show the three parts of the race in one strip.
                     picture.enabled = false;
-                    UiKit.Picture(ModeBox(photo,"Drive",-94,0,92,141),Preview(0),13);
-                    picture = UiKit.Picture(ModeBox(photo,"Sail",0,0,92,141),Preview(5),13);
-                    UiKit.Picture(ModeBox(photo,"Fly",94,0,92,141),Preview(3),13);
+                    UiKit.Picture(ModeBox(photo,"Drive",-82,0,80,123),Preview(0),13);
+                    picture = UiKit.Picture(ModeBox(photo,"Sail",0,0,80,123),Preview(5),13);
+                    UiKit.Picture(ModeBox(photo,"Fly",82,0,80,123),Preview(3),13);
                 }
                 else if (!standard)
                 {
-                    var badge = ModeBox(photo,"Cut interval",78,39,106,40);
+                    var badge = ModeBox(photo,"Rule",60,32,104,38);
                     UiKit.Plate(badge,ModeNavy,14,false);
-                    ModeText(badge,"00:30",23,tint,0,100);
+                    status = ModeText(badge,"00:30",20,tint,0,100);
                 }
-                ModeText(card,title,34,tint,-44,286);
-                ModeText(card,description,18,Color.white,-6,292,semi:true);
-                ModeText(card,rules,16,ModeMuted,21,292,semi:true);
-                var course = ModeText(card,"",20,UiKit.White,88,standard ? 280 : 184);
+                ModeText(card,title,31,tint,-59,244);
+                var detail = ModeText(card,description,18,Color.white,-18,246,semi:true);
+                var award = ModeText(card,rules,16,ModeMuted,12,246,semi:true);
+                var course = ModeText(card,"",20,UiKit.White,82,standard ? 242 : 151);
                 course.resizeTextForBestFit = true;
                 course.resizeTextMinSize = 13;
                 course.resizeTextMaxSize = 20;
-                var number = ModeText(card,"",15,ModeMuted,119,180,semi:true);
+                var number = ModeText(card,"",15,ModeMuted,114,180,semi:true);
                 int selected = start;
                 int count = relay ? RelayCourse.Names.Length : Levels.All.Length;
                 void Select(int step)
@@ -103,26 +105,38 @@ namespace CartoonRacer
                     number.text = standard ? "Campaign" : $"{selected+1} / {count}";
                     int scene = relay ? RelayCourse.ThemeLevel(selected) : selected;
                     picture.texture = Preview(scene);
+                    if (boss)
+                    {
+                        bool won = BossBattles.Cleared(selected);
+                        var machine = BossBattles.Prize(selected);
+                        status.text = won ? "Cleared" : "1 vs 1";
+                        detail.text = "Beat " + BossBattles.For(selected).Name;
+                        string vehicle = Machines.Info(machine).Name;
+                        award.text = !Machines.Owns(machine) ? "Win the " + vehicle :
+                            won ? vehicle + " owned" : "First win  +" + BossBattles.FirstWinPoints + " points";
+                    }
                 }
                 Select(0);
                 if (!standard)
                 {
                     foreach (int dir in new[]{-1,1})
-                        UiKit.PlateButton(ModeBox(card,"Cycle",dir*118,90,44,48),dir<0 ? "<" : ">",25,ModeNavy,UiKit.White,()=>Select(dir));
+                        UiKit.PlateButton(ModeBox(card,"Cycle",dir*102,82,44,48),dir<0 ? "<" : ">",25,ModeNavy,UiKit.White,()=>Select(dir));
                 }
-                UiKit.PlateButton(ModeBox(card,"Race",0,178,254,63),standard ? "Race" : relay ? "Start relay" : "Start knockout",
+                UiKit.PlateButton(ModeBox(card,"Race",0,178,226,63),standard ? "Race" : boss ? "Challenge" : relay ? "Start relay" : "Start knockout",
                     22,tint,UiKit.Ink,()=>
                     {
                         CloseModeScreen();
                         if (standard) { campaign(); return; }
                         HideMenus();
-                        if (relay) GameDirector.Instance.StartRelay(selected);
+                        if (boss) GameDirector.Instance.StartBoss(selected);
+                        else if (relay) GameDirector.Instance.StartRelay(selected);
                         else GameDirector.Instance.StartKnockout(selected);
                     });
             }
             Card(0,"Classic","Cross the finish line first","Earn stars and unlock tracks",UiKit.Yellow,level);
             Card(1,"Knockout","Last place is out every 30s","Be the last racer standing",new Color(1,.52f,.36f),level);
             Card(2,"Relay","Car, boat, then plane","Switch at the two gates",new Color(.25f,.85f,1),0);
+            Card(3,"Boss Battle","","",BossLilac,level);
         }
 
         void ShowModeResults(RaceReport report)
@@ -130,9 +144,12 @@ namespace CartoonRacer
             PrepareMenuTransition();
             var panel = ModePanel(true);
             bool ko = report.Mode == RaceMode.Knockout;
-            ModeText(panel,(ko ? "Knockout" : "Relay") + "   /   " + report.CourseName,22,ModeMuted,-272,760);
-            ModeText(panel,report.PlayerPlace == 1 ? "Victory!" : "You placed " + report.PlayerPlace +
-                RaceManager.Instance.PositionSuffix(report.PlayerPlace),44,Color.white,-214,740);
+            bool boss = report.Mode == RaceMode.Boss;
+            ModeText(panel,(ko ? "Knockout" : boss ? "Boss Battle" : "Relay") + "   /   " + report.CourseName,22,ModeMuted,-272,760);
+            string title = report.PlayerPlace == 1 ? "Victory!" : "You placed " + report.PlayerPlace +
+                RaceManager.Instance.PositionSuffix(report.PlayerPlace);
+            if (boss) title = report.PlayerPlace == 1 ? "Boss defeated!" : BossBattles.For(report.LevelIndex).Name + " wins";
+            ModeText(panel,title,44,Color.white,-214,740);
             for (int i=0; i<report.Order.Count; i++)
             {
                 var r = report.Order[i];
@@ -143,8 +160,10 @@ namespace CartoonRacer
                 ModeText(line,r.IsPlayer ? "You" : r.Name,22,ink,0,310,-88,TextAnchor.MiddleLeft);
                 string time = $"{(int)r.Time/60}:{r.Time%60:00.00}";
                 string result = ko ? r.Place==1 ? "Survivor" : $"Out at {Mathf.RoundToInt(r.Time)}s" : time;
+                if (boss && r.Place==2 && !report.BossRunnerUpFinished) result = "Behind at finish";
                 ModeText(line,result,19,ink,0,218,182,TextAnchor.MiddleRight,true);
             }
+            if (boss) BossPrizePanel(panel, report);
             ModeText(panel,$"+{report.Points.Total} points   /   {report.CoinsCollected} coins collected",21,UiKit.Yellow,170,690);
             UiKit.PlateButton(ModeBox(panel,"Menu",-168,249,310,62),"Main menu",23,ModeSlate,Color.white,()=>OnBackToMenu?.Invoke());
             UiKit.PlateButton(ModeBox(panel,"Retry",168,249,310,62),"Race again",23,UiKit.Yellow,UiKit.Ink,()=>OnRestart?.Invoke());
@@ -164,9 +183,10 @@ namespace CartoonRacer
                 _stuntPlate.gameObject.SetActive(true);
             var world = manager.Track?.World;
             bool special = ko || manager.Mode == RaceMode.Relay;
+            var duel = manager.Duel;
             bool notice = world != null && manager.RaceTime < world.NoticeUntil &&
                 manager.State == RaceState.Racing && (!ko || manager.UntilCut > 5f);
-            if (!special && !notice)
+            if (!special && !notice && duel == null)
             {
                 if (_modeChip && _modeChip.gameObject.activeSelf) _modeChip.gameObject.SetActive(false);
                 return false;
@@ -176,6 +196,11 @@ namespace CartoonRacer
                 _modeChip = UiKit.Box("Mode clock",_hudPanel,new Vector2(.5f,1),0,22,284,50);
                 UiKit.Plate(_modeChip,ModeNavy,23,false);
                 _modeClock = UiKit.Label("Clock",_modeChip,"",21,Color.white,TextAnchor.MiddleCenter);
+            }
+            if (duel != null && (!notice || duel.State != BossDuel.Phase.Ready))
+            {
+                ShowDuelClock(duel,manager.RaceTime);
+                return false;
             }
             bool outNow = ko && _playerProgress.Finished;
             if (outNow)

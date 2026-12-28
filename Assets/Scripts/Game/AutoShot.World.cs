@@ -28,7 +28,7 @@ namespace CartoonRacer
             var w = race.Track.World;
             var b = w.Bridge;
             var events = race.Track.Root.GetComponent<CourseEvents>();
-            int expected = race.Mode == RaceMode.Single ? race.TotalLaps : 3;
+            int expected = race.Mode == RaceMode.Relay || race.Mode == RaceMode.Knockout ? 3 : race.TotalLaps;
             bool needsTide = race.Track.Definition.Name == "Candy Bay" || race.Track.Definition.Name == "Palm Cove";
             bool needsWaves = race.Track.Definition.Vehicle.IsWater();
             bool needsBridge = race.Track.Definition.HasOverpass;

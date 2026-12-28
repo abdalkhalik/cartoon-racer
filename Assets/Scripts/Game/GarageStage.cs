@@ -1027,7 +1027,8 @@ namespace CartoonRacer
         static void DetachAndDestroy(GameObject go)
         {
             if (go == null) return;
-            go.transform.SetParent(null, false);
+            // Unity forbids reparenting while GameRoot is being disabled on exit.
+            if (go.activeInHierarchy) go.transform.SetParent(null, false);
             go.SetActive(false);
             Build.SafeDestroy(go);
         }

@@ -9,7 +9,8 @@ namespace CartoonRacer
         Cup = 1,
         Daily = 2,
         Knockout = 3,
-        Relay = 4
+        Relay = 4,
+        Boss = 5
     }
 
     /// <summary>One row in the finishing order of a completed race or battle.</summary>
@@ -34,9 +35,11 @@ namespace CartoonRacer
         public int Daily;       // daily challenge reward when newly claimed
         public int Cup;         // cup finish reward paid after the final race of a cup
 
+        public int Boss;         // first win on this boss course
+
         public int Total
         {
-            get { return Place + Coins + Unlock + Stars + Duel + Daily + Cup; }
+            get { return Place + Coins + Unlock + Stars + Duel + Daily + Cup + Boss; }
         }
     }
 
@@ -56,6 +59,8 @@ namespace CartoonRacer
 
         public int PlayerPlace;
         public bool PlayerFinished;
+        public bool BossVehicleWon;
+        public bool BossRunnerUpFinished;
         public float PlayerTime;
         public float BestLap;
         public int CoinsCollected;

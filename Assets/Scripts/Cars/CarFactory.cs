@@ -39,7 +39,7 @@ namespace CartoonRacer
                                        VehicleType vehicle = VehicleType.Car, string riderId = null,
                                        int engineUpgrade = 0, int tyresUpgrade = 0,
                                        int springsUpgrade = 0, int bodyUpgrade = 0,
-                                       MachineId? machine = null)
+                                       MachineId? machine = null, bool fixedPerformance = false)
         {
             var go = new GameObject((isPlayer ? "PlayerCar_" : "AICar_") + displayName.Replace(" ", ""));
             if (parent != null) go.transform.SetParent(parent, false);
@@ -180,7 +180,7 @@ namespace CartoonRacer
             {
                 var ai = go.AddComponent<AICarController>();
                 ai.ApplyPersonality(personality);
-                if (!isPlayer)
+                if (!isPlayer && !fixedPerformance)
                 {
                     // Small per-car variation so no two rivals drive identically.
                     car.TopSpeed *= Random.Range(0.98f, 1.03f);

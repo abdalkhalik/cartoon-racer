@@ -48,6 +48,8 @@ namespace CartoonRacer
             if (Instance == this) Instance = null;
         }
 
+        internal BossDuel Duel { get; private set; }
+
         public void Setup(BuiltTrack track, int laps, RaceMode mode = RaceMode.Single)
         {
             Track = track;
@@ -59,6 +61,7 @@ namespace CartoonRacer
             _checkpointCount = Mathf.Max(1, track.Checkpoints.Count);
             if (track.World == null) track.World = new TrackWorld(track);
             track.World.Begin(this);
+            Duel = mode == RaceMode.Boss ? new BossDuel(BossBattles.For(track.Definition.Theme),_checkpointCount) : null;
             Racers.Clear();
             _survivors.Clear();
             FinishOrder.Clear();
@@ -100,6 +103,7 @@ namespace CartoonRacer
             Racers.Add(racer);
             if (Mode == RaceMode.Knockout) _survivors.Add(racer);
             if (racer.IsPlayer) PlayerProgress = racer;
+            else if (Duel != null) Duel.Rival = racer;
         }
 
         public void BeginCountdown(float secondsPerBeat = 1f)
@@ -144,6 +148,7 @@ namespace CartoonRacer
             if (State == RaceState.Racing)
             {
                 RaceTime += Time.deltaTime;
+                Duel?.Step(RaceTime);
                 if (Mode == RaceMode.Knockout && RaceTime >= _nextCut)
                 {
                     CutLast();

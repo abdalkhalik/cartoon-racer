@@ -5,14 +5,17 @@ namespace CartoonRacer
     public partial class GameDirector
     {
         public int RelayIndex { get; private set; }
-        public bool IsSpecialRace => Mode == RaceMode.Relay || Mode == RaceMode.Knockout;
+        public bool IsSpecialRace => Mode == RaceMode.Relay || Mode == RaceMode.Knockout || Mode == RaceMode.Boss;
         int _returnLevel;
 
-        public void StartKnockout(int level)
+        public void StartBoss(int level) => StartSpecial(level, RaceMode.Boss);
+        public void StartKnockout(int level) => StartSpecial(level, RaceMode.Knockout);
+
+        void StartSpecial(int level, RaceMode mode)
         {
             if (level < 0 || level >= Levels.All.Length || Levels.All[level].Battle) return;
             _returnLevel = CurrentLevel;
-            Mode = RaceMode.Knockout;
+            Mode = mode;
             _cupRaceRecorded = false;
             LoadLevelForMode(level);
             LaunchCurrentLevel();

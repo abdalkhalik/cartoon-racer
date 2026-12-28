@@ -59,6 +59,8 @@ namespace CartoonRacer
 
         internal void ShowRaceHit(RacerProgress owner, RacerProgress victim, PowerUpType type)
         {
+            if (Mode == RaceMode.Boss && owner.IsPlayer && victim == _race.Duel?.Rival)
+                _race.Duel.Hit(_race.RaceTime);
             if (!_ui) return;
             string power = PowerUpUser.DisplayName(type);
             _ui.HitToast(owner.Car.IsPlayer ? power + " hit " + victim.RacerName : owner.RacerName + " hit you with " + power, type);
@@ -521,19 +523,23 @@ namespace CartoonRacer
             bool automated = IsAutomatedRun();
             LevelDef level = Levels.All[CurrentLevel];
             VehicleType vehicle = Mode == RaceMode.Relay ? VehicleType.Car : Track.Definition.Vehicle;
+            bool boss = Mode == RaceMode.Boss;
             float skill = Mode == RaceMode.Relay ? RelayCourse.Skill(RelayIndex) : level.AISkill;
+            // Test with the same boss upgrades as in play, even against a stock vehicle.
+            bool stockRivals = automated && !boss;
+            float tuning = boss ? Mathf.Lerp(.32f,.76f,skill) : skill;
 
             _activePlayerRiderId = ResolveActivePlayerRiderId(automated);
             IReadOnlyList<string> rivalGrid = RivalProfiles.Grid(_activePlayerRiderId);
 
             MachineId playerMachine = Machines.ForPlayer(vehicle, _playerCarIndex);
             UpgradeEffects playerUpgrades = automated ? UpgradeEffects.Neutral : Upgrades.Effects(vehicle);
-            UpgradeEffects rivalUpgrades = automated ? UpgradeEffects.Neutral : Upgrades.RivalEffects(skill);
+            UpgradeEffects rivalUpgrades = stockRivals ? UpgradeEffects.Neutral : Upgrades.RivalEffects(tuning);
             int pEng = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Engine);
             int pTyr = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Tyres);
             int pSpr = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Springs);
             int pBod = automated ? 0 : Upgrades.Level(vehicle, UpgradeKind.Body);
-            int rStep = automated ? 0 : Mathf.Clamp(Mathf.RoundToInt(skill * Upgrades.MaxStep), 0, Upgrades.MaxStep);
+            int rStep = stockRivals ? 0 : Mathf.Clamp(Mathf.RoundToInt(tuning * Upgrades.MaxStep), 0, Upgrades.MaxStep);
 
             bool hasDailyFastRival = Mode == RaceMode.Daily && !automated
                 && DailyChallenge.Today.LevelIndex == CurrentLevel
@@ -541,17 +547,22 @@ namespace CartoonRacer
             string fastRivalId = hasDailyFastRival ? DailyChallenge.Today.FastRivalId : "";
             float fastRivalBoost = hasDailyFastRival ? DailyChallenge.Today.RivalSpeedBoost : 1f;
 
-            // Player always starts from the back of the grid — more overtaking, more fun.
             int gridCount = Track.StartGrid.Count;
-            int playerSlot = Mathf.Clamp(AICount, 0, gridCount - 1);
+            int playerSlot = Mathf.Clamp(boss ? 1 : AICount, 0, gridCount - 1);
 
             var usedColors = new List<int> { _playerCarIndex };
             int rivalIndex = 0;
 
-            for (int slot = 0; slot < gridCount && slot <= AICount; slot++)
+            for (int slot = 0; slot <= playerSlot; slot++)
             {
                 Pose pose = Track.StartGrid[slot];
                 bool isPlayer = slot == playerSlot;
+                if (boss && isPlayer)
+                {
+                    // Mirror pole across the centre line for an even start.
+                    pose = Track.StartGrid[0];
+                    pose.position += pose.rotation * Vector3.right * 5.6f;
+                }
 
                 GameObject carGo;
                 string riderId;
@@ -568,11 +579,12 @@ namespace CartoonRacer
                 }
                 else
                 {
-                    string rivalId = rivalGrid[rivalIndex % rivalGrid.Count];
+                    string rivalId = rivalGrid[(boss ? (int)_race.Duel.Champion.Theme : rivalIndex) % rivalGrid.Count];
                     RivalProfile prof = RivalProfiles.For(rivalId);
-                    int colorIndex = prof.PaintIndex;
+                    int colorIndex = boss ? _race.Duel.Champion.Paint : prof.PaintIndex;
                     if (usedColors.Contains(colorIndex))
                         colorIndex = NextFreeColor(usedColors);
+                    if (boss) prof = _race.Duel.Champion.Profile(rivalId, colorIndex);
                     usedColors.Add(colorIndex);
                     riderId = prof.Id;
                     appliedProfile = prof;
@@ -581,8 +593,9 @@ namespace CartoonRacer
                     carGo = CarFactory.Spawn(colorIndex, prof.DisplayName, false, PersonalityFromProfile(prof),
                         pose, _carRoot, vehicle, riderId,
                         engineUpgrade: rStep, tyresUpgrade: rStep, springsUpgrade: rStep, bodyUpgrade: rStep,
-                        machine: Machines.ForRival(vehicle, colorIndex, rivalIndex - 1,
-                            Mathf.Min(AICount, gridCount - 1), CurrentLevel));
+                        machine: boss ? BossBattles.Prize(CurrentLevel) :
+                            Machines.ForRival(vehicle, colorIndex, rivalIndex - 1, playerSlot, CurrentLevel),
+                        fixedPerformance: boss);
                 }
 
                 _cars.Add(carGo);
@@ -614,6 +627,11 @@ namespace CartoonRacer
                 var ai = _cars[i].GetComponent<AICarController>();
                 if (ai == null) continue;
                 ai.Bind(Track.Waypoints, PlayerCar != null ? PlayerCar.transform : null);
+                if (boss)
+                {
+                    if (!body.IsPlayer) ai.SpeedScale = Mathf.Lerp(1.035f,1.085f,skill);
+                    continue;
+                }
                 ai.SpeedScale *= 0.88f + 0.20f * skill;
                 ai.MistakeChance = Mathf.Max(0.02f, ai.MistakeChance * (1.35f - skill));
 
@@ -660,7 +678,8 @@ namespace CartoonRacer
             _ui.SetTrack(Track);
             _ui.ShowHud();
             _ui.SetVehicle(vehicle);
-            _ui.SetHint(IsSpecialRace ? Mode == RaceMode.Relay ? "Drive through the blue gate to switch to a boat" :
+            _ui.SetHint(boss ? "Hit " + _race.Duel.Champion.Name + " during the charge to stop the boost" :
+                IsSpecialRace ? Mode == RaceMode.Relay ? "Drive through the blue gate to switch to a boat" :
                 "Every 30 seconds the last racer drops out" : HintFor(vehicle));
             _ui.SetLiveLevelGoals(IsSpecialRace ? -1 : CurrentLevel, false);
             if (!IsSpecialRace) ShowPreRaceInfo();
@@ -1211,13 +1230,19 @@ namespace CartoonRacer
                 coinPts = coins * 5;
                 unlockPts = unlockedNew ? 100 : 0;
                 int baseEarned = Wallet.RaceReward(player.Position, coins, unlockedNew);
-                if (!automated) Wallet.Add(baseEarned);
+                if (!automated && Mode != RaceMode.Boss) Wallet.Add(baseEarned);
             }
 
             if (IsSpecialRace)
             {
                 report.CourseName = Track.Definition.Name;
                 report.Points = new RacePointsBreakdown { Place = placePts, Coins = coinPts };
+                if (Mode == RaceMode.Boss)
+                {
+                    report.BossRunnerUpFinished = _race.FinishOrder.Count == 2 &&
+                        _race.FinishOrder[1].CheckpointsPassed == _race.Track.Checkpoints.Count * _race.TotalLaps;
+                    BossBattles.Settle(report, automated);
+                }
                 starResults = default;
                 return report;
             }

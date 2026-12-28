@@ -1538,6 +1538,7 @@ namespace CartoonRacer
             _rubberTimer -= dt;
             if (_rubberTimer > 0f || _playerTransform == null || RaceManager.Instance == null) return;
             _rubberTimer = 1f;
+            if (RaceManager.Instance.Mode == RaceMode.Boss) { _rubberBand = 1f; return; }
 
             var player = RaceManager.Instance.PlayerProgress;
             if (player == null || _progress == null) { _rubberBand = 1f; return; }
