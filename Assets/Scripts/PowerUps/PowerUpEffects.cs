@@ -199,7 +199,8 @@ namespace CartoonRacer
                 if (car.IsGhost || car.IsInManoeuvre) continue;
                 if (car.ConsumeShield()) continue;
                 float falloff = 1f - dist / radius;
-                car.ApplyKnock(to.normalized + Vector3.up * 0.4f, force * falloff, true);
+                car.ApplyKnock(to.normalized + Vector3.up * 0.4f, force * falloff);
+                car.BreakTraction(to, 3.3f * falloff, 1.7f, .14f * falloff);
 
                 var health = car.GetComponent<VehicleHealth>();
                 if (health != null) health.TakeDamage(15f * falloff, owner);
@@ -518,7 +519,8 @@ namespace CartoonRacer
                 if (car.IsGhost || car.IsInManoeuvre) continue;
                 if (car.ConsumeShield()) continue;
                 Vector3 dir = (car.transform.position - transform.position).normalized;
-                car.ApplyKnock(dir + Vector3.up * 0.6f, car == victim ? 11f : 7f, true);
+                car.ApplyKnock(dir + Vector3.up * 0.6f, car == victim ? 11f : 7f);
+                car.BreakTraction(dir, car == victim ? 4.1f : 2f, 1.8f, .2f);
                 car.ApplySlow(1.2f, 0.55f);
 
                 // In battle, rockets do real damage — direct hits hurt more than splash.
@@ -595,7 +597,8 @@ namespace CartoonRacer
 
                 float falloff = 1f - dist / 7f;
                 Vector3 dir = (victim.transform.position - transform.position).normalized;
-                victim.ApplyKnock(dir + Vector3.up * 0.9f, (victim == car ? 13f : 8f) * Mathf.Max(falloff, 0.4f), true);
+                victim.ApplyKnock(dir + Vector3.up * 0.9f, (victim == car ? 13f : 8f) * Mathf.Max(falloff, 0.4f));
+                victim.BreakTraction(dir, 3.7f * falloff, 1.65f, .22f * falloff);
                 victim.ApplySlow(1.4f, 0.5f);
 
                 var health = victim.GetComponent<VehicleHealth>();
@@ -685,8 +688,8 @@ namespace CartoonRacer
             // Fling, spin, and in battle: hurt.
             Vector3 up = Vector3.up * 1.2f;
             Vector3 away = (car.transform.position - transform.position).normalized * 0.6f;
-            car.ApplyKnock(away + up, 12f, true);
-            car.ApplySpin(1.1f);
+            car.ApplyKnock(away + up, 12f);
+            car.BreakTraction(away, 3.5f, 1.8f, .2f);
             car.ApplySlow(1.3f, 0.6f);
             FX.Burst(car.transform.position + Vector3.up, new Color(0.8f, 0.86f, 0.95f), 30, 8f, 0.8f, 0.6f);
             AudioManager.Play(SfxId.Bump, transform.position);
@@ -745,7 +748,7 @@ namespace CartoonRacer
 
             if (Type == PowerUpType.Banana)
             {
-                car.ApplySpin(1.2f);
+                car.BreakTraction(car.transform.position - transform.position, 4.65f, 2.15f, .2f, .96f);
                 car.ApplySlow(1.0f, 0.5f);
                 if (LookSettings.Current == LookTier.Classic)
                     FX.Burst(transform.position + Vector3.up * 0.4f, new Color(1f, 0.87f, 0.2f), 24, 5f, 0.4f, 0.8f);
@@ -757,7 +760,7 @@ namespace CartoonRacer
             else
             {
                 car.ApplySlow(2.0f, 0.55f);
-                car.ApplySlippery(2.0f);
+                car.BreakTraction(car.transform.position - transform.position, 2.95f, 2.5f, .23f, .91f);
                 AudioManager.Play(SfxId.Drop, transform.position, 0.6f);
             }
         }

@@ -359,9 +359,10 @@ namespace CartoonRacer
                 if (Type == PowerUpType.Oil || Type == PowerUpType.Freeze)
                 {
                     if (!Inside(r) || r.Car.IsGhost || r.Car.IsInManoeuvre || r.Car.ShieldActive) continue;
-                    if (Type == PowerUpType.Freeze) r.Car.IcyUntil = Time.time + 0.06f;
-                    else if (_shot.Marked(user) && r.Car.SlipperyTimer > 0) r.Car.ApplySlippery(3);
-                    else user.Warn(_shot);
+                    if (user.Busy || r.Car.Body.isKinematic) continue;
+                    Vector3 offset = r.transform.position - _road.PointOffset(r.RoadIndex, (_left + _right) * .5f);
+                    if (Type == PowerUpType.Freeze) r.Car.TouchIce(offset);
+                    else if (!_shot.Marked(user)) user.Warn(_shot, incoming: offset);
                     continue;
                 }
                 if (Type == PowerUpType.FoamWall)
@@ -370,7 +371,7 @@ namespace CartoonRacer
                     float ahead = Vector3.Dot(-delta, transform.forward);
                     if (ahead >= -1 && ahead <= 3.5f && _shot.Marked(user)) _wallContact = true;
                     if (ahead >= -1 && ahead <= Mathf.Max(6, r.Car.ForwardSpeed * 0.9f)
-                        && Mathf.Abs(Vector3.Dot(delta, transform.right)) <= _road.Width / 2) user.Warn(_shot);
+                        && Mathf.Abs(Vector3.Dot(delta, transform.right)) <= _road.Width / 2) user.Warn(_shot, incoming: delta);
                     continue;
                 }
                 if (_shot.Marked(user)) continue;
@@ -380,29 +381,29 @@ namespace CartoonRacer
                         if (dist < 3.5f && _shot.Mark(user)) PowerUpEffects.Teleport(r.Car, r);
                         break;
                     case PowerUpType.Thundercloud:
-                        if (dist < 12.5f) user.Warn(_shot);
+                        if (dist < 12.5f) user.Warn(_shot, incoming: delta);
                         break;
                     case PowerUpType.Shockwave:
-                        if (dist <= 20) user.Warn(_shot, Mathf.Lerp(1, 0.7f, (dist - 14) / 6));
+                        if (dist <= 20) user.Warn(_shot, Mathf.Lerp(1, 0.7f, (dist - 14) / 6), delta);
                         break;
                     case PowerUpType.Tornado:
                         if (delta.y >= -2 && delta.y <= 15 && Vector3.ProjectOnPlane(delta, Vector3.up).sqrMagnitude < 16)
-                            user.Warn(_shot);
+                            user.Warn(_shot, incoming: delta);
                         if (_shot.Count >= 3) { End(); return; }
                         break;
                     case PowerUpType.Banana:
-                        if (Vector3.ProjectOnPlane(delta, Vector3.up).sqrMagnitude <= 2.56f && Mathf.Abs(delta.y) < 2 && user.Warn(_shot))
+                        if (Vector3.ProjectOnPlane(delta, Vector3.up).sqrMagnitude <= 2.56f && Mathf.Abs(delta.y) < 2 && user.Warn(_shot, incoming: delta))
                         { End(); return; }
                         break;
                     case PowerUpType.Mine:
                     case PowerUpType.Rocket:
                         bool rocket = Type == PowerUpType.Rocket;
                         if (dist > (rocket ? 2.2f : 4.5f) || r.Car.IsGhost) continue;
-                        user.Warn(_shot);
+                        user.Warn(_shot, incoming: delta);
                         foreach (var other in PowerUpUser.ActiveRacers())
                             if (other && other != r && other != Owner.Progress &&
                                 Vector3.Distance(other.transform.position, transform.position) < (rocket ? 5 : 7))
-                                other.GetComponent<PowerUpUser>().Warn(_shot, rocket ? 0.5f : 1);
+                                other.GetComponent<PowerUpUser>().Warn(_shot, rocket ? 0.5f : 1, other.transform.position - transform.position);
                         FX.Burst(transform.position, new Color(1, 0.42f, 0.08f), 32, 8, 0.55f, 0.85f);
                         End();
                         return;

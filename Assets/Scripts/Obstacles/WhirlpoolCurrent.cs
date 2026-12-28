@@ -33,8 +33,8 @@ namespace CartoonRacer
                 if (!car.ShieldActive)
                     car.Body.AddForce(delta.normalized * (9 * (1 - d / 14)), ForceMode.Acceleration);
                 if (d >= 5 || !_spun.Add(car)) continue;
-                if (Shot != null) user.Warn(Shot);
-                else if (!car.ConsumeShield()) car.RaceSpin(1.1f, false);
+                if (Shot != null) user.Warn(Shot, incoming: -delta);
+                else if (!car.ConsumeShield()) car.BreakTraction(-delta, 2.8f, 1.6f, .12f);
             }
         }
     }

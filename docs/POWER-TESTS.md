@@ -42,8 +42,13 @@ Run the command again with `-autoshotLevels 0` and a different log for each extr
 
 | Extra flag | Expected output |
 | --- | --- |
-| `-powerTrials` | A control and 11 `TRIAL` lines for matched full-throttle Roadsters on flat asphalt. Each direct effect should cost 1.6–2.4 seconds over the 130 m measured section. |
+| `-powerTrials` | A control, 11 direct hits and four variations on flat asphalt. Each direct hit should cost 1.6–2.4 seconds over 130 m. |
+| `-powerTrials -playerTrials` | Use the player steering assist of 0.7 instead of AI assist. |
+| `-powerTrials -noAssistTrials` | Use the player steering with assist at zero. |
+| `-powerTrials -classicTrials` | Run with classic handling. The overrides do not write saved settings. |
 | `-powerProof` | 17 individual `PROOF PASS` lines and `PROOF COMPLETE failures=0`. Covers defenses, queue transfer, draft, gates, traps and paint. |
+
+The impact test logs minimum speed in km/h, signed peak slip in degrees, peak yaw rate in degrees per second and final slip. Slip measures the angle between travel and the car’s nose. Look for `TRIAL FAIL` and check the 11 direct times separately. OilMirror reverses the impact side. OilCounter steers against the slide from 0.08 to 0.48 seconds. IcePatch simulates 1.7 seconds of contact with the residual ice sheet. BananaSlow starts at half speed. The variations have different inputs and do not share the direct time target. The tornado uses guided travel and records zero speed while carried.
 
 For pictures, omit `-batchmode` and `-nographics` in the proof run. Use `-autoshotTier 1` for the Balanced look. The staged images show the warning, hit banner and twister. They do not measure phone frame rate or vibration.
 

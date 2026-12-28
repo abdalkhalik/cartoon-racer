@@ -296,6 +296,9 @@ namespace CartoonRacer
         // and hit Roadsters start together, at full throttle, on identical surfaces.
         IEnumerator MeasureImpacts()
         {
+            if (HasFlag("-classicTrials")) PhysicsSettings.TyreModelOverride = false;
+            bool playerTrial = HasFlag("-playerTrials") || HasFlag("-noAssistTrials");
+            if (playerTrial) PhysicsSettings.AssistOverride = HasFlag("-noAssistTrials") ? 0 : .7f;
             var root = new GameObject("ImpactTrials");
             var ground = root.AddComponent<BoxCollider>();
             ground.center = new Vector3(0, 299.5f, 0);
@@ -306,16 +309,23 @@ namespace CartoonRacer
             var powers = new[] { PowerUpType.None, PowerUpType.Rocket, PowerUpType.Banana,
                 PowerUpType.Oil, PowerUpType.Mine, PowerUpType.Freeze, PowerUpType.Shockwave,
                 PowerUpType.Giant, PowerUpType.Tornado, PowerUpType.Whirlpool,
-                PowerUpType.FoamWall, PowerUpType.Thundercloud };
+                PowerUpType.FoamWall, PowerUpType.Thundercloud, PowerUpType.Oil,
+                PowerUpType.Oil, PowerUpType.Freeze, PowerUpType.Banana };
             var cars = new CarController[powers.Length];
             var results = new float[powers.Length];
+            var peakSlip = new float[cars.Length];
+            var speedMin = new float[cars.Length];
+            var peakYaw = new float[cars.Length];
+            var recovered = new float[cars.Length];
+            var labels = new[] { "OilMirror", "OilCounter", "IcePatch", "BananaSlow" };
             for (int i = 0; i < cars.Length; i++)
             {
-                var pose = new Pose(new Vector3((i - 8) * 9, 301.1f, -135), Quaternion.identity);
+                var pose = new Pose(new Vector3((i - 8) * 30, 301.1f, -135), Quaternion.identity);
                 var go = CarFactory.Spawn(0, "Trial", true, AIPersonality.Beginner, pose, root.transform, VehicleType.Car);
                 go.GetComponent<AICarController>().enabled = false;
                 var car = cars[i] = go.GetComponent<CarController>();
                 car.ControlsEnabled = true;
+                if (playerTrial) car.IsPlayer = true;
                 car.TrackRef = road;
                 car.Surface = SurfaceProfile.For(SurfaceType.Asphalt);
                 car.Input = new CarInput { Throttle = 1 };
@@ -328,8 +338,12 @@ namespace CartoonRacer
             {
                 var user = cars[i].GetComponent<PowerUpUser>();
                 user.Progress.RoadIndex = 300;
-                user.ApplyRaceHit(new RaceAttack(owner, powers[i]), 1);
+                var from = i == 12 ? Vector3.left : Vector3.right;
+                if (i == 15) cars[i].Body.linearVelocity *= .5f;
+                if (i == 14) cars[i].TouchIce(from);
+                else user.ApplyRaceHit(new RaceAttack(owner, powers[i]), 1, from);
             }
+            for (int i = 0; i < cars.Length; i++) speedMin[i] = cars[i].SpeedKmh;
             start = Time.time;
             while (Time.time - start < 12)
             {
@@ -338,13 +352,33 @@ namespace CartoonRacer
                 {
                     if (results[i] > 0) continue;
                     done = false;
+                    var car = cars[i];
+                    float elapsed = Time.time - start;
+                    if (i == 13) car.Input.Steer = elapsed > .08f && elapsed < .48f ? 1 : 0;
+                    if (i == 14 && elapsed < 1.7f) car.TouchIce(Vector3.right);
+                    float slip = Mathf.Atan2(car.LateralSpeed, car.ForwardSpeed) * Mathf.Rad2Deg;
+                    if (Mathf.Abs(slip) > Mathf.Abs(peakSlip[i])) peakSlip[i] = slip;
+                    speedMin[i] = Mathf.Min(speedMin[i], car.SpeedKmh);
+                    peakYaw[i] = Mathf.Max(peakYaw[i], Mathf.Abs(car.Body.angularVelocity.y) * Mathf.Rad2Deg);
+                    recovered[i] = slip;
                     if (cars[i].transform.position.z >= 130) results[i] = Time.time - start;
                 }
                 if (done) break;
                 yield return null;
             }
             for (int i = 0; i < cars.Length; i++)
-                Debug.Log($"TRIAL {powers[i]} time={results[i]:F2} lost={results[i] - results[0]:F2}");
+            {
+                string label = i < 12 ? powers[i].ToString() : labels[i - 12];
+                Debug.Log($"TRIAL {label} time={results[i]:F2} lost={results[i] - results[0]:F2} min={speedMin[i]:F1} slip={peakSlip[i]:F1} yaw={peakYaw[i]:F1} end={recovered[i]:F1}");
+            }
+            if (peakSlip[3] * peakSlip[12] >= 0 || Mathf.Abs(peakSlip[13]) >= Mathf.Abs(peakSlip[3])
+                || Mathf.Abs(peakSlip[15]) >= Mathf.Abs(peakSlip[2]) || speedMin[3] > 70
+                || speedMin[5] > 70 || speedMin[14] > 80 || Mathf.Abs(peakSlip[14]) < 10)
+                Debug.LogError("TRIAL FAIL: side, countersteer, speed response or traction");
+            for (int i = 0; i < cars.Length; i++)
+                if (!(results[i] > 0) || Mathf.Abs(recovered[i]) > 5)
+                    Debug.LogError($"TRIAL FAIL: recovery {i}");
+            if (playerTrial) PhysicsSettings.AssistOverride = null;
             Destroy(root);
         }
     }

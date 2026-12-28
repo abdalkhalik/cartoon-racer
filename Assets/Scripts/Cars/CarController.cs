@@ -433,17 +433,6 @@ namespace CartoonRacer
 
         internal bool MagnetDraft;
         internal float SquashedUntil, ShakenUntil, IcyUntil;
-        float _spinEnd, _spinDuration;
-        bool _flip, _visualLifted;
-        Vector3 _preFlipPosition;
-
-        // Spin the model, keeping wheel contacts stable at the edge of the road.
-        internal void RaceSpin(float duration, bool flip)
-        {
-            _spinEnd = Time.time + duration;
-            _spinDuration = duration;
-            _flip = flip;
-        }
 
         void FixedUpdate()
         {
@@ -510,6 +499,7 @@ namespace CartoonRacer
                 else if (Vehicle.IsWater())
                     Body.AddForce(Weather.WindVector * (Machine == MachineId.Hydrofoil ? .23f : .18f), ForceMode.Acceleration);
             }
+            RecoverSlide(dt);
             CheckFlipped(dt);
 
             _lastVelocity = Body.linearVelocity;
@@ -636,11 +626,6 @@ namespace CartoonRacer
                         ? Mathf.Clamp(_steerDelta / Mathf.Max(0.01f, TyreMaxSteerDeg * Mathf.Deg2Rad), -1f, 1f)
                         : (IsDrifting ? Input.Steer * 1.6f : Input.Steer));
                 float visualWheelSpeed = UseTyreModel ? ForwardSpeed + _tyreWheelSpinBonus : ForwardSpeed;
-                if (_visualLifted && Visual.Root)
-                {
-                    Visual.Root.localPosition = _preFlipPosition;
-                    _visualLifted = false;
-                }
                 Visual.UpdateWheels(visualWheelSpeed, wheelSteer, dt);
                 _stretch = Mathf.Lerp(_stretch, Mathf.Clamp01(Input.Throttle) * SpeedFactor, 5f * dt);
                 _landSquash = Mathf.Lerp(_landSquash, 0f, 6f * dt);
@@ -650,18 +635,6 @@ namespace CartoonRacer
                 Visual.ApplyBank(bankSteer, bankVertVel, bankRollDeg, dt);
                 if (Visual.Root)
                 {
-                    if (_spinEnd > Time.time)
-                    {
-                        float angle = 360f * (1 - (_spinEnd - Time.time) / _spinDuration);
-                        Visual.Root.localRotation *= Quaternion.Euler(_flip ? angle : 0, angle, 0);
-                        if (_flip)
-                        {
-                            // Keep the nose and roof above the road throughout the flip.
-                            _preFlipPosition = Visual.Root.localPosition;
-                            _visualLifted = true;
-                            Visual.Root.position += Vector3.up * (2.6f * Mathf.Sin(angle * Mathf.Deg2Rad * 0.5f));
-                        }
-                    }
                     if (ShakenUntil > Time.time) Visual.Root.localRotation *= Quaternion.Euler(0, 0, 14 * Mathf.Sin(38 * Time.time));
                     if (SquashedUntil > Time.time) Visual.Root.localScale = Vector3.Scale(Visual.BaseScale, new Vector3(1.2f, 0.38f, 1.2f));
                 }
@@ -1217,7 +1190,7 @@ namespace CartoonRacer
                     av.y = Mathf.MoveTowards(av.y, steer * yawLimit * Mathf.Deg2Rad, acceleration * Mathf.Deg2Rad * dt);
                 }
                 else
-                    av.y = Mathf.Lerp(av.y, targetYaw, response * dt);
+                    av.y = Mathf.Lerp(av.y, targetYaw, response * (1 - .94f * Slide) * dt);
             }
             else
             {
@@ -1277,6 +1250,7 @@ namespace CartoonRacer
             // sideways as the rail pushes back. Preserve that separation impulse.
             if (_carContactTimer > 0f || (Vehicle == VehicleType.Tank && Input.TankPivot))
                 grip = Mathf.Min(grip, 1.2f);
+            grip *= 1 - _gripLoss * Slide;
             if (SlipperyTimer > 0f) grip = Mathf.Min(grip, 3f);
             Vector3 local = transform.InverseTransformDirection(Body.linearVelocity);
             local.x = Mathf.Lerp(local.x, 0f, Mathf.Clamp01(grip * dt));
@@ -1359,7 +1333,7 @@ namespace CartoonRacer
             float speed = Body.linearVelocity.magnitude;
             float beta = speed > 1.5f ? Mathf.Atan2(LateralSpeed, Mathf.Max(Mathf.Abs(ForwardSpeed), 2f)) : 0f;
             float yawRate = Vector3.Dot(Body.angularVelocity, transform.up);
-            float assist = Mathf.Clamp01(AssistStrength);
+            float assist = Mathf.Clamp01(AssistStrength) * (1 - .96f * Slide);
 
             // Detect a quick steering flick to break rear traction into a drift without handbrake.
             _steerMemory = Mathf.Lerp(_steerMemory, steer, 1f - Mathf.Exp(-3.5f * dt));
@@ -1493,7 +1467,7 @@ namespace CartoonRacer
             float weatherGripNow = Mathf.Max(0.15f, Weather.GripFor(Surface.Type, Vehicle));
             float upgradeGripNow = UpgradeEffects.Grip > 0f ? UpgradeEffects.Grip : 1f;
             float baseSurfaceGrip = Surface.Grip * SurfaceGripBias() * weatherGripNow * upgradeGripNow
-                                  * (SlipperyTimer > 0f ? 0.35f : 1f);
+                                  * ImpactGrip;
             float carLowGripT = Mathf.Clamp01((TyreLowGripTcThreshold - baseSurfaceGrip) / 0.20f);
             if (!Frozen && throttle > 0.01f && !handbrake && carLowGripT > 0f)
                 frontShare = Mathf.Lerp(frontShare, Mathf.Clamp(frontShare, 0.32f, 0.62f), carLowGripT);
@@ -1586,7 +1560,7 @@ namespace CartoonRacer
                 float axleBias = isFront ? (2f - TyreRearGripBias) : TyreRearGripBias;
 
                 float muBase = _wheelGrip[i] * TyreGripScale * loadSens * axleBias;
-                if (SlipperyTimer > 0f) muBase *= 0.35f;
+                muBase *= ImpactGrip;
                 if (!isFront && handbrake) muBase *= TyreHandbrakeGrip;
                 else if (!isFront && _flickTimer > 0f && steer * _flickDir > 0.2f) muBase *= 0.86f;
 
@@ -1631,7 +1605,7 @@ namespace CartoonRacer
 
                 if (fMaxLat > 1e-3f && fMaxLong > 1e-3f)
                 {
-                    float effWheelGrip = _wheelGrip[i] * (SlipperyTimer > 0f ? 0.35f : 1f);
+                    float effWheelGrip = _wheelGrip[i] * ImpactGrip;
                     float tcBlend = Mathf.Clamp01((TyreLowGripTcThreshold - effWheelGrip) / 0.20f);
                     bool lowGripDrive = tcBlend > 0f && totalDriveForce > 0f && fxDemand > 0f && !handbrake;
                     float effMaxLong = lowGripDrive
@@ -2163,6 +2137,7 @@ namespace CartoonRacer
             _hitLocal = Vector3.zero;
             FrontCompression = 0f;
             RearCompression = 0f;
+            _slideTime = IcyUntil = 0;
             ResetVehicleState();
             if (OnRespawned != null) OnRespawned();
         }
@@ -2238,6 +2213,7 @@ namespace CartoonRacer
             _hitLocal = Vector3.zero;
             FrontCompression = 0f;
             RearCompression = 0f;
+            _slideTime = IcyUntil = 0;
             ResetVehicleState();
         }
 

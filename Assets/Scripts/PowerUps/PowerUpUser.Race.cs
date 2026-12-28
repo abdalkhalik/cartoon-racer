@@ -154,11 +154,11 @@ namespace CartoonRacer
             Vector3 lateral = Vector3.ProjectOnPlane(incoming, Vector3.up).normalized;
             if (lateral.sqrMagnitude < 0.01f) lateral = transform.forward;
             _car.ApplyKnock(lateral + Vector3.up * 0.25f, 6);
-            _car.RaceSpin(0.9f, false);
+            _car.BreakTraction(lateral, 1.85f, 1.25f, .12f);
             _car.ApplySlow(1.6f, 0.5f);
         }
 
-        internal bool Warn(RaceAttack shot, float strength = 1)
+        internal bool Warn(RaceAttack shot, float strength = 1, Vector3 incoming = default)
         {
             if (shot.Owner == this || !OnRoad || _progress.Finished) return false;
             if (Busy || _car.IsGhost || _car.IsInManoeuvre)
@@ -168,11 +168,11 @@ namespace CartoonRacer
             }
             if (!shot.Mark(this)) return false;
             _pending = shot;
-            StartCoroutine(Resolve(shot, strength));
+            StartCoroutine(Resolve(shot, strength, incoming));
             return true;
         }
 
-        IEnumerator Resolve(RaceAttack shot, float strength)
+        IEnumerator Resolve(RaceAttack shot, float strength, Vector3 incoming)
         {
             if (!_warning) _warning = RaceField.Ring(transform, 2.6f, new Color(1, 0.03f, 0.02f));
             _warning.gameObject.SetActive(true);
@@ -194,7 +194,7 @@ namespace CartoonRacer
             if (_car.ConsumeShield()) { shot.Miss("shield"); yield break; }
             _safeUntil = Time.time + 2.5f;
             shot.Hit(this, Time.time - start);
-            ApplyRaceHit(shot, strength);
+            ApplyRaceHit(shot, strength, incoming);
             if (_car.IsPlayer || shot.Owner.Car.IsPlayer)
             {
                 Haptics.Thump(0.55f);
@@ -202,54 +202,62 @@ namespace CartoonRacer
             }
         }
 
-        internal void ApplyRaceHit(RaceAttack shot, float strength)
+        internal void ApplyRaceHit(RaceAttack shot, float strength, Vector3 incoming = default)
         {
+            if (incoming == Vector3.zero) incoming = transform.position - shot.Owner.transform.position;
             switch (shot.Type)
             {
                 case PowerUpType.Freeze:
-                    _car.ApplyFreeze(1.5f);
+                    _car.FreezeOnImpact(incoming);
                     PowerUpEffects.FreezeFlash(_car);
                     RaceField.Deploy(shot, _progress);
                     return;
                 case PowerUpType.Tornado:
-                    StartCoroutine(Lift());
+                    StartCoroutine(Lift(incoming));
                     return;
                 case PowerUpType.Rocket:
-                    _car.ApplySlow(2.95f * strength, 1 - 0.65f * strength);
-                    _car.RaceSpin(1.2f * strength, true);
+                    _car.ApplySlow(2.86f * strength, 1 - 0.65f * strength);
+                    _car.BreakTraction(incoming, 4.1f * strength, 1.8f * strength, .33f * strength, .94f, 3.1f * strength);
                     break;
                 case PowerUpType.Banana:
                     _car.ApplySlow(3.15f, 0.45f);
-                    _car.RaceSpin(1.4f, false);
+                    _car.BreakTraction(incoming, 4.65f, 2.15f, .2f, .96f);
                     break;
                 case PowerUpType.Shockwave:
-                    _car.ApplyKnock(Vector3.up + 0.25f * (transform.position - shot.Owner.transform.position).normalized, 6 * strength);
-                    _car.RaceSpin(1.1f, false);
+                    _car.BreakTraction(incoming, 3.3f * strength, 1.8f, .22f * strength, .9f, 4.6f * strength);
                     _car.ApplySlow(3.4f, 0.45f);
                     break;
-                case PowerUpType.Mine: _car.ApplySlow(3.65f, 0.5f); break;
+                case PowerUpType.Mine:
+                    _car.ApplySlow(3.65f, 0.5f);
+                    _car.BreakTraction(incoming, 3.7f, 1.65f, .3f, .9f, 3.8f);
+                    break;
                 case PowerUpType.Oil:
-                    _car.ApplySlow(4.15f, 0.6f);
-                    _car.ApplySlippery(3);
+                    _car.ApplySlow(4.15f, .53f);
+                    _car.BreakTraction(incoming, 2.95f, 3.5f, .23f, .91f);
                     break;
                 case PowerUpType.Giant:
                     _car.ApplySlow(3.5f, 0.5f);
+                    _car.BreakTraction(incoming, 1.45f, 1.25f, .4f, .55f);
                     _car.SquashedUntil = Time.time + 1.2f;
                     break;
                 case PowerUpType.Thundercloud:
                     _car.ApplySlow(3.25f, 0.45f);
+                    _car.BreakTraction(incoming, 2.4f, 1.6f, .31f, .78f);
                     _car.ShakenUntil = Time.time + 1.5f;
                     break;
                 case PowerUpType.Whirlpool:
-                    _car.RaceSpin(1.2f, false);
+                    _car.BreakTraction(incoming, 4f, 2.2f, .24f, .93f);
                     _car.ApplySlow(3, 0.4f);
                     break;
-                case PowerUpType.FoamWall: _car.ApplySlow(2.8f, 0.35f); break;
+                case PowerUpType.FoamWall:
+                    _car.ApplySlow(2.8f, 0.35f);
+                    _car.BreakTraction(incoming, 1.2f, 1.1f, .48f, .6f);
+                    break;
             }
             FX.Burst(transform.position + Vector3.up, DisplayColor(shot.Type), 26, 6, 0.5f, 0.7f);
         }
 
-        IEnumerator Lift()
+        IEnumerator Lift(Vector3 incoming)
         {
             var road = _car.TrackRef;
             // Subtract the carry that would otherwise turn a 35 m setback into a three-second stop.
@@ -259,12 +267,21 @@ namespace CartoonRacer
             var end = road.Point(destination) + Vector3.up * 1.1f;
             var rotation = Quaternion.LookRotation(road.Forward(destination));
             float speed = _car.Body.linearVelocity.magnitude * 0.4f;
+            // The vortex carries the car to a safe section of road. Integrate
+            // angular momentum separately so the entry angle and speed matter.
+            float offset = Vector3.SignedAngle(rotation * Vector3.forward, transform.forward, Vector3.up);
+            float side = Vector3.Dot(incoming, transform.right);
+            float yaw = _car.Body.angularVelocity.y * Mathf.Rad2Deg -
+                Mathf.Sign(side) * Mathf.Lerp(85, 420, Mathf.Clamp01(speed / 13));
             _car.Body.detectCollisions = false;
             _car.Body.isKinematic = true;
             for (float t = 0; t < 1 && OnRoad; t += Time.fixedDeltaTime / 1.3f)
             {
                 _car.Body.MovePosition(Vector3.Lerp(start, end, t) + Vector3.up * (20 * t * (1 - t)));
-                _car.Body.MoveRotation(rotation * Quaternion.Euler(0, 720 * t, 0));
+                float rate = Mathf.Lerp(1.4f, 12, Mathf.SmoothStep(0, 1, t));
+                yaw -= rate * (rate * offset + 2 * yaw) * Time.fixedDeltaTime;
+                offset += yaw * Time.fixedDeltaTime;
+                _car.Body.MoveRotation(rotation * Quaternion.AngleAxis(offset, Vector3.up));
                 yield return new WaitForFixedUpdate();
             }
             if (!_car.Body) yield break;

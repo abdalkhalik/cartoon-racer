@@ -191,7 +191,8 @@ namespace CartoonRacer
                 case PowerUpType.Freeze:
                     {
                         var victim = FindTargetAhead();
-                        if (victim != null && !victim.IsInManoeuvre && !victim.ConsumeShield()) victim.ApplyFreeze(1.9f);
+                        if (victim != null && !victim.IsInManoeuvre && !victim.ConsumeShield())
+                            victim.FreezeOnImpact(victim.transform.position - transform.position);
                         PowerUpEffects.FreezeFlash(victim != null ? victim : _car);
                         AudioManager.Play(SfxId.Freeze, transform.position);
                     }
