@@ -917,6 +917,9 @@ namespace CartoonRacer
                 if (!Physics.Raycast(world, -transform.up, out hit, maxDist, GroundMask, QueryTriggerInteraction.Ignore))
                     continue;
                 if (hit.rigidbody == Body) continue;
+                // When a car lands banked against a rail, a tilted suspension probe can
+                // strike its vertical face. It must not support weight or drive a wheel.
+                if (!Vehicle.IsWater() && Vehicle != VehicleType.Plane && hit.normal.y < .45f) continue;
 
                 grounded++;
                 normalSum += hit.normal;

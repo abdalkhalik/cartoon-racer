@@ -18,6 +18,7 @@ namespace CartoonRacer
         public readonly Vector3 TrackMin;
         public readonly Vector3 TrackMax;
         public readonly Vector3 TrackMid;
+        public readonly float RoadRadius;
 
         readonly List<Vector3> _centers;
         readonly List<Vector3> _shortcutPoints;
@@ -69,6 +70,19 @@ namespace CartoonRacer
             TrackMin = min;
             TrackMax = max;
             TrackMid = (min + max) * 0.5f;
+            float radiusSq = 0;
+            void IncludeRoad(List<Vector3> path)
+            {
+                if (path == null) return;
+                foreach (var point in path)
+                {
+                    Vector3 d = point - TrackMid;
+                    radiusSq = Mathf.Max(radiusSq, d.x*d.x + d.z*d.z);
+                }
+            }
+            IncludeRoad(centers);
+            IncludeRoad(shortcutPoints);
+            RoadRadius = Mathf.Sqrt(radiusSq) + HalfWidth;
             SlabTopY = min.y - 0.10f;
 
             _cellSize = Mathf.Max(3f, cellSize);

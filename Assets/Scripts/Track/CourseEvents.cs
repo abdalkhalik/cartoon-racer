@@ -5,7 +5,7 @@ namespace CartoonRacer
 {
     /// <summary>World events use the race clock. Decorations are non-solid, with effects
     /// sampled in road space so they cannot trap a driver or act on another road.</summary>
-    public sealed class CourseEvents : MonoBehaviour
+    public sealed partial class CourseEvents : MonoBehaviour
     {
         enum Event { None, Jump, Hops, Wave, Tree, Cart, Wind, Corn, Tide, Ford, Lava, Snow, Dust, Lights }
 
@@ -14,7 +14,7 @@ namespace CartoonRacer
         WaypointTrack _road;
         Transform[] _props;
         GameObject _cover;
-        Transform _foam;
+        Transform _shore;
         internal bool LowTide => _cover != null && !_cover.activeSelf;
 
         internal void ResetWorld()
@@ -26,7 +26,7 @@ namespace CartoonRacer
             {
                 _cover.SetActive(true);
                 _cover.transform.position = Vector3.up*.16f;
-                _foam.gameObject.SetActive(false);
+                _shore.gameObject.SetActive(false);
             }
             if (_weather) _weather.gameObject.SetActive(false);
             if (_kind == Event.Lights && _track.Definition.StreetLights)
@@ -77,7 +77,13 @@ namespace CartoonRacer
             e._kind = kind;
             e.Signs = sites;
             e.Caption = label;
-            e.CreateVisuals();
+            bool oldBake = SceneryMeshBuilder.BakeSurfaces;
+            try
+            {
+                SceneryMeshBuilder.BakeSurfaces = RealLook.ActiveFor(track.Definition);
+                e.CreateVisuals();
+            }
+            finally { SceneryMeshBuilder.BakeSurfaces = oldBake; }
         }
 
         // Bias the planner ahead of the exposed sand. Airboats can skim the bank.
@@ -116,8 +122,6 @@ namespace CartoonRacer
             var def = _track.Definition;
             float half = _road.Width * .5f;
             var warm = MatFactory.Glow(new Color(1f, .45f, .07f), 1.6f);
-            var ice = MatFactory.Glow(new Color(.55f, .94f, 1f), 1.35f);
-            var wood = MatFactory.Solid(new Color(.45f, .24f, .12f));
             var steel = MatFactory.Solid(new Color(.19f, .23f, .29f));
             _props = new Transform[Signs.Length];
             for (int j = 0; j < Signs.Length; j++)
@@ -128,49 +132,26 @@ namespace CartoonRacer
                 {
                     case Event.Tree:
                         p.position -= _road.Right(i) * (half + .7f);
-                        Build.Part("Falling timber", PrimitiveType.Cylinder, p, Vector3.up * 3.4f,
-                            new Vector3(.72f, 3.4f, .72f), wood);
-                        var pine = MatFactory.Solid(new Color(.1f, .42f, .19f));
-                        for (int k = 0; k < 3; k++)
-                            Build.Part("Needles", PrimitiveType.Sphere, p, Vector3.up * (5 + k),
-                                new Vector3(2.5f - k * .6f, 2f, 2.5f - k * .6f), pine);
+                        var tree = SceneryMeshBuilder.BakeSurfaces ? RealPlants.ConiferTree(false,j) : FoliageMeshes.ConiferTree(false,j);
+                        Plant(p,tree,Vector3.zero,7.4f / Mathf.Max(.1f,tree.bounds.size.y),j*117);
                         break;
                     case Event.Cart:
-                        var rails = Anchor("Rails", i);
-                        for (int side = -1; side <= 1; side += 2)
-                        {
-                            Box(rails, Vector3.forward * side + Vector3.up * .07f, new Vector3(half * 2, .06f, .2f), steel);
-                            for (int k = -1; k <= 1; k += 2)
-                                Build.Part("Wheel", PrimitiveType.Cylinder, p, new Vector3(k * .85f, .42f, side),
-                                    new Vector3(.8f, .16f, .8f), steel, Vector3.right * 90);
-                        }
-                        Box(p, Vector3.up * 1.2f, new Vector3(3f, 1.4f, 2.2f), wood);
-                        Box(p, Vector3.up * 1.75f, new Vector3(3.1f, .2f, 2.3f), warm);
-                        Build.Part("Ore", PrimitiveType.Sphere, p, Vector3.up * 1.88f, new Vector3(2.8f, 1f, 2f), steel);
+                        MineCart(p,i);
                         break;
                     case Event.Jump:
                     case Event.Hops:
-                        float height = _kind == Event.Jump ? .85f : .42f;
-                        Box(p, Vector3.up * (height * .5f) - Vector3.forward * 2, new Vector3(10, .14f, 4.1f),
-                            wood, -Mathf.Atan(height / 4) * Mathf.Rad2Deg);
-                        Box(p, Vector3.up * height, new Vector3(10, .1f, .28f), warm);
-                        if (_kind == Event.Hops)
-                            for (int side = -1; side <= 1; side += 2)
-                                Box(p, new Vector3(side * (half + .5f), .6f, 2), new Vector3(.3f, 1.3f, 14), wood);
+                        Ramp(p,_kind == Event.Jump ? .85f : .42f);
                         break;
                     case Event.Wave:
-                        Build.Part("Breaker", PrimitiveType.Sphere, p, Vector3.zero,
-                            new Vector3(half * 1.8f, 1.7f, 5f), MatFactory.Solid(new Color(.08f, .6f, .83f)));
-                        Box(p, Vector3.up * .77f, new Vector3(half * 1.35f, .15f, .48f), ice);
+                        GroundPatch(p,i,Finish.Breaker,-half*.92f,half*.92f);
                         break;
                     case Event.Wind:
-                        for (int k = 0; k < 4; k++)
-                            Box(p, new Vector3(0, 3 + k * 1.5f, k * 4 - 6), new Vector3(3, .1f, .14f), ice);
+                        Mist(p,false,true);
                         break;
                     case Event.Lava:
                         p.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
-                        Strip(p, i, 18, -half - 1f, -half + 1.75f, warm);
-                        Strip(p, i, 18, half - 1.75f, half + 1f, warm);
+                        GroundPatch(p,i,Finish.Cinder,-half-1f,-half+1.75f);
+                        GroundPatch(p,i,Finish.Cinder,half-1.75f,half+1f);
                         p.position = Vector3.down * .32f;
                         break;
                     default:
@@ -183,11 +164,7 @@ namespace CartoonRacer
             {
                 bool snow = _kind == Event.Snow;
                 _weather = Build.Empty(Caption, transform).transform;
-                var haze = MatFactory.Glass(snow ? new Color(.85f,.95f,1f) : new Color(.98f,.63f,.24f), snow ? .78f : .27f);
-                for (int k = 0; k < 9; k++)
-                    Build.Part("Billow", PrimitiveType.Sphere, _weather,
-                        new Vector3((k % 3 - 1) * half * .62f, 1 + k / 3, (k / 3) * 5),
-                        new Vector3(half, 5 + k % 3, 7), haze);
+                Mist(_weather,snow,false);
                 _weather.gameObject.SetActive(false);
             }
             if (_kind == Event.Lights && def.StreetLights == null)
@@ -203,63 +180,60 @@ namespace CartoonRacer
             }
         }
 
-        void Strip(Transform root, int index, int span, float left, float right, Material mat)
-        {
-            var points = new List<Vector3>();
-            var rights = new List<Vector3>();
-            for (int k = index - span; k <= index + span; k++)
-            {
-                points.Add(_road.Point(k));
-                rights.Add(_road.Right(k));
-            }
-            Build.MeshObject("Lane", root, TrackBuilder.OpenRibbon(points, rights, left, right, .085f, 5), mat, false);
-        }
-
-        // The alternate line hugs the inside of a long left bend. Both branches stay
-        // inside the guardrails and the original gate span. The outer lane stays dry.
         void BuildFork(Transform p, int i)
         {
             p.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
             float half = _road.Width * .5f;
-            var sand = MatFactory.Solid(new Color(.96f, .74f, .39f));
-            var river = MatFactory.Solid(new Color(.12f, .59f, .79f), .85f);
-            var crop = MatFactory.Solid(new Color(.61f, .73f, .17f));
-            var line = MatFactory.Glow(new Color(1f, .87f, .24f), 1.4f);
-            Strip(p, i, ForkSpan, -half, -.25f, _kind == Event.Ford ? river : sand);
-            Strip(p, i, ForkSpan, -.25f, .05f, line);
+            if (_kind == Event.Ford)
+            {
+                GroundPatch(p,i,Finish.Silt,-half-.08f,.45f);
+                GroundPatch(p,i,Finish.Ford,-half,-.18f);
+                return;
+            }
+
             if (_kind == Event.Tide)
             {
                 _cover = Build.Empty("High tide", transform, Vector3.up * .16f);
-                Strip(_cover.transform, i, ForkSpan, -half, -.25f, river);
-                _foam = Build.Empty("Foam line",transform).transform;
-                var surf = MatFactory.Glow(new Color(.74f,.94f,.96f),1.1f);
-                var buoy = MatFactory.Solid(new Color(1,.36f,.04f));
-                for (int k=-ForkSpan; k<=ForkSpan; ++k)
+                _shore = Build.Empty("Low tide",transform).transform;
+                // On boat courses the sea already fills the lane. Let the sandbar
+                // emerge from that water instead of superimposing a second sea.
+                bool atSea = _track.Definition.Vehicle.IsWater();
+                GroundPatch(atSea ? _shore : p,i,Finish.Sand,-half,.06f);
+                if (!atSea) GroundPatch(_cover.transform,i,Finish.Surf,-half,-.16f);
+                // A drift line of wet stones marks the edge once the tide recedes.
+                for (int k = -ForkSpan+1; k < ForkSpan; k+=2)
                 {
-                    int m = i+k;
-                    var marker = Build.Empty("Shore", _foam, _road.Point(m)).transform;
-                    marker.rotation = Quaternion.LookRotation(_road.Forward(m));
-                    Box(marker,new Vector3(-.58f,.24f,0),new Vector3(.44f,.22f,2.85f),surf);
-                    if (k%4 != 0) continue;
-                    Box(marker,new Vector3(-.58f,.62f,0),new Vector3(.38f,.93f,.38f),buoy);
-                    Box(marker,new Vector3(-.58f,1.12f,0),new Vector3(.41f,.19f,.41f),surf);
+                    var stone = SceneryMeshes.SmallRock((k+ForkSpan)%3);
+                    var at = _road.PointOffset(i+k,-.42f-.2f*Mathf.Cos(k*1.8f));
+                    var obj = Build.MeshObject("Shingle", _shore,stone,MatFactory.Scenery(Color.white),false);
+                    obj.transform.position = at + Vector3.up * .08f;
+                    obj.transform.localScale = new Vector3(.29f,.13f,.38f);
+                    obj.transform.localRotation = Quaternion.Euler(0,137*k,0);
                 }
-                StaticBatchingUtility.Combine(_foam.gameObject);
-                _foam.gameObject.SetActive(false);
+                StaticBatchingUtility.Combine(_shore.gameObject);
+                _shore.gameObject.SetActive(false);
+                return;
             }
-            for (int k = -ForkSpan + 2; k < ForkSpan; k += 3)
-            {
-                int m = i + k;
-                Box(p, _road.Point(m) + Vector3.up * .3f, new Vector3(.28f, .55f, .28f), line);
-                if (_kind == Event.Corn)
-                    for (int s = 0; s < 4; s++)
-                    {
-                        var stem = _road.Point(m) - _road.Right(m) * (half - .4f - s * 1.6f);
-                        Box(p, stem + Vector3.up * .62f, new Vector3(.16f, 1.3f, .16f), crop, 10);
-                        Box(p, stem + Vector3.up * 1.3f, new Vector3(.25f,.34f,.2f), sand, 10);
-                    }
-            }
+            GroundPatch(p,i,Finish.Stubble,-half,.12f);
+            for (int k = -ForkSpan+1; k < ForkSpan; k++)
+                for (int row=0;row<4;row++)
+                {
+                    float x = Mathf.Lerp(-half+.75f,-.88f,row/3f);
+                    var tuft = FoliageMeshes.GrassTuft(RealPlants.CardGrain,k+ForkSpan+row);
+                    var at = _road.PointOffset(i+k,x) + _road.Forward(i+k)*Mathf.Cos(k+row*7);
+                    Plant(p,tuft,at,1.03f+.24f*Mathf.Cos(k*4+row), k*93+row*149);
+                }
             StaticBatchingUtility.Combine(p.gameObject);
+        }
+
+        void Plant(Transform p, Mesh mesh, Vector3 at, float scale, float yaw)
+        {
+            var material = MatFactory.Scenery(Color.white);
+            var obj = Build.MeshObject("Vegetation",p,mesh,material,false);
+            RealMesh.SetMaterials(obj.GetComponent<MeshRenderer>(),mesh,material);
+            obj.transform.localPosition = at;
+            obj.transform.localScale = Vector3.one * scale;
+            obj.transform.localRotation = Quaternion.Euler(0,yaw,0);
         }
 
         // Exercise both branches with the same local waypoint search and gate
@@ -317,7 +291,7 @@ namespace CartoonRacer
                     _track.Definition.StreetLights.SetActive(lap != 2);
                     if (!_track.Definition.StreetLights.activeSelf) TriggerMask |= 1;
                 }
-                if (_cover && lap == 2) _foam.gameObject.SetActive(true);
+                if (_cover && lap == 2) _shore.gameObject.SetActive(true);
                 if (_kind == Event.Lava)
                 {
                     _props[0].position = Vector3.up * (-.32f + (lap - 1) * .51f);
@@ -329,6 +303,8 @@ namespace CartoonRacer
             {
                 float ebb = Mathf.SmoothStep(0,1,(now-_lapStart)/2.4f);
                 _cover.transform.position = Vector3.up * Mathf.Lerp(.16f,-.12f,ebb);
+                if (_track.Definition.Vehicle.IsWater())
+                    _shore.localPosition = Vector3.up * Mathf.Lerp(-.65f,.12f,ebb);
                 if (ebb >= 1f)
                 {
                     _cover.SetActive(false);

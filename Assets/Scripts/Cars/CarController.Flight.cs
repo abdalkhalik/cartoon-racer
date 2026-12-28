@@ -743,7 +743,7 @@ namespace CartoonRacer
             // Downhill S-bends can require more bank than a ground pull-up allows.
             // Add a limited return force only when projected drift leaves the cloud
             // lane. Never steer a frozen plane, override a stunt or change lap progress.
-            if (hasTrack && TrackRef != null && TrackRef.FlightGrades && canFly && assist > 0f)
+            if (hasTrack && TrackRef != null && (TrackRef.FlightGrades || !IsPlayer) && canFly && assist > 0f)
             {
                 Vector3 across = TrackRef.Right(_wpHint);
                 float side = Vector3.Dot(pos - TrackRef.Point(_wpHint), across);
@@ -751,7 +751,28 @@ namespace CartoonRacer
                 float projected = side + lateralSpeed * .85f;
                 float margin = TrackRef.Width * .5f - 1.5f;
                 float excess = projected - Mathf.Clamp(projected, -margin, margin);
-                totalAccel -= across * (Mathf.Clamp(excess * 2.8f, -16f, 16f) * assist);
+                if (TrackRef.FlightGrades || Mathf.Abs(side) > margin - 1f)
+                    totalAccel -= across * (Mathf.Clamp(excess * 2.8f, -16f, 16f) * assist);
+
+                // Above the fence an AI pilot can cross it, then land against its
+                // outside face. Bleed outward velocity while there is room to bank.
+                if (!IsPlayer && Mathf.Abs(side) > margin - 2f)
+                {
+                    float high = Mathf.InverseLerp(FlightCruiseAltM + 2f, FlightCruiseAltM + 5f, pos.y - trackGroundY);
+                    float outward = Mathf.Sign(side) * lateralSpeed;
+                    float allowed = (margin - Mathf.Abs(side)) * 2f;
+                    float brake = Mathf.Clamp((outward - allowed) * 4f, 0f, 26f);
+                    totalAccel -= across * (Mathf.Sign(side) * brake * high);
+                }
+
+                // A wing catching the lip of a wall can leave an AI pilot at zero
+                // airspeed. Level off and use recovery thrust to clear the wing.
+                if (!IsPlayer && Mathf.Abs(side) > margin && speed < 8f)
+                {
+                    float pull = Mathf.Clamp01((8f - speed) / 5f);
+                    totalAccel += (TrackRef.Forward(_wpHint) * 7f -
+                        across * Mathf.Sign(side) * 12f + Vector3.up * 9f) * pull;
+                }
             }
             if (totalAccel.sqrMagnitude > FlightMaxLinearAccelMs2 * FlightMaxLinearAccelMs2)
                 totalAccel = totalAccel.normalized * FlightMaxLinearAccelMs2;

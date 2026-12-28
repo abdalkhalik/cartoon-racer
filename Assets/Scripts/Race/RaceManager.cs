@@ -260,7 +260,21 @@ namespace CartoonRacer
             }
             else if (r.StalledTime >= stallLimit)
             {
-                PutBack(r);
+                // A slow recovery from a rail can use most of the window. Require
+                // real forward travel AND a moving, aligned car before re-arming.
+                int i = r.PlaceOn(wp);
+                var ahead = wp.Forward(i);
+                bool recovering = r.Car.Vehicle == VehicleType.Car && r.Car.IsGrounded &&
+                    Mathf.Abs(Vector3.Dot(position - wp.Point(i), wp.Right(i))) < wp.Width * .5f &&
+                    Vector3.Dot(position - r.StallAnchor, ahead) > 8f &&
+                    Vector3.Dot(r.Car.Body.linearVelocity, ahead) > 5f &&
+                    Vector3.Dot(r.Car.transform.forward,ahead) > .7f;
+                if (recovering)
+                {
+                    r.StalledTime = 0f;
+                    r.StallAnchor = position;
+                }
+                else PutBack(r);
             }
 
             CheckOutOfBounds(r, wp, step, onOutOfBounds);

@@ -718,7 +718,17 @@ namespace CartoonRacer
             float fwd = _car.ForwardSpeed;
             float lat = _car.LateralSpeed;
             float groundSpeed = Mathf.Sqrt(fwd * fwd + lat * lat);
-            bool isWaterVehicle = _car.Vehicle.IsWater();
+            bool isWaterVehicle = _car.Vehicle.IsWater() || _car.InFord;
+            if (_car.LandAirboat)
+            {
+                // The hull leaves a wash in the ford and no tyre marks on land.
+                if (!isWaterVehicle)
+                {
+                    for (int j=0; j<_wakes.Length; ++j) _wakes[j].Reset();
+                    return;
+                }
+                EndAllGroundedSkids();
+            }
 
             if (isWaterVehicle)
             {
@@ -924,6 +934,7 @@ namespace CartoonRacer
                 }
             }
             if (gCount > 0) waterY = sumY / gCount;
+            if (_car.InFord) waterY += .13f;
 
             Vector3 hullCenter = new Vector3(transform.position.x, waterY, transform.position.z);
             float hullHalfW = (isSpeedboat ? 0.82f : 0.72f) * scaleX * Mathf.Lerp(0.62f, 1f, hullIn);
@@ -2130,6 +2141,7 @@ namespace CartoonRacer
                 if (wg[wi]) { sumY += wp[wi].y; gCount++; }
             }
             if (gCount > 0) waterY = sumY / gCount;
+            if (_car.InFord) waterY += .13f;
 
             Vector3 hullCenter = new Vector3(transform.position.x, waterY, transform.position.z);
             float hullHalfW = (isSpeedboat ? 0.82f : 0.72f) * scaleX * Mathf.Lerp(0.62f, 1f, hullIn);

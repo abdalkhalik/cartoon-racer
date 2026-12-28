@@ -779,7 +779,22 @@ namespace CartoonRacer
             if (approachingRamp || _car.LandAirboat) _driftTimer = 0f;
             bool drift = _driftTimer > 0f && _car.Vehicle == VehicleType.Car;
 
-            HandleStuck(dt, lateralPos, lowGripT, ref throttle, ref steer);
+            // In soft shoulders, reversing when already facing into the lane wedges
+            // the rear against the barrier. Let the driven wheels pull it away first.
+            bool atRail = _car.Vehicle == VehicleType.Car && absLat > Track.Width * .5f - 1f;
+            if (atRail && _car.IsGrounded && !_car.Frozen && _car.SpeedKmh < 18f &&
+                _car.SpinTimer <= 0f && _car.SlipperyTimer <= 0f &&
+                Vector3.Dot(transform.forward,wpRight) * Mathf.Sign(lateralPos) < -.15f)
+            {
+                throttle = 1f;
+                drift = false;
+                _reverseTimer = 0f;
+                steer = Mathf.Clamp(steer,-.4f,.4f);
+                Vector3 pull = (wpRight * -Mathf.Sign(lateralPos) + Track.Forward(_waypoint) * .4f).normalized;
+                _car.Body.AddForce(pull * Mathf.Max(0f,5f - Vector3.Dot(_car.Body.linearVelocity,pull)) * 2f,
+                    ForceMode.Acceleration);
+            }
+            else HandleStuck(dt, lateralPos, lowGripT, ref throttle, ref steer);
 
             // Plane throttle means climb/dive — AI planes drift gently around cruise height,
             // use the air brake only above target corner speed, and barrel-roll away from chasing rockets.

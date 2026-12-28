@@ -257,13 +257,13 @@ namespace CartoonRacer
 
                 case TrackTheme.Swamp:
                     cfg.LayerA = RealLook.Mud;
-                    cfg.LayerB = LayerLeaves;
-                    cfg.TintA = new Color(0.34f, 0.29f, 0.23f);
-                    cfg.TintB = new Color(0.45f, 0.36f, 0.22f);
+                    cfg.LayerB = RealLook.StonyDirt;
+                    cfg.TintA = new Color(0.38f, 0.32f, 0.25f);
+                    cfg.TintB = new Color(0.49f, 0.40f, 0.30f);
                     cfg.DustTint = new Color(0.32f, 0.28f, 0.21f);
                     cfg.CrownHeight = 0.011f;
                     cfg.RoughAmp = 0.009f;
-                    cfg.RutDepth = 0.006f;
+                    cfg.RutDepth = 0.016f;
                     cfg.EdgeCreepMin = 0.80f;
                     cfg.EdgeCreepMax = 2.60f;
                     cfg.CenterCreep = 0.36f;
@@ -271,12 +271,12 @@ namespace CartoonRacer
                     cfg.DustEdge = 0.22f;
                     cfg.HasPaintedLines = false;
                     cfg.AsphaltTyreMarks = false;
-                    cfg.BaseWet = 0.24f;
+                    cfg.BaseWet = 0.41f;
                     cfg.PuddleCount = 18;
                     cfg.KerbLayer = RealLook.Planks;
                     cfg.KerbBaseColor = new Color(0.34f, 0.30f, 0.23f);
-                    cfg.KerbCornerColor = new Color(0.78f, 0.66f, 0.24f);
-                    cfg.KerbCornerAlt = new Color(0.56f, 0.62f, 0.34f);
+                    cfg.KerbCornerColor = new Color(0.43f, 0.35f, 0.22f);
+                    cfg.KerbCornerAlt = new Color(0.32f, 0.29f, 0.19f);
                     cfg.KerbHeight = 0.14f;
                     cfg.KerbTimber = true;
                     cfg.ShortcutLayer = RealLook.Mud;

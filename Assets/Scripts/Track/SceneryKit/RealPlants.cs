@@ -1692,53 +1692,53 @@ namespace CartoonRacer
             var rng = new System.Random(seed);
 
             Color barkWet = new Color(0.18f, 0.16f, 0.12f);
-            Color barkMid = new Color(0.42f, 0.38f, 0.30f);
+            Color barkMid = new Color(.31f,.27f,.21f);
             Color leafTintA = new Color(0.82f, 0.90f, 0.72f);
             Color leafTintB = new Color(0.76f, 0.86f, 0.68f);
             Color mossTint  = new Color(0.84f, 0.90f, 0.74f);
 
-            float trunkH = 5.4f + variant * 0.72f;
+            float trunkH = 4.65f + variant * .61f;
             float leanX = SceneryNoise.Range(rng, -1.15f, 1.15f);
             float leanZ = SceneryNoise.Range(rng, -1.05f, 1.05f);
             float twistAz = SceneryNoise.Range(rng, 0f, Mathf.PI * 2f);
 
-            // 1. Twisted bark trunk rising from elevated stilt-root crown (~1.0 m).
-            int tRings = far ? 3 : 5;
+            // 1. Twisted bark trunk with a flared, buried foot.
+            int tRings = far ? 4 : 7;
             var trunkPts = new Vector3[tRings];
             var trunkRads = new float[tRings];
             for (int i = 0; i < tRings; i++)
             {
                 float u = i / (float)(tRings - 1);
-                float y = Mathf.Lerp(1.05f, trunkH, u);
+                float y = Mathf.Lerp(-.84f, trunkH, u);
                 float bend = Mathf.Sin(u * Mathf.PI * 0.78f);
                 trunkPts[i] = new Vector3(
                     leanX * bend + Mathf.Cos(twistAz + u * 2.0f) * 0.38f * Mathf.Sin(u * Mathf.PI),
                     y,
                     leanZ * bend + Mathf.Sin(twistAz + u * 2.0f) * 0.38f * Mathf.Sin(u * Mathf.PI));
-                trunkRads[i] = Mathf.Lerp(0.55f, 0.23f, u);
+                trunkRads[i] = Mathf.Lerp(.6f,.21f,u) + .38f*Mathf.Pow(1-u,5);
             }
             AddBarkLimb(b, trunkPts, trunkRads, far ? 4 : 5, RealLook.Bark, barkMid, barkWet, seed,
                 rootFlareAmp: 0.12f, baseShade: 0.36f, topShade: 0.28f);
 
             // 2. Arched mangrove stilt roots plunging into mud/water (-1.20 m).
-            int rootCount = far ? 3 : 5;
+            int rootCount = far ? 3 : 6;
             float rootBaseAz = SceneryNoise.Range(rng, 0f, Mathf.PI * 2f);
             for (int r = 0; r < rootCount; r++)
             {
                 float a = rootBaseAz + (r / (float)rootCount) * (Mathf.PI * 2f) + SceneryNoise.Range(rng, -0.25f, 0.25f);
                 Vector3 outDir = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
-                float attachY = SceneryNoise.Range(rng, 1.35f, 2.55f);
-                float reach = SceneryNoise.Range(rng, 2.05f, 3.15f);
-                Vector3 r0 = new Vector3(trunkPts[0].x, attachY, trunkPts[0].z);
-                Vector3 r1 = r0 + outDir * (reach * 0.45f) + Vector3.up * 0.18f;
-                Vector3 r2 = new Vector3(r0.x, 0f, r0.z) + outDir * reach - Vector3.up * 1.20f;
-                AddBarkLimb(b, new[] { r0, r1, r2 }, new[] { 0.23f, 0.17f, 0.10f },
-                    segs: 3, RealLook.Bark, barkMid, barkWet, seed + 100 + r * 41,
+                float reach = SceneryNoise.Range(rng, 1.36f, 2.54f);
+                Vector3 r0 = Vector3.Lerp(trunkPts[0],trunkPts[tRings/2],SceneryNoise.Range(rng,.38f,.76f));
+                Vector3 r1 = r0 + outDir * (reach * .3f) - Vector3.up * .12f;
+                Vector3 r2 = outDir * (reach * .77f) + Vector3.up * .11f;
+                Vector3 r3 = outDir * reach - Vector3.up * .92f;
+                AddBarkLimb(b, new[] { r0, r1, r2, r3 }, new[] { .33f, .23f, .15f, .07f },
+                    segs: 4, RealLook.Bark, barkMid, barkWet, seed + 100 + r * 41,
                     rootFlareAmp: 0f, baseShade: 0.20f, topShade: 0.48f);
             }
 
             Vector3 fork = trunkPts[tRings - 1] - Vector3.up * 0.35f;
-            Vector3 crownCenter = fork + Vector3.up * 1.95f;
+            Vector3 crownCenter = fork + Vector3.up * 1.44f;
             float minY = fork.y - 1.0f;
             float maxY = fork.y + 5.6f;
 
@@ -1793,8 +1793,8 @@ namespace CartoonRacer
                 for (int m = 0; m < 2; m++)
                 {
                     Vector3 anchor = m == 0 ? (p1 - Vector3.up * 0.08f) : (p2 + outDir * 0.55f - Vector3.up * 0.14f);
-                    float mLen = SceneryNoise.Range(rng, 2.3f, 3.8f);
-                    float mW = SceneryNoise.Range(rng, 0.65f, 0.95f);
+                    float mLen = SceneryNoise.Range(rng, 1.15f, 2.4f);
+                    float mW = SceneryNoise.Range(rng, 0.42f, 0.67f);
                     float ma = a + m * 1.1f;
                     Vector3 mSide = new Vector3(Mathf.Cos(ma), 0f, Mathf.Sin(ma)) * mW;
                     b.AddLeafCard(anchor, -Vector3.up * mLen, mSide,
@@ -1811,7 +1811,7 @@ namespace CartoonRacer
 
             for (int c = 0; c < clumpCenters.Count; c++)
             {
-                AddLeafClump(b, clumpCenters[c], 1.92f, pairCount: 5, CardSmallLeaves, CardFeatherLeaves,
+                AddLeafClump(b, clumpCenters[c], 2.32f, pairCount: 6, CardSmallLeaves, CardFeatherLeaves,
                     (c & 1) == 0 ? leafTintA : leafTintB, crownCenter, 5.2f, minY, maxY, rng);
             }
 
@@ -2873,7 +2873,7 @@ namespace CartoonRacer
             int seed = 63100 + variant * 257;
             var rng = new System.Random(seed);
 
-            Color reedTint = new Color(0.90f, 0.95f, 0.76f);
+            Color reedTint = Color.Lerp(new Color(.38f,.52f,.29f),new Color(.63f,.71f,.43f),variant*.37f);
             Color stalkDark = new Color(0.18f, 0.26f, 0.12f);
             Color stalkMid  = new Color(0.32f, 0.42f, 0.19f);
             Color headDark  = new Color(0.24f, 0.13f, 0.07f);
@@ -2887,13 +2887,13 @@ namespace CartoonRacer
                 float az = (i / 6f) * (Mathf.PI * 2f) + variant * 0.5f + SceneryNoise.Range(rng, -0.25f, 0.25f);
                 Vector3 outDir = new Vector3(Mathf.Cos(az), 0f, Mathf.Sin(az));
                 Vector3 sideDir = new Vector3(-outDir.z, 0f, outDir.x);
-                float h = SceneryNoise.Range(rng, 1.15f, 1.72f);
-                float w = SceneryNoise.Range(rng, 0.62f, 0.90f);
-                Vector3 foot = outDir * SceneryNoise.Range(rng, 0.04f, 0.24f) - Vector3.up * 0.18f;
-                Vector3 up = Vector3.up * h + outDir * SceneryNoise.Range(rng, 0.12f, 0.34f);
+                float h = SceneryNoise.Range(rng, .62f, 1.32f);
+                float w = SceneryNoise.Range(rng, 0.31f, .68f);
+                Vector3 foot = outDir * SceneryNoise.Range(rng, 0.06f, 0.51f) - Vector3.up * 0.18f;
+                Vector3 up = Vector3.up * h + outDir * SceneryNoise.Range(rng, 0.18f, 0.69f);
 
-                b.AddLeafCard(foot, up, sideDir * w, CardReeds, VaryLeafTint(reedTint, 0.06f, rng),
-                    normalCentre, swayFoot: 0f, swayTop: 0.68f, shade: 0.12f, bend: 1);
+                b.AddLeafCard(foot, up, sideDir * w, (i%3 == 0 ? CardReeds : CardLongGrass), VaryLeafTint(reedTint, 0.06f, rng),
+                    normalCentre, swayFoot: 0f, swayTop: 0.68f, shade: 0.30f, bend: 1);
             }
 
             // 2-3 iconic velvet-brown cattail stalks (solid submesh 0, swaying vertex alpha).
@@ -2902,8 +2902,8 @@ namespace CartoonRacer
             for (int c = 0; c < cattails; c++)
             {
                 float az = c * 2.35f + variant * 0.8f;
-                float dist = SceneryNoise.Range(rng, 0.08f, 0.26f);
-                float stalkH = SceneryNoise.Range(rng, 1.38f, 1.88f);
+                float dist = SceneryNoise.Range(rng, 0.08f, 0.42f);
+                float stalkH = SceneryNoise.Range(rng, 1.04f, 1.55f);
                 float lean = SceneryNoise.Range(rng, 0.08f, 0.24f);
 
                 Vector3 outDir = new Vector3(Mathf.Cos(az), 0f, Mathf.Sin(az));

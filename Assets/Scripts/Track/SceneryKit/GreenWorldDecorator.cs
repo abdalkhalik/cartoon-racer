@@ -5327,9 +5327,9 @@ namespace CartoonRacer
             // 1. Thick bayou reeds, marsh sedge & ferns beside the muddy road verges via RealPlants.Scatter!
             RealPlants.Scatter(root, def, centers, rights,
                 from: 1.4f, to: 8.2f,
-                kinds: new[] { RealPlants.CardReeds, RealPlants.CardLongGrass, RealPlants.CardFern },
+                kinds: new[] { RealPlants.CardGrass, RealPlants.CardLongGrass, RealPlants.CardFern },
                 perMetre: isBest ? 2.2f : 1.15f,
-                tint: new Color(0.84f, 0.88f, 0.68f),
+                tint: new Color(.61f, .75f, .48f),
                 groundY: p => GreenWorldLayout.SampleSwampWetness(p.x, p.z, layoutSeed) > 0.72f
                     ? float.NaN : field.SampleVisualY(p.x, p.z));
 

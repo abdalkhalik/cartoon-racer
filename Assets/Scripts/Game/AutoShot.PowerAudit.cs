@@ -113,6 +113,34 @@ namespace CartoonRacer
                     }
                     Debug.Log($"AUDIT logs {level} count={logs} scale=0.5");
                 }
+                if (HasFlag("-sceneryAudit"))
+                {
+                    while (rm.RaceTime < 3f) yield return null;
+                    var ride = rm.PlayerProgress;
+                    var car = ride.Car;
+                    var path = rm.Track.Waypoints;
+                    var site = rm.Track.Root.GetComponent<CourseEvents>();
+                    int focus = site && site.Signs.Length > 0 ? site.Signs[0] : path.Count / 3;
+                    foreach (var rider in rm.Racers)
+                    {
+                        rider.GetComponent<AICarController>().enabled = false;
+                        rider.Car.Input = default;
+                    }
+                    int point = focus - (level == 20 || level == 18 || level == 17 || level == 5 ? 0 : 6);
+                    car.Teleport(path.PointOffset(point,level == 20 ? -3f : 0) +
+                        Vector3.up * (car.Vehicle == VehicleType.Plane ? 5f : .3f),
+                        Quaternion.LookRotation(path.Forward(point)));
+                    ride.RoadIndex = point;
+                    Physics.SyncTransforms();
+                    Camera.main.GetComponent<CameraFollow>()?.SnapBehindTarget();
+                    yield return new WaitForSeconds(.34f);
+                    yield return CaptureProof($"scene-{level}.png");
+                    Debug.Log($"SCENE {level} {layout.Name} sample={point}");
+                    director.GoToMenu();
+                    yield return null;
+                    yield return null;
+                    continue;
+                }
                 if (HasFlag("-fleetProof"))
                 {
                     yield return ProveMachine(rm, level);

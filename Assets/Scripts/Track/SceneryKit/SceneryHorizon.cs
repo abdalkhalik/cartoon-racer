@@ -15,8 +15,42 @@ namespace CartoonRacer
                                        TrackField field, Material sceneryMat)
         {
             GameObject ring = Raise(sceneryRoot, def, field, sceneryMat);
+            if (ring) FitBackdrop(ring.transform,field);
             SceneryChunks.AddLong(ring); // only the mountains in front of the camera need to be drawn
             return ring;
+        }
+
+        // The old maximum skyline radii predate the long routes. On some bends the
+        // camera passed through the distant tree cards. Fit to the whole driveable
+        // loop, including shortcuts, before the renderer divides it into chunks.
+        static void FitBackdrop(Transform ring, TrackField field)
+        {
+            var center = field.TrackMid;
+            center.y = 0;
+            float nearestSq = float.PositiveInfinity;
+            var points = new List<Vector3>();
+            foreach (var piece in ring.GetComponentsInChildren<MeshFilter>())
+            {
+                var mesh = piece.sharedMesh;
+                if (!mesh || !mesh.isReadable) continue;
+                var matrix = ring.worldToLocalMatrix * piece.transform.localToWorldMatrix;
+                mesh.GetVertices(points);
+                foreach (var point in points)
+                {
+                    var d = matrix.MultiplyPoint3x4(point) - center;
+                    nearestSq = Mathf.Min(nearestSq, d.x*d.x + d.z*d.z);
+                }
+            }
+            float radius = Mathf.Sqrt(nearestSq);
+            if (radius < 1 || float.IsInfinity(radius)) return;
+            const float buffer = 82f;
+            float scale = Mathf.Max(1f,(field.RoadRadius + buffer) / radius);
+            ring.localScale = new Vector3(scale,1,scale);
+            ring.localPosition = center * (1-scale);
+#if UNITY_STANDALONE || UNITY_EDITOR
+            if (AutoShot.RaceAudit)
+                Debug.Log($"BACKDROP {field.TrackName} road={field.RoadRadius:F1} near={radius:F1} scale={scale:F3} margin={radius*scale-field.RoadRadius:F1}");
+#endif
         }
 
         static GameObject Raise(Transform sceneryRoot, TrackDefinition def,

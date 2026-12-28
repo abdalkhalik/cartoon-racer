@@ -3,9 +3,8 @@ using UnityEngine;
 namespace CartoonRacer
 {
     /// <summary>
-    /// The big cute road monster. It naps beside the track, winds up with an obvious squash, then
-    /// lunges across the road — any car it catches pops into parts and respawns at its last
-    /// checkpoint. Shields block one grab.
+    /// The roadside monster winds up, lunges and knocks racers toward the open lane.
+    /// A shield absorbs one grab.
     /// </summary>
     public class MonsterHazard : MonoBehaviour
     {
@@ -104,35 +103,32 @@ namespace CartoonRacer
             if (car.TryGetComponent<PowerUpUser>(out var user) && user.Protected) return;
             if (car.ConsumeShield())
             {
-                // The bubble takes the hit — just swat the car away.
-                car.ApplyKnock((car.transform.position - transform.position).normalized, 10f, true);
+                AudioManager.Play(SfxId.Break, car.transform.position);
                 return;
             }
 
-            DestroyCar(car);
-        }
-
-        void DestroyCar(CarController car)
-        {
+            // One hit per lunge. Keep the racer on the same road and preserve steering,
+            // lap progress and momentum. Catching the nose costs more speed than a shield.
             Vector3 at = car.transform.position;
-
-            // Pop! The car bursts into painted parts, then reappears at its last checkpoint.
-            FX.Burst(at + Vector3.up, car.BodyColor, 40, 9f, 0.6f, 0.9f, 0.8f);
-            FX.Burst(at + Vector3.up, Color.white, 20, 6f, 0.4f, 0.6f);
-            for (int i = 0; i < 6; i++)
+            Vector3 away = Vector3.ProjectOnPlane(LungePoint - RestPoint, Vector3.up).normalized;
+            var road = car.TrackRef;
+            if (road && car.TryGetComponent<RacerProgress>(out var rider) && rider.RoadIndex >= 0)
             {
-                var chunk = Build.Part("CarChunk", PrimitiveType.Cube, null,
-                    at + Random.insideUnitSphere * 0.8f + Vector3.up * 0.8f,
-                    Vector3.one * Random.Range(0.3f, 0.6f), MatFactory.Solid(car.BodyColor, 0.4f),
-                    Random.insideUnitSphere * 90f, true);
-                var rb = chunk.AddComponent<Rigidbody>();
-                rb.AddForce(Random.insideUnitSphere * 6f + Vector3.up * 6f, ForceMode.VelocityChange);
-                Object.Destroy(chunk, 3f);
+                var right = road.Right(rider.RoadIndex);
+                float side = Vector3.Dot(at-road.Point(rider.RoadIndex),right);
+                if (Mathf.Abs(side) > .4f) away = -right * Mathf.Sign(side);
             }
-
-            AudioManager.Play(SfxId.Explosion, at);
-            car.RespawnAtLastSafePoint();
-            car.ApplyFreeze(1.0f);   // a beat to re-materialise before driving again
+            var velocity = car.Body.linearVelocity;
+            car.Body.linearVelocity = velocity - Vector3.ProjectOnPlane(velocity,Vector3.up) * .45f;
+            car.ApplyKnock(away, 6f);
+            car.ApplySlow(1.1f, .62f);
+            if (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
+            {
+                var state = Random.state;
+                FX.Burst(at + Vector3.up, new Color(1f,.71f,.35f), 18, 6f, .38f, .48f);
+                Random.state = state;
+            }
+            AudioManager.Play(SfxId.Break, at);
 
             if (car.IsPlayer)
             {
