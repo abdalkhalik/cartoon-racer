@@ -68,8 +68,27 @@ namespace CartoonRacer
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void ApplyBeforeFirstScene()
         {
-            if (!IsAutomatedOrBatch())
-                GraphicsQuality.Apply(LookSettings.Level);
+            if (IsAutomatedOrBatch()) return;
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            // Capture tools may request a smaller window and initialize after this hook.
+            var args = Environment.GetCommandLineArgs();
+            if (!Array.Exists(args, arg => arg.Equals("-autoshot", StringComparison.OrdinalIgnoreCase)
+                || arg.Equals("-promo", StringComparison.OrdinalIgnoreCase)))
+            {
+                int pc = Array.IndexOf(QualitySettings.names, "PC");
+                if (pc >= 0 && QualitySettings.GetQualityLevel() != pc)
+                    QualitySettings.SetQualityLevel(pc, true);
+
+                // Use the monitor's desktop size, independent of Unity's saved window size.
+                var display = Screen.mainWindowDisplayInfo;
+                int width = display.width > 0 ? display.width : Screen.currentResolution.width;
+                int height = display.height > 0 ? display.height : Screen.currentResolution.height;
+                if (width > 0 && height > 0 && (Screen.width != width || Screen.height != height
+                    || Screen.fullScreenMode != FullScreenMode.FullScreenWindow))
+                    Screen.SetResolution(width, height, FullScreenMode.FullScreenWindow);
+            }
+#endif
+            GraphicsQuality.Apply(LookSettings.Level);
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -399,6 +418,21 @@ namespace CartoonRacer
         {
             if (_instance == this) _instance = null;
         }
+
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+        System.Collections.IEnumerator Start()
+        {
+            // SetResolution takes effect at the end of a frame.
+            yield return null;
+            yield return null;
+            if (DeviceTier.IsAutomatedOrBatch()) yield break;
+            var display = Screen.mainWindowDisplayInfo;
+            var asset = GraphicsQuality.Asset;
+            Debug.Log($"[WindowsDisplay] desktop={display.width}x{display.height} game={Screen.width}x{Screen.height} " +
+                $"mode={Screen.fullScreenMode} quality={QualitySettings.names[QualitySettings.GetQualityLevel()]} " +
+                $"level={GraphicsQuality.Applied} pipeline={asset?.name} scale={asset?.renderScale:F2}");
+        }
+#endif
 
         void StartOver()
         {

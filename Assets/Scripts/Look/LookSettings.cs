@@ -141,7 +141,12 @@ namespace CartoonRacer
                 return;
             }
 
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            // Default to full quality on Windows. A later choice in Settings still wins.
+            _choice = GraphicsChoice.Ultra;
+#else
             _choice = FromOldVersion(PlayerPrefs.GetInt(OldTierKey, -1));
+#endif
         }
 
         /// <summary>

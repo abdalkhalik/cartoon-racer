@@ -116,6 +116,9 @@ namespace CartoonRacer
         public static float StartRenderScale(GraphicsLevel level)
         {
             Capture();
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            if (level == GraphicsLevel.Ultra && !DeviceTier.IsAutomatedOrBatch()) return 1f;
+#endif
             if (!Application.isMobilePlatform)
                 return level == GraphicsLevel.Low ? Mathf.Min(_baseScale, LowMaxScale) : _baseScale;
 
