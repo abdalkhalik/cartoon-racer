@@ -123,9 +123,12 @@ namespace CartoonRacer
                 }
                 foreach (var r in rm.Racers)
                     Debug.Log($"AUDIT racer {level} {r.GridSlot} {r.Finished} {r.FinishTime:F2} lap={r.Lap} wp={r.RoadIndex}");
+                var events = rm.Track.Root.GetComponent<CourseEvents>();
+                if (events != null && HasFlag("-auditRoute"))
+                    Debug.Log($"AUDIT event {level} {events.Caption} lapsSeen={events.LapMask} triggers={events.TriggerMask} effects={events.Steps} openSteps={events.Choices} branches={events.CheckBranches()}");
                 var flow = rm.Track.Root.GetComponent<VariantFeatures>();
                 if (flow != null)
-                    Debug.Log($"AUDIT flow {level} belts={flow.BeltCount} steps={flow.PushSteps}");
+                    Debug.Log($"AUDIT flow {level} belts={flow.BeltCount} steps={flow.PushSteps} reverse={flow.ReverseSteps}");
                 int aligned = 0, timedOut = 0;
                 foreach (var r in rm.Racers)
                     if (r.TryGetComponent<AICarController>(out var ai))

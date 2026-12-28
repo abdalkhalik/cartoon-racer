@@ -12,6 +12,7 @@ namespace CartoonRacer
         readonly List<int> _belts = new List<int>();
         readonly List<Transform> _markers = new List<Transform>();
         internal int PushSteps { get; private set; }
+        internal int ReverseSteps { get; private set; }
         internal int BeltCount => _belts.Count;
 
         internal static void BuildFor(BuiltTrack track)
@@ -19,10 +20,10 @@ namespace CartoonRacer
             var def = track.Definition;
             if (def.Vehicle == VehicleType.Plane && def.Theme == TrackTheme.RobotFactory)
                 TowerGates(track);
-            if (!def.NightFactory && !def.RiverCurrent) return;
+            if (def.Name != "Robot Factory" && !def.NightFactory && !def.RiverCurrent) return;
             var flow = track.Root.gameObject.AddComponent<VariantFeatures>();
             flow._track = track;
-            if (def.NightFactory)
+            if (!def.RiverCurrent)
             {
                 // Three straight runs, away from the crossing and grid.
                 var p = def.ControlPoints;
@@ -60,7 +61,7 @@ namespace CartoonRacer
         {
             var wp = _track.Waypoints;
             var surface = MatFactory.Solid(new Color(.06f, .16f, .23f), .32f);
-            var arrow = MatFactory.Solid(new Color(.14f, 1f, .86f), .25f);
+            var arrow = MatFactory.Solid(ReverseBelt(_belts.Count) ? new Color(1f, .38f, .08f) : new Color(.14f, 1f, .86f), .25f);
             _belts.Add(center);
             var root = Build.Empty("Express conveyor", transform).transform;
             for (int i = center - HalfSpan; i < center + HalfSpan; i++)
@@ -81,18 +82,21 @@ namespace CartoonRacer
             MoveArrows(0);
         }
 
+        bool ReverseBelt(int index) => !_track.Definition.NightFactory && index == 1;
+
         void MoveArrows(float seconds)
         {
             var wp = _track.Waypoints;
             for (int i = 0; i < _markers.Count; i++)
             {
-                float phase = Mathf.Repeat(i % 5 * .2f + seconds * .28f, 1f);
+                float direction = ReverseBelt(i / 5) ? -1 : 1;
+                float phase = Mathf.Repeat(i % 5 * .2f + direction * seconds * (_track.Definition.NightFactory ? .28f : .18f), 1f);
                 float step = (phase * 2 - 1) * (HalfSpan - .45f);
                 int k = _belts[i / 5] + Mathf.FloorToInt(step);
                 Vector3 a = wp.Point(k), b = wp.Point(k + 1);
                 _markers[i].SetPositionAndRotation(
                     Vector3.Lerp(a, b, step - Mathf.Floor(step)) + Vector3.up * .13f,
-                    Quaternion.LookRotation(b - a));
+                    Quaternion.LookRotation((b - a) * direction));
             }
         }
 
@@ -119,11 +123,17 @@ namespace CartoonRacer
                 else
                 {
                     if (!car.IsGrounded || side > Lane) continue;
-                    bool onBelt = false;
-                    foreach (int center in _belts)
-                        if (Mathf.Abs(i - center) < HalfSpan) { onBelt = true; break; }
-                    if (!onBelt) continue;
-                    accel = 7f;
+                    int belt = _belts.Count;
+                    for (int j = 0; j < _belts.Count; j++)
+                        if (Mathf.Abs(i - _belts[j]) < HalfSpan) { belt = j; break; }
+                    if (belt == _belts.Count) continue;
+                    accel = _track.Definition.NightFactory ? 7f : 4f;
+                    if (ReverseBelt(belt))
+                    {
+                        if (car.SpeedKmh < 24f) continue;
+                        accel = -3f;
+                        ReverseSteps++;
+                    }
                 }
                 car.Body.AddForce(wp.Forward(i) * accel, ForceMode.Acceleration);
                 PushSteps++;

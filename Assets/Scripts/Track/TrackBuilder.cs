@@ -423,6 +423,7 @@ namespace CartoonRacer
             SceneryChunks.Begin(centers);
             SceneryChunks.Add(result.Root.Find("StartFinish").gameObject);
             TrackDecorator.Decorate(result, centers, rights);
+            CourseEvents.BuildFor(result);
             RealGround.Clear();
             CornerSigns.Build(result.Root, def, centers, rights);
 
@@ -654,7 +655,7 @@ namespace CartoonRacer
         }
 
         /// <summary>Ribbon that does not loop back on itself — used for the shortcut path.</summary>
-        static Mesh OpenRibbon(List<Vector3> centers, List<Vector3> rights, float from, float to, float yOffset, float uvScale)
+        internal static Mesh OpenRibbon(List<Vector3> centers, List<Vector3> rights, float from, float to, float yOffset, float uvScale)
         {
             int n = centers.Count;
             var verts = new Vector3[n * 2];

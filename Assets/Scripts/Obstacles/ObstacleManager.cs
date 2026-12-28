@@ -44,6 +44,54 @@ namespace CartoonRacer
             return true;
         }
 
+        enum Hazard { Rock, Hammer, Wall, Oil, Jump, Crate, Cones, Barrier, Boost, Wind, Buoys, Log, Vortex, Balloon, Ring, Cluster }
+
+        // Reused at every obstacle slot on a course. Keep heavy machinery off the bike routes.
+        static Hazard[] Pattern(TrackDefinition def)
+        {
+            if (def.Vehicle == VehicleType.Plane)
+                return def.Theme == TrackTheme.RobotFactory
+                    ? new[] { Hazard.Ring, Hazard.Cluster, Hazard.Balloon, Hazard.Ring, Hazard.Balloon }
+                    : new[] { Hazard.Balloon, Hazard.Ring, Hazard.Cluster };
+            if (def.Vehicle.IsWater())
+            {
+                if (def.RiverCurrent) return new[] { Hazard.Boost, Hazard.Log, Hazard.Buoys, Hazard.Vortex };
+                if (def.Name == "Sugar Sprint") return new[] { Hazard.Vortex, Hazard.Log, Hazard.Boost, Hazard.Buoys };
+                if (def.Name == "Thunder Bay") return new[] { Hazard.Buoys, Hazard.Log, Hazard.Boost, Hazard.Vortex };
+                return new[] { Hazard.Buoys, Hazard.Log, Hazard.Vortex, Hazard.Boost };
+            }
+            if (def.Vehicle == VehicleType.Bike)
+            {
+                switch (def.Theme)
+                {
+                    case TrackTheme.Mesa: return new[] { Hazard.Rock, Hazard.Cones, Hazard.Boost, Hazard.Barrier, Hazard.Cones, Hazard.Oil };
+                    case TrackTheme.Swamp: return new[] { Hazard.Cones, Hazard.Oil, Hazard.Boost, Hazard.Barrier, Hazard.Jump };
+                    case TrackTheme.NeonCity: return new[] { Hazard.Cones, Hazard.Boost, Hazard.Barrier, Hazard.Oil, Hazard.Jump };
+                    default: return new[] { Hazard.Cones, Hazard.Oil, Hazard.Jump, Hazard.Rock, Hazard.Barrier, Hazard.Boost };
+                }
+            }
+
+            switch (def.Theme)
+            {
+                case TrackTheme.Forest: return new[] { Hazard.Cones, Hazard.Rock, Hazard.Boost, Hazard.Oil, Hazard.Barrier };
+                case TrackTheme.Glacier: return new[] { Hazard.Cones, Hazard.Rock, Hazard.Boost, Hazard.Barrier, Hazard.Wind, Hazard.Jump };
+                case TrackTheme.Riverside: return new[] { Hazard.Cones, Hazard.Crate, Hazard.Oil, Hazard.Boost, Hazard.Barrier };
+                case TrackTheme.Dunes: return new[] { Hazard.Wind, Hazard.Boost, Hazard.Rock, Hazard.Jump, Hazard.Cones };
+                case TrackTheme.Volcano: return new[] { Hazard.Rock, Hazard.Boost, Hazard.Crate, Hazard.Jump, Hazard.Wind, Hazard.Barrier };
+                case TrackTheme.Farm: return new[] { Hazard.Barrier, Hazard.Oil, Hazard.Cones, Hazard.Boost, Hazard.Crate, Hazard.Jump };
+                case TrackTheme.Beach: return new[] { Hazard.Cones, Hazard.Oil, Hazard.Jump, Hazard.Boost, Hazard.Wind };
+                case TrackTheme.NeonCity: return new[] { Hazard.Cones, Hazard.Boost, Hazard.Wall, Hazard.Oil, Hazard.Barrier, Hazard.Jump };
+                case TrackTheme.Mine: return new[] { Hazard.Rock, Hazard.Crate, Hazard.Boost, Hazard.Barrier, Hazard.Hammer };
+                case TrackTheme.RobotFactory when def.Vehicle != VehicleType.Tank: return new[] { Hazard.Hammer, Hazard.Wall, Hazard.Boost, Hazard.Crate, Hazard.Cones, Hazard.Oil };
+                // Steel Yard uses the longer obstacle cycle tested with the wide tank bodies.
+                // A six-slot factory cycle repeats the hammer and sliding wall too often.
+                case TrackTheme.RobotFactory:
+                case TrackTheme.CandyCanyon:
+                    return new[] { Hazard.Rock, Hazard.Hammer, Hazard.Wall, Hazard.Oil, Hazard.Jump, Hazard.Crate, Hazard.Cones, Hazard.Barrier, Hazard.Boost, Hazard.Wind };
+                default: return new[] { Hazard.Cones, Hazard.Boost, Hazard.Barrier, Hazard.Jump, Hazard.Boost };
+            }
+        }
+
         public void BuildFor(BuiltTrack track)
         {
             Clear();
@@ -66,6 +114,11 @@ namespace CartoonRacer
             _staticBatchRoot = UseCrafted ? Build.Empty("StaticHazardVisuals", _root).transform : null;
             float half = wp.Width * 0.5f;
 
+            var pattern = Pattern(def);
+            var events = track.Root.GetComponent<CourseEvents>();
+            if (events != null && def.Vehicle != VehicleType.Plane)
+                foreach (int index in events.Signs)
+                    WarningSign(wp, index - 10, half, events.Caption, events.Friendly);
             for (int i = 0; i < track.ObstacleWaypoints.Count; i++)
             {
                 int index = track.ObstacleWaypoints[i];
@@ -75,64 +128,29 @@ namespace CartoonRacer
 
                 string label = "!";
 
-                if (def.Vehicle == VehicleType.Plane)
-                {
-                    // Airborne hazards only — ground clutter is irrelevant at flight height.
-                    switch (i % 3)
-                    {
-                        case 0: Balloon(center, right, half); break;
-                        case 1: BoostRing(center, right, forward); break;
-                        default: BalloonCluster(center, right, half); break;
-                    }
-                    continue;   // signs live at ground level; pilots cannot read them
-                }
-
-                if (def.Vehicle.IsWater())
-                {
-                    switch (i % 4)
-                    {
-                        case 0: Buoys(center, right, half); label = "BUOYS"; break;
-                        case 1: FloatingLog(center, right, forward, half); label = "LOG"; break;
-                        case 2: Whirlpool(center, right, half); label = "SWIRL"; break;
-                        default: SpeedRamp(center, right, forward, def); label = "BOOST"; break;
-                    }
-                    WarningSign(wp, index - 7, half, label, i % 4 == 3);
-                    continue;
-                }
-
-                if (def.Vehicle == VehicleType.Bike)
-                {
-                    // Street-furniture hazards only — the heavy crushers would flatten a
-                    // featherweight two-wheeler in one hit.
-                    switch (i % 6)
-                    {
-                        case 0: Cones(center, right, forward, half, def); label = "CONES"; break;
-                        case 1: Puddle(center, right, half, def); label = "SLIP"; break;
-                        case 2: Ramp(center, right, forward, def); label = "JUMP"; break;
-                        case 3: Boulder(center, right, half, def); label = "ROCKS"; break;
-                        case 4: Barrier(center, right, forward, half, def); label = "SMASH"; break;
-                        default: SpeedRamp(center, right, forward, def); label = "BOOST"; break;
-                    }
-                    WarningSign(wp, index - 7, half, label, i % 6 == 5);
-                    continue;
-                }
-
-                int kind = i % 10;
+                var kind = pattern[i % pattern.Length];
+                if (events != null && events.Reserved(index) && kind != Hazard.Log) continue;
                 switch (kind)
                 {
-                    case 0: Boulder(center, right, half, def); label = "ROCKS"; break;
-                    case 1: Hammer(center, right, forward, half, def); label = "SMASH"; break;
-                    case 2: MovingWall(center, right, forward, half, def); label = "WALL"; break;
-                    case 3: Puddle(center, right, half, def); label = "SLIP"; break;
-                    case 4: Ramp(center, right, forward, def); label = "JUMP"; break;
-                    case 5: FallingCrate(center, right, def); label = "FALL"; break;
-                    case 6: Cones(center, right, forward, half, def); label = "CONES"; break;
-                    case 7: Barrier(center, right, forward, half, def); label = "SMASH"; break;
-                    case 8: SpeedRamp(center, right, forward, def); label = "BOOST"; break;
+                    case Hazard.Balloon: Balloon(center, right, half); continue;
+                    case Hazard.Ring: BoostRing(center, right, forward); continue;
+                    case Hazard.Cluster: BalloonCluster(center, right, half); continue;
+                    case Hazard.Buoys: Buoys(center, right, half); label = "BUOYS"; break;
+                    case Hazard.Log: FloatingLog(center, right, forward, half); label = "LOG"; break;
+                    case Hazard.Vortex: Whirlpool(center, right, half); label = "SWIRL"; break;
+                    case Hazard.Rock: Boulder(center, right, half, def); label = "ROCKS"; break;
+                    case Hazard.Hammer: Hammer(center, right, forward, half, def); label = "SMASH"; break;
+                    case Hazard.Wall: MovingWall(center, right, forward, half, def); label = "WALL"; break;
+                    case Hazard.Oil: Puddle(center, right, half, def); label = "SLIP"; break;
+                    case Hazard.Jump: Ramp(center, right, forward, def); label = "JUMP"; break;
+                    case Hazard.Crate: FallingCrate(center, right, def); label = "FALL"; break;
+                    case Hazard.Cones: Cones(center, right, forward, half, def); label = "CONES"; break;
+                    case Hazard.Barrier: Barrier(center, right, forward, half, def); label = "SMASH"; break;
+                    case Hazard.Boost: SpeedRamp(center, right, forward, def); label = "BOOST"; break;
                     default: Fan(center, right, forward, half, def); label = "WIND"; break;
                 }
 
-                WarningSign(wp, index - 7, half, label, kind == 8);
+                WarningSign(wp, index - 7, half, label, kind == Hazard.Boost);
             }
 
             // The resident monster: naps beside the halfway point, lunges across the road.

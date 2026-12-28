@@ -835,6 +835,9 @@ namespace CartoonRacer
             int n = centers.Count;
             float half = def.Width * 0.5f;
             var lamp = NeonMineMeshes.GetStreetLamp();
+            // Separate the fixtures from signs and headlights so the lap-two blackout is local.
+            var lights = def.StreetLights = Build.Empty("Street fixtures", shadowRoot.parent);
+            var pools = real ? new LightPools() : null;
 
             // 1. Arched urban street lamps lining both sides of the circuit.
             int lampStep = Mathf.Max(4, n / 34);
@@ -860,18 +863,21 @@ namespace CartoonRacer
                     bool warmLamp = real
                         ? (((i + (side > 0 ? 1 : 0)) % 3) != 0) // realistic mix: mostly warm sodium + cool cyan LED lamps
                         : (((i + (side > 0 ? 1 : 0)) % 3) == 0);
-                    BiomePlaceUtil.PlaceSceneryMesh("StreetLampGlow", warmLamp ? glowWarmRoot : glowCyanRoot,
+                    BiomePlaceUtil.PlaceSceneryMesh("StreetLampGlow", lights.transform,
                         lamp.Glow, real ? RealLook.Glow(warmLamp ? new Color(1.00f, 0.80f, 0.52f) : new Color(0.80f, 0.92f, 1.00f), 4.2f) : warmLamp ? glowWarmMat : glowCyanMat, wPos, rot, Vector3.one, false);
                     if (real)
                     {
                         Color lc = warmLamp ? new Color(1.00f, 0.68f, 0.36f) : new Color(0.62f, 0.84f, 1.00f);
                         Vector3 head = wPos + rot * new Vector3(0f, 5.9f, 1.95f);
-                        HeadLights.AddLamp(head - Vector3.up * 0.4f, lc, 13f);
-                        _pools.Ground(new Vector3(head.x, 0f, head.z) + rot * Vector3.forward * 1.2f, 8.2f, lc, 5.2f, TopHeight(field, half), 0.06f, 9);
+                        HeadLights.AddLamp(head - Vector3.up * 0.4f, lc, 13f, street: true);
+                        pools.Ground(new Vector3(head.x, 0f, head.z) + rot * Vector3.forward * 1.2f, 8.2f, lc, 5.2f, TopHeight(field, half), 0.06f, 9);
                     }
                     placed.Add(new BiomeFootprint(pos.x, pos.z, 1.8f));
                 }
             }
+
+            pools?.Emit("Street pools", lights.transform);
+            StaticBatchingUtility.Combine(lights);
 
             // 2. Simple crafted parked cars neatly aligned along roadside bays & urban plazas!
             int carStep = Mathf.Max(5, n / 28);

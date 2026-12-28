@@ -21,6 +21,35 @@ The campaign still uses the same 28 indices. Sixteen course methods use authored
 
 In Robot Factory GP, the centre eight metres of each 36 m conveyor accelerate grounded vehicles along the road at 7 m/s². In Choco Rapids, the current accelerates boats at up to 2.8 m/s² along the channel. Both effects stop for finished racers. The features use the racer's current road index to distinguish nearby track sections.
 
+## Phase 3D world events
+
+`ObstacleManager.Pattern` selects the repeating hazard list by world and vehicle. A track reserves space for a special event before ordinary hazards are placed. Steel Yard keeps a ten-slot obstacle cycle for tanks. The shorter factory cycle produced a tank steering timeout on seed 13370. Water courses keep the four half-width logs. The new moving hazards use road position and time to apply an effect, so they cannot pin a racer against a wall.
+
+`CourseEvents` uses the highest lap reached by any racer to change the world for everyone. Timed movement uses the race clock. The sites below are indices on the resampled three-metre paths. Recheck the sites, the approaches and the landing areas whenever a course shape changes.
+
+| Course | Event | Where or when |
+| --- | --- | --- |
+| Sunny Meadow | Beginner mix with boosts and cones | No additional lap hazard |
+| Candy Canyon | Overpass with branch-aware recovery | Both crossing approaches |
+| Sky Meadow | Opposing crosswinds | 79 and 406 |
+| Robot Factory | Two forward belts and a reverse belt | Orange chevrons mark the reverse belt. The night GP keeps three faster forward belts |
+| Thunder Bay | Jumping waves | 68, 194 and 536 |
+| Ember Ridge | Rising lava slows vehicles near the edges | 237 from lap two |
+| Pine Hollow | Falling trees with space to pass on the right | 190 and 523 |
+| Sun Dunes | Sand clouds and side gusts | Final lap |
+| Harvest Fields | Short inside line through corn with extra drag | 153 |
+| Palm Cove | High tide slows the inside lane until the water recedes | 597 from lap two |
+| Frost Peak | An avalanche chases and briefly slows the last racer | Once on the final lap |
+| Croc Creek | Slower inside water line and dry outside line | 369 |
+| Red Mesa | Downhill launch | 788 |
+| Deep Delve | Crossing mine carts | 104 and 433 |
+| Neon Downtown | Street lamps go out, signs stay lit | Lap two only |
+| Tigris Riverside | Two short bridge hops | 99 and 439 |
+
+The three alternate lines stay within the original collision walls, with a marked division along each bend. The tide lane remains traversable at reduced speed during high water. With `-auditRoute`, the player checks both lines against the local waypoint search and checkpoint crossing rules, including rejoining the route. It also checks that the inside path is shorter.
+
+Each `AUDIT event` records lap and site bit masks. For example, a two-lap course should record 3 and a three-lap course should record 7 in `lapsSeen`. `effects` counts physics steps that applied a feature or sampled the alternate lane, not distinct racers. A tree or cart can be avoided. The blackout has no physics effect. The avalanche should trigger once. `AUDIT flow` reports conveyor and current steps separately, with `reverse` for the base factory belt.
+
 ## Starts and crossings
 
 The builder resamples at about three metres. Point zero stays at the supplied start line. Grid rows normally sit nine metres apart. On a short straight the grid uses a six-metre stagger to keep the last car clear of the bend. Frost Peak runs for two laps because the new course measures 3.16 km and three laps exceeded the seven-minute race check.

@@ -16,6 +16,7 @@ namespace CartoonRacer
         public bool AuthoredStart;
         public bool CloseGrid;
         public bool NightFactory;
+        internal GameObject StreetLights;
         public bool RiverCurrent;
         public bool HasOverpass;
         internal TrackCrossings Crossing;

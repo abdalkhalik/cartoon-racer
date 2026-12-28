@@ -35,6 +35,7 @@ namespace CartoonRacer
             public Vector3 Position;
             public Vector3 LinearColor;
             public float Radius;
+            public bool Street;
         }
 
         static readonly List<LampEntry> _lamps = new List<LampEntry>(128);
@@ -84,7 +85,7 @@ namespace CartoonRacer
         /// Registers a static local lamp (street lamp, sodium/work lamp, lava glow or crystal)
         /// for the level currently being decorated. Safe to call during TrackBuilder decoration.
         /// </summary>
-        public static void AddLamp(Vector3 pos, Color colour, float radius)
+        public static void AddLamp(Vector3 pos, Color colour, float radius, bool street = false)
         {
             if (radius <= 0.05f) return;
             if (colour.maxColorComponent <= 0.001f) return;
@@ -103,6 +104,7 @@ namespace CartoonRacer
             {
                 Position = pos,
                 LinearColor = new Vector3(lin.r, lin.g, lin.b),
+                Street = street,
                 Radius = radius
             });
         }
@@ -423,6 +425,7 @@ namespace CartoonRacer
             for (int i = 0; i < total; i++)
             {
                 LampEntry e = _lamps[i];
+                if (e.Street && _sealedDef?.StreetLights != null && !_sealedDef.StreetLights.activeSelf) continue;
                 float maxRange = 98f + e.Radius;
                 Vector3 diff = e.Position - camPos;
                 float d2 = diff.sqrMagnitude;
