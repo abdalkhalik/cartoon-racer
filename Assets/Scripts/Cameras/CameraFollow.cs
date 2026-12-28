@@ -958,9 +958,31 @@ namespace CartoonRacer
             heightScale = Mathf.Lerp(1f, distScale, NarrowHeightScaleShare);
         }
 
+        static VehicleCamProfile Scaled(VehicleCamProfile profile, float size)
+        {
+            profile.DistStand *= size;
+            profile.DistTop *= size;
+            profile.Height *= size;
+            profile.UpperHalfY *= size;
+            profile.CenterY *= size;
+            profile.FrameRefY *= size;
+            return profile;
+        }
+
         static VehicleCamProfile ProfileFor(CarController car)
         {
             if (car == null) return CarProfile;
+            switch (car.Machine)
+            {
+                case MachineId.TukTuk: return Scaled(CarProfile, 1.15f);
+                case MachineId.MonsterTruck: return Scaled(CarProfile, 1.23f);
+                case MachineId.Kart: return Scaled(CarProfile, 0.87f);
+                case MachineId.IceVan: return Scaled(CarProfile, 1.66f);
+                case MachineId.Snowmobile: return Scaled(BikeProfile, 1.18f);
+                case MachineId.Airboat: return Scaled(BoatProfile, 1.17f);
+                case MachineId.Quffa: return Scaled(BoatProfile, .85f);
+                case MachineId.Helicopter: return Scaled(PlaneProfile, 1.22f);
+            }
             switch (car.Vehicle)
             {
                 case VehicleType.Bike: return BikeProfile;

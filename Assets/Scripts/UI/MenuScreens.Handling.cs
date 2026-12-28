@@ -85,6 +85,14 @@ namespace CartoonRacer
         {
             switch (m.Id)
             {
+                case MachineId.TukTuk: return new[] { 6, 7, 9, 6, 8, 8, 3 };
+                case MachineId.MonsterTruck: return new[] { 7, 5, 4, 10, 3, 3, 10 };
+                case MachineId.Kart: return new[] { 5, 10, 10, 4, 9, 10, 2 };
+                case MachineId.IceVan: return new[] { 9, 3, 5, 6, 5, 5, 9 };
+                case MachineId.Snowmobile: return new[] { 5, 6, 7, 10, 6, 6, 5 };
+                case MachineId.Airboat: return new[] { 6, 7, 5, 9, 6, 6, 6 };
+                case MachineId.Quffa: return new[] { 5, 8, 8, 5, 9, 9, 5 };
+                case MachineId.Helicopter: return new[] { 4, 8, 9, 6, 7, 9, 5 };
                 case MachineId.Scrambler: return new[] { 5, 6, 6, 9, 6, 6, 3 };
                 case MachineId.Superbike: return new[] { 10, 8, 7, 3, 9, 4, 4 };
                 case MachineId.ClassicBoats: return new[] { 5, 6, 6, 6, 5, 5, 5 };

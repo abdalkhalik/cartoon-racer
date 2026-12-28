@@ -21,7 +21,7 @@ namespace CartoonRacer
         const float VehicleBuyW = 142f;
         const float VehicleLineH = 52f;       // two lines of 18; the font has much air above and below
         const float MinVehicleLineW = 150f;   // narrower than this only the name is shown
-        const int MaxVehicleDots = 8;
+        const int MaxVehicleDots = 9;
 
         RectTransform _vehiclePlateRt;
         RectTransform _vehiclePrevRt;

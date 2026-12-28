@@ -1084,6 +1084,8 @@ namespace CartoonRacer
             BoostBar = Mathf.Clamp01(BoostBar + amount * mult);
         }
 
+        internal void RiverSpin() => AwardStunt(StuntKind.Spin, NameSpin, 400, .25f);
+
         void AwardStunt(StuntKind kind, string stuntName, int basePoints, float boostGain)
         {
             ChainCount++;

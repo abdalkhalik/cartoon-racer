@@ -229,7 +229,9 @@ namespace CartoonRacer
             float stallLimit = plane ? 3.5f : r.Car.Vehicle == VehicleType.Speedboat ? 5f : 8f;
 
             // The player idling on purpose is not stuck. (In a plane the "throttle" is climb and dive.)
-            bool idling = r.IsPlayer && !plane && Mathf.Abs(r.Car.Input.Throttle) < 0.05f;
+            bool idling = r.IsPlayer && (plane
+                ? r.Car.Machine == MachineId.Helicopter && r.Car.Input.Handbrake && !r.Car.Frozen
+                : Mathf.Abs(r.Car.Input.Throttle) < 0.05f);
 
             r.StalledTime += step;
             if (idling || Vector3.Distance(position, r.StallAnchor) > 25f)

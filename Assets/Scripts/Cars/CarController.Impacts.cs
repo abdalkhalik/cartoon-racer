@@ -56,6 +56,8 @@ namespace CartoonRacer
 
         float ImpactSteer(float steer)
         {
+            if (Splashed > 0 && !IsPlayer)
+                steer = Mathf.Clamp(.62f * steer + .24f * Mathf.Sin(6 * Splashed), -1, 1);
             if (_impactLeft <= 0) return steer;
             float loss = _steerLoss * ImpactLoad;
             // Preserve control at low speed, especially tank pivots. Let the driver
@@ -200,6 +202,7 @@ namespace CartoonRacer
 
         internal void FreezeOnImpact(Vector3 incoming)
         {
+            if (Machine == MachineId.Snowmobile) return;
             BreakTraction(incoming, 1.85f, 3.85f, .42f, .97f, kind: PowerUpType.Freeze);
             CoatTyres(PowerUpType.Freeze, 3.85f);
             // All four tyres lose bite, but steering and braking remain live.
@@ -208,6 +211,7 @@ namespace CartoonRacer
 
         internal void TouchIce(Vector3 offset)
         {
+            if (Machine == MachineId.Snowmobile) return;
             if (IcyUntil <= Time.time && TyreFilm != PowerUpType.Freeze)
             {
                 BreakTraction(offset, 1.65f, 2.85f, .26f, .95f, kind: PowerUpType.Freeze);

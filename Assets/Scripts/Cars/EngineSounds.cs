@@ -24,6 +24,8 @@ namespace CartoonRacer
             Free(ref _waterJet);
             Free(ref _turbine);
             Free(ref _diesel);
+            foreach (var clip in Motors.Values) if (clip) Object.DestroyImmediate(clip);
+            Motors.Clear();
         }
 
         static void Free(ref AudioClip clip)
@@ -37,6 +39,14 @@ namespace CartoonRacer
         {
             switch (machine)
             {
+                case MachineId.TukTuk: return FleetMotor(machine, 74, 1);
+                case MachineId.MonsterTruck: return FleetMotor(machine, 43, 3);
+                case MachineId.Kart: return FleetMotor(machine, 163, 1);
+                case MachineId.IceVan: return FleetMotor(machine, 59, 3);
+                case MachineId.Snowmobile: return FleetMotor(machine, 116, 1);
+                case MachineId.Airboat: return FleetMotor(machine, 81, 17);
+                case MachineId.Quffa: return FleetMotor(machine, 97, 1);
+                case MachineId.Helicopter: return FleetMotor(machine, 32, 8);
                 case MachineId.Hypercar:
                     if (_electric == null) _electric = Clip("engine_electric", Electric(), 0.12f);
                     return _electric;
@@ -57,7 +67,21 @@ namespace CartoonRacer
             }
         }
 
-        // Two motors a hair apart, so the hum breathes, with a thin gear whine on top.
+        static readonly System.Collections.Generic.Dictionary<MachineId, AudioClip> Motors = new();
+
+        static AudioClip FleetMotor(MachineId id, int rpmHz, int pulse)
+        {
+            if (Motors.TryGetValue(id, out var clip) && clip != null) return clip;
+            var d = BandNoise(rpmHz, 970 + rpmHz, .31f);
+            Normalise(d, .23f);
+            AddTone(d, rpmHz, .55f);
+            AddTone(d, rpmHz * 2, .26f);
+            AddTone(d, rpmHz * 4, .14f);
+            for (int i = 0; i < d.Length; ++i)
+                d[i] *= .72f + .28f * Mathf.Cos(2f * Mathf.PI * pulse * i / Rate);
+            return Motors[id] = Clip("motor_" + id, d, .15f);
+        }
+
         static float[] Electric()
         {
             var d = new float[Rate];

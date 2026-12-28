@@ -50,7 +50,7 @@ namespace CartoonRacer
         public static readonly MachineHandling Zipspark = new MachineHandling("Zipspark",
             30.91f, 31.4f, 36, 1000, .45f, 26, 4, .776f, 26, .38f, .874f, .941f, .881f, 1);
 
-        // Test on the common chassis until these vehicles have their own artwork and garage entries.
+        // Specialty road vehicles use the same chassis simulation as the original cars.
         public static readonly MachineHandling TukTuk = new MachineHandling("Tuk-tuk",
             28.02f, 29.1f, 27, 480, .25f, 50, 12, 1.176f, 30, .60f, .991f, .991f, .956f, 1.25f, level: "Tigris Riverside");
         public static readonly MachineHandling MonsterTruck = new MachineHandling("Monster truck",

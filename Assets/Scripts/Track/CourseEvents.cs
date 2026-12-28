@@ -43,6 +43,7 @@ namespace CartoonRacer
                 case "Pine Hollow": kind = Event.Tree; sites = new[] { 190, 523 }; label = "TREE"; break;
                 case "Deep Delve": kind = Event.Cart; sites = new[] { 104, 433 }; label = "CART"; break;
                 case "Harvest Fields": kind = Event.Corn; sites = new[] { 153 }; label = "CORN"; break;
+                case "Candy Bay": kind = Event.Tide; sites = new[] { 104 }; label = "TIDE"; break;
                 case "Palm Cove": kind = Event.Tide; sites = new[] { 597 }; label = "TIDE"; break;
                 case "Croc Creek": kind = Event.Ford; sites = new[] { 369 }; label = "FORK"; break;
                 case "Ember Ridge": kind = Event.Lava; sites = new[] { 237 }; label = "LAVA"; break;
@@ -332,8 +333,13 @@ namespace CartoonRacer
             if (Fork)
             {
                 if (dist > ForkSpan || side > -.25f) return false;
-                if (_kind == Event.Tide && _lap > 1) { Choices++; return true; }
+                if (_kind == Event.Tide && (car.Vehicle.IsWater() ? _lap < 2 : _lap > 1)) { Choices++; return true; }
                 if (car.IsGhost) return false;
+                if (_kind == Event.Tide && car.Machine == MachineId.Airboat)
+                {
+                    car.EnterSandBank();
+                    return true;
+                }
                 if (_kind == Event.Tide) car.ApplySlow(.25f, .52f);
                 else if (car.SpeedKmh > 22f) car.Body.AddForce(-_road.Forward(racer.RoadIndex) * (_kind == Event.Corn ? 3f : 2f), ForceMode.Acceleration);
                 return true;

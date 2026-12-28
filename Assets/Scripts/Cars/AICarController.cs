@@ -1953,8 +1953,37 @@ namespace CartoonRacer
         int _stuckAttempts;
         float _escapeSteer = 1f;
 
+        float _trickDecision;
+
+        void ConsiderTrick(float dt)
+        {
+            if (_car.TrickName == null || _car.TrickCooldown > 0 || _car.Frozen || _car.ForwardSpeed < 8 || BattleMode) return;
+            _trickDecision -= dt;
+            if (_trickDecision > 0) return;
+            _trickDecision = .35f;
+            var race = RaceManager.Instance;
+            if (!race || race.State != RaceState.Racing || race.RaceTime < 4) return;
+            if (_car.Machine == MachineId.Quffa)
+            {
+                if (Mathf.Abs(_car.Input.Steer) < .15f) _car.UseTrick();
+                return;
+            }
+            bool ahead = _car.Machine == MachineId.TukTuk;
+            Vector3 direction = ahead ? transform.forward : -transform.forward;
+            foreach (var r in race.Racers)
+            {
+                if (!r || r == _progress || !r.Car || r.Finished || r.Car.IsGhost || r.Car.TrackRef != Track) continue;
+                var diff = r.transform.position - transform.position;
+                float gap = Vector3.Dot(diff, direction);
+                if (gap < 4 || gap > (ahead ? 17 : 14) || (diff - direction * gap).sqrMagnitude > 4) continue;
+                _car.UseTrick();
+                return;
+            }
+        }
+
         void UpdatePowerUse(float dt)
         {
+            ConsiderTrick(dt);
             if (_power == null || !_power.HasPower) return;
             _powerTimer -= dt;
             if (_powerTimer > 0f) return;

@@ -1183,6 +1183,7 @@ namespace CartoonRacer
         /// </summary>
         public bool ApplyHit(CarController car, float clock, bool playFX = true)
         {
+            if (car && car.Machine == MachineId.MonsterTruck && TryGetComponent<Crushable>(out _)) return false;
             // Floating buoys and logs handle their own deterministic buoyant impacts in MovingObstacle.
             MovingObstacle floating;
             if (TryGetComponent(out floating) && floating.IsFloatingWaterObstacle) return false;

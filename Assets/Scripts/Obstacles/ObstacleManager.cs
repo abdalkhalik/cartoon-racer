@@ -631,6 +631,7 @@ namespace CartoonRacer
         {
             // Craggy rock grey, not tan: a smooth warm dome mid-road read as a roundabout island.
             var go = Root("RollingBoulder", center + Vector3.up * 2.0f);
+            go.AddComponent<Crushable>();
             if (UseCrafted)
             {
                 int variant = _variantSeq++;
@@ -1065,6 +1066,7 @@ namespace CartoonRacer
             var col = go.AddComponent<BoxCollider>();
             col.size = new Vector3(2.8f, 2.8f, 2.8f);
             col.isTrigger = true;
+            go.AddComponent<Crushable>();
             var solidCrate = go.AddComponent<BoxCollider>();
             solidCrate.size = new Vector3(2.5f, 2.5f, 2.5f);
             var rb = go.AddComponent<Rigidbody>();
@@ -1121,6 +1123,7 @@ namespace CartoonRacer
                         new Vector3(1.1f, 0.16f, 1.1f), MatFactory.Solid(new Color(0.2f, 0.2f, 0.24f), 0.3f));
                 }
 
+                go.AddComponent<Crushable>();
                 // Tight capsule: the old one was fatter than the cone and caused ghost hits.
                 var col = go.AddComponent<CapsuleCollider>();
                 col.height = 1.25f;

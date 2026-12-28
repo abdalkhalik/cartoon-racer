@@ -26,6 +26,7 @@ namespace CartoonRacer
             {
                 UnityEngine.Random.InitState(seed + level);
                 Debug.Log($"AUDIT seed {level} {seed + level}");
+                if (HasFlag("-fleetAudit")) Machines.Force(FleetKey(level));
                 SelectLevelForShot(director, level);
                 yield return null;
                 director.StartRace();
@@ -73,6 +74,14 @@ namespace CartoonRacer
                     }
                     Debug.Log($"AUDIT logs {level} count={logs} scale=0.5");
                 }
+                if (HasFlag("-fleetProof"))
+                {
+                    yield return ProveMachine(rm, level);
+                    director.GoToMenu();
+                    yield return null;
+                    yield return null;
+                    continue;
+                }
                 if (HasFlag("-handlingProbe"))
                 {
                     yield return ProbeHit(rm,level);
@@ -107,7 +116,7 @@ namespace CartoonRacer
                 float longest = 0;
                 var stopped = new float[rm.Racers.Count];
                 var samples = new string[rm.Racers.Count];
-                Debug.Log($"AUDIT start {level} {Levels.All[level].Name}");
+                Debug.Log($"AUDIT start {level} {Levels.All[level].Name} machine={rm.PlayerProgress.Car.Machine}");
                 foreach (var rider in rm.Racers)
                 {
                     rider.Car.OnRespawned += () => { resets++; Debug.Log($"AUDIT reset {level} {rider.GridSlot} {rider.RoadIndex} {rm.RaceTime:F2} {samples[rider.GridSlot]}"); };

@@ -5,6 +5,7 @@ namespace CartoonRacer
 {
     public enum SfxId
     {
+        Horn,
         Pickup,
         Coin,
         Boost,
@@ -86,6 +87,9 @@ namespace CartoonRacer
         // ==================================================================================
         void BuildClips()
         {
+            _clips[SfxId.Horn] = Synth("horn", .52f, (t, seconds) =>
+                (t < .32f || t > .4f ? 1 : 0) * Mathf.Min(1, (1 - t) * 20) *
+                (.38f * Mathf.Sin(2 * Mathf.PI * 342 * seconds) + .29f * Mathf.Sin(2 * Mathf.PI * 431 * seconds)));
             _clips[SfxId.Pickup] = Synth("pickup", 0.22f, (t, n) => Blip(t, n, 620f, 1180f, Wave.Square, 0f));
             _clips[SfxId.Coin] = Synth("coin", 0.30f, (t, n) => Blip(t, n, 990f, 1560f, Wave.Sine, 0f));
             _clips[SfxId.Boost] = Synth("boost", 0.55f, (t, n) => Blip(t, n, 180f, 900f, Wave.Saw, 0.15f));

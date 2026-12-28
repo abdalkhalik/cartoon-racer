@@ -242,6 +242,7 @@ namespace CartoonRacer
             // 4. Primary + secondary held power-up slots + slide proxy + desktop boost/fire sign.
             BuildPowerSlots(_hudPanel);
             BuildDesktopActionSign(_hudPanel);
+            BuildVehicleAction();
             var bottom = new Vector2(.5f, 0);
             _effectPlate = UIFactory.Rect("Power effect", _hudPanel, bottom, bottom,
                 new Vector2(-141, 111), new Vector2(141, 157));
@@ -1706,6 +1707,7 @@ namespace CartoonRacer
             float dt = Time.deltaTime;
             float udt = Time.unscaledDeltaTime;
 
+            UpdateVehicleAction(shouldTouch);
             UpdateSpeedAndBoost(dt);
             UpdatePowerSlot(udt);
             UpdateTankTarget(dt);
@@ -2047,6 +2049,78 @@ namespace CartoonRacer
             _coinIconRt.localScale = new Vector3(s, s, 1f);
             if (_coinPopTimer <= 0f) _coinIconRt.localScale = Vector3.one;
         }
+
+        Button _vehicleAction;
+        Text _trickLabel;
+        RectTransform _scoopSplash;
+        CanvasGroup _splashAlpha;
+        int _trickSecond = -1;
+        string _trickName;
+        bool _lastTouch;
+
+        void BuildVehicleAction()
+        {
+            var right = new Vector2(1, .5f);
+            var slot = UIFactory.Rect("Vehicle action", _hudPanel, right, right, new Vector2(-206,-31), new Vector2(-28,31));
+            _vehicleAction = Glass.PlateButton(slot, "Horn", 22, new Color(.06f,.13f,.19f,.87f), Color.white,
+                () => { if (_playerCar) _playerCar.UseTrick(); });
+            _trickLabel = slot.GetComponentInChildren<Text>();
+            _trickSecond = -1;
+            slot.gameObject.SetActive(false);
+
+            var at = new Vector2(.31f,.6f);
+            _scoopSplash = UIFactory.Rect("Scoop splash", _hudPanel, at, at, Vector2.zero, Vector2.zero);
+            _splashAlpha = _scoopSplash.gameObject.AddComponent<CanvasGroup>();
+            _splashAlpha.blocksRaycasts = false;
+            for (int i = 0; i < 17; ++i)
+            {
+                float a = i * 2.4f;
+                float r = i == 0 ? 0 : i < 9 ? 88 : 155;
+                var p = new Vector2(Mathf.Cos(a),Mathf.Sin(a)*.78f) * r;
+                float radius = i == 0 ? 108 : i < 9 ? 52 : 10 + i % 3 * 5;
+                var spot = UIFactory.Rect("Cream", _scoopSplash, at, at, p - Vector2.one * radius, p + Vector2.one * radius);
+                var img = spot.gameObject.AddComponent<Image>();
+                img.sprite = UiSprites.CircleFilled();
+                img.color = new Color(1,.65f,.74f);
+                img.raycastTarget = false;
+            }
+            _scoopSplash.gameObject.SetActive(false);
+        }
+
+        void UpdateVehicleAction(bool touch)
+        {
+            if (!_vehicleAction) return;
+            float remaining = _playerCar ? _playerCar.Splashed : 0;
+            if (_scoopSplash.gameObject.activeSelf != (remaining > 0)) _scoopSplash.gameObject.SetActive(remaining > 0);
+            if (remaining > 0)
+            {
+                _splashAlpha.alpha = .95f * Mathf.Clamp01(remaining * 3);
+                _scoopSplash.anchoredPosition = Vector2.down * (2 - remaining) * 42;
+            }
+            string trick = _playerCar && RaceManager.Instance && RaceManager.Instance.State == RaceState.Racing
+                ? _playerCar.TrickName : null;
+            if (_vehicleAction.gameObject.activeSelf != (trick != null)) _vehicleAction.gameObject.SetActive(trick != null);
+            if (trick == null) return;
+            bool pad = ControlDevices.Last == ControlDevice.Controller;
+#if ENABLE_INPUT_SYSTEM
+            var kb = UnityEngine.InputSystem.Keyboard.current;
+            var gamepad = UnityEngine.InputSystem.Gamepad.current;
+            if ((kb != null && kb.hKey.wasPressedThisFrame) || (gamepad != null && gamepad.rightStickButton.wasPressedThisFrame))
+                _playerCar.UseTrick();
+#elif ENABLE_LEGACY_INPUT_MANAGER
+            if (UnityEngine.Input.GetKeyDown(KeyCode.H)) _playerCar.UseTrick();
+#endif
+            int seconds = Mathf.CeilToInt(_playerCar.TrickCooldown);
+            if (seconds == _trickSecond && trick == _trickName && touch == _lastTouch && _trickPad == pad) return;
+            _trickSecond = seconds;
+            _trickName = trick;
+            _lastTouch = touch;
+            _trickPad = pad;
+            _vehicleAction.interactable = seconds == 0;
+            _trickLabel.color = seconds > 0 ? SoftWhiteMid : Color.white;
+            _trickLabel.text = seconds > 0 ? trick + "  " + seconds + "s" : touch ? trick : trick + (pad ? "   R3" : "   H");
+        }
+        bool _trickPad;
 
         void UpdateSpeedAndBoost(float dt)
         {

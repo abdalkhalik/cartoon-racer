@@ -26,7 +26,7 @@ namespace CartoonRacer
             }
         }
 
-        static void AddBox(GameObject go, Vector3 center, Vector3 size)
+        internal static void AddBox(GameObject go, Vector3 center, Vector3 size)
         {
             var box = go.AddComponent<BoxCollider>();
             box.center = center;
@@ -82,7 +82,9 @@ namespace CartoonRacer
 
             // Compound colliders hug the silhouette, so contacts land where the bodywork actually
             // is — a single big box registered hits from visibly empty air.
-            switch (vehicle)
+            if (FleetVisual.Supports(drives))
+                FleetVisual.AddHull(go, drives);
+            else switch (vehicle)
             {
                 case VehicleType.Plane:
                     AddBox(go, new Vector3(0f, 1.05f, 0.1f), new Vector3(1.25f, 1.05f, 4.4f));

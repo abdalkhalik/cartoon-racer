@@ -9,7 +9,7 @@ using UnityEngine;
 namespace CartoonRacerEditor
 {
     /// <summary>
-    /// Headless test of the vehicle list and the five modern vehicles: models and nodes in every look,
+    /// Headless test of the vehicle list and the paid vehicles: models and nodes in every look,
     /// hands and feet, bolt-on parts, size, effect places, brake lamps, choosing and buying, what each
     /// number of their character does while driving, and the engine sounds.
     /// Prints one MACHINESCHECK PASS/FAIL line per check with the measured values, exits 1 on failure.
@@ -26,6 +26,14 @@ namespace CartoonRacerEditor
         /// <summary>The nodes that the game moves or lights, per modern vehicle.</summary>
         static readonly Dictionary<MachineId, string[]> NodesOf = new Dictionary<MachineId, string[]>
         {
+            { MachineId.TukTuk, new[] { "body", "bars", "wheelF", "wheelRR", "wheelRL", "tail" } },
+            { MachineId.MonsterTruck, new[] { "body", "wheelFR", "wheelFL", "wheelRR", "wheelRL", "steer", "tail" } },
+            { MachineId.Kart, new[] { "body", "wheelFR", "wheelRR", "wheelFL", "wheelRL", "steer", "tail" } },
+            { MachineId.IceVan, new[] { "body", "wheelFR", "wheelFL", "wheelRR", "wheelRL", "steer", "tail" } },
+            { MachineId.Snowmobile, new[] { "body", "tread", "skis", "bars", "tail" } },
+            { MachineId.Airboat, new[] { "body", "prop", "steer", "tail" } },
+            { MachineId.Quffa, new[] { "body", "steer", "tail" } },
+            { MachineId.Helicopter, new[] { "body", "rotor", "rotor2", "steer", "tail" } },
             { MachineId.Hypercar, new[] { "body", "steer", "wheelFL", "wheelFR", "wheelRL", "wheelRR", "tail" } },
             { MachineId.Superbike, new[] { "body", "swing", "fork", "wheelF", "wheelR", "tail" } },
             { MachineId.Hydrofoil, new[] { "body", "steer", "prop", "tail" } },
@@ -146,10 +154,10 @@ namespace CartoonRacerEditor
             typeof(RealLook).GetProperty("Active").GetSetMethod(true).Invoke(null, new object[] { look == TestLook.Real });
         }
 
-        static CarVisual Build(VehicleType vehicle, MachineId id, bool hi, out GameObject root)
+        static CarVisual Build(VehicleType vehicle, MachineId id, bool hi, out GameObject root, string riderId = null)
         {
             root = new GameObject("MachinesCheck_" + id);
-            DriverVisualBuilder.NextRiderId = RiderCatalog.Selected;
+            DriverVisualBuilder.NextRiderId = riderId ?? RiderCatalog.Selected;
             DriverVisualBuilder.NextRiderHi = hi;
             DriverVisualBuilder.NextVehicleType = vehicle;
             try { return MachineVisuals.Create(root.transform, Palette.BodyColor(0), vehicle, id); }
@@ -211,7 +219,7 @@ namespace CartoonRacerEditor
                 var family = (VehicleFamily)f;
                 int n = Machines.CountIn(family), modern = 0;
                 for (int i = 0; i < n; i++) if (Machines.At(family, i).IsModern) modern++;
-                Assert(modern == 1 && n >= 2, family + " has " + n + " vehicles, " + modern + " modern");
+                Assert(modern == new[] { 5, 2, 3, 2, 1 }[f] && n == new[] { 9, 3, 4, 3, 2 }[f], family + " has " + n + " vehicles, " + modern + " modern");
                 Assert(Machines.At(family, -1) == Machines.At(family, n - 1) && Machines.At(family, n) == Machines.At(family, 0),
                     family + " does not go round");
                 Assert(!Machines.At(family, 0).IsModern && Machines.Info(Machines.ModernOf(family)).Family == family, family.ToString());
@@ -254,7 +262,7 @@ namespace CartoonRacerEditor
                             Assert(v.Rider != null && v.Rider.HasSeat, where + " has no seated driver");
 
                             string file = v.CraftedMachine.Asset.Name;
-                            string want = "Machine_" + m.Key + (look == TestLook.Real ? "_real" : "")
+                            string want = "Machine_" + m.Key + (look == TestLook.Real && !FleetVisual.Supports(m.Id) ? "_real" : "")
                                         + (hi && look != TestLook.Light ? "_hi" : "_lo");
                             Assert(file == want, where + " uses " + file + " instead of " + want);
 
@@ -337,32 +345,35 @@ namespace CartoonRacerEditor
             {
                 VehicleType vehicle = TypeOf(m.Family);
                 float worstHand = 0f, worstFoot = 0f, restHand = 0f, restFoot = 0f;
-                foreach (TestLook look in new[] { TestLook.Normal, TestLook.Real })
+                foreach (var rider in RiderCatalog.All)
                 {
-                    SetLook(look);
-                    GameObject root;
-                    CarVisual v = Build(vehicle, m.Id, true, out root);
-                    try
+                    foreach (TestLook look in new[] { TestLook.Normal, TestLook.Real })
                     {
-                        float h, f;
-                        LimbErrors(v.Rider, false, out h, out f);
-                        restHand = Mathf.Max(restHand, h);
-                        restFoot = Mathf.Max(restFoot, f);
-                        var states = new[]
+                        SetLook(look);
+                        GameObject root;
+                        CarVisual v = Build(vehicle, m.Id, true, out root, rider.Id);
+                        try
                         {
-                            new RiderState { Vehicle = vehicle, SpeedFactor = 1f, Throttle = 1f },
-                            new RiderState { Vehicle = vehicle, SpeedFactor = 0.8f, Throttle = 1f, Steer = 1f, LeanDeg = 38f },
-                            new RiderState { Vehicle = vehicle, SpeedFactor = 0.8f, Throttle = 1f, Steer = -1f, LeanDeg = -38f }
-                        };
-                        foreach (RiderState s in states)
-                        {
-                            Pose(v, s, s.SpeedFactor * 30f, 0.8f);
-                            LimbErrors(v.Rider, true, out h, out f);
-                            worstHand = Mathf.Max(worstHand, h);
-                            worstFoot = Mathf.Max(worstFoot, f);
+                            float h, f;
+                            LimbErrors(v.Rider, false, out h, out f);
+                            restHand = Mathf.Max(restHand, h);
+                            restFoot = Mathf.Max(restFoot, f);
+                            var states = new[]
+                            {
+                                new RiderState { Vehicle = vehicle, SpeedFactor = 1f, Throttle = 1f },
+                                new RiderState { Vehicle = vehicle, SpeedFactor = 0.8f, Throttle = 1f, Steer = 1f, LeanDeg = 38f },
+                                new RiderState { Vehicle = vehicle, SpeedFactor = 0.8f, Throttle = 1f, Steer = -1f, LeanDeg = -38f }
+                            };
+                            foreach (RiderState s in states)
+                            {
+                                Pose(v, s, s.SpeedFactor * 30f, 0.8f);
+                                LimbErrors(v.Rider, true, out h, out f);
+                                worstHand = Mathf.Max(worstHand, h);
+                                worstFoot = Mathf.Max(worstFoot, f);
+                            }
                         }
+                        finally { Discard(root); }
                     }
-                    finally { Discard(root); }
                 }
                 lines.Add(F("{0} rest {1:0.0}/{2:0.0} driving {3:0.0}/{4:0.0} cm", m.Key,
                     restHand * 100f, restFoot * 100f, worstHand * 100f, worstFoot * 100f));
@@ -593,16 +604,18 @@ namespace CartoonRacerEditor
                     Assert(Machines.ForPlayer(TypeOf(m.Family), 0) == m.Id, m.Key + " does not start in the race");
                 }
 
+                var last = new Dictionary<VehicleFamily, MachineId>();
+                foreach (MachineInfo m in Modern()) last[m.Family] = m.Id;
                 Machines.SetTestKeyPrefix(TestPrefix);   // read everything again, like a new start of the game
                 foreach (MachineInfo m in Modern())
-                    Assert(Machines.Selected(m.Family) == m.Id, m.Key + " was forgotten");
+                    Assert(Machines.Owns(m.Id) && Machines.Selected(m.Family) == last[m.Family], m.Key + " was forgotten");
                 Assert(Machines.Select(MachineId.Pip) && Machines.Selected(VehicleFamily.Car) == MachineId.Pip, "going back to an old car");
-                Assert(Machines.Selected(VehicleFamily.Bike) == MachineId.Superbike, "picking a car changed the bike");
+                Assert(Machines.Selected(VehicleFamily.Bike) == MachineId.Snowmobile, "picking a car changed the bike");
 
                 // A broken save, a vehicle of another family and one that is not owned count as the first one.
                 PlayerPrefs.SetString(TestPrefix + "machine_bike", "nonsense");
                 PlayerPrefs.SetString(TestPrefix + "machine_boat", "hypercar");
-                PlayerPrefs.DeleteKey(TestPrefix + "own_jet");
+                PlayerPrefs.DeleteKey(TestPrefix + "own_heli");
                 Machines.SetTestKeyPrefix(TestPrefix);
                 Assert(Machines.Selected(VehicleFamily.Bike) == MachineId.Scrambler, "nonsense key");
                 Assert(Machines.Selected(VehicleFamily.Boat) == MachineId.ClassicBoats, "vehicle of another family");
@@ -733,8 +746,18 @@ namespace CartoonRacerEditor
                 float launch = vehicle == VehicleType.Car && !Machines.IsRoad(ground) ? .35f : 1f;
                 Step(car, new CarInput { Throttle = launch }, 2f);
                 result.Start = car.transform.position.z - from0;
-                Step(car, new CarInput { Throttle = 1f }, 26f);
-                result.TopSpeed = car.ForwardSpeed;
+                // The speed limiter cuts and restores drive over several physics ticks.
+                // Average the last four seconds so small modifiers survive that oscillation.
+                var full = new CarInput { Throttle = 1f };
+                Step(car, full, 22f);
+                int sampleCount = Mathf.RoundToInt(4f / Dt);
+                double steadySpeed = 0;
+                for (int i = 0; i < sampleCount; ++i)
+                {
+                    Step(car, full, Dt);
+                    steadySpeed += car.ForwardSpeed;
+                }
+                result.TopSpeed = (float)(steadySpeed / sampleCount);
 
                 float speed = Mathf.Min(20f, result.TopSpeed * 0.75f), turned = 0f;
                 int steps = Mathf.RoundToInt(9f / Dt), from = Mathf.RoundToInt(6f / Dt);
@@ -917,6 +940,14 @@ namespace CartoonRacerEditor
             var bad = new List<string>();
             var levels = new Dictionary<MachineId, int[]>
             {
+                { MachineId.TukTuk, new[] { 27 } },
+                { MachineId.MonsterTruck, new[] { 16 } },
+                { MachineId.Kart, new[] { 23 } },
+                { MachineId.IceVan, new[] { 1 } },
+                { MachineId.Snowmobile, new[] { 2, 9 } },
+                { MachineId.Airboat, new[] { 5 } },
+                { MachineId.Quffa, new[] { 6 } },
+                { MachineId.Helicopter, new[] { 3 } },
                 { MachineId.Hypercar, new[] { 0, 16 } },
                 { MachineId.Superbike, new[] { 9, 2 } },
                 { MachineId.Hydrofoil, new[] { 5, 6 } },
@@ -928,12 +959,14 @@ namespace CartoonRacerEditor
                 {
                     SurfaceType ground = Levels.All[level].MakeDef().Surface;
                     DriveResult plain = DriveLevel(level, m.Id, UpgradeEffects.Neutral, 40f);
-                    DriveResult with = DriveLevel(level, m.Id, Machines.WithTraits(UpgradeEffects.Neutral, m.Id, ground), 40f);
+                    var traits = Machines.WithTraits(UpgradeEffects.Neutral, m.Id, ground, Levels.All[level].Name);
+                    DriveResult with = DriveLevel(level, m.Id, traits, 40f);
                     float gain = (with.Distance / Mathf.Max(1f, plain.Distance) - 1f) * 100f;
                     string text = F("{0} level {1} ({2}): {3:0} to {4:0} m in 40 s ({5:+0.0;-0.0} %), rescues {6}/{7}",
                         m.Key, level, ground, plain.Distance, with.Distance, gain, plain.Respawns, with.Respawns);
                     lines.Add(text);
-                    bool faster = Machines.IsRoad(ground) || m.Rough.TopSpeed > 1f;
+                    // A sand specialist gains on sand. The helicopter trades pace for hover.
+                    bool faster = traits.TopSpeed >= 1 || (traits.Power > 1 && m.Handling != null && m.Handling.Favoured(ground));
                     if (faster ? gain < -1.5f || gain > 9f : gain < -12f || gain > 0.5f) bad.Add(text);
                     if (with.Respawns > plain.Respawns + 1) bad.Add(text);
                 }

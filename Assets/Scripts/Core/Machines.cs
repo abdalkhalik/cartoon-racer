@@ -12,12 +12,20 @@ namespace CartoonRacer
         Cruiser = 2,
         Buggy = 3,
         Hypercar = 4,
+        TukTuk = 5,
+        MonsterTruck = 6,
+        Kart = 7,
+        IceVan = 8,
         Scrambler = 10,
         Superbike = 11,
+        Snowmobile = 12,
         ClassicBoats = 20,   // river boat or speedboat, the level decides
         Hydrofoil = 21,
+        Airboat = 22,
+        Quffa = 23,
         StuntPlane = 30,
         SportJet = 31,
+        Helicopter = 32,
         PaintTank = 40,
         RaceTank = 41
     }
@@ -78,6 +86,18 @@ namespace CartoonRacer
             new MachineInfo(MachineId.Hypercar, VehicleFamily.Car, "hypercar", "Zipspark",
                 "Fastest on long straights. Less grip on loose ground.", 1500,
                 Plain, Plain, handling: MachineHandling.Zipspark),
+            new MachineInfo(MachineId.TukTuk, VehicleFamily.Car, "tuktuk", "Tuk-tuk",
+                "Honk to clear a lane ahead.", 1200,
+                Plain, Plain, handling: MachineHandling.TukTuk),
+            new MachineInfo(MachineId.MonsterTruck, VehicleFamily.Car, "monster", "Monster truck",
+                "Crush obstacles and flatten light cars.", 1800,
+                Plain, Plain, handling: MachineHandling.MonsterTruck),
+            new MachineInfo(MachineId.Kart, VehicleFamily.Car, "kart", "Go-kart",
+                "Tight turns and fast drift charges.", 1000,
+                Plain, Plain, handling: MachineHandling.Kart),
+            new MachineInfo(MachineId.IceVan, VehicleFamily.Car, "icevan", "Ice-cream van",
+                "Throw three scoops at racers behind.", 1200,
+                Plain, Plain, handling: MachineHandling.IceVan),
 
             new MachineInfo(MachineId.Scrambler, VehicleFamily.Bike, "scrambler", "Dirt bike",
                 "Goes everywhere, forgives everything.", 0, Plain, Plain),
@@ -85,6 +105,10 @@ namespace CartoonRacer
                 "Very fast on the road, nervous on dirt.", 1200,
                 new UpgradeEffects(1.06f, 1.05f, 1.03f, 1.20f, 1f, 1.10f),
                 new UpgradeEffects(0.96f, 0.97f, 0.90f, 1.20f, 1f, 1.10f)),
+            new MachineInfo(MachineId.Snowmobile, VehicleFamily.Bike, "snow", "Snowmobile",
+                "Grips ice and snow. Slower on asphalt.", 1500,
+                new UpgradeEffects(1f, 1f, 1f, 1f, 1f, 1f),
+                new UpgradeEffects(1f, 1f, 1f, 1f, 1f, 1f)),
 
             new MachineInfo(MachineId.ClassicBoats, VehicleFamily.Boat, "boats", "Classic boats",
                 "River boat and speedboat, the race decides.", 0, Plain, Plain),
@@ -92,6 +116,14 @@ namespace CartoonRacer
                 "Lifts out of the water at speed, slow to start.", 1200,
                 new UpgradeEffects(0.94f, 1.06f, 1f, 1f, 1f, 1.10f),
                 new UpgradeEffects(0.94f, 1.06f, 1f, 1f, 1f, 1.10f)),
+            new MachineInfo(MachineId.Airboat, VehicleFamily.Boat, "airboat", "Swamp airboat",
+                "Skims over water and dry shortcuts.", 1500,
+                new UpgradeEffects(1.03f, 1f, 1f, 1f, 1f, 1f),
+                new UpgradeEffects(1.03f, 1f, 1f, 1f, 1f, 1f)),
+            new MachineInfo(MachineId.Quffa, VehicleFamily.Boat, "quffa", "River coracle",
+                "Spin for stunt points at full speed.", 1000,
+                new UpgradeEffects(1.05f, 1f, 1f, 1f, 1f, 1f),
+                new UpgradeEffects(1.05f, 1f, 1f, 1f, 1f, 1f)),
 
             new MachineInfo(MachineId.StuntPlane, VehicleFamily.Plane, "stuntplane", "Stunt plane",
                 "Turns on a coin, made for loops.", 0, Plain, Plain),
@@ -99,6 +131,10 @@ namespace CartoonRacer
                 "Fastest in the sky, loves wide turns.", 1500,
                 new UpgradeEffects(1f, 1.05f, 1f, 1f, 1f, 1.15f),
                 new UpgradeEffects(1f, 1.05f, 1f, 1f, 1f, 1.15f)),
+            new MachineInfo(MachineId.Helicopter, VehicleFamily.Plane, "heli", "Helicopter",
+                "Hold brake to hover and move sideways.", 1800,
+                new UpgradeEffects(1f, 0.98f, 1f, 1f, 1f, 1f),
+                new UpgradeEffects(1f, 0.98f, 1f, 1f, 1f, 1f)),
 
             new MachineInfo(MachineId.PaintTank, VehicleFamily.Tank, "tank", "Paint tank",
                 "Heavy and calm, nothing pushes it around.", 0, Plain, Plain),
@@ -381,7 +417,13 @@ namespace CartoonRacer
             int first = vehicle == VehicleType.Tank ? FirstShowTankLevel : FirstShowLevel;
             // Preserve the classic screenshot lineup, but exercise the live grid in race audits.
             bool shows = (!Automated || AutoShot.RaceAudit) && rivalCount > 0 && levelIndex >= first && rivalIndex == levelIndex % rivalCount;
-            return shows ? ModernOf(Upgrades.FamilyOf(vehicle)) : DefaultFor(vehicle, paintIndex);
+            if (!shows) return DefaultFor(vehicle, paintIndex);
+            var family = Upgrades.FamilyOf(vehicle);
+            int firstPaid = IndexInFamily(ModernOf(family));
+            int occurrence = 0;
+            for (int i = first; i < levelIndex && i < Levels.All.Length; i++)
+                if (Upgrades.FamilyOf(Levels.All[i].Vehicle) == family) occurrence++;
+            return At(family, firstPaid + occurrence % (CountIn(family) - firstPaid)).Id;
         }
 
         // ---- test switch ----------------------------------------------------------------------

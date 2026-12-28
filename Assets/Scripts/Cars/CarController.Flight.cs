@@ -378,6 +378,16 @@ namespace CartoonRacer
                 _takeoffGraceTimer = FlightTakeoffGraceSec;
             }
 
+            if (Machine == MachineId.Helicopter && ControlsEnabled && !Frozen && Input.Handbrake && !IsInManoeuvre)
+            {
+                Vector3 level = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
+                if (level.sqrMagnitude < .5f) level = Vector3.forward;
+                Vector3 side = Vector3.Cross(Vector3.up, level);
+                Body.linearVelocity = Vector3.MoveTowards(Body.linearVelocity, side * (12 * ImpactSteer(Input.Steer)), 32 * dt);
+                Body.angularVelocity *= Mathf.Exp(-10 * dt);
+                Body.MoveRotation(Quaternion.Slerp(Body.rotation, Quaternion.LookRotation(level), 5 * dt));
+                return;
+            }
             if (_takeoffGraceTimer > 0f) _takeoffGraceTimer = Mathf.Max(0f, _takeoffGraceTimer - dt);
 
             Vector3 pos = transform.position;

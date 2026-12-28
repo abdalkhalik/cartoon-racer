@@ -1109,6 +1109,7 @@ namespace CartoonRacer
                     ? WaterDriftKeelGrip
                     : (isSpeedboat ? SpeedboatKeelGrip : BoatKeelGrip);
                 if (SlipperyTimer > 0f) baseKeel *= WaterSlipperyGripScale;
+                if (SkimmingLand) baseKeel *= .48f;
                 if (_carContactTimer > 0f) baseKeel = Mathf.Min(baseKeel, WaterContactGripCap);
 
                 // Assist adds gentle extra carve bite so kids at 0.7 and AI at 1.0 stay planted.

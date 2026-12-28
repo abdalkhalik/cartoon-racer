@@ -14,7 +14,8 @@ namespace CartoonRacer
         {
             if (!Machines.Fits(machine, vehicle)) machine = Machines.DefaultFor(vehicle, 0);
 
-            CarVisual visual;
+            CarVisual visual = FleetVisual.Create(parent, color, vehicle, machine, name);
+            if (visual == null)
             switch (vehicle)
             {
                 case VehicleType.Plane:

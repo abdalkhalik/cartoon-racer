@@ -1,6 +1,25 @@
-# New vehicles: the binding plan
+# Garage and vehicle families
 
-Five modern vehicles join the old ones. The player picks one per vehicle family in the garage. Everything here is binding for the code; the numbers may be tuned after test races.
+The garage has 21 choices. Each family remembers its own selection. The following eight vehicles use the handoff sculptures in `Tools/CraftedArt/fleet.js`. Run `node Tools/CraftedArt/build-fleet.mjs` to rebuild both detail levels and the upgrade parts. Append a key to rebuild one vehicle.
+
+| Vehicle | Family | ID and key | Coins | Ability |
+| --- | --- | --- | ---: | --- |
+| Tuk-tuk | Car | 5 `tuktuk` | 1,200 | Clear the lane up to 18 m ahead for 1.5 s. Rivals move up to 3 m within the road. Recharge takes 12 s. |
+| Monster truck | Car | 6 `monster` | 1,800 | Drive through cones, rocks and crates. Contact slows cars below 1,000 kg to 60% for 0.8 s. |
+| Go-kart | Car | 7 `kart` | 1,000 | Charge drift boost at 0.95 per second. |
+| Ice-cream van | Car | 8 `icevan` | 1,200 | Throw three scoops behind you every 10 s. A hit obscures vision or impairs AI steering for 2 s. |
+| Snowmobile | Bike | 12 `snow` | 1,500 | Use dirt traction on ice and snow. Resist ice attacks. Asphalt reduces top speed by 8%. |
+| Swamp airboat | Boat | 22 `airboat` | 1,500 | Cross the exposed sandbank on lap two of Candy Bay with a 10% speed penalty and more slide. |
+| River coracle | Boat | 23 `quffa` | 1,000 | Spin while moving on water to earn 400 base stunt points without braking. Recharge takes 5 s. |
+| Helicopter | Plane | 32 `heli` | 1,800 | Hold brake to hover and steer sideways at up to 12 m/s. Release to resume flight. |
+
+Press **H** or click the action button for the horn, scoops or spin. On a gamepad press the right stick. On touch screens tap the named button. Hold **Space** to hover on a keyboard.
+
+Frost Peak runs cars and Croc Creek runs bikes in the current level list. These assignments preserve existing family selections. The airboat uses a tidal fork on Candy Bay, a boat course.
+
+### Original vehicles
+
+The original vehicle specifications below describe the starting lineup.
 
 | Family | Old vehicle (free) | New vehicle | Key | Price |
 |---|---|---|---|---|
@@ -25,7 +44,7 @@ Models: `Tools/CraftedArt/modern.js`, bolt-on parts `modern_up.js` (own shapes, 
 * `static class Machines`: table `All` (id, family, key, name, one line of text, price, traits on road and on rough ground), `Info(id)`, `CountIn(family)`, `At(family, i)`, `Selected(family)`, `Select(id)`, `Owns(id)`, `TryBuy(id)`, `ForPlayer(vehicle, paint)` = the player's vehicle for a level, `ForRival(vehicle, paint, rival, rivals, level)`.
 * Saved as text, never as a number: `cr_machine_<family>` (key) and `cr_own_<key>` = 1. A saved key that is unknown or not owned counts as the first free one. Nothing is saved in AutoShot (also while `SuppressSaves` is set), PromoShot or batch runs; those runs use the old vehicles unless the test switch `-machine <key>[,<key>]` is given (memory only). In the editor all keys carry a prefix, like the upgrades. Static caches are cleared when the domain is not reloaded.
 * Until now the paint chose the car model (0, 4 Roadster; 1 Pip; 2, 5 Cruiser; 3 Buggy). First start after the update: when `cr_machine_car` is missing it is set to the model of the saved paint, checked the same way as the menu checks it (a paint that is not owned counts as 0). So nobody's car changes, and from then on a paint only recolours. An automated run never does this step.
-* Rivals keep the model of their colour. In normal races from the eighth level on (index 7; tanks from their second level) one rival wears the new vehicle of the family, with unchanged physics, so the player sees it before buying. It is a different rival from level to level (`level index % number of rivals`). Battles stay as they are.
+* Rivals keep the model of their colour. In normal races from the eighth level on (index 7; tanks from their second level) one rival wears the new vehicle of the family, with the handling of its own model. The showcase cycles through paid vehicles in that family. It is a different rival from level to level (`level index % number of rivals`). Battles stay as they are.
 
 ## 3. How they drive
 

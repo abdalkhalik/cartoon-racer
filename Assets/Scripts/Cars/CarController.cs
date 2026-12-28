@@ -446,6 +446,15 @@ namespace CartoonRacer
         /// <summary>Advances vehicle physics by one fixed step. Exposed for headless editor audits.</summary>
         public void Step(float dt)
         {
+            var surface = Surface;
+            if (Machine == MachineId.Snowmobile && (Surface.Type == SurfaceType.Ice || Surface.Type == SurfaceType.Snow))
+                Surface = SurfaceProfile.For(SurfaceType.Dirt);
+            DriveStep(dt);
+            Surface = surface;
+        }
+
+        void DriveStep(float dt)
+        {
             if (!_overlayChecked && IsPlayer)
             {
                 _overlayChecked = true;
@@ -466,6 +475,7 @@ namespace CartoonRacer
             Vector3 vel = Body.linearVelocity;
             ForwardSpeed = Vector3.Dot(vel, transform.forward);
             LateralSpeed = Vector3.Dot(vel, transform.right);
+            StepFleet(dt);
 
             if (!OwnsSuspension)
                 ApplySuspension(dt);
@@ -635,6 +645,8 @@ namespace CartoonRacer
                 Visual.ApplyBank(bankSteer, bankVertVel, bankRollDeg, dt);
                 if (Visual.Root)
                 {
+                    if (_riverSpin > 0)
+                        Visual.Root.localRotation *= Quaternion.Euler(0, 360 * Mathf.SmoothStep(0, 1, 1 - _riverSpin / .95f), 0);
                     if (ShakenUntil > Time.time) Visual.Root.localRotation *= Quaternion.Euler(0, 0, 14 * Mathf.Sin(38 * Time.time));
                     if (SquashedUntil > Time.time)
                     {
@@ -2033,6 +2045,8 @@ namespace CartoonRacer
             if (SlowTimer > 0f) m *= SlowMultiplier;
             if (GiantTimer > 0f) m *= 1.15f;
             if (MagnetDraft && MagnetTimer > 0) m *= 1.12f;
+            if (Machine == MachineId.Snowmobile && Surface.Type == SurfaceType.Asphalt) m *= .92f;
+            if (SkimmingLand) m *= .9f;
             return m;
         }
 
@@ -2226,6 +2240,7 @@ namespace CartoonRacer
 
         void ResetVehicleState()
         {
+            ResetFleet();
             if (Vehicle == VehicleType.Bike) ResetBikeState();
             else if (Vehicle.IsWater()) ResetWaterState();
             else if (Vehicle == VehicleType.Plane) ResetFlightState();
@@ -2307,6 +2322,8 @@ namespace CartoonRacer
 
         void OnCollisionEnter(Collision collision)
         {
+            if (Machine == MachineId.MonsterTruck && collision.rigidbody)
+                RollOver(collision.rigidbody.GetComponent<CarController>());
             // Water obstacles use their own buoyant response. If a late spawn
             // missed initial registration, its survey collider must not pin a hull.
             if (Vehicle.IsWater() && collision.collider.TryGetComponent<MovingObstacle>(out var floating)
