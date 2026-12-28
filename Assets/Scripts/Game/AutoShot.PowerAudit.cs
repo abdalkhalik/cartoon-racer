@@ -81,6 +81,7 @@ namespace CartoonRacer
                 }
                 if (HasFlag("-powerTrials"))
                 {
+                    if (HasFlag("-surfaceProof")) yield return DrivePatches(rm);
                     yield return MeasureImpacts();
                     director.GoToMenu();
                     yield break;
@@ -260,7 +261,7 @@ namespace CartoonRacer
             var original = cam.targetTexture;
             cam.targetTexture = target;
             yield return null;
-            yield return new WaitForEndOfFrame();
+            if (!Application.isBatchMode) yield return new WaitForEndOfFrame();
             Canvas.ForceUpdateCanvases();
             cam.Render();
             var previous = RenderTexture.active;
@@ -278,6 +279,75 @@ namespace CartoonRacer
             RenderTexture.ReleaseTemporary(target);
             System.IO.File.WriteAllBytes(System.IO.Path.Combine(_outDir, name), texture.EncodeToPNG());
             Destroy(texture);
+        }
+
+        IEnumerator DrivePatches(RaceManager race)
+        {
+            var player = race.PlayerProgress;
+            var car = player.Car;
+            var road = car.TrackRef;
+            var cam = Camera.main.GetComponent<CameraFollow>();
+            PowerUpUser owner = null;
+            int n = 0;
+            foreach (var rider in race.Racers)
+            {
+                rider.GetComponent<AICarController>().enabled = false;
+                rider.Car.Input = default;
+                if (rider == player) continue;
+                if (!owner) owner = rider.GetComponent<PowerUpUser>();
+                int park = RaceField.Offset(road, 0, 190 + n++ * 12);
+                rider.Car.Teleport(road.Point(park) + Vector3.up, Quaternion.LookRotation(road.Forward(park)));
+                rider.RoadIndex = park;
+            }
+            PhysicsSettings.AssistOverride = .7f;
+            foreach (var kind in new[] { PowerUpType.Oil, PowerUpType.Freeze })
+            {
+                int entry = RaceField.Offset(road, 0, -20);
+                car.Teleport(road.PointOffset(entry, .85f) + Vector3.up * 1.1f, Quaternion.LookRotation(road.Forward(entry)));
+                player.RoadIndex = entry;
+                player.StallAnchor = car.transform.position;
+                player.StalledTime = 0;
+                car.Input = new CarInput { Throttle = 1 };
+                car.Body.linearVelocity = road.Forward(entry) * 27;
+                if (cam) cam.SnapBehindTarget();
+                int tip = RaceField.Offset(road, entry, kind == PowerUpType.Oil ? 67 : 72);
+                owner.Car.Teleport(road.PointOffset(tip, 3) + Vector3.up, Quaternion.LookRotation(road.Forward(tip)));
+                owner.Progress.RoadIndex = tip;
+                var shot = new RaceAttack(owner, kind);
+                var strip = RaceField.Deploy(shot, owner.Progress);
+                int park = RaceField.Offset(road, tip, 125);
+                owner.Car.Teleport(road.Point(park) + Vector3.up, Quaternion.LookRotation(road.Forward(park)));
+                owner.Progress.RoadIndex = park;
+                float start = Time.time, first = -1, speed = 0, min = 999, peak = 0, slipTime = 0, last = 0;
+                bool captured = false;
+                while (Time.time - start < 6)
+                {
+                    yield return null;
+                    if (car.TyreFilm != kind)
+                    {
+                        if (first >= 0) break;
+                        continue;
+                    }
+                    if (first < 0) { first = Time.time; speed = car.SpeedKmh; }
+                    float slip = Mathf.Abs(Mathf.Atan2(car.LateralSpeed, car.ForwardSpeed)) * Mathf.Rad2Deg;
+                    peak = Mathf.Max(peak, slip);
+                    min = Mathf.Min(min, car.SpeedKmh);
+                    if (slip > 8) slipTime += Time.deltaTime;
+                    last = Time.time;
+                    if (!captured && last - first > .48f)
+                    {
+                        captured = true;
+                        yield return CaptureProof($"patch-{kind}.png");
+                    }
+                }
+                Debug.Log($"PATCH {kind} tier={GraphicsQuality.Applied} start={speed:F1} min={min:F1} peak={peak:F1} slide={slipTime:F2} coated={last-first:F2} ownerSafe={owner.Car.TyreFilm == PowerUpType.None}");
+                if (first < 0 || min >= speed || peak < 10 || !captured || owner.Car.TyreFilm != PowerUpType.None)
+                    Debug.LogError($"PATCH FAIL {kind}");
+                if (strip) Destroy(strip.gameObject);
+                car.Input = default;
+                yield return new WaitForSeconds(1.5f);
+            }
+            PhysicsSettings.AssistOverride = null;
         }
 
         IEnumerator CheckDefences(RaceManager race, int level)
@@ -394,11 +464,11 @@ namespace CartoonRacer
             yield return new WaitForSeconds(.92f);
             Check(!player.Car.Body.isKinematic && player.Incoming == PowerUpType.None && !tornado.Marked(player), "Near miss never lifts");
             player.Car.ShieldTimer = 3;
-            Check(!player.TouchTornado(tornado, Vector3.right) && !player.Car.ShieldActive && !player.Car.Body.isKinematic, "Shield blocks tornado");
-            Check(!player.TouchTornado(tornado, Vector3.right), "Same tornado cannot hit after shield");
+            Check(!player.TouchSurface(tornado, Vector3.right) && !player.Car.ShieldActive && !player.Car.Body.isKinematic, "Shield blocks tornado");
+            Check(!player.TouchSurface(tornado, Vector3.right), "Same tornado cannot hit after shield");
             var direct = new RaceAttack(rival, PowerUpType.Tornado);
-            Check(!rival.TouchTornado(direct, Vector3.right), "Tornado owner safe");
-            Check(player.TouchTornado(direct, Vector3.right) && player.Car.Body.isKinematic && player.Protected, "Tornado lifts on contact");
+            Check(!rival.TouchSurface(direct, Vector3.right), "Tornado owner safe");
+            Check(player.TouchSurface(direct, Vector3.right) && player.Car.Body.isKinematic && player.Protected, "Tornado lifts on contact");
             yield return new WaitForSeconds(1.5f);
             Check(!player.Car.Body.isKinematic && player.Car.Body.detectCollisions, "Tornado releases car");
             Debug.Log($"PROOF COMPLETE failures={failures}");
@@ -414,7 +484,7 @@ namespace CartoonRacer
             var root = new GameObject("ImpactTrials");
             var ground = root.AddComponent<BoxCollider>();
             ground.center = new Vector3(0, 299.5f, 0);
-            ground.size = new Vector3(600, 1, 900);
+            ground.size = new Vector3(1600, 1, 900);
             var road = root.AddComponent<WaypointTrack>();
             for (int z = -300; z < 300; z++) road.Points.Add(new Vector3(0, 300, z));
             road.Rebuild();
@@ -432,7 +502,8 @@ namespace CartoonRacer
             var labels = new[] { "OilMirror", "OilCounter", "IcePatch", "BananaSlow" };
             for (int i = 0; i < cars.Length; i++)
             {
-                var pose = new Pose(new Vector3((i - 8) * 30, 301.1f, -135), Quaternion.identity);
+                // Leave room for opposite skids to recover without hitting the next test car.
+                var pose = new Pose(new Vector3((i - 8) * 85, 301.1f, -135), Quaternion.identity);
                 var go = CarFactory.Spawn(0, "Trial", true, AIPersonality.Beginner, pose, root.transform, VehicleType.Car);
                 go.GetComponent<AICarController>().enabled = false;
                 var car = cars[i] = go.GetComponent<CarController>();

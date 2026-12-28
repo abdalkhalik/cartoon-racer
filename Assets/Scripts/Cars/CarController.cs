@@ -1560,7 +1560,7 @@ namespace CartoonRacer
                 float axleBias = isFront ? (2f - TyreRearGripBias) : TyreRearGripBias;
 
                 float muBase = _wheelGrip[i] * TyreGripScale * loadSens * axleBias;
-                muBase *= ImpactGrip;
+                muBase *= WheelImpactGrip(i);
                 if (!isFront && handbrake) muBase *= TyreHandbrakeGrip;
                 else if (!isFront && _flickTimer > 0f && steer * _flickDir > 0.2f) muBase *= 0.86f;
 
@@ -1605,7 +1605,7 @@ namespace CartoonRacer
 
                 if (fMaxLat > 1e-3f && fMaxLong > 1e-3f)
                 {
-                    float effWheelGrip = _wheelGrip[i] * ImpactGrip;
+                    float effWheelGrip = _wheelGrip[i] * WheelImpactGrip(i);
                     float tcBlend = Mathf.Clamp01((TyreLowGripTcThreshold - effWheelGrip) / 0.20f);
                     bool lowGripDrive = tcBlend > 0f && totalDriveForce > 0f && fxDemand > 0f && !handbrake;
                     float effMaxLong = lowGripDrive
@@ -2137,7 +2137,7 @@ namespace CartoonRacer
             _hitLocal = Vector3.zero;
             FrontCompression = 0f;
             RearCompression = 0f;
-            _slideTime = IcyUntil = 0;
+            _filmTime = _slideTime = IcyUntil = 0;
             ResetVehicleState();
             if (OnRespawned != null) OnRespawned();
         }
@@ -2213,7 +2213,7 @@ namespace CartoonRacer
             _hitLocal = Vector3.zero;
             FrontCompression = 0f;
             RearCompression = 0f;
-            _slideTime = IcyUntil = 0;
+            _filmTime = _slideTime = IcyUntil = 0;
             ResetVehicleState();
         }
 

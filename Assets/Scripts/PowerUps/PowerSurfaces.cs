@@ -44,9 +44,9 @@ namespace CartoonRacer
         {
             float n = Grain(x*5+7, y*13);
             float flow = 43*n + 9*x + 11*y;
-            var oil = new Color(.045f,.055f,.079f);
+            var oil = new Color(.017f,.016f,.027f);
             float film = Mathf.SmoothStep(0,1,Mathf.Clamp01((n-.34f)*3.4f));
-            var sheen = Color.Lerp(new Color(.10f,.32f,.39f),new Color(.38f,.19f,.38f),.5f+.5f*Mathf.Sin(flow));
+            var sheen = Color.Lerp(new Color(.06f,.22f,.24f),new Color(.47f,.14f,.30f),.5f+.5f*Mathf.Sin(flow));
             var c = Color.Lerp(oil,sheen,film*film);
             c.a = Edge(x,y,n)*.94f;
             return c;
@@ -68,8 +68,8 @@ namespace CartoonRacer
                     else if (d<d2) d2=d;
                 }
             float seam=Mathf.Clamp01(1-(d2-d1)*14);
-            var ice=Color.Lerp(new Color(.15f,.37f,.53f),new Color(.89f,.98f,1f),n*.88f+seam*.72f);
-            ice.a=Edge(x,y,n)*(.53f+n*.26f+seam*.16f);
+            var ice=Color.Lerp(new Color(.025f,.44f,.71f),new Color(.8f,.99f,1f),n*.88f+seam*.72f);
+            ice.a=Edge(x,y,n)*(.72f+n*.19f+seam*.09f);
             return ice;
         }
 

@@ -122,6 +122,59 @@ namespace CartoonRacer
             return true;
         }
 
+        // A pair of short-lived tracks, reused for later hits. Trail geometry
+        // follows each rear tyre's ground contact instead of the car centre.
+        TrailRenderer[] _filmTracks;
+        PowerUpType _trackFilm;
+
+        void LateUpdate()
+        {
+            var film = _car ? _car.TyreFilm : PowerUpType.None;
+            if (film == PowerUpType.None && _trackFilm == PowerUpType.None) return;
+            if (!_car || _car.Vehicle != VehicleType.Car) return;
+            if (_filmTracks == null)
+            {
+                _filmTracks = new TrailRenderer[2];
+                for (int i = 0; i < 2; i++)
+                {
+                    var track = Build.Empty("Tyre residue", transform).AddComponent<TrailRenderer>();
+                    _filmTracks[i] = track;
+                    track.emitting = false;
+                    track.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    track.receiveShadows = false;
+                    track.minVertexDistance = .16f;
+                    track.alignment = LineAlignment.TransformZ;
+                    track.textureMode = LineTextureMode.Tile;
+                }
+            }
+            bool ice = film == PowerUpType.Freeze;
+            for (int i = 0; i < 2; i++)
+            {
+                var track = _filmTracks[i];
+                int wheel = i + 2;
+                if (film == PowerUpType.None || !_car.WheelGrounded[wheel] || _car.SpeedKmh < 5)
+                {
+                    track.emitting = false;
+                    continue;
+                }
+                var normal = _car.WheelNormal[wheel];
+                var point = _car.WheelPoint[wheel] + normal * .14f;
+                if (!track.emitting || _trackFilm != film || (track.transform.position - point).sqrMagnitude > 36)
+                {
+                    track.Clear();
+                    track.time = ice ? .5f : .85f;
+                    track.startWidth = ice ? .24f : .39f;
+                    track.endWidth = ice ? .065f : .22f;
+                    track.sharedMaterial = MatFactory.SkidMark(Texture2D.whiteTexture);
+                    track.startColor = ice ? new Color(.58f,.94f,1,.93f) : new Color(.045f,.025f,.08f,.95f);
+                    track.endColor = ice ? new Color(.34f,.83f,1,0) : new Color(.18f,.08f,.21f,0);
+                }
+                track.transform.SetPositionAndRotation(point, Quaternion.LookRotation(normal, transform.forward));
+                track.emitting = true;
+            }
+            _trackFilm = film;
+        }
+
         void FixedUpdate()
         {
             if (!OnRoad || _progress.Finished) return;
@@ -172,14 +225,13 @@ namespace CartoonRacer
             _twisterNearUntil = Time.time + .15f;
         }
 
-        internal bool TouchTornado(RaceAttack shot, Vector3 delta)
+        internal bool TouchSurface(RaceAttack shot, Vector3 delta)
         {
             if (shot.Owner == this || shot.Cancelled || !shot.Owner || !OnRoad || _progress.Finished ||
                 _car.Body.isKinematic || Busy || _car.IsGhost || _car.IsInManoeuvre || !shot.Mark(this)) return false;
-            _twisterNearUntil = 0;
+            if (shot.Type == PowerUpType.Tornado) _twisterNearUntil = 0;
             if (_car.ConsumeShield()) { shot.Miss("shield"); return false; }
-            // Resolve in the physics step that detected overlap. The moving field
-            // can travel 32 metres during the normal targeted warning delay.
+            // Resolve contact now. A delayed hit can land long after leaving the patch.
             LandHit(shot, 1, delta, 0);
             return true;
         }
@@ -266,7 +318,7 @@ namespace CartoonRacer
                     break;
                 case PowerUpType.Oil:
                     _car.ApplySlow(4.15f, .53f);
-                    _car.BreakTraction(incoming, 2.95f, 3.5f, .23f, .91f);
+                    _car.OilOnImpact(incoming);
                     break;
                 case PowerUpType.Giant:
                     _car.ApplySlow(3.5f, 0.5f);

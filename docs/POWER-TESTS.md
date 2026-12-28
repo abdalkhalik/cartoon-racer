@@ -19,7 +19,7 @@ Course indices are zero-based. Use `0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,
 - Require `AUDIT complete` and one `AUDIT result` per course. Every racer must finish before the 420 second limit. The harness suppresses the normal straggler timeout.
 - Count each `AUDIT shot` once per log and ID. A shot succeeds with at least one matching `AUDIT hit` on another racer. Exclude Teleport because a follow-through is beneficial. Do not treat `AUDIT use` as an additional shot.
 - The first `AUDIT blocked` reason can coexist with a successful hit on another racer. Only summarize reasons for shots with no hits. A shot can also expire as a race ends.
-- Compare the owner and victim grid slots on every hit. Any self-hit fails. Check for targeted warnings shorter than 0.8 seconds and attack success below 55%. Tornado proximity warnings are predictions. A tornado applies only on physical overlap and records `contact=immediate`. Each such hit needs a matching `CONTACT tornado` line with distance inside the radius and `lifting=True`. Report sample sizes.
+- Compare the owner and victim grid slots on every hit. Any self-hit fails. Check for targeted warnings shorter than 0.8 seconds and attack success below 55%. Oil takes effect immediately at contact. Check `CONTACT oil grip=True` for a matching hit. Tornado proximity warnings are predictions. A tornado applies only on physical overlap and records `contact=immediate`. Each tornado hit needs a matching `CONTACT tornado` line with distance inside the radius and `lifting=True`. Report sample sizes.
 - Review any race with more than two resets or more than five continuous seconds below 7.2 km/h. Resets include monster catches, stalls and out-of-bounds recovery. The sample preceding each reset includes speed, heading and lateral offset.
 
 ## Reproduce the 62-race handling check
@@ -55,6 +55,12 @@ foreach ($mode in @('-pcFps', '-pcAudit')) {
 Repeat for the remaining indices with new output paths. The `-pcFps` pass measures six real seconds near the start of each race after at least three seconds of warm-up. It checks that the main camera renders once per measured frame to a 1920 × 1080 target with the HUD and writes a 640 × 360 preview before measurement. Inspect `FPS` lines for the preset, resolution, render scale, mean FPS and frame times in milliseconds. The target is 60 FPS. Offscreen rendering omits Windows presentation and does not measure the entire race. Background scheduling and other applications affect the results.
 
 The `-pcAudit` pass runs each race to completion using a fixed simulation clock. Check the finish, reset, contact and handling logs described above. Do not use the duration of that process to estimate FPS.
+
+## Oil and ice
+
+Use the Windows PC commands above with `-autoshotLevels 0`, `-pcAudit -powerTrials -playerTrials -surfaceProof` and the graphics tier of interest. Use `2` for Ultra, `medium` for Medium and `0` for Low. Wait for the previous process to exit before starting each test. Reuse those presets with `-pcFps` to compare rendering at the same screen size. The PC pipeline normally uses render scale 1.0 for Ultra and Medium, 0.8 for Low.
+
+The surface check places the same car on Sunny Meadow and drives through a deployed oil slick followed by a deployed ice patch. The two `PATCH` lines report first affected speed, minimum speed in km/h, peak absolute slip angle in degrees, seconds above eight degrees of slip, total seconds of reduced grip and owner immunity. Check the saved PNGs and watch for `PATCH FAIL`. The flat-road trials follow these checks. They also cover the targeted freeze hit, which differs from crossing leftover ice.
 
 ## Controlled checks
 

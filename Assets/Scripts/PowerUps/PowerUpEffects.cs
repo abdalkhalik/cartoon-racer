@@ -760,7 +760,7 @@ namespace CartoonRacer
             else
             {
                 car.ApplySlow(2.0f, 0.55f);
-                car.BreakTraction(car.transform.position - transform.position, 2.95f, 2.5f, .23f, .91f);
+                car.OilOnImpact(car.transform.position - transform.position);
                 AudioManager.Play(SfxId.Drop, transform.position, 0.6f);
             }
         }

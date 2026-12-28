@@ -2445,8 +2445,11 @@ namespace CartoonRacer
                     type = hit;
                     fraction = 1 - elapsed / 1.3f;
                 }
-                else if (_playerCar.IcyUntil > Time.time)
-                    type = PowerUpType.Freeze;
+                else if (_playerCar.TyreFilm != PowerUpType.None)
+                {
+                    type = _playerCar.TyreFilm;
+                    fraction = _playerCar.FilmRemaining;
+                }
                 else if (_playerCar.SlowTimer > 0 && hit != PowerUpType.None && elapsed < 4.2f)
                 {
                     type = hit;
@@ -2461,13 +2464,17 @@ namespace CartoonRacer
             _shownEffect = type;
             _shownWarning = warning;
             _effectSymbol.sprite = PowerUpIcons.Get(type);
+            Color tint = !warning && type == PowerUpType.Freeze ? new Color(.48f,.93f,1f) :
+                !warning && type == PowerUpType.Oil ? new Color(1,.68f,.23f) : ControlArt.Amber;
+            _effectBar.GetComponent<Image>().color = tint;
+            _effectSymbol.color = tint;
             _effectText.color = warning ? new Color(1, .74f, .32f) : Color.white;
             if (warning)
                 _effectText.text = PowerDisplayTitle(type) + (type == PowerUpType.Tornado ? "  /  Dodge!" : "  /  Incoming!");
             else switch (type)
             {
-                case PowerUpType.Oil: _effectText.text = "Oil slick  /  Sliding"; break;
-                case PowerUpType.Freeze: _effectText.text = "Ice  /  Low grip"; break;
+                case PowerUpType.Oil: _effectText.text = "Oil  /  Rear skid"; break;
+                case PowerUpType.Freeze: _effectText.text = "Ice  /  Gliding"; break;
                 case PowerUpType.Tornado: _effectText.text = "Tornado  /  Airborne"; break;
                 case PowerUpType.Banana: _effectText.text = "Banana  /  Skidding"; break;
                 default: _effectText.text = PowerDisplayTitle(type) + "  /  Slowed"; break;

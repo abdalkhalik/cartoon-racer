@@ -144,7 +144,7 @@ namespace CartoonRacer
             }
         }
 
-        internal static void Deploy(RaceAttack shot, RacerProgress source)
+        internal static RaceField Deploy(RaceAttack shot, RacerProgress source)
         {
             var kind = shot.Type;
             var f = Create(shot, kind == PowerUpType.Oil ? 14 : kind == PowerUpType.Freeze ? 8 :
@@ -177,6 +177,7 @@ namespace CartoonRacer
                     break;
                 default: f.Strip(source); break;
             }
+            return f;
         }
 
         void FoamPass(CarController car, bool allow)
@@ -268,6 +269,23 @@ namespace CartoonRacer
                 return ai && ai.DriftSkill >= 0.55f ? 12 : 0.15f;
             }
             return 0;
+        }
+
+        internal void TouchStrip(RacerProgress r, PowerUpUser user)
+        {
+            var car = r.Car;
+            if (r == Owner.Progress || _spent || !Inside(r) || car.IsGhost || car.IsInManoeuvre ||
+                car.ShieldActive || car.Body.isKinematic) return;
+            if (Type == PowerUpType.Oil && _shot.Marked(user))
+            {
+                car.HoldFilm(Type);
+                return;
+            }
+            if (user.Busy) return;
+            Vector3 offset = r.transform.position - _road.PointOffset(r.RoadIndex, (_left + _right) * .5f);
+            if (Type == PowerUpType.Freeze) car.TouchIce(offset);
+            else if (user.TouchSurface(_shot, offset) && AutoShot.RaceAudit)
+                Debug.Log($"CONTACT oil grip={car.TyreFilm == PowerUpType.Oil}");
         }
 
         bool Inside(RacerProgress r)
@@ -365,11 +383,7 @@ namespace CartoonRacer
                 float dist = delta.magnitude;
                 if (Type == PowerUpType.Oil || Type == PowerUpType.Freeze)
                 {
-                    if (!Inside(r) || r.Car.IsGhost || r.Car.IsInManoeuvre || r.Car.ShieldActive) continue;
-                    if (user.Busy || r.Car.Body.isKinematic) continue;
-                    Vector3 offset = r.transform.position - _road.PointOffset(r.RoadIndex, (_left + _right) * .5f);
-                    if (Type == PowerUpType.Freeze) r.Car.TouchIce(offset);
-                    else if (!_shot.Marked(user)) user.Warn(_shot, incoming: offset);
+                    TouchStrip(r, user);
                     continue;
                 }
                 if (Type == PowerUpType.FoamWall)
@@ -400,7 +414,7 @@ namespace CartoonRacer
                         Vector3 offsetXZ = Vector3.ProjectOnPlane(delta, Vector3.up);
                         if (offsetXZ.sqrMagnitude <= radius * radius)
                         {
-                            if (user.TouchTornado(_shot, delta) && AutoShot.RaceAudit)
+                            if (user.TouchSurface(_shot, delta) && AutoShot.RaceAudit)
                                 Debug.Log($"CONTACT tornado distance={offsetXZ.magnitude:F3} radius={radius:F3} lifting={r.Car.Body.isKinematic}");
                         }
                         else if (r.Car.IsPlayer)
