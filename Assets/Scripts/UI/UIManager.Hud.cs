@@ -184,6 +184,10 @@ namespace CartoonRacer
         const float PowerLandPopDuration = 0.22f;
         const float PromoteSlideDuration = 0.22f;
         const float PrimaryPowerSize = 98f;    // radius 49
+        // Reserve space below both buttons for the key pill, its shadow and the 8% pickup bounce.
+        const float KeyHintGap = 6f, KeyHintHeight = 26f;
+        const float DesktopRowY = PrimaryPowerSize * .5f + KeyHintGap + KeyHintHeight + 29f;
+        const float DesktopItemX = -108f, DesktopActionX = -224f;
         const float SecondaryPowerSize = 54f;  // radius 27
         const float SecondaryOffsetX = -50f;
         const float SecondaryOffsetY = 44f;
@@ -568,7 +572,7 @@ namespace CartoonRacer
                 Vector2.zero, Vector2.zero);
             _powerSlot.pivot = new Vector2(0.5f, 0.5f);
             _powerSlot.sizeDelta = new Vector2(PrimaryPowerSize, PrimaryPowerSize);
-            _powerSlot.anchoredPosition = new Vector2(-84f, 84f);
+            _powerSlot.anchoredPosition = new Vector2(DesktopItemX, DesktopRowY);
 
             ControlArt.Image("Base", _powerSlot, "btn_small", Color.white);
 
@@ -665,8 +669,8 @@ namespace CartoonRacer
             var pill = UIFactory.Rect(name, parent, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
                 Vector2.zero, Vector2.zero);
             pill.pivot = new Vector2(0.5f, 1f);
-            pill.anchoredPosition = new Vector2(0f, -6f);
-            pill.sizeDelta = new Vector2(74f, 26f);
+            pill.anchoredPosition = new Vector2(0f, -KeyHintGap);
+            pill.sizeDelta = new Vector2(74f, KeyHintHeight);
             Glass.Plate(pill, true);
 
             label = Glass.Label("Text", pill, defaultKey, 16, Color.white, TextAnchor.MiddleCenter, true);
@@ -697,11 +701,11 @@ namespace CartoonRacer
 
         void BuildDesktopActionSign(Transform parent)
         {
-            // Shown only when screen buttons are hidden: Boost sign (or Tank Fire with reload ring) at (-196, 76).
+            // Shown only when screen buttons are hidden. Tanks use Fire with a reload ring.
             _desktopActionSign = UIFactory.Rect("DesktopActionSign", parent, new Vector2(1f, 0f), new Vector2(1f, 0f),
                 Vector2.zero, Vector2.zero);
             _desktopActionSign.pivot = new Vector2(0.5f, 0.5f);
-            _desktopActionSign.anchoredPosition = new Vector2(-196f, 76f);
+            _desktopActionSign.anchoredPosition = new Vector2(DesktopActionX, DesktopRowY);
             _desktopActionSign.sizeDelta = new Vector2(PrimaryPowerSize, PrimaryPowerSize);
 
             ControlArt.Image("Base", _desktopActionSign, "btn_small", Color.white);
@@ -903,7 +907,7 @@ namespace CartoonRacer
 
         /// <summary>
         /// Places HUD elements for touch (item slot placed by TouchControls, no key signs, no inner
-        /// speed arc) vs keyboard/controller (item slot at -84,84, boost/fire sign at -196,76, inner
+        /// speed arc) vs keyboard/controller (item and boost/fire signs on a shared baseline, inner
         /// boost/reload arc inside the speed gauge).
         /// </summary>
         void ApplyHudLayout(bool touchLayout)
@@ -934,17 +938,17 @@ namespace CartoonRacer
             }
             else
             {
-                // Keyboard / controller: item slot at (-84, 84), boost/fire sign at (-196, 76).
+                // Keep the queued item aligned with the primary slot after switching devices.
                 if (_powerSlot != null)
                 {
                     UIFactory.SetAnchor(_powerSlot, new Vector2(1f, 0f), new Vector2(0.5f, 0.5f),
-                        new Vector2(-84f, 84f), new Vector2(PrimaryPowerSize, PrimaryPowerSize));
+                        new Vector2(DesktopItemX, DesktopRowY), new Vector2(PrimaryPowerSize, PrimaryPowerSize));
                     _powerSlot.localScale = Vector3.one;
                 }
                 if (_nextPowerSlot != null)
                 {
                     UIFactory.SetAnchor(_nextPowerSlot, new Vector2(1f, 0f), new Vector2(0.5f, 0.5f),
-                        new Vector2(-84f + SecondaryOffsetX, 84f + SecondaryOffsetY),
+                        new Vector2(DesktopItemX + SecondaryOffsetX, DesktopRowY + SecondaryOffsetY),
                         new Vector2(SecondaryPowerSize, SecondaryPowerSize));
                     _nextPowerSlot.localScale = Vector3.one;
                 }

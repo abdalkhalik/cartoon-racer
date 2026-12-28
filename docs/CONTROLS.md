@@ -235,7 +235,7 @@ Glass plates with white text and a soft text shadow (`Glass.Label`), same art sh
 * Map: no plate. White line with a dark edge, player's dot bigger with a white rim. Twice the picture points of today.
 * Speed: middle bottom, arc radius 74 from 22 degrees over the left horizon to 22 degrees over the right one, middle 16 units over the bottom edge, number 47 inside. Amber while boosting. When the screen buttons are not shown, a second thin arc inside shows the boost meter.
 * Item slot: glass, violet edge; empty = `i_box` dimmed; with an item = its picture and a tint in its colour. The name shows for 2 s in a small pill beside it. Next item = small disc. Rounds badge stays.
-* Without screen buttons (keyboard, controller): item slot at (-84, 84) and a boost button (tank: Fire with the reload ring) at (-196, 76) as signs only, with the key under them (`Shift`, `E`, `Space`); with a controller four small dots, the right one lit.
+* With keyboard or controller, the item slot at (-108, 110) and the boost or tank fire indicator at (-224, 110) share a baseline. The key labels (`Shift`, `E`, `Space`) or controller dots sit below the buttons with 29 layout units of bottom clearance at rest.
 * Tank: four amber corners frame `TankGun.Target`.
 * Stunt messages, hints, duel card, banners, countdown, wrong way: same glass, amber accents. The pause card too, with a new button `Controls` that opens the page.
 * Battle: the same plates show health, fighters left and the clock.
