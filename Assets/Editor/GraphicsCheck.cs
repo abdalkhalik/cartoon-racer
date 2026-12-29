@@ -132,7 +132,7 @@ namespace CartoonRacerEditor
                 { "Intel(R) HD Graphics 4000", GraphicsLevel.Low },
                 { "Intel(R) HD Graphics", GraphicsLevel.Low },
                 { "Intel(R) Iris(R) Plus Graphics", GraphicsLevel.Medium },
-                { "Intel(R) Iris(R) Xe Graphics", GraphicsLevel.High },
+                { "Intel(R) Iris(R) Xe Graphics", GraphicsLevel.Medium },
                 { "Intel(R) Arc(TM) A750 Graphics", GraphicsLevel.Ultra },
                 { "Intel(R) Arc(TM) B580 Graphics", GraphicsLevel.Ultra },
                 { "Intel(R) Arc(TM) A380 Graphics", GraphicsLevel.High },

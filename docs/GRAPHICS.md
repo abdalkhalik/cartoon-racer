@@ -52,6 +52,24 @@ Auto picks Ultra. Sunny Meadow, Candy Bay, Neon Moto GP and Neon Downtown all ru
 
 `Tools > Cartoon Racer > Run Graphics Check` plays model phones to all of this without a phone.
 
+## Computers
+
+Windows starts in Auto too. `DesktopTier.LevelFor` reads the graphics card, its memory, the processor and the driver:
+
+| Computer | Level |
+|---|---|
+| graphics card such as GTX 1060, RX 570 or any RTX, five or more processor threads, 3 GB of video memory | Ultra, drawn at full screen size |
+| the same card with a small processor or little memory, small cards such as GTX 1050, the newest graphics inside a processor (Radeon 780M, Arc), a card nobody knows | High |
+| other graphics inside the processor (Iris Xe, UHD), small laptop cards | Medium |
+| graphics inside processors before 2015, two threads, under 3.4 GB of memory, shader model below 4.5 | Low |
+
+The window always opens in full screen at the size of the desktop. Below Ultra only the picture inside is smaller: Low 1.35
+million pixels, Medium 2.1 (1920 x 1080), High 3.7. `FrameTimeWatch` corrects the level in races as on phones. The player's own
+choice is kept. The start log names the level and the reason in the line `[WindowsDisplay]`.
+
+Low, Medium and High use `PC_Renderer_Light`, which has no ambient occlusion pass; only Ultra uses `PC_Renderer`. Test with
+`-pcFps -autoshotTier 0|medium|1|2`, alone on the computer.
+
 ## Rules for the short shaders (`Shaders/*Mid.hlsl`)
 
 - Phones calculate `half` with 16 bits: the largest number is 65504, small squares become 0. World places, time and photo
@@ -74,3 +92,21 @@ Auto picks Ultra. Sunny Meadow, Candy Bay, Neon Moto GP and Neon Downtown all ru
 Colliders stay as they are: all 28 levels have exactly the same ones with and without it, and the pictures are the same.
 Scenery that moves, has a script or detail steps must not be added to it. `IdleParticles` leaves particle systems without
 particles out. At Low and Medium the player's machine uses the lighter model of the rivals.
+
+Since 1.5 the game has more on the track, so at Low and Medium it also does this:
+
+* Item boxes are one mesh (about 380 triangles instead of 2,600 in four pieces). Coins are one mesh at Low (112 triangles).
+  Both are made with `PaintedMesh`, which puts coloured boxes and faces into one mesh with one material. Boxes and coins turn
+  only while a camera sees them.
+* Bridges, conveyors and factory towers join the scenery squares. The falling bridge stays out of them: each part that
+  moves is one mesh of its own.
+* Squares far from the road are 144 m wide instead of 96 m.
+* Two layers have a shorter view: `SmallThings` (boxes and coins, 120 m at Low, 170 m at Medium) and `SmallScenery` (pieces
+  under 1.7 m without a shadow, 210 m and 280 m). High and Ultra draw them at every distance.
+
+## Nothing is made during a race
+
+`PowerWarmup` runs while the track loads. It makes the pictures, meshes, materials and particle pools of the powers this
+race can bring, and shows the special ones for three frames, far smaller than a point of the screen, so the graphics
+driver has them ready as well. A new power with its own picture or shader belongs in there. The streaks of a hit come from a pool in
+`ImpactFX`. `-slowFrames <seconds>` together with `-powerAudit -pcFps` names every frame over 24 ms with the powers used just before.

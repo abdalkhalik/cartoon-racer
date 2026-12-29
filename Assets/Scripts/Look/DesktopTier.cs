@@ -55,13 +55,15 @@ namespace CartoonRacer
             return level.Value;
         }
 
+        const float SmallestScale = .4f; // Low on a 4K screen
+
         /// <summary>The picture size to start with on a computer screen of so many pixels.</summary>
         public static float RenderScale(GraphicsLevel level, float screenPixels, float normal)
         {
             if (level == GraphicsLevel.Ultra || screenPixels < 1f) return normal;
             float pixels = level == GraphicsLevel.Low ? LowPixels : level == GraphicsLevel.Medium ? MediumPixels : HighPixels;
             float scale = Mathf.Min(normal, Mathf.Sqrt(pixels / screenPixels));
-            return Mathf.Round(Mathf.Clamp(scale, GraphicsQuality.MinRenderScale, 1f) * 100f) * 0.01f;
+            return Mathf.Round(Mathf.Clamp(scale, SmallestScale, 1f) * 100f) * 0.01f;
         }
 
         // "NVIDIA GeForce RTX 3070 Laptop GPU", "Intel(R) UHD Graphics 620", "AMD Radeon(TM) Graphics",
@@ -91,7 +93,6 @@ namespace CartoonRacer
                 model = Mathf.Max(After(s, " a"), After(s, " b"));
                 return model >= 500 ? GraphicsLevel.Ultra : GraphicsLevel.High;
             }
-            if (Has(s, "iris xe")) return GraphicsLevel.High;
             if (Has(s, "iris") || Has(s, "uhd")) return GraphicsLevel.Medium;
             model = After(s, "hd graphics ");
             // HD 500 and 505 are in the smallest processors, HD 2000 to 4600 in those of 2011 to 2014.

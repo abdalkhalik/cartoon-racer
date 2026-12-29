@@ -23,7 +23,7 @@ namespace CartoonRacer
         const int FileMagic = 0x54534847; // 'GHST' little-endian
         // 2: holds the route it was driven on. Laps of version 1 belong to the courses of 1.4 and older.
         const ushort FileVersion = 2;
-        const int RoutePoints = 24;
+        const int RoutePoints = 96;
         const float RouteTolerance = 1.5f; // m: rounding on another processor is far smaller, a new bend far bigger
         const int HeaderBytes = 48 + RoutePoints * 12;
         const int SampleBytes = 18;
@@ -475,9 +475,11 @@ namespace CartoonRacer
 
             if (completeLap && (!_hasBestSavedLap || _recordElapsed < _bestSavedLapTime))
             {
-                _bestSavedLapTime = _recordElapsed;
-                _hasBestSavedLap = true;
-                TrySaveGhost(_levelIndex, _vehicle, _track, _recordBuf, _recordCount, _recordElapsed);
+                if (TrySaveGhost(_levelIndex, _vehicle, _track, _recordBuf, _recordCount, _recordElapsed))
+                {
+                    _bestSavedLapTime = _recordElapsed;
+                    _hasBestSavedLap = true;
+                }
             }
 
             _trackedLap = _progress.Lap;
