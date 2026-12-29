@@ -917,6 +917,7 @@ namespace CartoonRacer
 
             float width = Mathf.Clamp(message.Length * 16.5f + 72f, 220f, 620f);
             _bannerPlate.sizeDelta = new Vector2(width, 62f);
+            MakeRoomForBanner(width + 48f);
 
             if (_bannerAccent != null)
             {

@@ -32,9 +32,9 @@ namespace CartoonRacer
 
         internal void InheritRelay(PowerUpUser previous)
         {
-            Held = previous.Held;
+            Held = PowerUpTable.Suited(previous.Held, _car.Vehicle); // no oil in the hands of a boat
             Rounds = previous.Rounds;
-            _next = previous.Next;
+            _next = PowerUpTable.Suited(previous.Next, _car.Vehicle);
             _nextRounds = previous.NextRounds;
             Coins = previous.Coins;
         }
@@ -375,26 +375,26 @@ namespace CartoonRacer
         {
             switch (type)
             {
-                case PowerUpType.Turbo: return "TURBO";
-                case PowerUpType.Shield: return "SHIELD";
-                case PowerUpType.Rocket: return "ROCKET";
-                case PowerUpType.Banana: return "BANANA";
+                case PowerUpType.Turbo: return "Turbo";
+                case PowerUpType.Shield: return "Shield";
+                case PowerUpType.Rocket: return "Rocket";
+                case PowerUpType.Banana: return "Banana";
                 case PowerUpType.Whirlpool: return "Whirlpool";
                 case PowerUpType.Thundercloud: return "Storm";
                 case PowerUpType.FoamWall: return "Foam wall";
-                case PowerUpType.Oil: return "OIL SLICK";
-                case PowerUpType.Shockwave: return "SHOCKWAVE";
-                case PowerUpType.Freeze: return "FREEZE";
-                case PowerUpType.Magnet: return "MAGNET";
-                case PowerUpType.Giant: return "GIANT";
-                case PowerUpType.Teleport: return "WARP";
-                case PowerUpType.Mine: return "MINE";
-                case PowerUpType.Tornado: return "TORNADO";
-                case PowerUpType.Ghost: return "GHOST";
-                case PowerUpType.Bullets: return "BULLETS";
-                case PowerUpType.GuidedMissile: return "MISSILE";
-                case PowerUpType.Arrow: return "ARROW";
-                case PowerUpType.SwordGuard: return "SWORDS";
+                case PowerUpType.Oil: return "Oil slick";
+                case PowerUpType.Shockwave: return "Shockwave";
+                case PowerUpType.Freeze: return "Freeze";
+                case PowerUpType.Magnet: return "Magnet";
+                case PowerUpType.Giant: return "Giant";
+                case PowerUpType.Teleport: return "Warp";
+                case PowerUpType.Mine: return "Mine";
+                case PowerUpType.Tornado: return "Tornado";
+                case PowerUpType.Ghost: return "Ghost";
+                case PowerUpType.Bullets: return "Bullets";
+                case PowerUpType.GuidedMissile: return "Missile";
+                case PowerUpType.Arrow: return "Arrow";
+                case PowerUpType.SwordGuard: return "Swords";
                 default: return "";
             }
         }

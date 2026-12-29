@@ -242,7 +242,7 @@ namespace CartoonRacer
             int left = Mathf.CeilToInt(manager.UntilCut);
             int leg = _playerProgress.RelayLeg;
             int key = ko ? 100*manager.ActiveCount+left+(outNow?1000:0) : 2000+leg;
-            if (notice) key = 3000 + 100*world.NoticeId + (ko ? left : 0);
+            if (notice) key = 3000 + 100*world.NoticeId + (ko ? left : leg);
             if (_clockKey == key) return special;
             _modeChip.gameObject.SetActive(true);
             _clockKey = key;

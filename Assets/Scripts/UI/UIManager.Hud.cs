@@ -43,6 +43,7 @@ namespace CartoonRacer
         bool _lastGhostAhead;
 
         // Speedometer & optional desktop inner boost/reload arc
+        const float SpeedBackScale = 1.12f;
         RectTransform _speedGauge;
         RectTransform _innerArcRoot;
         Image _speedFill, _boostFill;
@@ -97,6 +98,7 @@ namespace CartoonRacer
         Vector2 _tankTargetSize;
 
         // Pre-race Duel & Cup card (left side during countdown, gone 1 s after GO)
+        const float PreRaceCardRight = 418f;
         RectTransform _preRaceRoot;
         CanvasGroup _preRaceGroup;
         RectTransform _preRaceCupPlate;
@@ -502,6 +504,10 @@ namespace CartoonRacer
             _speedGauge.anchoredPosition = new Vector2(0f, 16f);
             _speedGauge.sizeDelta = ControlArt.Size("speed_track");
 
+            // The same dark glass as the buttons, so that the number can be read on snow and clouds too.
+            Image back = ControlArt.Image("Back", _speedGauge, "btn_big", Color.white);
+            back.rectTransform.localScale = new Vector3(SpeedBackScale, SpeedBackScale, 1f);
+
             CreateSpeedArc("SpeedTrack", _speedGauge, "speed_track", Color.white, SpeedArcSweep, 1f);
             _speedFill = CreateSpeedArc("SpeedFill", _speedGauge, "speed_fill", Color.white, 0f, 1f);
             CreateSpeedArc("SpeedRail", _speedGauge, "speed_rail", Color.white, SpeedArcSweep, 1f);
@@ -807,7 +813,7 @@ namespace CartoonRacer
                 Vector2.zero, Vector2.zero);
             _preRaceRoot.pivot = new Vector2(0f, 1f);
             _preRaceRoot.anchoredPosition = new Vector2(26f, -102f);
-            _preRaceRoot.sizeDelta = new Vector2(392f, 192f);
+            _preRaceRoot.sizeDelta = new Vector2(PreRaceCardRight - 26f, 192f);
             _preRaceGroup = _preRaceRoot.gameObject.AddComponent<CanvasGroup>();
             _preRaceGroup.blocksRaycasts = false;
             _preRaceGroup.interactable = false;
@@ -1231,6 +1237,17 @@ namespace CartoonRacer
             }
         }
 
+        /// <summary>
+        /// A message is about to appear in the middle. The rival card had the whole countdown to be read, so it
+        /// leaves at once when the message would lie on it.
+        /// </summary>
+        void MakeRoomForBanner(float bannerWidth)
+        {
+            if (!_preRaceVisible || !_preRaceClosing || _overlayRoot == null) return;
+            float left = (_overlayRoot.rect.width - bannerWidth) * 0.5f;
+            if (left < PreRaceCardRight + 12f) _preRaceHideDelay = 0f;
+        }
+
         void HidePreRaceCardImmediate()
         {
             _preRaceVisible = false;
@@ -1337,6 +1354,7 @@ namespace CartoonRacer
         {
             _battleMode = false;
             _finalLapShown = false;
+            _clockKey = -1; // the word over the lap number is set again too
             _lastPos = -1;
             _lastRacerCount = -1;
             _lastLap = -1;
@@ -1584,7 +1602,7 @@ namespace CartoonRacer
             }
 
             if (hasPower)
-                ShowPowerNamePill(PowerDisplayTitle(type));
+                ShowPowerNamePill(PowerUpUser.DisplayName(type));
             else
                 HidePowerNamePill();
 
@@ -1652,34 +1670,6 @@ namespace CartoonRacer
             Color col = PowerUpUser.DisplayColor(type);
             col.a = 1f;
             return col;
-        }
-
-        static string PowerDisplayTitle(PowerUpType type)
-        {
-            switch (type)
-            {
-                case PowerUpType.Turbo: return "Turbo";
-                case PowerUpType.Shield: return "Shield";
-                case PowerUpType.Rocket: return "Rocket";
-                case PowerUpType.Banana: return "Banana";
-                case PowerUpType.Oil: return "Oil slick";
-                case PowerUpType.Shockwave: return "Shockwave";
-                case PowerUpType.Freeze: return "Freeze";
-                case PowerUpType.Magnet: return "Magnet";
-                case PowerUpType.Giant: return "Giant";
-                case PowerUpType.Teleport: return "Warp";
-                case PowerUpType.Mine: return "Mine";
-                case PowerUpType.Tornado: return "Tornado";
-                case PowerUpType.Thundercloud: return "Storm";
-                case PowerUpType.Whirlpool: return "Whirlpool";
-                case PowerUpType.FoamWall: return "Foam wall";
-                case PowerUpType.Ghost: return "Ghost";
-                case PowerUpType.Bullets: return "Bullets";
-                case PowerUpType.GuidedMissile: return "Missile";
-                case PowerUpType.Arrow: return "Arrow";
-                case PowerUpType.SwordGuard: return "Swords";
-                default: return "";
-            }
         }
 
         // ==============================================================================
@@ -2550,14 +2540,14 @@ namespace CartoonRacer
             _effectSymbol.color = tint;
             _effectText.color = warning ? new Color(1, .74f, .32f) : Color.white;
             if (warning)
-                _effectText.text = PowerDisplayTitle(type) + (type == PowerUpType.Tornado ? "  /  Dodge!" : "  /  Incoming!");
+                _effectText.text = PowerUpUser.DisplayName(type) + (type == PowerUpType.Tornado ? "  /  Dodge!" : "  /  Incoming!");
             else switch (type)
             {
                 case PowerUpType.Oil: _effectText.text = "Oil  /  Rear skid"; break;
                 case PowerUpType.Freeze: _effectText.text = "Ice  /  Gliding"; break;
                 case PowerUpType.Tornado: _effectText.text = "Tornado  /  Airborne"; break;
                 case PowerUpType.Banana: _effectText.text = "Banana  /  Skidding"; break;
-                default: _effectText.text = PowerDisplayTitle(type) + "  /  Slowed"; break;
+                default: _effectText.text = PowerUpUser.DisplayName(type) + "  /  Slowed"; break;
             }
         }
 
