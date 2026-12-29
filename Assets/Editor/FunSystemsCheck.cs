@@ -71,6 +71,8 @@ namespace CartoonRacerEditor
                 RunCheck("rivals_grid_fixed_order", CheckRivalsGridOrder);
                 RunCheck("rivals_duels_and_persistence", CheckRivalsDuelsAndPersistence);
 
+                RunCheck("ghost_only_on_its_own_route", CheckGhostRoute);
+
                 RunCheck("daily_determinism_and_60_days", CheckDailyDeterminismAnd60Days);
                 RunCheck("daily_same_day_pick_stability", CheckDailySameDayStability);
                 RunCheck("daily_goals_reachable", CheckDailyGoalsReachable);
@@ -663,6 +665,51 @@ namespace CartoonRacerEditor
         }
 
         // ---- 4. DailyChallenge checks ---------------------------------------------------
+        static WaypointTrack Loop(int count, float radius, Func<int, Vector3> bend)
+        {
+            var track = new GameObject("Route").AddComponent<WaypointTrack>();
+            for (int i = 0; i < count; i++)
+            {
+                float a = i * 2f * Mathf.PI / count;
+                track.Points.Add(new Vector3(Mathf.Cos(a) * radius, 0f, Mathf.Sin(a) * radius) + bend(i));
+            }
+            track.Rebuild();
+            return track;
+        }
+
+        static void CheckGhostRoute()
+        {
+            WaypointTrack saved = Loop(240, 150f, i => Vector3.zero);
+            var others = new Dictionary<string, WaypointTrack>
+            {
+                { "the same course", Loop(240, 150f, i => Vector3.zero) },
+                { "rounded by another processor", Loop(240, 150f, i => new Vector3(0.002f * (i % 3 - 1), 0f, 0.002f)) },
+                { "a new bend", Loop(240, 150f, i => i > 100 && i < 140 ? new Vector3(12f, 0f, 0f) : Vector3.zero) },
+                { "a bridge", Loop(240, 150f, i => i > 60 && i < 90 ? new Vector3(0f, 6f, 0f) : Vector3.zero) },
+                { "longer", Loop(240, 155f, i => Vector3.zero) },
+                { "mirrored", Loop(240, 150f, i => new Vector3(0f, 0f, -2f * 150f * Mathf.Sin(i * 2f * Mathf.PI / 240))) },
+            };
+            try
+            {
+                var file = new System.IO.MemoryStream();
+                GhostLap.WriteRoute(new System.IO.BinaryWriter(file), saved);
+                int n = 0;
+                foreach (KeyValuePair<string, WaypointTrack> other in others)
+                {
+                    file.Position = 0;
+                    bool same = GhostLap.SameRoute(new System.IO.BinaryReader(file), other.Value);
+                    if (same != n < 2) throw new Exception(other.Key + ": ghost " + (same ? "kept" : "dropped"));
+                    if (file.Position != file.Length) throw new Exception("route not read to its end");
+                    n++;
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(saved.gameObject);
+                foreach (WaypointTrack track in others.Values) UnityEngine.Object.DestroyImmediate(track.gameObject);
+            }
+        }
+
         static void CheckDailyDeterminismAnd60Days()
         {
             DailyChallenge.ClearCurrentPrefixKeys();

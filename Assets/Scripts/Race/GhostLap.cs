@@ -21,8 +21,11 @@ namespace CartoonRacer
         public const int MaxSamples = SampleRate * 180 + 1; // 2701 samples covering [0, 180 s]
 
         const int FileMagic = 0x54534847; // 'GHST' little-endian
-        const ushort FileVersion = 1;
-        const int HeaderBytes = 44;
+        // 2: holds the route it was driven on. Laps of version 1 belong to the courses of 1.4 and older.
+        const ushort FileVersion = 2;
+        const int RoutePoints = 24;
+        const float RouteTolerance = 1.5f; // m: rounding on another processor is far smaller, a new bend far bigger
+        const int HeaderBytes = 48 + RoutePoints * 12;
         const int SampleBytes = 18;
         const int MinSamples = SampleRate * 3;
         const float MinValidLapSeconds = 3f;
@@ -270,7 +273,7 @@ namespace CartoonRacer
 
             float loadedTime;
             int loadedCount;
-            if (TryLoadGhost(_levelIndex, _vehicle, _playBuf, out loadedCount, out loadedTime))
+            if (TryLoadGhost(_levelIndex, _vehicle, _track, _playBuf, out loadedCount, out loadedTime))
             {
                 _playCount = loadedCount;
                 GhostLapTime = loadedTime;
@@ -474,7 +477,7 @@ namespace CartoonRacer
             {
                 _bestSavedLapTime = _recordElapsed;
                 _hasBestSavedLap = true;
-                TrySaveGhost(_levelIndex, _vehicle, _recordBuf, _recordCount, _recordElapsed);
+                TrySaveGhost(_levelIndex, _vehicle, _track, _recordBuf, _recordCount, _recordElapsed);
             }
 
             _trackedLap = _progress.Lap;
@@ -950,9 +953,9 @@ namespace CartoonRacer
         //  BINARY STORAGE (VERSIONED, LENGTH-CHECKED, CHECKSUMMED, ATOMIC SWAP)
         // ================================================================================
 
-        static bool TrySaveGhost(int levelIndex, VehicleType vehicle, Sample[] samples, int count, float lapTime)
+        static bool TrySaveGhost(int levelIndex, VehicleType vehicle, WaypointTrack route, Sample[] samples, int count, float lapTime)
         {
-            if (samples == null || count < MinSamples || count > MaxSamples) return false;
+            if (route == null || samples == null || count < MinSamples || count > MaxSamples) return false;
             if (float.IsNaN(lapTime) || float.IsInfinity(lapTime) || lapTime < MinValidLapSeconds || lapTime > MaxDurationSeconds)
                 return false;
 
@@ -1032,6 +1035,7 @@ namespace CartoonRacer
                     bw.Write(posScale);
                     bw.Write(count);
                     bw.Write(checksum);
+                    WriteRoute(bw, route);
                 }
 
                 // Write completely to temp file first, flush to storage, then swap into place.
@@ -1051,7 +1055,7 @@ namespace CartoonRacer
             }
         }
 
-        static bool TryLoadGhost(int expectedLevel, VehicleType expectedVehicle, Sample[] dest, out int outCount, out float outLapTime)
+        static bool TryLoadGhost(int expectedLevel, VehicleType expectedVehicle, WaypointTrack route, Sample[] dest, out int outCount, out float outLapTime)
         {
             outCount = 0;
             outLapTime = 0f;
@@ -1103,6 +1107,7 @@ namespace CartoonRacer
                         return false;
 
                     uint expectedChecksum = br.ReadUInt32();
+                    if (!SameRoute(br, route)) return false;
 
                     int expectedByteLength = HeaderBytes + count * SampleBytes;
                     if (bytes.Length != expectedByteLength) return false;
@@ -1151,6 +1156,37 @@ namespace CartoonRacer
                 outLapTime = 0f;
                 return false;
             }
+        }
+
+        /// <summary>The course a lap was driven on: its length and points spread evenly round it.</summary>
+        public static void WriteRoute(BinaryWriter bw, WaypointTrack route)
+        {
+            bw.Write(route.TotalLength);
+            for (int i = 0; i < RoutePoints; i++)
+            {
+                Vector3 p = route.Point(i * route.Count / RoutePoints);
+                bw.Write(p.x);
+                bw.Write(p.y);
+                bw.Write(p.z);
+            }
+        }
+
+        /// <summary>
+        /// False when the course has another shape now: such a lap would drive through the scenery, and its time
+        /// could never be beaten where the old course was shorter. The next lap then takes its place.
+        /// </summary>
+        public static bool SameRoute(BinaryReader br, WaypointTrack route)
+        {
+            if (route == null || route.Count == 0) return false;
+            bool same = Mathf.Abs(br.ReadSingle() - route.TotalLength) <= RouteTolerance * 2f;
+            for (int i = 0; i < RoutePoints; i++)
+            {
+                var p = new Vector3(br.ReadSingle(), br.ReadSingle(), br.ReadSingle());
+                // Written this way round so that a broken number counts as another course too.
+                if (!((p - route.Point(i * route.Count / RoutePoints)).sqrMagnitude <= RouteTolerance * RouteTolerance))
+                    same = false;
+            }
+            return same;
         }
 
         static void SwapTempFile(string tmpPath, string finalPath)
