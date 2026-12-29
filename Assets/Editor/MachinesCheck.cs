@@ -263,7 +263,7 @@ namespace CartoonRacerEditor
                             Assert(v.Rider != null && v.Rider.HasSeat, where + " has no seated driver");
 
                             string file = v.CraftedMachine.Asset.Name;
-                            string want = "Machine_" + m.Key + (look == TestLook.Real && !FleetVisual.Supports(m.Id) ? "_real" : "")
+                            string want = "Machine_" + m.Key + (look == TestLook.Real ? "_real" : "")
                                         + (hi && look != TestLook.Light ? "_hi" : "_lo");
                             Assert(file == want, where + " uses " + file + " instead of " + want);
 

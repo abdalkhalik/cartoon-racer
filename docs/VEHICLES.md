@@ -2,6 +2,10 @@
 
 The garage has 21 choices. Each family remembers its own selection. The following eight vehicles use the handoff sculptures in `Tools/CraftedArt/fleet.js`. Run `node Tools/CraftedArt/build-fleet.mjs` to rebuild both detail levels and the upgrade parts. Append a key to rebuild one vehicle.
 
+`fleet.js` makes each vehicle in three qualities. Quality 0 is the light model of level Low (5,000 to 11,000 triangles), quality 1 the rivals of the real look (7,000 to 16,000), quality 2 the player's own vehicle (20,000 to 47,000). The function with the vehicle's name holds the shape, `DETAILS` the small real parts: doors, hinges, lamps, plates, cables. Keep the node names, `anchors`, seats and wheel positions: the game finds wheels, steering, brake lights and upgrades through them. The colliders are in `FleetVisual.AddHull` and do not depend on the models.
+
+The real look has its own models and pictures. From `Tools/CraftedArt/real/` run `node rebake.mjs <key>` and then `python skin.py <key>`. Panel gaps, rivets and wear are in `skin_cfg.py`. Look at the result with `render.mjs` and check the surfaces with `node facing.mjs <key>`.
+
 | Vehicle | Family | ID and key | Coins | Ability |
 | --- | --- | --- | ---: | --- |
 | Tuk-tuk | Car | 5 `tuktuk` | 1,200 | Clear the lane up to 18 m ahead for 1.5 s. Rivals move up to 3 m within the road. Recharge takes 12 s. |

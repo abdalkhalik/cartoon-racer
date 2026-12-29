@@ -105,7 +105,7 @@ public static void Build(Transform parent, Vector3[] roadLeft, Vector3[] roadRig
 ## 6. How the models and pictures are made (`Tools/CraftedArt/real/`)
 - `body.py`, `parts.mjs`, `person.py`, `people.py`, `outfits.py`: the five drivers. The bodies come from the MakeHuman base mesh and system assets (CC0); clothes, helmets, caps, goggles, scarves, vests, hair and all painting are made here. `people.py` holds each driver's height, face mix, skin, hair and outfit.
 - `car.mjs`, `car_pic.py`: the red roadster, sculpted from formulas, and its picture (panel gaps, louvres, rivets, chips, tyre wall and tread, number, dials).
-- `rebake.mjs`, `tank.mjs`: the other eight vehicles, made again from their own shape formulas on a finer grid (into `source/veh/`); the tank has a new shape. `skin.py`, `skin_cfg.py`: unwraps them and paints gaps, rivets, chips, dirt, wood, leather and rubber.
+- `rebake.mjs`, `tank.mjs`: the other vehicles (also the eight of `fleet.js`), made again from their own shape formulas on a finer grid (into `source/veh/`); the tank has a new shape. `skin.py`, `skin_cfg.py`: unwraps them and paints gaps, rivets, chips, dirt, wood, leather and rubber.
 - `decimate.mjs`: triangle reduction that keeps edges and photo borders. `view.html`, `view.js`, `render.mjs`: preview pictures without Unity (letters look mirrored there).
 - `layers.py` + `layers.json`, `skies.py` + `skies.json`, `leaves.py`: the photo surfaces (`Surf/`), the skies and the leaf cards. Source: Poly Haven (CC0). `surfaces.py` made the first set of 16 and the afternoon sky.
 - No AI-made pictures are used in the game.
@@ -120,6 +120,7 @@ python person.py source source/parts5.json sami       (then nuri, adam, huda)
 node car.mjs hi ; node car.mjs lo ; python car_pic.py
 node rebake.mjs                         (all eight other vehicles)
 python skin.py buggy cruiser pip scrambler riverboat speedboat stuntplane tank
+python skin.py tuktuk monster kart snow airboat heli quffa icevan
 ```
 `source/` holds `ph/` (Poly Haven), `dl/mh/` (MakeHuman base mesh, rig, targets) and `mhx/` (skins and eyebrows unpacked from `makehuman_system_assets.zip`).
 

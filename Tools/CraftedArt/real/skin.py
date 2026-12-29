@@ -38,10 +38,10 @@ def noise(p, f, seed):
             for dz in (0, 1): r = r + hsh(i + (dx, dy, dz), seed) * (t[:, 0] if dx else 1 - t[:, 0]) * (t[:, 1] if dy else 1 - t[:, 1]) * (t[:, 2] if dz else 1 - t[:, 2])
     return r
 def fbm(p, f, seed, k=3): r = 0; a = .5; [(r := r + a * noise(p, f * 2 ** j, seed + j), a := a / 2) for j in range(k)]; return r / (1 - .5 ** k)
-PAINT, WHITEP, CHROME, STEEL, RUBBER, LEATHER, WOOD, PLASTIC, LAMP = range(9)
+PAINT, WHITEP, CHROME, STEEL, RUBBER, LEATHER, WOOD, PLASTIC, LAMP, WEAVE = range(10)
 def kinds(col, ext, cfg): # one material kind per vertex, from its colour, smoothness, metal, paint and glow
     c, s, m, p, g = col[:, :3] / 255., col[:, 3] / 255., ext[:, 0] / 255., ext[:, 1] / 255., ext[:, 3] / 255.; mx, mn = c.max(1), c.min(1); k = np.full(len(c), PLASTIC); k[(mx > .55) & (s > .6)] = WHITEP
-    brown = (c[:, 0] > 1.35 * c[:, 2]) & (mx > .15) & (mx < .85) & (s < .75) & (c[:, 0] < 3.6 * c[:, 1]); k[brown] = WOOD if cfg.get('wood') else LEATHER; k[(mx < .19) & (mx - mn < .05) & (s < .22)] = RUBBER; k[m > .5] = np.where(s[m > .5] > .8, CHROME, STEEL); k[g > .05] = LAMP; k[p > .5] = PAINT; return k
+    brown = (c[:, 0] > 1.35 * c[:, 2]) & (mx > .15) & (mx < .85) & (s < .75) & (c[:, 0] < 3.6 * c[:, 1]); k[brown] = PLASTIC if cfg.get('plain') else WOOD if cfg.get('wood') else LEATHER; k[bool(cfg.get('seat')) & (c[:, 0] > .6) & (c[:, 1] < .2) & (s > .4) & (s < .5)] = LEATHER; k[bool(cfg.get('weave')) & brown & (s < .3)] = WEAVE; k[(mx < .19) & (mx - mn < .05) & (s < .22)] = RUBBER; k[m > .5] = np.where(s[m > .5] > .8, CHROME, STEEL); k[g > .05] = LAMP; k[p > .5] = PAINT; return k
 def segd(a, b, P): # distance from 2D points to a polyline
     P = np.array(P, np.float32); d = np.full(len(a), 9., np.float32)
     for (x0, y0), (x1, y1) in zip(P[:-1], P[1:]): dx, dy = x1 - x0, y1 - y0; t = np.clip(((a - x0) * dx + (b - y0) * dy) / (dx * dx + dy * dy + 1e-9), 0, 1); d = np.minimum(d, np.hypot(a - x0 - t * dx, b - y0 - t * dy))
@@ -62,7 +62,7 @@ def build(name):
         nodes, secs = M[q]
         for si, s in enumerate(secs):
             if s['glass']: continue
-            p, n, wh = canon(s, nodes); k = kinds(s['col'], s['ext'], cfg)[s['idx'][:, 0]]; P, N = p[s['idx']], n[s['idx']]; F.append(dict(q=q, si=si, P=P, N=N, k=k, f=np.arange(len(P)), body=not wh))
+            p, n, wh = canon(s, nodes); k = kinds(s['col'], s['ext'], cfg)[s['idx'][:, 0]]; P, N = p[s['idx']], n[s['idx']]; w_ = cfg.get('weave'); k = np.where(w_(np.hypot(P.mean(1)[:, 0], P.mean(1)[:, 2]), P.mean(1)[:, 1]), WEAVE, k) if w_ and nodes[s['node']]['name'] == 'body' else k; F.append(dict(q=q, si=si, P=P, N=N, k=k, f=np.arange(len(P)), body=not wh))
     P, N, K = (np.concatenate([x[k] for x in F]) for k in 'PNk'); hi = np.concatenate([np.full(len(x['P']), x['q'] == 'hi') for x in F]); wheel = np.concatenate([np.full(len(x['P']), not x['body']) for x in F]); src = np.concatenate([np.full(len(x['P']), i) for i, x in enumerate(F)]); fi = np.concatenate([x['f'] for x in F])
     fn = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]); ar = np.linalg.norm(fn, axis=1) / 2; fn /= np.maximum(ar * 2, 1e-12)[:, None]; bad = ar < 1e-9; vn = N.mean(1); fn[bad] = vn[bad]; fn *= np.where((fn * vn).sum(1) < 0, -1, 1)[:, None]; cen = P.mean(1)
     mirrored = ~wheel & (cen[:, 0] < -.002) & (P[..., 0].max(1) < .004); # faces across the middle keep their own place
@@ -147,9 +147,13 @@ def build(name):
         if not k.any(): continue
         uv = np.where(np.isin(d_[k], (0, 1))[:, None], L[k][:, [2, 1]], np.where(np.isin(d_[k], (2, 3))[:, None], L[k][:, [2, 0]], L[k][:, [0, 1]])); c, dt = photo(nm, uv[:, 0], uv[:, 1]); col[k] = np.clip(srgb(np.clip(c.mean(1, keepdims=True) * .55 + .45 * c, 0, 1.7) * .50), 0, 1) if K_ == WOOD else np.clip(srgb(c.mean(1, keepdims=True) * .50), 0, 1)
         soil(k, .8 * hol[k]); col[k] *= (.92 + .16 * (n2[k] - .5))[:, None]; col[k] = col[k] + (1 - col[k]) * .22 * (edge[k] * n3[k])[:, None]; smo[k] = np.clip(dt[:, 2] + (.10 if K_ == LEATHER else .12), 0, .72) - .2 * hol[k]; hgt[k] += (c.mean(1) - 1) * .0011 * bump
+    k = kd == WEAVE # basket: rows of reed, each wrapped with slanting strips
+    if k.any():
+        row = L[k, 1] / (.98 / 13); ri = np.floor(row); f = row - ri; u_ = np.arctan2(L[k, 0], L[k, 2]) * 1.62 / .040 + .5 * f + .37 * ri; si = np.floor(u_); t_ = u_ - si; strip = np.sin(np.pi * t_) ** .6; own = noise(np.stack([si * .731, ri * .917, si * 0], 1).astype(np.float32), 1.0, 51)
+        fib = noise(np.stack([u_ * .040, row * .004, u_ * 0], 1).astype(np.float32), 900, 53); groove = np.exp(-(np.minimum(f, 1 - f) / .07) ** 2); col[k] = (.66 + .34 * own + .10 * (fib - .5))[:, None] * (1 - .42 * (1 - strip) - .45 * groove)[:, None] * np.array([1, .98, .94]); soil(k, .35 * hol[k] + .22 * sm(.35, .05, L[k, 1])); hgt[k] += .0016 * strip - .0016 * groove + .0002 * fib; smo[k] = .20 + .10 * strip
     k = kd == LAMP; hgt += k * .0009 * np.abs(np.sin(L[:, 0] * 260)) * cfg.get('ribbed', 1); smo[k] = .92; soil(k, .5 * hol[k])
     # ---------- picture files ----------
-    mean = {PAINT: 1, WHITEP: 1, CHROME: 1, STEEL: .82, RUBBER: .62, LEATHER: .735, WOOD: .735, PLASTIC: .88, LAMP: 1}
+    mean = {PAINT: 1, WHITEP: 1, CHROME: 1, STEEL: .82, RUBBER: .62, LEATHER: .735, WOOD: .735, PLASTIC: .88, LAMP: 1, WEAVE: .72}
     C, HH, MM, DN = np.full((S, S, 3), .93, np.float32), np.zeros((S, S), np.float32), np.full((S, S), .5, np.float32), np.full((S, S), px, np.float32); C[yy, xx] = np.clip(col, 0, 1); HH[yy, xx] = hgt; base_s = np.zeros(ns)
     sv = [M['hi'][1][F[src[i]]['si']]['col'][M['hi'][1][F[src[i]]['si']]['idx'][fi[i], 0], 3] / 255. for i in R0]; base_s[:] = sv; smo = np.where(np.isnan(smo), np.clip(base_s[t] * (.80 + .4 * n3) - .15 * hol, .06, .9), smo); MM[yy, xx] = np.clip(smo, .04, .96); DN[yy, xx] = den[lab[t]]
     gx, gy = np.zeros_like(HH), np.zeros_like(HH); gx[:, 1:-1] = (HH[:, 2:] - HH[:, :-2]) / 2; gy[1:-1] = (HH[2:] - HH[:-2]) / 2; v_ = I >= 0; ex = np.zeros_like(v_); ex[1:-1, 1:-1] = v_[1:-1, 2:] & v_[1:-1, :-2] & v_[2:, 1:-1] & v_[:-2, 1:-1]; gx *= ex; gy *= ex; nx, ny = -gx * DN, gy * DN; l = np.sqrt(nx * nx + ny * ny + 1); u8 = lambda a: (np.clip(a, 0, 1) * 255 + .5).astype(np.uint8); jq_ = [1, 91, cv2.IMWRITE_JPEG_SAMPLING_FACTOR, cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444]
@@ -161,12 +165,12 @@ def build(name):
         nodes, secs = M[q]
         for i, x in enumerate(F):
             if x['q'] != q: continue
-            s = secs[x['si']]; w = src == i; c, uv, idx = ch[w], UVA[w] / S, s['idx']; kk = K[w]; ky = np.stack([idx.reshape(-1), np.repeat(c, 3)], 1); un, first, inv = np.unique(ky, axis=0, return_index=True, return_inverse=True); vi = un[:, 0]; g_ = s['col'][vi].copy(); b = lin(g_[:, :3] / 255.); mk = np.array([lin(np.array(mean[a])) for a in range(9)])[np.repeat(kk, 3)[first]][:, None]; g_[:, :3] = np.clip(srgb(b / mk), 0, 1) * 255
+            s = secs[x['si']]; w = src == i; c, uv, idx = ch[w], UVA[w] / S, s['idx']; kk = K[w]; ky = np.stack([idx.reshape(-1), np.repeat(c, 3)], 1); un, first, inv = np.unique(ky, axis=0, return_index=True, return_inverse=True); vi = un[:, 0]; g_ = s['col'][vi].copy(); b = lin(g_[:, :3] / 255.); mk = np.array([lin(np.array(mean[a])) for a in range(10)])[np.repeat(kk, 3)[first]][:, None]; g_[:, :3] = np.clip(srgb(b / mk), 0, 1) * 255
             s.update(pos=s['pos'][vi], nor=s['nor'][vi], ext=s['ext'][vi], col=g_, uv=np.stack([uv.reshape(-1, 2)[first][:, 0], 1 - uv.reshape(-1, 2)[first][:, 1]], 1), surf=np.tile(np.array([255, 255], np.uint8), (len(vi), 1)), idx=inv.reshape(-1, 3))
         for s in secs:
             if s['glass']: s['uv'] = np.zeros((len(s['pos']), 2)); s['surf'] = np.zeros((len(s['pos']), 2), np.uint8)
         write(RES + f'Crafted/Machine_{name}_real_{q}.bytes', nodes, secs); stat[q] = (sum(len(s['idx']) for s in secs), sum(len(s['pos']) for s in secs))
-    return name, f'{px:.0f} px/m, {nc} charts, fill {(dist_ == 0).mean():.2f}, tris/verts {stat}, kinds {np.bincount(kr, minlength=9).tolist()}'
+    return name, f'{px:.0f} px/m, {nc} charts, fill {(dist_ == 0).mean():.2f}, tris/verts {stat}, kinds {np.bincount(kr, minlength=10).tolist()}'
 if __name__ == '__main__':
     with ProcessPoolExecutor(4) as ex:
         for r in ex.map(build, sys.argv[1:]): print(*r)

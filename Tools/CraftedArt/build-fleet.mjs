@@ -1,25 +1,8 @@
 // Serial by design. Pass vehicle keys to rebuild individual models.
 import fs from 'node:fs';
-import { CONCEPTS } from './fleet.js';
-import { kit, REDL, GOLD, STEEL, CHROME } from './kit.js';
+import { CONCEPTS, anchors, rig } from './fleet.js';
+import { kit, GOLD, STEEL, CHROME } from './kit.js';
 import { bake, pack } from './bake.js';
-
-// Outer brake light and rear crossmember hardpoints, measured in the model frame.
-const anchors = {
-  tuktuk: [.61,.89,-1.77], monster: [.77,2.12,-2.39], kart: [.56,.29,-1.61],
-  snow: [.19,.64,-1.78], airboat: [.78,.51,-2.08], heli: [.39,1.46,-1.26],
-  quffa: [.55,.88,-1.58], icevan: [.92,1,-2.53]
-};
-function lights(base, [x,y,z]) {
-  const K = kit();
-  for (const side of [-1,1]) {
-    K.T('body', [[side*x,y,z+.24],[side*x,y,z]], .063, STEEL, 1, 10);
-    K.T('tail', [[side*x,y,z],[side*x,y,z-.055]], .074, REDL, 1, 12);
-  }
-  base.nodes.push({name:'tail',parent:0,p:[0,0,0]});
-  base.parts.push(...K.parts);
-  return base;
-}
 
 // Three stages of exhaust tips, traction guards, shock braces and bumper protection.
 function upgrades([x,y,z]) {
@@ -47,13 +30,13 @@ function upgrades([x,y,z]) {
 }
 
 const keys = process.argv.slice(2).filter(key => !key.startsWith("--"));
-for (const [key, create] of Object.entries(CONCEPTS)) {
+for (const key of Object.keys(CONCEPTS)) {
   if (keys.length && !keys.includes(key)) continue;
-  for (const [lod, detail] of [['hi', 1], ['lo', 0.33]]) {
-    const parts = bake(upgrades(anchors[key]), detail);
+  for (const [lod, detail, quality] of [['hi', 1, 2], ['lo', 0.27, 0]]) {
+    const parts = bake(upgrades(anchors[key]), quality ? 1 : 0.33);
     fs.writeFileSync(new URL('../../Assets/Resources/Crafted/Machine_' + key + '_up_' + lod + '.bytes', import.meta.url), pack(parts));
     if (process.argv.includes("--parts")) continue;
-    const mesh = bake(lights(create(), anchors[key]), detail);
+    const mesh = bake(rig(key, quality), detail);
     if (mesh.sections.some(section => section.node < 0)) throw Error(key + ' has an unbound mesh');
     const file = new URL('../../Assets/Resources/Crafted/Machine_' + key + '_' + lod + '.bytes', import.meta.url);
     const data = pack(mesh);
