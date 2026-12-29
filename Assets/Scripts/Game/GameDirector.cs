@@ -234,7 +234,7 @@ namespace CartoonRacer
                 cam = go.AddComponent<Camera>();
                 go.AddComponent<AudioListener>();
             }
-            cam.farClipPlane = 600f;
+            cam.farClipPlane = WorldLook.FarthestView;
             cam.clearFlags = CameraClearFlags.SolidColor;
 
             _camera = cam.GetComponent<CameraFollow>();

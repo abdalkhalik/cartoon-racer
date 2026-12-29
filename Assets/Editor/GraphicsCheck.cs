@@ -34,6 +34,7 @@ namespace CartoonRacerEditor
                 RunCheck("computers", CheckComputers);
                 RunCheck("renderers", CheckRenderers);
                 RunCheck("haze_in_builds", CheckHazeInBuilds);
+                RunCheck("view_ends_with_haze", CheckViewEndsWithHaze);
                 RunCheck("picture_sizes", CheckPictureSizes);
                 RunCheck("old_choices", CheckOldChoices);
                 RunCheck("override_levels", CheckOverrides);
@@ -211,6 +212,41 @@ namespace CartoonRacerEditor
             Must(!settings.FindProperty("m_FogKeepExp").boolValue && !settings.FindProperty("m_FogKeepExp2").boolValue,
                 "two kinds of haze nobody uses are in the build");
             return "linear haze stays in";
+        }
+
+        static string CheckViewEndsWithHaze()
+        {
+            var sun = new GameObject("GraphicsCheckSun").AddComponent<Light>();
+            sun.type = LightType.Directional;
+            var cam = new GameObject("GraphicsCheckCamera").AddComponent<Camera>();
+            float View(GraphicsLevel level, int track)
+            {
+                LookSettings.LevelOverride = level;
+                WorldLook.Apply(Levels.All[track].MakeDef(), cam, sun, new Bounds(Vector3.zero, Vector3.one * 200f));
+                return cam.farClipPlane;
+            }
+            try
+            {
+                foreach (int track in new[] { 15, 20 }) // Pine Hollow, Croc Creek
+                {
+                    float view = View(GraphicsLevel.Medium, track);
+                    Must(view > RenderSettings.fogEndDistance && view < RenderSettings.fogEndDistance + 20f,
+                        $"track {track} at Medium: view {view:F0} m, haze to {RenderSettings.fogEndDistance:F0} m");
+                    Must(View(GraphicsLevel.High, track) == WorldLook.FarthestView, $"track {track}: shorter view at High");
+                }
+                Must(View(GraphicsLevel.Medium, 22) == WorldLook.FarthestView, "shorter view in the mine, where rocks stand out");
+                View(GraphicsLevel.Medium, 20);
+                WorldLook.Cleanup();
+                Must(cam.farClipPlane == WorldLook.FarthestView, "the shorter view stays after the race");
+            }
+            finally
+            {
+                LookSettings.LevelOverride = null;
+                WorldLook.Cleanup();
+                UnityEngine.Object.DestroyImmediate(sun.gameObject);
+                UnityEngine.Object.DestroyImmediate(cam.gameObject);
+            }
+            return "Croc Creek and Pine Hollow at Medium, nowhere else";
         }
 
         static string CheckKnownChips()

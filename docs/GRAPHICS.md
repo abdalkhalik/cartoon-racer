@@ -27,6 +27,20 @@ Mean frame time while driving, release build:
 These are fixed levels (Medium at x0.70). With Auto the phone settles at Medium x0.60 after about 10 seconds: Sunny Meadow
 then runs at 53 to 60 fps, most of the time 60, and Neon Downtown, the heaviest track, at 43 to 55, on average 50.
 
+All 28 tracks with Auto (Medium x0.60) on 2026-12-29, 9 seconds of each race after the first 6, one after the other without
+a pause, the phone warm (34 to 38 °C at the battery): 38 to 60 fps, on average 50. No picture took longer than 34 ms, except
+five of 50 to 83 ms in the very first race (Sunny Meadow), which did not come back in two more races there.
+
+| fps | Tracks |
+|---|---|
+| 57 to 60 | Candy Canyon, Sky Meadow, Sky Factory, Sun Dunes, Palm Cove, Tigris Riverside |
+| 50 to 56 | Sunny Meadow, Ember Ridge, Harvest Fields, Red Mesa, Deep Delve, Iron Valley, Steel Yard, Ash Battalion |
+| 45 to 49 | Candy Bay, Sunny Meadow GP, Sugar Sprint, Candy Canyon GP, Pine Hollow, Frost Peak, Croc Creek, Neon Downtown |
+| 38 to 42 | Dirt Rally, Robot Factory, Thunder Bay, Neon Moto GP, Choco Rapids, Robot Factory GP |
+
+Croc Creek and Pine Hollow are measured before the shorter view (see Distance haze). The big detailed things (the machines of
+the factory, 30,000 triangles each, and the cake cliffs) cost less than 1 ms together: triangles are not what is slow here.
+
 Before this work the phone started at today's High, with 88 ms a picture (11 fps) and 18 fps in the menu. The menu now
 runs at 60 fps. A phone that has been busy for an hour gets hot and needs more than twice as long for everything:
 compare only cool with cool.
@@ -76,6 +90,11 @@ Every world has its own haze (`WorldLook`, `FogStart` and `FogEnd`), and rain, d
 nearer than 130 m. The only scene of the project has no fog, so Unity left to itself takes the haze out of all shaders of a
 build without a word: the phone packages 1.2 to 1.5 had none. That is why `ProjectSettings/GraphicsSettings.asset` stands on
 Custom with only the linear kind (`m_FogStripping: 1`). `GraphicsCheck` guards it (`haze_in_builds`).
+
+Croc Creek and Pine Hollow have near haze in the colour of the sky, so nothing behind it can be seen. At Low and Medium the
+camera therefore ends 8 m behind the haze, and follows the weather (`WorldLook.LimitView`): 20.6 instead of 24.2 ms a picture
+at the same place of Croc Creek. In the other worlds hills, towers or rocks stand out against the sky behind the haze (also in
+the mine: tried, and faint outlines went missing). `GraphicsCheck` guards it (`view_ends_with_haze`).
 
 `-powerAudit -hazePictures -autoshotLevels 0,1,2 -autoshotTier 2` takes the same moment without haze, with it and in the
 strongest weather of the level, and writes to the log how much the haze hides 60 and 100 m ahead (lines `HAZE`).

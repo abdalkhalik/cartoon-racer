@@ -16,6 +16,8 @@ namespace CartoonRacer
         const string SkyTemplatePath = "CRMats/CR_Sky";
         const string ProfileTemplatePath = "CRLook/CR_LookProfile";
         const string SkyShaderName = "CartoonRacer/GradientSky";
+        public const float FarthestView = 600f; // metres
+        const float PastTheHaze = 8f;        // a little more, so nothing goes while a trace of it is left
         const float ThickestFogEnd = 130f;   // metres; nearer only Croc Creek in its fog bank would come
 
         static readonly int PropTopColor = Shader.PropertyToID("_TopColor");
@@ -311,9 +313,32 @@ namespace CartoonRacer
             GraphicsLevel level = LookSettings.Level;
             GraphicsQuality.Apply(level);
             GraphicsQuality.ApplyToCamera(_lastCam, level);
+            LimitView();
             // The sun of the race, or the lamp of the garage while that is open.
             Light sun = RenderSettings.sun != null ? RenderSettings.sun : _lastSun;
             if (sun != null) sun.shadows = GraphicsQuality.SunShadows;
+        }
+
+        /// <summary>
+        /// Worlds whose haze ends near and has the colour of the sky behind it: what lies past its end cannot be
+        /// seen. In the others hills, towers and the dark rocks of the mine still stand out against the sky there.
+        /// </summary>
+        internal static bool HazeHidesAll(TrackTheme theme)
+        {
+            return theme == TrackTheme.Swamp || theme == TrackTheme.Forest;
+        }
+
+        /// <summary>
+        /// Low and Medium do not draw what the haze hides completely (Croc Creek: a seventh of the time of a picture
+        /// on a Mali-G76). The limit follows the weather. Also called when the menu gives the camera back.
+        /// </summary>
+        internal static void LimitView()
+        {
+            if (_lastCam == null) return;
+            bool limit = _lastDef != null && HazeHidesAll(_lastDef.Theme) && LookSettings.Level <= GraphicsLevel.Medium;
+            _lastCam.farClipPlane = limit
+                ? Mathf.Min(FarthestView, RenderSettings.fogEndDistance + PastTheHaze)
+                : FarthestView;
         }
 
         /// <summary>
@@ -656,6 +681,7 @@ namespace CartoonRacer
 
             if (_lastCam != null)
                 _lastCam.backgroundColor = horizonColor;
+            LimitView();
 
             // ---- Live Post-Processing Tweaks (zero allocations) ----------------------------
             if (_volColorAdj != null)
@@ -686,6 +712,7 @@ namespace CartoonRacer
             Shader.SetGlobalVector(PropRealSkyGrade, Vector4.zero);
             RenderSettings.skybox = null;
             _lastDef = null;
+            LimitView();
             _lastCam = null;
             _lastSun = null;
             _realActive = false;

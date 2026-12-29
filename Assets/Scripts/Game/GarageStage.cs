@@ -3925,6 +3925,7 @@ namespace CartoonRacer
 
             _boundCamera.transform.SetPositionAndRotation(CameraPose.position, CameraPose.rotation);
             _boundCamera.fieldOfView = StageCameraFov;
+            _boundCamera.farClipPlane = WorldLook.FarthestView; // the last race may have left a shorter view
             bool usePhotoSky = _builtReal && _scene == Scene.Menu && _realSkyMat != null;
             _boundCamera.clearFlags = usePhotoSky ? CameraClearFlags.Skybox : CameraClearFlags.SolidColor;
             _boundCamera.backgroundColor = usePhotoSky
@@ -3944,6 +3945,7 @@ namespace CartoonRacer
             {
                 _boundCamera.ResetProjectionMatrix();
                 _boundCamera.fieldOfView = _savedCameraFov;
+                WorldLook.LimitView();
                 _boundCamera.clearFlags = _savedClearFlags;
                 _boundCamera.backgroundColor = _savedBgColor;
                 _boundCamera.transform.SetPositionAndRotation(_savedCamPos, _savedCamRot);
