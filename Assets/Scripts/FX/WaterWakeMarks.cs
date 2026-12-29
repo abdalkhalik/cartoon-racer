@@ -491,6 +491,9 @@ namespace CartoonRacer
         //  POOLED FOAM WAKE RIBBON RENDERING (rides live WaterSurface.Height waves)
         // =================================================================================
 
+        /// <summary>Makes the mesh and the foam picture while the race loads, not at the first wake.</summary>
+        internal static void Prepare(BuiltTrack track) => EnsureInstance().SyncWakeAppearance(track);
+
         static WaterWakeMarks EnsureInstance()
         {
             EnsureSceneHook();

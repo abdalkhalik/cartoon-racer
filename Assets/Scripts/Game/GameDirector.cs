@@ -691,6 +691,7 @@ namespace CartoonRacer
             _ui.SetLiveLevelGoals(IsSpecialRace ? -1 : CurrentLevel, false);
             if (!IsSpecialRace) ShowPreRaceInfo();
 
+            PowerWarmup.Begin(vehicle, Mode == RaceMode.Relay, Track);
             Screen = GameScreen.Racing;
             Weather.Begin(Mode == RaceMode.Relay ? RelayCourse.ThemeLevel(RelayIndex) : CurrentLevel);
             _race.BeginCountdown();

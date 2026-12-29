@@ -105,14 +105,7 @@ namespace CartoonRacer
                     peelRoot.localPosition = new Vector3(0f, offsetY, 0f);
                 }
 
-                Build.MeshObject("OuterPeel", peelRoot, PowerUpMeshes.BananaOuter(),
-                    MatFactory.Solid(new Color(1.00f, 0.86f, 0.14f), 0.62f), false);
-                var inner = Build.MeshObject("InnerPeel", peelRoot, PowerUpMeshes.BananaInner(),
-                    MatFactory.Solid(new Color(1.00f, 0.96f, 0.74f), 0.42f), false);
-                Build.NoShadowRecursive(inner);
-                var stem = Build.MeshObject("Stem", peelRoot, PowerUpMeshes.BananaStem(),
-                    MatFactory.Solid(new Color(0.38f, 0.23f, 0.09f), 0.30f), false);
-                Build.NoShadowRecursive(stem);
+                PeelModel(peelRoot);
             }
             else
             {
@@ -129,28 +122,8 @@ namespace CartoonRacer
                     oilRoot.localPosition = new Vector3(0f, -0.18f, 0f);
                 }
 
-                // Soft-edged glossy dark puddle with rainbow interference bands baked in.
-                var slickGo = Build.MeshObject("SlickBase", oilRoot, FX.HorizontalQuadMesh(),
-                    MatFactory.TransparentSurface(FXTextures.OilSlick, Color.white, false, true, -8, 0.6f, 2.0f), false);
-                slickGo.transform.localScale = new Vector3(5.0f, 1f, 4.4f);
-                Build.NoShadowRecursive(slickGo);
-
-                // Inner specular highlight core catching real sunlight glints inside the dark puddle.
-                var glossGo = Build.MeshObject("GlossCore", oilRoot, PowerUpMeshes.OilCoreDisc(),
-                    MatFactory.Glass(new Color(0.08f, 0.07f, 0.12f), 0.42f), false);
-                glossGo.transform.localPosition = new Vector3(0f, 0.008f, 0f);
-                glossGo.transform.localScale = new Vector3(2.40f, 1f, 2.10f);
-                Build.NoShadowRecursive(glossGo);
-
-                // Subtle animated iridescent rainbow shimmer ring inside the puddle.
-                var sheenGo = Build.MeshObject("RainbowSheen", oilRoot, FX.HorizontalQuadMesh(),
-                    MatFactory.TransparentSurface(FXTextures.SoftRing, Color.white, true, true, -7, 1.0f, 2.4f), false);
-                sheenGo.transform.localPosition = new Vector3(0.18f, 0.014f, 0.12f);
-                sheenGo.transform.localScale = new Vector3(3.05f, 1f, 2.65f);
-                Build.NoShadowRecursive(sheenGo);
-                oilSheen = sheenGo.transform;
-                oilSheenRend = sheenGo.GetComponent<MeshRenderer>();
-                PowerUpVFX.SetRendererColor(oilSheenRend, new Color(0.55f, 0.85f, 1.00f, 0.16f));
+                oilSheenRend = OilModel(oilRoot);
+                oilSheen = oilSheenRend.transform;
             }
 
             var col = go.AddComponent<SphereCollider>();
@@ -209,6 +182,85 @@ namespace CartoonRacer
             }
         }
 
+        internal static void PeelModel(Transform peelRoot)
+        {
+            Build.MeshObject("OuterPeel", peelRoot, PowerUpMeshes.BananaOuter(),
+                MatFactory.Solid(new Color(1.00f, 0.86f, 0.14f), 0.62f), false);
+            var inner = Build.MeshObject("InnerPeel", peelRoot, PowerUpMeshes.BananaInner(),
+                MatFactory.Solid(new Color(1.00f, 0.96f, 0.74f), 0.42f), false);
+            Build.NoShadowRecursive(inner);
+            var stem = Build.MeshObject("Stem", peelRoot, PowerUpMeshes.BananaStem(),
+                MatFactory.Solid(new Color(0.38f, 0.23f, 0.09f), 0.30f), false);
+            Build.NoShadowRecursive(stem);
+        }
+
+        /// <summary>The puddle; gives back the shimmer that moves on it.</summary>
+        internal static MeshRenderer OilModel(Transform oilRoot)
+        {
+            // Soft-edged glossy dark puddle with rainbow interference bands baked in.
+            var slickGo = Build.MeshObject("SlickBase", oilRoot, FX.HorizontalQuadMesh(),
+                MatFactory.TransparentSurface(FXTextures.OilSlick, Color.white, false, true, -8, 0.6f, 2.0f), false);
+            slickGo.transform.localScale = new Vector3(5.0f, 1f, 4.4f);
+            Build.NoShadowRecursive(slickGo);
+
+            // Inner specular highlight core catching real sunlight glints inside the dark puddle.
+            var glossGo = Build.MeshObject("GlossCore", oilRoot, PowerUpMeshes.OilCoreDisc(),
+                MatFactory.Glass(new Color(0.08f, 0.07f, 0.12f), 0.42f), false);
+            glossGo.transform.localPosition = new Vector3(0f, 0.008f, 0f);
+            glossGo.transform.localScale = new Vector3(2.40f, 1f, 2.10f);
+            Build.NoShadowRecursive(glossGo);
+
+            // Subtle animated iridescent rainbow shimmer ring inside the puddle.
+            var sheenGo = Build.MeshObject("RainbowSheen", oilRoot, FX.HorizontalQuadMesh(),
+                MatFactory.TransparentSurface(FXTextures.SoftRing, Color.white, true, true, -7, 1.0f, 2.4f), false);
+            sheenGo.transform.localPosition = new Vector3(0.18f, 0.014f, 0.12f);
+            sheenGo.transform.localScale = new Vector3(3.05f, 1f, 2.65f);
+            Build.NoShadowRecursive(sheenGo);
+            var sheen = sheenGo.GetComponent<MeshRenderer>();
+            PowerUpVFX.SetRendererColor(sheen, new Color(0.55f, 0.85f, 1.00f, 0.16f));
+            return sheen;
+        }
+
+        /// <summary>The mine; gives back the lamp and its halo, which blink.</summary>
+        internal static MeshRenderer MineModel(Transform mineRoot, out MeshRenderer halo)
+        {
+            // Crafted round cast-iron mine body with equatorial flange.
+            var bodyGo = Build.MeshObject("Body", mineRoot, PowerUpMeshes.MineBody(),
+                MatFactory.Solid(new Color(0.18f, 0.19f, 0.24f), 0.55f, 0.48f), false);
+            bodyGo.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+
+            // Hazard orange-red accent band on upper shoulder.
+            var stripeGo = Build.MeshObject("HazardBand", mineRoot, PowerUpMeshes.MineStripe(),
+                MatFactory.Solid(new Color(0.96f, 0.30f, 0.14f), 0.60f), false);
+            stripeGo.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+            Build.NoShadowRecursive(stripeGo);
+
+            // Six rounded contact horns around the upper dome.
+            var hornsGo = Build.MeshObject("Horns", mineRoot, PowerUpMeshes.MineHorns(),
+                MatFactory.Solid(new Color(0.42f, 0.44f, 0.50f), 0.68f, 0.55f), false);
+            Build.NoShadowRecursive(hornsGo);
+
+            // Four little chunky splayed feet planted on the ground.
+            Build.MeshObject("Feet", mineRoot, PowerUpMeshes.MineFeet(),
+                MatFactory.Solid(new Color(0.24f, 0.25f, 0.30f), 0.45f, 0.35f), false);
+
+            // Blinking domed beacon light on top + soft glowing halo flare.
+            var lampGo = Build.MeshObject("Lamp", mineRoot, PowerUpMeshes.MineLampDome(),
+                MatFactory.Glow(new Color(1f, 0.24f, 0.18f), 3f), false);
+            lampGo.transform.localPosition = new Vector3(0f, 0.46f, 0f);
+            lampGo.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+            Build.NoShadowRecursive(lampGo);
+
+            var haloGo = Build.MeshObject("LampHalo", mineRoot, FX.QuadMesh(),
+                MatFactory.TransparentSurface(FXTextures.SoftPuff, Color.white, true, true, 5, 1.4f, 3.0f), false);
+            haloGo.transform.localPosition = new Vector3(0f, 0.56f, 0f);
+            haloGo.transform.localScale = Vector3.one * 0.68f;
+            Build.NoShadowRecursive(haloGo);
+            halo = haloGo.GetComponent<MeshRenderer>();
+            PowerUpVFX.SetRendererColor(halo, new Color(1f, 0.28f, 0.18f, 0.52f));
+            return lampGo.GetComponent<MeshRenderer>();
+        }
+
         public static void DropMine(CarController owner, RaceAttack race = null)
         {
             Vector3 pos = owner.transform.position - owner.transform.forward * 3.6f + Vector3.up * 0.35f;
@@ -233,42 +285,8 @@ namespace CartoonRacer
                     mineRoot.localPosition = new Vector3(0f, 0.16f, 0f);
                 }
 
-                // Crafted round cast-iron mine body with equatorial flange.
-                var bodyGo = Build.MeshObject("Body", mineRoot, PowerUpMeshes.MineBody(),
-                    MatFactory.Solid(new Color(0.18f, 0.19f, 0.24f), 0.55f, 0.48f), false);
-                bodyGo.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
-
-                // Hazard orange-red accent band on upper shoulder.
-                var stripeGo = Build.MeshObject("HazardBand", mineRoot, PowerUpMeshes.MineStripe(),
-                    MatFactory.Solid(new Color(0.96f, 0.30f, 0.14f), 0.60f), false);
-                stripeGo.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
-                Build.NoShadowRecursive(stripeGo);
-
-                // Six rounded contact horns around the upper dome.
-                var hornsGo = Build.MeshObject("Horns", mineRoot, PowerUpMeshes.MineHorns(),
-                    MatFactory.Solid(new Color(0.42f, 0.44f, 0.50f), 0.68f, 0.55f), false);
-                Build.NoShadowRecursive(hornsGo);
-
-                // Four little chunky splayed feet planted on the ground.
-                Build.MeshObject("Feet", mineRoot, PowerUpMeshes.MineFeet(),
-                    MatFactory.Solid(new Color(0.24f, 0.25f, 0.30f), 0.45f, 0.35f), false);
-
-                // Blinking domed beacon light on top + soft glowing halo flare.
-                var lampGo = Build.MeshObject("Lamp", mineRoot, PowerUpMeshes.MineLampDome(),
-                    MatFactory.Glow(new Color(1f, 0.24f, 0.18f), 3f), false);
-                lampGo.transform.localPosition = new Vector3(0f, 0.46f, 0f);
-                lampGo.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
-                Build.NoShadowRecursive(lampGo);
-                lampRend = lampGo.GetComponent<MeshRenderer>();
-
-                var haloGo = Build.MeshObject("LampHalo", mineRoot, FX.QuadMesh(),
-                    MatFactory.TransparentSurface(FXTextures.SoftPuff, Color.white, true, true, 5, 1.4f, 3.0f), false);
-                haloGo.transform.localPosition = new Vector3(0f, 0.56f, 0f);
-                haloGo.transform.localScale = Vector3.one * 0.68f;
-                Build.NoShadowRecursive(haloGo);
-                lampHalo = haloGo.transform;
-                lampHaloRend = haloGo.GetComponent<MeshRenderer>();
-                PowerUpVFX.SetRendererColor(lampHaloRend, new Color(1f, 0.28f, 0.18f, 0.52f));
+                lampRend = MineModel(mineRoot, out lampHaloRend);
+                lampHalo = lampHaloRend.transform;
             }
 
             var col = go.AddComponent<SphereCollider>();
@@ -307,10 +325,7 @@ namespace CartoonRacer
                 ringBaseY = new float[count];
                 ringSpeeds = new float[count];
 
-                Material discMat = MatFactory.TransparentSurface(
-                    FXTextures.VortexRing, new Color(0.53f, 0.60f, 0.68f, 0.38f) * PowerUpVFX.AirTint(), false, true, 2, 2.2f, 4.2f);
-                Material bandMat = MatFactory.TransparentSurface(
-                    PowerSurfaces.Vortex, new Color(.86f,.9f,.96f,.86f) * PowerUpVFX.AirTint(), false, true, 1, 2.2f, 4.2f);
+                PowerSurfaces.Tornado(out Material discMat, out Material bandMat);
                 Mesh bandMesh = PowerUpMeshes.TornadoBand();
                 Mesh quadMesh = FX.HorizontalQuadMesh();
 

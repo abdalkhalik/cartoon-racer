@@ -34,6 +34,18 @@ namespace CartoonRacer
             return MatFactory.TransparentSurface(frozen ? _frost : _oil, Color.white,false,true,-2,.1f,.6f);
         }
 
+        internal static Material WheelIce => MatFactory.TransparentSurface(Texture2D.whiteTexture,
+            new Color(.41f,.86f,1,.68f),false,true,1);
+
+        /// <summary>The flat swirls and the upright bands of the tornado, in the light of the place.</summary>
+        internal static void Tornado(out Material disc, out Material band)
+        {
+            disc = MatFactory.TransparentSurface(FXTextures.VortexRing,
+                new Color(0.53f, 0.60f, 0.68f, 0.38f) * PowerUpVFX.AirTint(), false, true, 2, 2.2f, 4.2f);
+            band = MatFactory.TransparentSurface(Vortex,
+                new Color(.86f,.9f,.96f,.86f) * PowerUpVFX.AirTint(), false, true, 1, 2.2f, 4.2f);
+        }
+
         static float Edge(float x,float y,float n)
         {
             float d = Mathf.Min(Mathf.Min(x,1-x),Mathf.Min(y,1-y)*3);

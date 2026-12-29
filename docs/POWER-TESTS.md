@@ -69,6 +69,18 @@ Use the Windows player with `-pcAudit -handlingProbe -autoshotLevels 0,2,3,5,6,2
 
 Read the six `RESPONSE` lines for entry and minimum speed in km/h, peak heading change, bank and slip in degrees. Bank uses rider lean on the bike. Check that the control stays on the straight. A wall strike in the control invalidates a comparison. Compare the ordinary boat and speedboat individually. Use full races to check stability, respawns, tank pivots and completion.
 
+## Slow frames
+
+Add `-slowFrames 32` to a `-powerAudit -pcFps` run to follow each race for 32 seconds. `-pcAudit` runs the races faster and is not a measurement. Leave the computer alone during the run.
+
+| Line | Meaning |
+| --- | --- |
+| `SLOW 5 t=2.5 ms=110.0 gc=0 powers= Whirlpool(2) new=T:FX_Foam` | Track 5, race time 2.5 seconds, a frame of 110 ms. `gc` counts memory clean-ups in the frame. `powers` lists the powers used in the last 0.4 seconds. `new` names the textures (T), meshes (M) and sounds (A) made since the last slow frame. Materials also start with M. |
+| `Compiled shader: ...` | The graphics driver prepared a shader just before this line. |
+| `SLOWSUM 5 frames=1900 slow=7 worst=116.1` | Frames in the run, frames over 24 ms and the longest frame. |
+
+A power or an effect that shows up in `new` during a race belongs in `PowerWarmup`. The first seconds of the first track also hold work of Windows itself, so compare a second run of the same track.
+
 ## Controlled checks
 
 Run the command again with `-autoshotLevels 0` and a different log for each extra flag. Keep `-powerAudit` enabled.

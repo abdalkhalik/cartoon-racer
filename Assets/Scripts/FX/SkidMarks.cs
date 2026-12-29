@@ -125,6 +125,9 @@ namespace CartoonRacer
                 _instance.ClearInternal();
         }
 
+        /// <summary>Makes the mesh and the picture while the race loads, not at the first skid.</summary>
+        internal static void Prepare() => EnsureInstance();
+
         static SkidMarks EnsureInstance()
         {
             EnsureSceneHook();

@@ -273,6 +273,9 @@ namespace CartoonRacer
             _accumRoosterDrop = 0f;
         }
 
+        /// <summary>Makes the water drops on the camera while the race loads, not at the first splash.</summary>
+        internal static void PrepareLensDrops() => RealLensDrops.Prepare();
+
         static void EnsureCurves()
         {
             if (_puffSizeCurve != null) return;
@@ -3430,16 +3433,18 @@ namespace CartoonRacer
                 }
             }
 
+            internal static void Prepare()
+            {
+                if (_instance != null || !RealLook.Active || LookSettings.Current != LookTier.Best) return;
+                _instance = new GameObject("CR_RealLensDrops").AddComponent<RealLensDrops>();
+            }
+
             internal static void Splash(Camera cam, int count)
             {
                 if (FXShutdown.Quitting || !Application.isPlaying || cam == null) return;
                 if (!RealLook.Active || LookSettings.Current != LookTier.Best || FinishReplay.ReducedEffects) return;
 
-                if (_instance == null)
-                {
-                    var go = new GameObject("CR_RealLensDrops");
-                    _instance = go.AddComponent<RealLensDrops>();
-                }
+                Prepare();
                 _instance._cam = cam;
                 _instance.AddDrops(count);
             }

@@ -12,15 +12,81 @@ namespace CartoonRacer
         internal static LineRenderer Line(Transform root, Color tint, float width, int count)
         {
             var l = Build.Empty("Power streak", root).AddComponent<LineRenderer>();
+            l.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            l.receiveShadows = false;
+            Set(l, tint, width, count);
+            return l;
+        }
+
+        static void Set(LineRenderer l, Color tint, float width, int count)
+        {
             l.useWorldSpace = false;
             l.positionCount = count;
             l.startWidth = width;
             l.endWidth = width * .14f;
             l.sharedMaterial = MatFactory.Glow(tint, 1.8f);
-            l.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            l.receiveShadows = false;
-            return l;
         }
+
+        /// <summary>The short streaks of a hit. They are kept and used again: a hit in a full field needs a dozen at once.</summary>
+        sealed class Streaks : MonoBehaviour
+        {
+            const int Most = 36;
+            static Streaks _pool;
+            readonly LineRenderer[] _lines = new LineRenderer[Most];
+            readonly float[] _until = new float[Most];
+
+            internal static Streaks Pool
+            {
+                get
+                {
+                    if (!_pool) _pool = new GameObject("CR_Streaks").AddComponent<Streaks>();
+                    return _pool;
+                }
+            }
+
+            internal void Fill(int count)
+            {
+                for (int i = 0; i < count; i++)
+                    if (!_lines[i]) Make(i);
+            }
+
+            void Make(int i)
+            {
+                _lines[i] = Line(transform, Hot, .06f, 2);
+                _lines[i].gameObject.SetActive(false);
+            }
+
+            internal LineRenderer Take(Color tint, float width, int count, float seconds)
+            {
+                int best = 0;
+                for (int i = 0; i < Most; i++)
+                {
+                    if (!_lines[i] || !_lines[i].gameObject.activeSelf) { best = i; break; }
+                    if (_until[i] < _until[best]) best = i;
+                }
+                if (!_lines[best]) Make(best);
+                var l = _lines[best];
+                Set(l, tint, width, count);
+                l.gameObject.SetActive(true);
+                _until[best] = Time.time + seconds;
+                enabled = true;
+                return l;
+            }
+
+            void LateUpdate()
+            {
+                bool any = false;
+                for (int i = 0; i < Most; i++)
+                {
+                    if (!_lines[i] || !_lines[i].gameObject.activeSelf) continue;
+                    if (Time.time >= _until[i]) _lines[i].gameObject.SetActive(false);
+                    else any = true;
+                }
+                enabled = any;
+            }
+        }
+
+        internal static void FillPool() => Streaks.Pool.Fill(16);
 
         internal static void Tracer(Transform projectile, Color color, float width, float length)
         {
@@ -37,13 +103,12 @@ namespace CartoonRacer
             var side = Vector3.Cross(normal.normalized,up);
             for (int i=0; i<4; i++)
             {
-                var spark = Line(null, i%2==0 ? Hot : new Color(1,.91f,.48f), .065f, 3);
+                var spark = Streaks.Pool.Take(i%2==0 ? Hot : new Color(1,.91f,.48f), .065f, 3, .09f+i*.021f);
                 Vector3 dir = normal.normalized * .65f + side * ((i-1.5f)*.68f) + up * (.28f + .25f * (i%3));
-                spark.transform.position = point;
+                spark.transform.SetPositionAndRotation(point, Quaternion.identity);
                 spark.SetPosition(0,Vector3.zero);
                 spark.SetPosition(1,dir*.7f);
                 spark.SetPosition(2,dir*1.5f - up*.16f);
-                Object.Destroy(spark.gameObject,.09f+i*.021f);
             }
         }
 
@@ -165,12 +230,11 @@ namespace CartoonRacer
             for(int i=0;i<7;i++)
             {
                 float a = i * (2*Mathf.PI/7);
-                var l=Line(null,i%2==0 ? Ice : new Color(.54f,.42f,1f),.105f,2);
+                var l=Streaks.Pool.Take(i%2==0 ? Ice : new Color(.54f,.42f,1f),.105f,2,.23f);
                 l.transform.SetPositionAndRotation(t.position+Vector3.up,t.rotation);
                 var edge=new Vector3(Mathf.Cos(a),Mathf.Sin(a)*.72f,0);
                 l.SetPosition(0,edge*2.6f+Vector3.forward*3);
                 l.SetPosition(1,edge*1.65f+Vector3.back*9);
-                Object.Destroy(l.gameObject,.23f);
             }
         }
     }
@@ -246,7 +310,7 @@ namespace CartoonRacer
             if (ice && !_rime)
             {
                 _rime=Build.Empty("Wheel frost",transform).transform;
-                var glass=MatFactory.TransparentSurface(Texture2D.whiteTexture,new Color(.41f,.86f,1,.68f),false,true,1);
+                var glass=PowerSurfaces.WheelIce;
                 for(int i=0;i<4;i++)
                 {
                     Vector3 wheel=transform.InverseTransformPoint(_car.WheelPoint[i]);

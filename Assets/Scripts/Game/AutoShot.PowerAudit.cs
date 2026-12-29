@@ -141,6 +141,14 @@ namespace CartoonRacer
                     yield return null;
                     continue;
                 }
+                if (HasFlag("-slowFrames"))
+                {
+                    yield return ListSlowFrames(rm, level);
+                    director.GoToMenu();
+                    yield return null;
+                    yield return null;
+                    continue;
+                }
                 if (HasFlag("-fleetProof"))
                 {
                     yield return ProveMachine(rm, level);
@@ -257,6 +265,60 @@ namespace CartoonRacer
                 yield return null;
             }
             Debug.Log("AUDIT complete");
+        }
+
+        /// <summary>
+        /// Drives a race in real time (with -pcFps) and names every single slow frame: when it came, whether memory was
+        /// cleaned up in it, which powers were used just before and which pictures, meshes, materials and sounds are new.
+        /// The shaders the graphics driver had to prepare stand in the log as "Compiled shader" lines.
+        /// </summary>
+        IEnumerator ListSlowFrames(RaceManager rm, int level)
+        {
+            UnityEngine.Rendering.GraphicsSettings.logWhenShaderIsCompiled = true;
+            var known = new HashSet<EntityId>();
+            string NewThings()
+            {
+                var names = new List<string>();
+                foreach (var kind in new[] { typeof(Texture), typeof(Mesh), typeof(Material), typeof(AudioClip) })
+                    foreach (var thing in Resources.FindObjectsOfTypeAll(kind))
+                        if (known.Add(thing.GetEntityId())) names.Add(kind.Name[0] + ":" + thing.name);
+                return names.Count > 14 ? names.Count + " new, " + string.Join("|", names.GetRange(0, 14)) : string.Join("|", names);
+            }
+            NewThings();
+            float seconds = TryGetArg("-slowFrames", out var text) && float.TryParse(text, out var given) ? given : 50f;
+            string recent = "";
+            float at = 0;
+            foreach (var rider in rm.Racers)
+            {
+                var slot = rider.GridSlot;
+                rider.GetComponent<PowerUpUser>().OnPowerUsed += p => { recent += $" {p}({slot})"; at = Time.realtimeSinceStartup; };
+            }
+            var cam = Camera.main;
+            var target = RenderTexture.GetTemporary(1920, 1080, 24);
+            cam.targetTexture = target;
+            int slow = 0, frames = 0, collected = GC.CollectionCount(0);
+            double last = Time.realtimeSinceStartupAsDouble, start = last, worst = 0;
+            while (last - start < seconds && rm.State == RaceState.Racing)
+            {
+                yield return null;
+                if (Application.isBatchMode) cam.Render();
+                double now = Time.realtimeSinceStartupAsDouble, ms = (now - last) * 1000;
+                last = now;
+                int gc = GC.CollectionCount(0);
+                frames++;
+                if (ms > 24)
+                {
+                    slow++;
+                    Debug.Log($"SLOW {level} t={rm.RaceTime:F1} ms={ms:F1} gc={gc - collected} powers={(Time.realtimeSinceStartup - at < .4f ? recent : "")} new={NewThings()}");
+                    last = Time.realtimeSinceStartupAsDouble;
+                }
+                if (Time.realtimeSinceStartup - at > .4f) recent = "";
+                collected = gc;
+                worst = Math.Max(worst, ms);
+            }
+            Debug.Log($"SLOWSUM {level} frames={frames} slow={slow} worst={worst:F1} quality={GraphicsQuality.Applied}");
+            cam.targetTexture = null;
+            RenderTexture.ReleaseTemporary(target);
         }
 
         IEnumerator SampleRaceFrames(int level)
