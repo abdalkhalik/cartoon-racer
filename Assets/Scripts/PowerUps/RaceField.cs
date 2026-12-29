@@ -43,6 +43,27 @@ namespace CartoonRacer
         Mesh _strip;
         GameObject _flash;
 
+        /// <summary>The driving surface at this point of the course.</summary>
+        static Vector3 Ground(WaypointTrack road, int i, float side) => road.PointOffset(i, side) + Vector3.up * Rise(road, i);
+
+        internal static float Rise(WaypointTrack road, int i)
+        {
+            BuiltTrack track = GameDirector.Instance ? GameDirector.Instance.Track : null;
+            return track != null && track.Waypoints == road ? RelayCourse.DeckRise(track, i) : 0;
+        }
+
+        /// <summary>A relay racer goes on in another vehicle: what they fired stays theirs, and what chases them follows.</summary>
+        internal static void Handover(PowerUpUser old, PowerUpUser next)
+        {
+            foreach (var f in Fields)
+            {
+                if (!f || f._spent) continue;
+                f._shot.Handover(old, next);
+                if (f._target == old.Car) f._target = next.Car;
+                if (f._carried == old.Car) f._carried = null;
+            }
+        }
+
         void OnDestroy()
         {
             Fields.Remove(this);
@@ -101,7 +122,7 @@ namespace CartoonRacer
         {
             var f = Create(shot, 14, go);
             f._index = Offset(f._road, f._index, forward ? 25 : -5);
-            f._landing = f._road.PointOffset(f._index, lane * 3f) + Vector3.up * 0.18f;
+            f._landing = Ground(f._road, f._index, lane * 3f) + Vector3.up * 0.18f;
             f._launch = forward ? shot.Owner.transform.position + Vector3.up : f._landing;
             f.transform.position = f._launch;
             f.transform.localScale *= 1.3f;
@@ -198,6 +219,8 @@ namespace CartoonRacer
                 kind == PowerUpType.FoamWall ? 5 : 10);
             var road = f._road;
             f._index = Offset(road, source.RoadIndex, kind == PowerUpType.Whirlpool ? -12 : -3);
+            // Just after the switch to a boat that place is still under the pier.
+            for (int i = 0; kind == PowerUpType.Whirlpool && i < road.Count && Rise(road, f._index) > 0; i++) f._index = road.Wrap(f._index + 1);
             f.transform.SetPositionAndRotation(road.Point(f._index), Quaternion.LookRotation(road.Forward(f._index)));
             switch (kind)
             {
@@ -276,7 +299,7 @@ namespace CartoonRacer
             void Row(int i,int next,float t,float distance)
             {
                 Vector3 Point(float side) => transform.InverseTransformPoint(
-                    Vector3.Lerp(_road.PointOffset(i,side), _road.PointOffset(next,side),t) + Vector3.up*.105f);
+                    Vector3.Lerp(Ground(_road,i,side), Ground(_road,next,side),t) + Vector3.up*.105f);
                 int n=verts.Count;
                 verts.Add(Point(_left));
                 verts.Add(Point(_right));
@@ -375,7 +398,7 @@ namespace CartoonRacer
                     d = Vector3.Distance(_road.Point(_index), _road.Point(_index + 1));
                 }
                 float side = rocket ? 0 : Mathf.Sin(3 * _age) * 1.45f;
-                transform.position = Vector3.Lerp(_road.PointOffset(_index, side), _road.PointOffset(_index + 1, side),
+                transform.position = Vector3.Lerp(Ground(_road, _index, side), Ground(_road, _index + 1, side),
                     _travel / Mathf.Max(0.01f, d)) + Vector3.up * (rocket ? 1.2f : 0.1f);
             }
             if (rocket && (transform.position - pos).sqrMagnitude > 0.001f)
@@ -394,7 +417,7 @@ namespace CartoonRacer
                 {
                     var p = _carried.transform.position;
                     _index = _road.NearestIndex(p, _index);
-                    p.y = _road.Point(_index).y + .1f;
+                    p.y = _road.Point(_index).y + Rise(_road, _index) + .1f;
                     transform.position = Vector3.Lerp(transform.position, p, .48f);
                     _spin.Rotate(Vector3.up, 620 * Time.fixedDeltaTime);
                     _age += Time.fixedDeltaTime;

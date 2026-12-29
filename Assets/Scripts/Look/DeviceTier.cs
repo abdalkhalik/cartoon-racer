@@ -461,8 +461,23 @@ namespace CartoonRacer
             _watch.StartRace();
         }
 
+        int _pixels;
+
+        /// <summary>Alt+Enter, a dragged window edge or another monitor.</summary>
+        void WatchScreenSize()
+        {
+            int pixels = Screen.width * Screen.height;
+            if (pixels == _pixels || pixels <= 0) return;
+            bool first = _pixels == 0;
+            _pixels = pixels;
+            if (first || Application.isMobilePlatform) return;
+            GraphicsQuality.ScreenChanged();
+            _driving = false; // measure again
+        }
+
         void Update()
         {
+            if (!DeviceTier.IsAutomatedOrBatch()) WatchScreenSize();
             GameDirector director = GameDirector.Instance;
             if (DeviceTier.IsAutomatedOrBatch() || !LookSettings.IsAutomatic || director == null)
             {

@@ -101,6 +101,7 @@ namespace CartoonRacer
 
             var visual = Build.Empty("Visual", go.transform);
             PowerHardware.Module(visual.transform);
+            foreach (Renderer part in visual.GetComponentsInChildren<Renderer>(true)) part.gameObject.layer = GraphicsQuality.SmallThings;
 
             var col = go.AddComponent<BoxCollider>();
             col.size = new Vector3(2.1f, 2.1f, 2.1f);

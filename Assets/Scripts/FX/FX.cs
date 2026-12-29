@@ -542,20 +542,26 @@ namespace CartoonRacer
 
         static RealCoinEntry AcquireRealCoinSlot()
         {
+            int empty = -1;
             for (int n = 0; n < _realCoinPool.Length; n++)
             {
                 int idx = (_realCoinCursor + n) % _realCoinPool.Length;
                 if (_realCoinPool[idx].Root == null || _realCoinPool[idx].Glints == null || _realCoinPool[idx].Flash == null)
                 {
-                    _realCoinPool[idx] = CreateRealCoinEntry();
-                    _realCoinCursor = (idx + 1) % _realCoinPool.Length;
-                    return _realCoinPool[idx];
+                    if (empty < 0) empty = idx;
+                    continue;
                 }
                 if (!_realCoinPool[idx].Glints.IsAlive(true) && !_realCoinPool[idx].Flash.IsAlive(true))
                 {
                     _realCoinCursor = (idx + 1) % _realCoinPool.Length;
                     return _realCoinPool[idx];
                 }
+            }
+            if (empty >= 0) // all others are in use
+            {
+                _realCoinPool[empty] = CreateRealCoinEntry();
+                _realCoinCursor = (empty + 1) % _realCoinPool.Length;
+                return _realCoinPool[empty];
             }
             int rec = _realCoinCursor;
             _realCoinCursor = (_realCoinCursor + 1) % _realCoinPool.Length;
@@ -691,20 +697,26 @@ namespace CartoonRacer
 
         static RealSparkRingEntry AcquireRealSparkRingSlot()
         {
+            int empty = -1;
             for (int n = 0; n < _realSparkRingPool.Length; n++)
             {
                 int idx = (_realSparkRingCursor + n) % _realSparkRingPool.Length;
                 if (_realSparkRingPool[idx].Root == null || _realSparkRingPool[idx].Sparks == null || _realSparkRingPool[idx].Ring == null)
                 {
-                    _realSparkRingPool[idx] = CreateRealSparkRingEntry();
-                    _realSparkRingCursor = (idx + 1) % _realSparkRingPool.Length;
-                    return _realSparkRingPool[idx];
+                    if (empty < 0) empty = idx;
+                    continue;
                 }
                 if (!_realSparkRingPool[idx].Sparks.IsAlive(true) && !_realSparkRingPool[idx].Ring.IsAlive(true))
                 {
                     _realSparkRingCursor = (idx + 1) % _realSparkRingPool.Length;
                     return _realSparkRingPool[idx];
                 }
+            }
+            if (empty >= 0) // all others are in use
+            {
+                _realSparkRingPool[empty] = CreateRealSparkRingEntry();
+                _realSparkRingCursor = (empty + 1) % _realSparkRingPool.Length;
+                return _realSparkRingPool[empty];
             }
             int rec = _realSparkRingCursor;
             _realSparkRingCursor = (_realSparkRingCursor + 1) % _realSparkRingPool.Length;
@@ -799,22 +811,28 @@ namespace CartoonRacer
 
         static ParticleSystem AcquireBurstSlot()
         {
+            int empty = -1;
             for (int n = 0; n < _burstPool.Length; n++)
             {
                 int idx = (_burstCursor + n) % _burstPool.Length;
                 var candidate = _burstPool[idx];
                 if (candidate == null)
                 {
-                    candidate = CreatePooledPS("FX_Burst_Pooled", EnsurePoolRoot());
-                    _burstPool[idx] = candidate;
-                    _burstCursor = (idx + 1) % _burstPool.Length;
-                    return candidate;
+                    if (empty < 0) empty = idx;
+                    continue;
                 }
                 if (!candidate.IsAlive(true))
                 {
                     _burstCursor = (idx + 1) % _burstPool.Length;
                     return candidate;
                 }
+            }
+            if (empty >= 0) // all others are in use
+            {
+                ParticleSystem made = CreatePooledPS("FX_Burst_Pooled", EnsurePoolRoot());
+                _burstPool[empty] = made;
+                _burstCursor = (empty + 1) % _burstPool.Length;
+                return made;
             }
 
             int recycle = _burstCursor;
@@ -936,20 +954,26 @@ namespace CartoonRacer
 
         static int AcquireLandingSlotIndex()
         {
+            int empty = -1;
             for (int n = 0; n < _landingPool.Length; n++)
             {
                 int idx = (_landingCursor + n) % _landingPool.Length;
                 if (_landingPool[idx].Root == null || _landingPool[idx].Ring == null || _landingPool[idx].Puffs == null)
                 {
-                    _landingPool[idx] = CreateLandingEntry();
-                    _landingCursor = (idx + 1) % _landingPool.Length;
-                    return idx;
+                    if (empty < 0) empty = idx;
+                    continue;
                 }
                 if (!_landingPool[idx].Ring.IsAlive(true) && !_landingPool[idx].Puffs.IsAlive(true))
                 {
                     _landingCursor = (idx + 1) % _landingPool.Length;
                     return idx;
                 }
+            }
+            if (empty >= 0) // all others are in use
+            {
+                _landingPool[empty] = CreateLandingEntry();
+                _landingCursor = (empty + 1) % _landingPool.Length;
+                return empty;
             }
 
             int recycle = _landingCursor;
@@ -1189,15 +1213,15 @@ namespace CartoonRacer
 
         static int AcquireCrashSlotIndex()
         {
+            int empty = -1;
             for (int n = 0; n < _crashPool.Length; n++)
             {
                 int idx = (_crashCursor + n) % _crashPool.Length;
                 if (_crashPool[idx].Root == null || _crashPool[idx].Sparks == null
                     || _crashPool[idx].Smoke == null || _crashPool[idx].Debris == null)
                 {
-                    _crashPool[idx] = CreateCrashEntry();
-                    _crashCursor = (idx + 1) % _crashPool.Length;
-                    return idx;
+                    if (empty < 0) empty = idx;
+                    continue;
                 }
                 if (!_crashPool[idx].Sparks.IsAlive(true) && !_crashPool[idx].Smoke.IsAlive(true)
                     && !_crashPool[idx].Debris.IsAlive(true))
@@ -1205,6 +1229,12 @@ namespace CartoonRacer
                     _crashCursor = (idx + 1) % _crashPool.Length;
                     return idx;
                 }
+            }
+            if (empty >= 0) // all others are in use
+            {
+                _crashPool[empty] = CreateCrashEntry();
+                _crashCursor = (empty + 1) % _crashPool.Length;
+                return empty;
             }
 
             int recycle = _crashCursor;

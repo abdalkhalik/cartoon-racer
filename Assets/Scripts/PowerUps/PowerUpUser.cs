@@ -36,7 +36,30 @@ namespace CartoonRacer
             Rounds = previous.Rounds;
             _next = PowerUpTable.Suited(previous.Next, _car.Vehicle);
             _nextRounds = previous.NextRounds;
-            Coins = previous.Coins;
+            AddCoins(previous.Coins); // with the speed they are worth
+            _safeUntil = previous._safeUntil;
+            CarController before = previous._car;
+            _car.ShieldTimer = before.ShieldTimer;
+            _car.MagnetTimer = before.MagnetTimer;
+            _car.BoostTimer = before.BoostTimer;
+
+            RaceField.Handover(previous, this);
+            foreach (RacerProgress r in ActiveRacers())
+            {
+                if (!r || !r.TryGetComponent<PowerUpUser>(out var user)) continue;
+                user._giant?.Handover(previous, this);
+                RaceAttack aimed = user._pending;
+                if (aimed == null || user == previous) continue;
+                aimed.Handover(previous, this);
+                if (aimed.Owner == this) StartCoroutine(ImpactFX.Charge(_car, user, aimed));
+            }
+            RaceAttack coming = previous._pending;
+            if (coming == null) return;
+            // Somebody has them in the sights: the warning goes on for the new vehicle.
+            coming.Handover(previous, this);
+            _pending = coming;
+            StartCoroutine(Resolve(coming));
+            if (_pending == coming && coming.Owner) coming.Owner.StartCoroutine(ImpactFX.Charge(coming.Owner.Car, this, coming));
         }
         CarController _car;
         RacerProgress _progress;

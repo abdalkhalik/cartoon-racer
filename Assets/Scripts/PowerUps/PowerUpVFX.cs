@@ -405,20 +405,26 @@ namespace CartoonRacer
 
         static int AcquireSparkleSlot()
         {
+            int empty = -1;
             for (int n = 0; n < _sparklePool.Length; n++)
             {
                 int idx = (_sparkleCursor + n) % _sparklePool.Length;
                 if (_sparklePool[idx].Root == null)
                 {
-                    _sparklePool[idx] = CreateSparkleEntry();
-                    _sparkleCursor = (idx + 1) % _sparklePool.Length;
-                    return idx;
+                    if (empty < 0) empty = idx;
+                    continue;
                 }
                 if (!_sparklePool[idx].Stars.IsAlive(true) && !_sparklePool[idx].Puffs.IsAlive(true))
                 {
                     _sparkleCursor = (idx + 1) % _sparklePool.Length;
                     return idx;
                 }
+            }
+            if (empty >= 0) // all others are in use
+            {
+                _sparklePool[empty] = CreateSparkleEntry();
+                _sparkleCursor = (empty + 1) % _sparklePool.Length;
+                return empty;
             }
             int rec = _sparkleCursor;
             _sparkleCursor = (_sparkleCursor + 1) % _sparklePool.Length;
@@ -555,20 +561,26 @@ namespace CartoonRacer
 
         static int AcquireTurboSlot()
         {
+            int empty = -1;
             for (int n = 0; n < _turboPool.Length; n++)
             {
                 int idx = (_turboCursor + n) % _turboPool.Length;
                 if (_turboPool[idx].Root == null)
                 {
-                    _turboPool[idx] = CreateTurboEntry();
-                    _turboCursor = (idx + 1) % _turboPool.Length;
-                    return idx;
+                    if (empty < 0) empty = idx;
+                    continue;
                 }
                 if (!_turboPool[idx].Active)
                 {
                     _turboCursor = (idx + 1) % _turboPool.Length;
                     return idx;
                 }
+            }
+            if (empty >= 0) // all others are in use
+            {
+                _turboPool[empty] = CreateTurboEntry();
+                _turboCursor = (empty + 1) % _turboPool.Length;
+                return empty;
             }
             int rec = _turboCursor;
             _turboCursor = (_turboCursor + 1) % _turboPool.Length;
@@ -760,20 +772,26 @@ namespace CartoonRacer
 
         static int AcquireExplosionSlot()
         {
+            int empty = -1;
             for (int n = 0; n < _explosionPool.Length; n++)
             {
                 int idx = (_explosionCursor + n) % _explosionPool.Length;
                 if (_explosionPool[idx].Root == null)
                 {
-                    _explosionPool[idx] = CreateExplosionEntry();
-                    _explosionCursor = (idx + 1) % _explosionPool.Length;
-                    return idx;
+                    if (empty < 0) empty = idx;
+                    continue;
                 }
                 if (!_explosionPool[idx].Active)
                 {
                     _explosionCursor = (idx + 1) % _explosionPool.Length;
                     return idx;
                 }
+            }
+            if (empty >= 0) // all others are in use
+            {
+                _explosionPool[empty] = CreateExplosionEntry();
+                _explosionCursor = (empty + 1) % _explosionPool.Length;
+                return empty;
             }
             int rec = _explosionCursor;
             _explosionCursor = (_explosionCursor + 1) % _explosionPool.Length;
@@ -969,20 +987,26 @@ namespace CartoonRacer
 
         static int AcquireShockwaveSlot()
         {
+            int empty = -1;
             for (int n = 0; n < _shockwavePool.Length; n++)
             {
                 int idx = (_shockwaveCursor + n) % _shockwavePool.Length;
                 if (_shockwavePool[idx].Root == null)
                 {
-                    _shockwavePool[idx] = CreateShockwaveEntry();
-                    _shockwaveCursor = (idx + 1) % _shockwavePool.Length;
-                    return idx;
+                    if (empty < 0) empty = idx;
+                    continue;
                 }
                 if (!_shockwavePool[idx].Active)
                 {
                     _shockwaveCursor = (idx + 1) % _shockwavePool.Length;
                     return idx;
                 }
+            }
+            if (empty >= 0) // all others are in use
+            {
+                _shockwavePool[empty] = CreateShockwaveEntry();
+                _shockwaveCursor = (empty + 1) % _shockwavePool.Length;
+                return empty;
             }
             int rec = _shockwaveCursor;
             _shockwaveCursor = (_shockwaveCursor + 1) % _shockwavePool.Length;
@@ -1170,20 +1194,26 @@ namespace CartoonRacer
 
         static int AcquireShatterSlot()
         {
+            int empty = -1;
             for (int n = 0; n < _shatterPool.Length; n++)
             {
                 int idx = (_shatterCursor + n) % _shatterPool.Length;
                 if (_shatterPool[idx].Root == null)
                 {
-                    _shatterPool[idx] = CreateShatterEntry();
-                    _shatterCursor = (idx + 1) % _shatterPool.Length;
-                    return idx;
+                    if (empty < 0) empty = idx;
+                    continue;
                 }
                 if (!_shatterPool[idx].Shards.IsAlive(true) && !_shatterPool[idx].SnowPuffs.IsAlive(true))
                 {
                     _shatterCursor = (idx + 1) % _shatterPool.Length;
                     return idx;
                 }
+            }
+            if (empty >= 0) // all others are in use
+            {
+                _shatterPool[empty] = CreateShatterEntry();
+                _shatterCursor = (empty + 1) % _shatterPool.Length;
+                return empty;
             }
             int rec = _shatterCursor;
             _shatterCursor = (_shatterCursor + 1) % _shatterPool.Length;
@@ -1394,20 +1424,26 @@ namespace CartoonRacer
 
         static int AcquireGiantSlot()
         {
+            int empty = -1;
             for (int n = 0; n < _giantPool.Length; n++)
             {
                 int idx = (_giantCursor + n) % _giantPool.Length;
                 if (_giantPool[idx].Root == null)
                 {
-                    _giantPool[idx] = CreateGiantEntry();
-                    _giantCursor = (idx + 1) % _giantPool.Length;
-                    return idx;
+                    if (empty < 0) empty = idx;
+                    continue;
                 }
                 if (!_giantPool[idx].Active)
                 {
                     _giantCursor = (idx + 1) % _giantPool.Length;
                     return idx;
                 }
+            }
+            if (empty >= 0) // all others are in use
+            {
+                _giantPool[empty] = CreateGiantEntry();
+                _giantCursor = (empty + 1) % _giantPool.Length;
+                return empty;
             }
             int rec = _giantCursor;
             _giantCursor = (_giantCursor + 1) % _giantPool.Length;
@@ -1551,20 +1587,26 @@ namespace CartoonRacer
 
         static int AcquireAfterimageSlot()
         {
+            int empty = -1;
             for (int n = 0; n < _afterimagePool.Length; n++)
             {
                 int idx = (_afterimageCursor + n) % _afterimagePool.Length;
                 if (_afterimagePool[idx].Root == null)
                 {
-                    _afterimagePool[idx] = CreateAfterimageEntry();
-                    _afterimageCursor = (idx + 1) % _afterimagePool.Length;
-                    return idx;
+                    if (empty < 0) empty = idx;
+                    continue;
                 }
                 if (!_afterimagePool[idx].Active)
                 {
                     _afterimageCursor = (idx + 1) % _afterimagePool.Length;
                     return idx;
                 }
+            }
+            if (empty >= 0) // all others are in use
+            {
+                _afterimagePool[empty] = CreateAfterimageEntry();
+                _afterimageCursor = (empty + 1) % _afterimagePool.Length;
+                return empty;
             }
             int rec = _afterimageCursor;
             _afterimageCursor = (_afterimageCursor + 1) % _afterimagePool.Length;
@@ -1647,20 +1689,26 @@ namespace CartoonRacer
 
         static int AcquirePortalSlot()
         {
+            int empty = -1;
             for (int n = 0; n < _portalPool.Length; n++)
             {
                 int idx = (_portalCursor + n) % _portalPool.Length;
                 if (_portalPool[idx].Root == null)
                 {
-                    _portalPool[idx] = CreatePortalEntry();
-                    _portalCursor = (idx + 1) % _portalPool.Length;
-                    return idx;
+                    if (empty < 0) empty = idx;
+                    continue;
                 }
                 if (!_portalPool[idx].Active)
                 {
                     _portalCursor = (idx + 1) % _portalPool.Length;
                     return idx;
                 }
+            }
+            if (empty >= 0) // all others are in use
+            {
+                _portalPool[empty] = CreatePortalEntry();
+                _portalCursor = (empty + 1) % _portalPool.Length;
+                return empty;
             }
             int rec = _portalCursor;
             _portalCursor = (_portalCursor + 1) % _portalPool.Length;

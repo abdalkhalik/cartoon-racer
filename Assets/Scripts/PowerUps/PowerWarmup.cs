@@ -14,6 +14,7 @@ namespace CartoonRacer
         const int Frames = 3;
 
         /// <param name="water">A relay: the land vehicle of the start changes to a boat and then to a plane.</param>
+        /// <param name="track">Nothing in the arena.</param>
         internal static void Begin(VehicleType vehicle, bool water, BuiltTrack track)
         {
             if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null) return;
@@ -41,6 +42,13 @@ namespace CartoonRacer
             }
             foreach (PowerUpType power in System.Enum.GetValues(typeof(PowerUpType)))
                 if (water || PowerUpTable.Suited(power, vehicle) == power) PowerUpIcons.Get(power);
+            if (vehicle == VehicleType.Tank) TankShell.Model(Child(root));
+            if (track == null)
+            {
+                BulletVolley.Model(Child(root));
+                BattleWeapons.ArrowModel(Child(root));
+                SwordGuard.Model(Child(root));
+            }
             ImpactFX.FillPool();
             Driving(water || vehicle.IsWater(), track);
             root.localScale = Vector3.one * Tiny;
@@ -85,7 +93,7 @@ namespace CartoonRacer
             if (LookSettings.Current == LookTier.Classic) return;
 
             SkidMarks.Prepare();
-            if (water) WaterWakeMarks.Prepare(track);
+            if (water && track != null) WaterWakeMarks.Prepare(track);
             if (!RealLook.Active) return;
             _ = FXTextures.RealPuffs;
             _ = FXTextures.RealDustSheet; // by far the most work: up to 0.4 seconds

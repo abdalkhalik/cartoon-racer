@@ -110,3 +110,6 @@ Since 1.5 the game has more on the track, so at Low and Medium it also does this
 race can bring, and shows the special ones for three frames, far smaller than a point of the screen, so the graphics
 driver has them ready as well. A new power with its own picture or shader belongs in there. The streaks of a hit come from a pool in
 `ImpactFX`. `-slowFrames <seconds>` together with `-powerAudit -pcFps` names every frame over 24 ms with the powers used just before.
+
+The tank arena has its own call before the countdown (no track, all arena weapons). A pool gives out an entry that rests
+before it makes a new one, so the entries made while loading are really the ones that are used.

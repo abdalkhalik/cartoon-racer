@@ -139,7 +139,7 @@ namespace CartoonRacer
             var beam = Line(owner.transform,Ice,.19f,14);
             beam.useWorldSpace = true;
             Object.Destroy(beam.gameObject,1);
-            float start=Time.time;
+            float start=shot.WarnedAt;
             while (beam && target && target.Charging(shot) && !shot.Cancelled)
             {
                 float t=Mathf.Clamp01((Time.time-start)/.8f);

@@ -1244,8 +1244,8 @@ namespace CartoonRacer
         void MakeRoomForBanner(float bannerWidth)
         {
             if (!_preRaceVisible || !_preRaceClosing || _overlayRoot == null) return;
-            float left = (_overlayRoot.rect.width - bannerWidth) * 0.5f;
-            if (left < PreRaceCardRight + 12f) _preRaceHideDelay = 0f;
+            float left = (_overlayRoot.rect.width - bannerWidth * BannerPop) * 0.5f;
+            if (left < PreRaceCardRight + 12f) HidePreRaceCardImmediate();
         }
 
         void HidePreRaceCardImmediate()

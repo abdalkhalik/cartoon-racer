@@ -87,7 +87,8 @@ namespace CartoonRacer
                         rm.Track.Definition.Vehicle : VehicleType.Plane) && next.RiderId == old.RiderId &&
                         next.Position == old.Position && next.CheckpointsPassed == old.CheckpointsPassed &&
                         next.CheckpointsPassed == RelayCourse.Gate*next.RelayLeg &&
-                        before.Coins == after.Coins && before.Current == after.Current && before.Next == after.Next &&
+                        before.Coins == after.Coins && PowerUpTable.Suited(before.Current, next.Car.Vehicle) == after.Current &&
+                        PowerUpTable.Suited(before.Next, next.Car.Vehicle) == after.Next &&
                         before.Rounds == after.Rounds && before.NextRounds == after.NextRounds, "handoff");
                     if (next.IsPlayer)
                         Check(next == rm.PlayerProgress && director.PlayerCar == next.Car &&

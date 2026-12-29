@@ -163,7 +163,11 @@ namespace CartoonRacer
                 if (power == PowerUpType.Banana) return PowerUpType.Mine;     // floating mine
                 if (power == PowerUpType.Oil) return PowerUpType.Whirlpool;
             }
-            else if (vehicle == VehicleType.Tank && power == PowerUpType.Oil) return PowerUpType.FoamWall;
+            else
+            {
+                if (power == PowerUpType.Whirlpool) power = PowerUpType.Oil; // taken from a boat in the relay
+                if (vehicle == VehicleType.Tank && power == PowerUpType.Oil) return PowerUpType.FoamWall;
+            }
             return power;
         }
     }

@@ -44,6 +44,19 @@ namespace CartoonRacer
             return i < track.Checkpoints[Gate * 2].WaypointIndex ? 0 : 3.35f;
         }
 
+        /// <summary>
+        /// How far the driving surface lies above the course at this point: the pier of the first leg stands over the
+        /// water, also behind the start line. Everything that is laid on the road has to add it.
+        /// </summary>
+        public static float DeckRise(BuiltTrack track, int i)
+        {
+            if (track == null || track.Definition.RelayIndex < 0) return 0;
+            i = track.Waypoints.Wrap(i);
+            return i <= track.Checkpoints[Gate].WaypointIndex + 1 || i >= track.Waypoints.Count - PierBehindStart ? DeckHeight : 0;
+        }
+
+        const int PierBehindStart = 18; // points
+
         public static void BuildRoute(BuiltTrack track)
         {
             var wp = track.Waypoints;
@@ -57,7 +70,7 @@ namespace CartoonRacer
             Color aqua = new Color(.02f,.82f,1f);
             Color gold = new Color(1,.6f,.04f);
             var paint = MatFactory.Solid(white);
-            for (int i = -18; i <= water + 1; i++)
+            for (int i = -PierBehindStart; i <= water + 1; i++)
             {
                 centers.Add(wp.Point(i));
                 rights.Add(wp.Right(i));

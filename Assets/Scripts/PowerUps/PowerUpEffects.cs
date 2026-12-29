@@ -406,7 +406,7 @@ namespace CartoonRacer
 
             Vector3 startPos = car.transform.position;
             Vector3 startFwd = car.transform.forward;
-            Vector3 pos = track.Point(destination) + Vector3.up * 1.1f;
+            Vector3 pos = track.Point(destination) + Vector3.up * (1.1f + RaceField.Rise(track, destination));
             Quaternion rot = Quaternion.LookRotation(track.Forward(destination), Vector3.up);
 
             if (LookSettings.Current == LookTier.Classic)

@@ -7,13 +7,24 @@ namespace CartoonRacer
     // Keep one identity for all its contacts and audit results.
     public sealed class RaceAttack
     {
-        public readonly PowerUpUser Owner;
+        public PowerUpUser Owner { get; private set; }
         public readonly PowerUpType Type;
         public bool Cancelled;
+
+        // The one victim of an attack that locks on: since when they are warned, and whether they have got out of it.
+        internal float WarnedAt = -1;
+        internal bool Dodged;
         readonly HashSet<PowerUpUser> _marked = new HashSet<PowerUpUser>();
         public bool Mark(PowerUpUser victim) => _marked.Add(victim);
         public bool Marked(PowerUpUser victim) => _marked.Contains(victim);
         public int Count => _marked.Count;
+
+        /// <summary>The racer drives on in another vehicle (relay): the same person has fired it, or has been hit by it.</summary>
+        internal void Handover(PowerUpUser old, PowerUpUser next)
+        {
+            if (Owner == old) Owner = next;
+            if (_marked.Remove(old)) _marked.Add(next);
+        }
         static int _serial;
         readonly int _id = ++_serial;
         bool _blocked;

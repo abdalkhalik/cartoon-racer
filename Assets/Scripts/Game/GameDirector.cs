@@ -942,6 +942,7 @@ namespace CartoonRacer
             _ui.SetHint("Grab a weapon box. Last one standing wins");
             _ui.SetLiveLevelGoals(CurrentLevel, true);
             ShowPreRaceInfo();
+            PowerWarmup.Begin(vehicle, false, null);
             Screen = GameScreen.Racing;
 
             HookBattleEvents();

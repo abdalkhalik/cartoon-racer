@@ -203,7 +203,7 @@ namespace CartoonRacer
                         _stole = true;
                         continue;
                     }
-                    if (!TryPickup(other.Held)) continue;
+                    if (!TryPickup(PowerUpTable.Suited(other.Held, _car.Vehicle))) continue;
                     _stole = true;
                     StartCoroutine(ImpactFX.Transfer(r.Car, _car));
                     other.SpendRound();
@@ -286,21 +286,24 @@ namespace CartoonRacer
         {
             if (!_warning) _warning = RaceField.Ring(transform, 2.6f, new Color(1, 0.03f, 0.02f));
             _warning.gameObject.SetActive(true);
-            AudioManager.Play(SfxId.CountdownBeep, transform.position);
-            float start = Time.time;
-            bool dodged = false;
+            if (shot.WarnedAt < 0) // a relay switch goes on with the same warning
+            {
+                shot.WarnedAt = Time.time;
+                AudioManager.Play(SfxId.CountdownBeep, transform.position);
+            }
+            float start = shot.WarnedAt;
             do
             {
                 _warning.position = transform.position + Vector3.up * 0.12f;
                 _warning.rotation = Quaternion.FromToRotation(Vector3.up, _car.GroundNormal);
                 _warning.localScale = Vector3.one * (1 + 0.08f * Mathf.Sin(Time.time * 23));
-                dodged |= _car.IsGhost || _car.IsInManoeuvre;
+                shot.Dodged |= _car.IsGhost || _car.IsInManoeuvre;
                 yield return null;
             } while (Time.time - start < 0.8f && OnRoad && !shot.Cancelled);
             _warning.gameObject.SetActive(false);
             _pending = null;
             if (!OnRoad || !shot.Owner || _progress.Finished || shot.Cancelled) { shot.Miss("cancelled"); yield break; }
-            if (dodged || _car.IsGhost || _car.IsInManoeuvre) { shot.Miss("evaded"); yield break; }
+            if (shot.Dodged || _car.IsGhost || _car.IsInManoeuvre) { shot.Miss("evaded"); yield break; }
             Vector3 incoming = transform.position - shot.Owner.transform.position;
             if (Block(shot, incoming)) yield break;
             LandHit(shot, 1, incoming, Time.time - start);
@@ -393,7 +396,7 @@ namespace CartoonRacer
             float setback = Mathf.Clamp(35 - 0.82f * Mathf.Abs(_car.ForwardSpeed), 10, 35);
             int destination = RaceField.Offset(road, _progress.RoadIndex, -setback);
             var start = transform.position;
-            var end = road.Point(destination) + Vector3.up * 1.1f;
+            var end = road.Point(destination) + Vector3.up * (1.1f + RaceField.Rise(road, destination));
             var rotation = Quaternion.LookRotation(road.Forward(destination));
             float speed = _car.Body.linearVelocity.magnitude * 0.4f;
             var drift = Vector3.ProjectOnPlane(_car.Body.linearVelocity, Vector3.up);

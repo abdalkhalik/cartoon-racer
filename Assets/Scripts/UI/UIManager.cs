@@ -31,6 +31,8 @@ namespace CartoonRacer
     /// </summary>
     public partial class UIManager : MonoBehaviour
     {
+        const float BannerPop = 1.24f; // a message starts this much larger
+
         public Action OnStartRace;
         public Action OnRestart;
         public Action OnBackToMenu;
@@ -964,7 +966,7 @@ namespace CartoonRacer
                 {
                     _bannerPlate.anchoredPosition = Vector2.zero;
                     float pop = elapsed < 0.20f
-                        ? Mathf.Lerp(1.24f, 1f, Mathf.SmoothStep(0f, 1f, elapsed / 0.20f))
+                        ? Mathf.Lerp(BannerPop, 1f, Mathf.SmoothStep(0f, 1f, elapsed / 0.20f))
                         : 1f;
                     _bannerPlate.localScale = new Vector3(pop, pop, 1f);
                     _bannerGroup.alpha = elapsed > duration - 0.30f

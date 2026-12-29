@@ -296,8 +296,7 @@ namespace CartoonRacer
             var go = new GameObject("Bullet");
             go.transform.position = _car.transform.position + _car.transform.forward * 2.6f + Vector3.up * 1.1f;
             go.transform.rotation = _car.transform.rotation;
-            Build.Part("Slug", PrimitiveType.Sphere, go.transform, Vector3.zero,
-                new Vector3(0.3f, 0.3f, 0.45f), MatFactory.Glow(new Color(1f, 0.85f, 0.3f), 2f));
+            Model(go.transform);
             var col = go.AddComponent<SphereCollider>();
             col.radius = 0.35f;
             col.isTrigger = true;
@@ -311,24 +310,35 @@ namespace CartoonRacer
 
             if (--_remaining <= 0) Destroy(this);
         }
+
+        internal static void Model(Transform root)
+        {
+            Build.Part("Slug", PrimitiveType.Sphere, root, Vector3.zero,
+                new Vector3(0.3f, 0.3f, 0.45f), MatFactory.Glow(new Color(1f, 0.85f, 0.3f), 2f));
+        }
     }
 
     /// <summary>Weapon helpers used by PowerUpUser for the battle powers.</summary>
     public static class BattleWeapons
     {
+        internal static void ArrowModel(Transform root)
+        {
+            Build.Part("Shaft", PrimitiveType.Cylinder, root, Vector3.zero,
+                new Vector3(0.12f, 0.9f, 0.12f), MatFactory.Solid(new Color(0.75f, 0.55f, 0.3f), 0.3f),
+                new Vector3(90f, 0f, 0f));
+            Build.Part("Head", PrimitiveType.Sphere, root, new Vector3(0f, 0f, 0.95f),
+                new Vector3(0.28f, 0.28f, 0.5f), MatFactory.Solid(Palette.Chrome, 0.8f, 0.6f));
+            Build.Part("Fletch", PrimitiveType.Cube, root, new Vector3(0f, 0f, -0.85f),
+                new Vector3(0.4f, 0.06f, 0.35f), MatFactory.Solid(new Color(0.4f, 0.85f, 0.9f), 0.3f));
+        }
+
         public static void FireArrow(CarController owner)
         {
             var go = new GameObject("Arrow");
             go.transform.position = owner.transform.position + owner.transform.forward * 2.8f + Vector3.up * 1.1f;
             go.transform.rotation = owner.transform.rotation;
 
-            Build.Part("Shaft", PrimitiveType.Cylinder, go.transform, Vector3.zero,
-                new Vector3(0.12f, 0.9f, 0.12f), MatFactory.Solid(new Color(0.75f, 0.55f, 0.3f), 0.3f),
-                new Vector3(90f, 0f, 0f));
-            Build.Part("Head", PrimitiveType.Sphere, go.transform, new Vector3(0f, 0f, 0.95f),
-                new Vector3(0.28f, 0.28f, 0.5f), MatFactory.Solid(Palette.Chrome, 0.8f, 0.6f));
-            Build.Part("Fletch", PrimitiveType.Cube, go.transform, new Vector3(0f, 0f, -0.85f),
-                new Vector3(0.4f, 0.06f, 0.35f), MatFactory.Solid(new Color(0.4f, 0.85f, 0.9f), 0.3f));
+            ArrowModel(go.transform);
 
             var col = go.AddComponent<SphereCollider>();
             col.radius = 0.4f;
@@ -374,15 +384,7 @@ namespace CartoonRacer
                 float a = i / 3f * Mathf.PI * 2f;
                 var arm = Build.Empty("Arm" + i, _pivot, Vector3.zero).transform;
                 arm.localRotation = Quaternion.Euler(0f, a * Mathf.Rad2Deg, 0f);
-                var blade = Build.Part("Blade", PrimitiveType.Cube, arm,
-                    new Vector3(0f, 0f, 3.1f), new Vector3(0.18f, 0.5f, 1.6f),
-                    PowerHardware.Steel);
-                Build.Part("Edge",PrimitiveType.Cube,arm,new Vector3(.105f,0,3.1f),
-                    new Vector3(.055f,.22f,1.62f),PowerHardware.Energy);
-                Build.Part("Hilt",PrimitiveType.Cube,arm,new Vector3(0,0,2.32f),
-                    new Vector3(.57f,.62f,.26f),PowerHardware.Copper);
-                Build.Part("Spine",PrimitiveType.Cube,arm,new Vector3(-.105f,0,3.04f),
-                    new Vector3(.085f,.43f,1.48f),PowerHardware.Graphite);
+                GameObject blade = Model(arm);
                 var col = blade.AddComponent<BoxCollider>();
                 col.isTrigger = true;
                 col.size = new Vector3(1.4f, 1.6f, 1.15f);
@@ -390,6 +392,20 @@ namespace CartoonRacer
                 b.Owner = _car;
             }
             AudioManager.Play(SfxId.Shield, transform.position, 0.9f, 0.8f);
+        }
+
+        internal static GameObject Model(Transform arm)
+        {
+            var blade = Build.Part("Blade", PrimitiveType.Cube, arm,
+                new Vector3(0f, 0f, 3.1f), new Vector3(0.18f, 0.5f, 1.6f),
+                PowerHardware.Steel);
+            Build.Part("Edge",PrimitiveType.Cube,arm,new Vector3(.105f,0,3.1f),
+                new Vector3(.055f,.22f,1.62f),PowerHardware.Energy);
+            Build.Part("Hilt",PrimitiveType.Cube,arm,new Vector3(0,0,2.32f),
+                new Vector3(.57f,.62f,.26f),PowerHardware.Copper);
+            Build.Part("Spine",PrimitiveType.Cube,arm,new Vector3(-.105f,0,3.04f),
+                new Vector3(.085f,.43f,1.48f),PowerHardware.Graphite);
+            return blade;
         }
 
         public void Extend() { _life = Duration; }

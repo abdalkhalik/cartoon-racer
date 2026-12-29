@@ -144,6 +144,13 @@ namespace CartoonRacer
             _foundScale = scale;
         }
 
+        /// <summary>The window has another size: the size of the picture in it is worked out again.</summary>
+        internal static void ScreenChanged()
+        {
+            _foundScale = 0f;
+            Apply(Applied);
+        }
+
         internal static void ForgetScale()
         {
             _foundScale = 0f;
