@@ -178,6 +178,30 @@ namespace CartoonRacer
             data.renderPostProcessing = post;
             data.antialiasing = post ? AntialiasingMode.FastApproximateAntialiasing : AntialiasingMode.None;
             data.SetRenderer(RendererFor(level, Asset != null ? Asset.name : ""));
+
+            FarLimits[SmallThings] = SmallThingsLimit(level);
+            FarLimits[SmallScenery] = SmallSceneryLimit(level);
+            camera.layerCullDistances = FarLimits;
+            camera.layerCullSpherical = true; // the same distance everywhere, so nothing comes and goes in a turn
+        }
+
+        /// <summary>Drawing layer of the many small things on the road (coins). Their triggers stay where they are.</summary>
+        public const int SmallThings = 28;
+        /// <summary>Drawing layer of tufts, flowers and pebbles in the worlds for weak phones.</summary>
+        public const int SmallScenery = 27;
+        static readonly float[] FarLimits = new float[32];
+
+        /// <summary>
+        /// From this distance on small things are left out, 0 = never. A coin is about three points high there on a phone.
+        /// </summary>
+        public static float SmallThingsLimit(GraphicsLevel level)
+        {
+            return level == GraphicsLevel.Low ? 120f : level == GraphicsLevel.Medium ? 170f : 0f;
+        }
+
+        public static float SmallSceneryLimit(GraphicsLevel level)
+        {
+            return level == GraphicsLevel.Low ? 210f : level == GraphicsLevel.Medium ? 280f : 0f;
         }
 
         /// <summary>

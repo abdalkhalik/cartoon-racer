@@ -127,11 +127,11 @@ namespace CartoonRacer
             }
             else
             {
-                Build.Part("Disc", PrimitiveType.Cylinder, visual.transform, Vector3.zero,
-                    new Vector3(0.70f, 0.06f, 0.70f), MatFactory.Glow(Palette.Gold, 1.4f));
-                Build.Part("Rim", PrimitiveType.Cylinder, visual.transform, Vector3.zero,
-                    new Vector3(0.78f, 0.04f, 0.78f), MatFactory.Solid(new Color(0.9f, 0.65f, 0.1f), 0.8f, 0.6f));
+                Build.NoShadowRecursive(Build.MeshObject("Coin", visual.transform,
+                    PowerHardware.LightCoin(), PaintedMesh.Material, false));
             }
+            // On weak phones the camera leaves out the coins that are only a dot far down the road.
+            foreach (Transform part in visual.transform) part.gameObject.layer = GraphicsQuality.SmallThings;
 
             var col = go.AddComponent<SphereCollider>();
             col.radius = 1.0f;

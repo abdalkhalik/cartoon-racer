@@ -12,6 +12,7 @@ namespace CartoonRacer
         float _phase;
         float _growT = 1f;
         static Camera _camera;
+        Renderer _seen;
 
         void Awake()
         {
@@ -32,6 +33,8 @@ namespace CartoonRacer
             // turns. The trigger stays in its original orientation.
             if (!_camera || !_camera.isActiveAndEnabled) _camera = Camera.main;
             _phase += Time.deltaTime;
+            if (!_seen) _seen = Visual.GetComponentInChildren<Renderer>();
+            if (_growT >= 1f && _seen && !_seen.isVisible) return; // nobody looks at it
             if (_camera)
             {
                 Vector3 away = transform.position - _camera.transform.position;
@@ -69,9 +72,9 @@ namespace CartoonRacer
                 }
                 else
                 {
-                    VehicleType vehicle = RaceManager.Instance != null && RaceManager.Instance.Track != null
-                        ? RaceManager.Instance.Track.Definition.Vehicle
-                        : VehicleType.Car;
+                    // The vehicle that drove through, not the one of the track: a relay has three on the same course.
+                    var car = rb.GetComponent<CarController>();
+                    VehicleType vehicle = car != null ? car.Vehicle : VehicleType.Car;
                     rolled = PowerUpTable.Roll(progress != null ? progress.Position : 1,
                                                RaceManager.Instance != null ? RaceManager.Instance.Racers.Count : 5,
                                                vehicle);
@@ -141,24 +144,27 @@ namespace CartoonRacer
             else if (t < 0.7f) table = Middle;
             else table = Back;
 
-            PowerUpType rolled = table[Random.Range(0, table.Length)];
+            return Suited(table[Random.Range(0, table.Length)], vehicle);
+        }
 
+        /// <summary>The same kind of power in the form this vehicle can use.</summary>
+        internal static PowerUpType Suited(PowerUpType power, VehicleType vehicle)
+        {
             // Ground traps make no sense at flight height — swap them for air powers.
             if (vehicle == VehicleType.Plane)
             {
-                if (rolled == PowerUpType.Banana) rolled = PowerUpType.Freeze;
-                else if (rolled == PowerUpType.Oil) rolled = PowerUpType.Thundercloud;
-                else if (rolled == PowerUpType.Mine) rolled = PowerUpType.Tornado;   // twisters fly fine
+                if (power == PowerUpType.Banana) return PowerUpType.Freeze;
+                if (power == PowerUpType.Oil || power == PowerUpType.Whirlpool) return PowerUpType.Thundercloud;
+                if (power == PowerUpType.Mine) return PowerUpType.Tornado;   // twisters fly fine
             }
             else if (vehicle.IsWater())
             {
                 // Peels and oil have nothing to stick to on open water.
-                if (rolled == PowerUpType.Banana) rolled = PowerUpType.Mine;          // floating mine
-                else if (rolled == PowerUpType.Oil) rolled = PowerUpType.Whirlpool;
+                if (power == PowerUpType.Banana) return PowerUpType.Mine;     // floating mine
+                if (power == PowerUpType.Oil) return PowerUpType.Whirlpool;
             }
-
-            if (vehicle == VehicleType.Tank && rolled == PowerUpType.Oil) rolled = PowerUpType.FoamWall;
-            return rolled;
+            else if (vehicle == VehicleType.Tank && power == PowerUpType.Oil) return PowerUpType.FoamWall;
+            return power;
         }
     }
 
@@ -169,6 +175,7 @@ namespace CartoonRacer
         public float RespawnDelay = 8f;
 
         Transform _visual;
+        Renderer _seen;
         float _hidden;
         float _phase;
         Transform _magnetTarget;
@@ -188,6 +195,7 @@ namespace CartoonRacer
         {
             _visual = transform.childCount > 0 ? transform.GetChild(0) : transform;
             _phase = Random.value * 6f;
+            _seen = _visual.GetComponentInChildren<Renderer>();
         }
 
         void Update()
@@ -201,7 +209,7 @@ namespace CartoonRacer
             }
 
             _phase += dt;
-            if (_visual != null)
+            if (_visual != null && (!_seen || _seen.isVisible)) // two hundred of them: only those in the picture turn
                 _visual.localRotation = Quaternion.Euler(90f, 0f, _phase * 180f);
 
             if (_pull && _pull.enabled && !_magnetTarget) ReleaseCoin();

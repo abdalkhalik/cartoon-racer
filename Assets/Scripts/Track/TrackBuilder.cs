@@ -366,7 +366,7 @@ namespace CartoonRacer
             }
 
             // ---- start / finish -----------------------------------------------------------
-            crossing?.AddStructure(surfaces, rights, def);
+            GameObject bridge = crossing?.AddStructure(surfaces, rights, def);
             VariantFeatures.BuildFor(result);
             BuildStartLine(result, centers, rights, 0, def);
 
@@ -423,6 +423,9 @@ namespace CartoonRacer
             // ---- scenery ----------------------------------------------------------------------
             SceneryChunks.Begin(centers);
             SceneryChunks.Add(result.Root.Find("StartFinish").gameObject);
+            SceneryChunks.Add(bridge);
+            for (int i = 0; i < VariantFeatures.Still.Count; i++) SceneryChunks.Add(VariantFeatures.Still[i]);
+            VariantFeatures.Still.Clear();
             TrackDecorator.Decorate(result, centers, rights);
             CourseEvents.BuildFor(result);
             RealGround.Clear();

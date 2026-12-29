@@ -27,14 +27,16 @@ namespace CartoonRacer
             _half = _road.Width * .5f;
             var root = Build.Empty("Breakaway truss",track.Root).transform;
             _arrows = Build.Empty("Diversion",root);
-            var steel = MatFactory.Solid(new Color(.16f,.21f,.26f),.58f,.72f);
-            var edge = MatFactory.Solid(new Color(.94f,.43f,.055f),.35f,.45f);
-            var plate = MatFactory.Solid(new Color(.32f,.35f,.38f),.45f,.53f);
-            var amber = MatFactory.Glow(new Color(1,.53f,.04f),1.9f);
-            var dark = MatFactory.Solid(new Color(.06f,.075f,.09f));
-            void Beam(Transform parent, Vector3 position, Vector3 size, Material mat, float roll=0, float pitch=0)
+            // Every part that moves on its own is one mesh: the beams only differ in colour.
+            void Steel(PaintedMesh m) => m.Use(new Color(.16f,.21f,.26f),.58f,.72f);
+            void Edge(PaintedMesh m) => m.Use(new Color(.94f,.43f,.055f),.35f,.45f);
+            void Plate(PaintedMesh m) => m.Use(new Color(.32f,.35f,.38f),.45f,.53f);
+            void Amber(PaintedMesh m) => m.Use(new Color(1,.53f,.04f),.3f,0,1);
+            void Dark(PaintedMesh m) => m.Use(new Color(.06f,.075f,.09f));
+            void Beam(PaintedMesh into, Vector3 position, Vector3 size, System.Action<PaintedMesh> finish, float roll=0, float pitch=0)
             {
-                Build.Part("Girder",PrimitiveType.Cube,parent,position,size,mat,new Vector3(pitch,0,roll));
+                finish(into);
+                into.Box(position,size,Quaternion.Euler(pitch,0,roll));
             }
             for (int j=0; j<_spans.Length; j++)
             {
@@ -43,29 +45,36 @@ namespace CartoonRacer
                 float length = (next-here).magnitude;
                 var anchor = Build.Empty("Hinge",root,(here+next)*.5f).transform;
                 anchor.rotation = Quaternion.LookRotation(next-here);
-                var span = _spans[j] = Build.Empty("Truss",anchor,new Vector3(-_half,.18f,0)).transform;
-                Beam(span,new Vector3(0,2.1f,0),new Vector3(.32f,4.2f,.29f),steel);
-                Beam(span,new Vector3(0,4.19f,0),new Vector3(.4f,.35f,length+.04f),edge);
+                var span = new PaintedMesh();
+                Beam(span,new Vector3(0,2.1f,0),new Vector3(.32f,4.2f,.29f),Steel);
+                Beam(span,new Vector3(0,4.19f,0),new Vector3(.4f,.35f,length+.04f),Edge);
                 Beam(span,new Vector3(0,2.14f,0),new Vector3(.25f,Mathf.Sqrt(length*length+14f),.21f),
-                    steel,0,(j%2==0 ? 1:-1)*Mathf.Atan2(length,3.74f)*Mathf.Rad2Deg);
-                Beam(span,new Vector3(0,1,0),new Vector3(.4f,.25f,length),edge);
-                var deck = _plates[j] = Build.Empty("Expansion joint",anchor,new Vector3(-_half,.085f,0)).transform;
-                Beam(deck,new Vector3(2.25f,0,0),new Vector3(4.5f,.09f,length-.04f),plate);
-                Beam(deck,new Vector3(4.36f,.05f,0),new Vector3(.23f,.03f,length-.04f),edge);
+                    Steel,0,(j%2==0 ? 1:-1)*Mathf.Atan2(length,3.74f)*Mathf.Rad2Deg);
+                Beam(span,new Vector3(0,1,0),new Vector3(.4f,.25f,length),Edge);
+                var deck = new PaintedMesh();
+                Beam(deck,new Vector3(2.25f,0,0),new Vector3(4.5f,.09f,length-.04f),Plate);
+                Beam(deck,new Vector3(4.36f,.05f,0),new Vector3(.23f,.03f,length-.04f),Edge);
+                _plates[j] = deck.Place("Expansion joint",anchor).transform;
+                _plates[j].localPosition = new Vector3(-_half,.085f,0);
                 // Reflectors sit on the steel beams, so the wreckage
                 // remains legible when the bridge is crossed after sunset.
-                Beam(span,new Vector3(.14f,3.7f,0),new Vector3(.12f,.44f,.42f),amber);
+                Beam(span,new Vector3(.14f,3.7f,0),new Vector3(.12f,.44f,.42f),Amber);
                 if (j%2==0)
                 {
-                    Beam(anchor,new Vector3(_half-.45f,.18f,0),new Vector3(.34f,.12f,.52f),amber);
-                    Beam(span,new Vector3(.08f,4.49f,0),new Vector3(.27f,.29f,.35f),amber);
-                    var post = Build.Empty("Right chevron",_arrows.transform,
-                        _road.Point(i)-_road.Right(i)*2.8f+Vector3.up*1.25f).transform;
-                    post.rotation = Quaternion.LookRotation(_road.Forward(i));
-                    Beam(post,Vector3.zero,new Vector3(1.5f,1.85f,.14f),dark);
+                    var stud = new PaintedMesh();
+                    Beam(stud,new Vector3(_half-.45f,.18f,0),new Vector3(.34f,.12f,.52f),Amber);
+                    stud.Place("Stud",anchor);
+                    Beam(span,new Vector3(.08f,4.49f,0),new Vector3(.27f,.29f,.35f),Amber);
+                    var sign = new PaintedMesh();
+                    Beam(sign,Vector3.zero,new Vector3(1.5f,1.85f,.14f),Dark);
                     for (int side=-1;side<=1;side+=2)
-                        Beam(post,new Vector3(0,side*.34f,-.10f),new Vector3(1.05f,.25f,.09f),amber,-side*40);
+                        Beam(sign,new Vector3(0,side*.34f,-.10f),new Vector3(1.05f,.25f,.09f),Amber,-side*40);
+                    var post = sign.Place("Right chevron",_arrows.transform).transform;
+                    post.localPosition = _road.Point(i)-_road.Right(i)*2.8f+Vector3.up*1.25f;
+                    post.rotation = Quaternion.LookRotation(_road.Forward(i));
                 }
+                _spans[j] = span.Place("Truss",anchor).transform;
+                _spans[j].localPosition = new Vector3(-_half,.18f,0);
             }
             Reset();
         }

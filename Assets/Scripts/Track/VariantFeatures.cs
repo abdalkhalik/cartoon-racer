@@ -11,6 +11,8 @@ namespace CartoonRacer
         BuiltTrack _track;
         readonly List<int> _belts = new List<int>();
         readonly List<Transform> _markers = new List<Transform>();
+        /// <summary>Groups of the track just built that never move; the builder joins them with the scenery.</summary>
+        internal static readonly List<GameObject> Still = new List<GameObject>();
         internal int PushSteps { get; private set; }
         internal int ReverseSteps { get; private set; }
         internal int BeltCount => _belts.Count;
@@ -18,6 +20,7 @@ namespace CartoonRacer
         internal static void BuildFor(BuiltTrack track)
         {
             var def = track.Definition;
+            Still.Clear();
             if (def.Vehicle == VehicleType.Plane && def.Theme == TrackTheme.RobotFactory)
                 TowerGates(track);
             if (def.Name != "Robot Factory" && !def.NightFactory && !def.RiverCurrent) return;
@@ -36,6 +39,7 @@ namespace CartoonRacer
         {
             var wp = track.Waypoints;
             var root = Build.Empty("Factory towers", track.Root).transform;
+            Still.Add(root.gameObject);
             var steel = MatFactory.Solid(new Color(.16f, .24f, .32f), .4f);
             var orange = MatFactory.Solid(new Color(1f, .37f, .08f), .3f);
             var lamp = MatFactory.Solid(new Color(1f, .85f, .44f), .2f);
@@ -61,23 +65,24 @@ namespace CartoonRacer
         {
             var wp = _track.Waypoints;
             var surface = MatFactory.Solid(new Color(.06f, .16f, .23f), .32f);
-            var arrow = MatFactory.Solid(ReverseBelt(_belts.Count) ? new Color(1f, .38f, .08f) : new Color(.14f, 1f, .86f), .25f);
+            var tint = ReverseBelt(_belts.Count) ? new Color(1f, .38f, .08f) : new Color(.14f, 1f, .86f);
             _belts.Add(center);
             var root = Build.Empty("Express conveyor", transform).transform;
+            var bed = Build.Empty("Bed", root);
+            Still.Add(bed);
             for (int i = center - HalfSpan; i < center + HalfSpan; i++)
             {
                 Vector3 a = wp.Point(i), b = wp.Point(i + 1);
-                Build.Part("Tread", PrimitiveType.Cube, root, (a + b) * .5f + Vector3.up * .048f,
+                Build.Part("Tread", PrimitiveType.Cube, bed.transform, (a + b) * .5f + Vector3.up * .048f,
                     new Vector3(2 * Lane, .04f, Vector3.Distance(a, b) + .05f), surface,
                     Quaternion.LookRotation(b - a).eulerAngles);
             }
             for (int i = 0; i < 5; i++)
             {
-                var marker = Build.Empty("Arrow", root).transform;
+                var chevron = new PaintedMesh().Use(tint, .25f);
                 for (int side = -1; side <= 1; side += 2)
-                    Build.Part("Chevron", PrimitiveType.Cube, marker, Vector3.right * (side * 1.2f),
-                        new Vector3(2.9f, .04f, .5f), arrow, Vector3.up * (side * 30f));
-                _markers.Add(marker);
+                    chevron.Box(Vector3.right * (side * 1.2f), new Vector3(2.9f, .04f, .5f), Quaternion.Euler(0, side * 30f, 0));
+                _markers.Add(chevron.Place("Arrow", root).transform);
             }
             MoveArrows(0);
         }

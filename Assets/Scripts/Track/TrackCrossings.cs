@@ -57,7 +57,8 @@ namespace CartoonRacer
 
         internal bool Matches(List<Vector3> road) => _road == road;
 
-        internal void AddStructure(Transform parent, List<Vector3> rights, TrackDefinition def)
+        /// <summary>The bridge itself. Its many blocks never move, so the builder joins them with the scenery.</summary>
+        internal GameObject AddStructure(Transform parent, List<Vector3> rights, TrackDefinition def)
         {
             var root = Build.Empty("Overpass", parent).transform;
             var concrete = MatFactory.Solid(Color.Lerp(def.Wall, Color.gray, .55f), .12f);
@@ -89,10 +90,12 @@ namespace CartoonRacer
                 {
                     Vector3 p = _road[i] + rights[i] * (side * (edge - 2));
                     p.y = baseY + height * .5f;
-                    Build.Part("Pier", PrimitiveType.Cube, root, p,
+                    // The empty holder stays as the mark of a support when the block is joined with the scenery.
+                    Build.Part("Block", PrimitiveType.Cube, Build.Empty("Pier", root, p).transform, Vector3.zero,
                         new Vector3(1.8f, height, 1.8f), concrete);
                 }
             }
+            return root.gameObject;
         }
     }
 }

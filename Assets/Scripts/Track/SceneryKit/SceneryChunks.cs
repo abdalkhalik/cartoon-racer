@@ -27,6 +27,8 @@ namespace CartoonRacer
         const float Square = 48f;        // metres; pieces that cast no shadow
         const float ShadowSquare = 32f;  // casters in smaller squares: a whole square goes into the shadow map
         const float OuterSquare = 96f;   // the land behind, where no shadow is ever seen
+        const float OuterSquareLight = 144f; // the same for phones that suffer more from many pieces than from more points
+        const float SmallDetail = 1.7f;  // metres from the middle; tufts, flowers and pebbles that weak phones drop far away
         const float FarSquare = 260f;    // the mountain ring and other things as wide as the world
         const float NearRoad = 80f;      // the shadows end 70 m from the camera at most
         const float SmallPiece = 14f;    // metres across
@@ -54,6 +56,7 @@ namespace CartoonRacer
         static readonly List<int> Where = new List<int>();
         static readonly Dictionary<long, int> Squares = new Dictionary<long, int>();
         static readonly List<Vector3> Road = new List<Vector3>();
+        static bool _light, _detail; // a world for Low or Medium; a group of small things without shadow
         /// <summary>True while a world is being built.</summary>
         public static bool Collecting { get; private set; }
 
@@ -153,6 +156,8 @@ namespace CartoonRacer
                     foreach (Renderer r in step.renderers)
                         if (r != null) Steps.Add(r);
 
+            _light = LookSettings.Level <= GraphicsLevel.Medium;
+            _detail = _light && root.name.EndsWith("_Detail", StringComparison.Ordinal);
             root.GetComponentsInChildren(false, Renderers);
             int joined = 0;
             for (int i = 0; i < Renderers.Count; i++)
@@ -251,18 +256,20 @@ namespace CartoonRacer
         {
             ShadowCastingMode cast = mr.shadowCastingMode;
             float square = cast != ShadowCastingMode.Off ? ShadowSquare : Square;
+            bool small = _detail && !worldWide && size < SmallDetail && cast == ShadowCastingMode.Off;
             if (worldWide) square = FarSquare;
             else if (cast != ShadowCastingMode.ShadowsOnly && !IsNearRoad(c, size))
             {
                 cast = ShadowCastingMode.Off;
-                square = OuterSquare;
+                square = _light ? OuterSquareLight : OuterSquare;
             }
+            int layer = small ? GraphicsQuality.SmallScenery : mr.gameObject.layer;
             var key = new Key
             {
                 Mat = mat,
                 X = Mathf.FloorToInt(c.x / square),
                 Z = Mathf.FloorToInt(c.z / square),
-                Flags = (int)cast | (mr.receiveShadows ? 8 : 0) | (mr.gameObject.layer << 4) | ((int)square << 10),
+                Flags = (int)cast | (mr.receiveShadows ? 8 : 0) | (layer << 4) | ((int)square << 10),
                 Layout = LayoutOf(mesh)
             };
             int points = mesh.vertexCount;
@@ -271,7 +278,7 @@ namespace CartoonRacer
             {
                 chunk = new Chunk
                 {
-                    Mat = mat, Cast = cast, Receive = mr.receiveShadows, Layer = mr.gameObject.layer, Name = mr.name
+                    Mat = mat, Cast = cast, Receive = mr.receiveShadows, Layer = layer, Name = mr.name
                 };
                 Open[key] = chunk;
                 Chunks.Add(chunk);

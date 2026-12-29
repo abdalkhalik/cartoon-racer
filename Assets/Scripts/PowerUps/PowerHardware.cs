@@ -39,6 +39,14 @@ namespace CartoonRacer
 
         internal static void Module(Transform root)
         {
+            if (LookSettings.Level <= GraphicsLevel.Medium)
+            {
+                // Nearly thirty of these stand on a track: one piece each on phones that count every one of them.
+                var one = Build.MeshObject("Cell", root, MeshKit.GetOrCreateShared("Hardware_Light", LightModule),
+                    PaintedMesh.Material, false);
+                Build.NoShadowRecursive(one);
+                return;
+            }
             Layer(root, "Casing", Graphite, Case);
             Layer(root, "Machined", Steel, Frame);
             Layer(root, "Contacts", Copper, Contacts);
@@ -56,6 +64,104 @@ namespace CartoonRacer
             });
             var go = Build.MeshObject(key, root, mesh, material, false);
             if (key != "Casing") Build.NoShadowRecursive(go);
+        }
+
+        // The same housing, frame, contacts and dial with a sixth of the triangles.
+        static Mesh LightModule()
+        {
+            var p = new PaintedMesh();
+            Color graphite = new Color(.115f,.15f,.19f), steel = new Color(.62f,.64f,.66f);
+            void Chamfered(Vector3 at, float w, float h, float d, float cut)
+            {
+                var rim = new Vector2[8];
+                for (int i = 0; i < 8; i++)
+                {
+                    // Clockwise from the top right, seen from the inspection face.
+                    float sx = i < 4 ? 1 : -1, sy = i < 2 || i > 5 ? 1 : -1;
+                    bool top = i == 0 || i == 3 || i == 4 || i == 7;
+                    rim[i] = new Vector2(sx*(w*.5f-(top ? cut : 0)), sy*(h*.5f-(top ? 0 : cut)));
+                }
+                for (int i = 0; i < 8; i++)
+                {
+                    Vector2 a = rim[i], b = rim[(i+1)%8];
+                    Vector3 fa = at+new Vector3(a.x,a.y,-d*.5f), fb = at+new Vector3(b.x,b.y,-d*.5f);
+                    Vector3 depth = Vector3.forward*d;
+                    p.Tri(at+Vector3.back*(d*.5f),fa,fb);
+                    p.Quad(fa,fa+depth,fb+depth,fb);
+                    p.Tri(at+Vector3.forward*(d*.5f),fb+depth,fa+depth);
+                }
+            }
+            Vector3 On(float degrees, float r, float z, float lift = 0)
+            {
+                float a = degrees*Mathf.Deg2Rad;
+                return new Vector3(Mathf.Cos(a)*r, Mathf.Sin(a)*r+lift, z);
+            }
+            void Arc(float from, float to, int steps, float inside, float outside, float z, float lift = 0)
+            {
+                float step = (to-from)/steps;
+                for (int i = 0; i < steps; i++)
+                {
+                    float a = from+i*step, b = a+step;
+                    if (inside > 0) p.Quad(On(b,inside,z,lift),On(b,outside,z,lift),On(a,outside,z,lift),On(a,inside,z,lift));
+                    else p.Tri(new Vector3(0,lift,z),On(b,outside,z,lift),On(a,outside,z,lift));
+                }
+            }
+
+            p.Use(graphite,.53f,.48f);
+            Chamfered(Vector3.zero,1.45f,1.25f,.88f,.19f);
+            Chamfered(Vector3.back*.45f,1.21f,1.05f,.08f,.13f);
+            p.Use(new Color(.05f,.065f,.085f),.6f,.3f);
+            Arc(0,360,18,0,.44f,-.50f);
+            p.Use(steel,.66f,.86f);
+            Arc(0,360,18,.43f,.487f,-.51f);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                p.Box(new Vector3(0,s*.60f,.01f), new Vector3(.96f,.116f,.87f));
+                for (int h = -1; h <= 1; h += 2)
+                    Chamfered(new Vector3(s*.553f,h*.424f,0),.39f,.435f,1.065f,.098f);
+            }
+            p.Use(new Color(.84f,.37f,.105f),.64f,.55f);
+            for (int s = -1; s <= 1; s += 2)
+                p.Box(new Vector3(s*.735f,0,-.10f), new Vector3(.10f,.62f,.74f));
+            p.Use(new Color(.105f,.86f,1f),.5f,0,.9f);
+            for (int q = 0; q < 4; q++) Arc(q*90+6,q*90+84,4,.352f,.42f,-.52f);
+            for (int s = -1; s <= 1; s += 2)
+                p.Box(new Vector3(s*.683f,0,-.50f), new Vector3(.06f,.36f,.06f));
+            Arc(-53,178,8,.082f,.19f,-.52f,.125f);
+            p.Quad(new Vector3(-.052f,.055f,-.52f),new Vector3(.051f,.055f,-.52f),
+                new Vector3(.051f,-.116f,-.52f),new Vector3(-.052f,-.116f,-.52f));
+            Arc(0,360,8,0,.062f,-.52f,-.229f);
+            return p.Finish("Light cell");
+        }
+
+        /// <summary>Gold coin for the light looks, lying flat: a rim, a bright face with a raised middle, one material.</summary>
+        internal static Mesh LightCoin()
+        {
+            return MeshKit.GetOrCreateShared("Coin_Light", () =>
+            {
+                const int steps = 14;
+                var p = new PaintedMesh();
+                Vector3 On(int i, float r, float y)
+                {
+                    float a = i*Mathf.PI*2/steps;
+                    return new Vector3(Mathf.Cos(a)*r, y, Mathf.Sin(a)*r);
+                }
+                Color rim = new Color(.90f,.62f,.10f), face = new Color(1f,.80f,.16f);
+                for (int i = 0; i < steps; i++)
+                {
+                    p.Use(rim,.75f,.55f,.10f);
+                    p.Quad(On(i,.39f,-.05f),On(i,.39f,.05f),On(i+1,.39f,.05f),On(i+1,.39f,-.05f));
+                    for (int s = -1; s <= 1; s += 2)
+                    {
+                        int a = s > 0 ? i+1 : i, b = s > 0 ? i : i+1;
+                        p.Use(rim,.75f,.55f,.10f);
+                        p.Quad(On(a,.30f,s*.05f),On(a,.39f,s*.05f),On(b,.39f,s*.05f),On(b,.30f,s*.05f));
+                        p.Use(face,.7f,.25f,.42f);
+                        p.Tri(new Vector3(0,s*.075f,0),On(a,.30f,s*.045f),On(b,.30f,s*.045f));
+                    }
+                }
+                return p.Finish("Light coin");
+            });
         }
 
         // Local -Z is the inspection face. The housing has a raised lip and a
