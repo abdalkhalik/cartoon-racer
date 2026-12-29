@@ -106,7 +106,7 @@ namespace CartoonRacer
         {
             _brakeMpb = null;
             _blobShadowMat = null;
-            _hullLidMesh = null;
+            HullLidMeshes.Clear();
             _hullLidMat = null;
         }
 
@@ -412,6 +412,51 @@ namespace CartoonRacer
             new Vector3(0.05f, 1.40f, 2.38f)
         };
 
+        // The round coracle: a basket of 1.08 m radius, its edge 0.92 m high.
+        static readonly Vector3[] CoracleRim =
+        {
+            new Vector3(0.62f, 0.90f, -0.80f), new Vector3(1.02f, 0.90f, 0f), new Vector3(0.62f, 0.90f, 0.80f)
+        };
+        static readonly Vector3[] CoracleLid = RoundLid(1.02f, 0.86f);
+
+        // The swamp airboat: a flat hull with its deck at 0.66 m. The rim is set 0.2 m above it, so that the sea may come
+        // within 0.1 m of the deck: with the whole RimClearance the boat hovers 0.2 m over the water.
+        static readonly Vector3[] AirboatRim =
+        {
+            new Vector3(1.02f, 0.86f, -2.00f), new Vector3(1.04f, 0.86f, -0.20f),
+            new Vector3(0.98f, 0.86f, 1.60f), new Vector3(0.80f, 0.86f, 2.35f)
+        };
+        static readonly Vector3[] AirboatLid =
+        {
+            new Vector3(1.00f, 0.62f, -2.05f), new Vector3(1.03f, 0.62f, 0.00f), new Vector3(1.00f, 0.62f, 1.40f),
+            new Vector3(0.94f, 0.62f, 1.90f), new Vector3(0.76f, 0.62f, 2.40f)
+        };
+
+        static Vector3[] RoundLid(float radius, float height)
+        {
+            var edge = new Vector3[13];
+            for (int i = 0; i < edge.Length; i++)
+            {
+                float a = Mathf.PI * i / (edge.Length - 1);
+                edge[i] = new Vector3(radius * Mathf.Sin(a), height, -radius * Mathf.Cos(a));
+            }
+            return edge;
+        }
+
+        /// <summary>
+        /// The lid that keeps the sea out of an open boat, from stern to bow (half width, height, length position).
+        /// It must lie inside the hull: where it sticks out, the water behind it is missing.
+        /// </summary>
+        public static Vector3[] LidOf(MachineId boat)
+        {
+            return boat == MachineId.Quffa ? CoracleLid : boat == MachineId.Airboat ? AirboatLid : RiverboatLid;
+        }
+
+        static Vector3[] OpenBoatRim(MachineId boat)
+        {
+            return boat == MachineId.Quffa ? CoracleRim : boat == MachineId.Airboat ? AirboatRim : RiverboatRim;
+        }
+
         // Edge of the hydrofoil's flat deck.
         static readonly Vector3[] HydrofoilRim =
         {
@@ -440,7 +485,7 @@ namespace CartoonRacer
         }
 
         const float MaxFloatLift = 0.90f;       // m
-        static Mesh _hullLidMesh;
+        static readonly Dictionary<Vector3[], Mesh> HullLidMeshes = new Dictionary<Vector3[], Mesh>();
         static Material _hullLidMat;
         MeshRenderer _hullLid;
         float _floatLift;
@@ -456,7 +501,7 @@ namespace CartoonRacer
             float need = 0f;
             if (WaterSurface.HasTrackField && Root.up.y > 0.35f)
             {
-                Vector3[] rim = Foils ? HydrofoilRim : openBoat ? RiverboatRim : SpeedboatRim;
+                Vector3[] rim = Foils ? HydrofoilRim : openBoat ? OpenBoatRim(_controller.Machine) : SpeedboatRim;
                 float clear = RimClearance * Root.lossyScale.y;
                 float time = WaterSurface.Now;
                 for (int i = 0; i < rim.Length; i++)
@@ -481,24 +526,10 @@ namespace CartoonRacer
         /// <summary>Lid that only writes depth: drawn after the boat and before the sea, it hides the water inside the hull.</summary>
         void AddHullLid()
         {
-            if (_hullLidMesh == null)
-            {
-                int n = RiverboatLid.Length;
-                var verts = new Vector3[n * 2];
-                var tris = new int[(n - 1) * 6];
-                for (int i = 0; i < n; i++)
-                {
-                    verts[i * 2] = new Vector3(-RiverboatLid[i].x, RiverboatLid[i].y, RiverboatLid[i].z);
-                    verts[i * 2 + 1] = RiverboatLid[i];
-                    if (i == n - 1) break;
-                    int t = i * 6, a = i * 2;
-                    tris[t] = a; tris[t + 1] = a + 2; tris[t + 2] = a + 3;
-                    tris[t + 3] = a; tris[t + 4] = a + 3; tris[t + 5] = a + 1;
-                }
-                _hullLidMesh = new Mesh { name = "HullLid", vertices = verts, triangles = tris };
-                _hullLidMesh.RecalculateNormals();
-                _hullLidMesh.RecalculateBounds();
-            }
+            Vector3[] lid = LidOf(_controller.Machine);
+            Mesh mesh;
+            if (!HullLidMeshes.TryGetValue(lid, out mesh) || mesh == null)
+                HullLidMeshes[lid] = mesh = LidMesh(lid);
             if (_hullLidMat == null)
             {
                 _hullLidMat = new Material(MatFactory.Crafted(Color.white)) { name = "CR_HullLid" };
@@ -512,7 +543,7 @@ namespace CartoonRacer
             }
 
             var go = Build.Empty("HullLid", Root);
-            go.AddComponent<MeshFilter>().sharedMesh = _hullLidMesh;
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
             _hullLid = go.AddComponent<MeshRenderer>();
             _hullLid.sharedMaterial = _hullLidMat;
             _hullLid.shadowCastingMode = ShadowCastingMode.Off;
@@ -520,6 +551,26 @@ namespace CartoonRacer
             _hullLid.lightProbeUsage = LightProbeUsage.Off;
             _hullLid.reflectionProbeUsage = ReflectionProbeUsage.Off;
             _hullLid.enabled = !_isGhosted;
+        }
+
+        static Mesh LidMesh(Vector3[] lid)
+        {
+            int n = lid.Length;
+            var verts = new Vector3[n * 2];
+            var tris = new int[(n - 1) * 6];
+            for (int i = 0; i < n; i++)
+            {
+                verts[i * 2] = new Vector3(-lid[i].x, lid[i].y, lid[i].z);
+                verts[i * 2 + 1] = lid[i];
+                if (i == n - 1) break;
+                int t = i * 6, a = i * 2;
+                tris[t] = a; tris[t + 1] = a + 2; tris[t + 2] = a + 3;
+                tris[t + 3] = a; tris[t + 4] = a + 3; tris[t + 5] = a + 1;
+            }
+            var mesh = new Mesh { name = "HullLid", vertices = verts, triangles = tris };
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         /// <summary>Snapshots rest transforms of crafted suspension, steering, aero and turret nodes.</summary>

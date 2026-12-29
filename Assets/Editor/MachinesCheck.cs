@@ -62,6 +62,7 @@ namespace CartoonRacerEditor
                 RunCheck("hands_and_feet", CheckHandsAndFeet);
                 RunCheck("bolt_on_parts", CheckParts);
                 RunCheck("size", CheckSize);
+                RunCheck("lid_inside_the_hull", CheckLids);
                 RunCheck("effect_places", CheckEffectPlaces);
                 RunCheck("brake_lamps_and_landing_gear", CheckLampsAndGear);
                 RunCheck("choosing_and_buying", CheckChoosing);
@@ -542,6 +543,44 @@ namespace CartoonRacerEditor
             SetLook(TestLook.Normal);
             AssertNone(bad, new List<string>());
             return F("pipes and lamps at most {0:0.00} m from the model", most);
+        }
+
+        /// <summary>
+        /// The invisible lid of an open boat keeps the sea out. Where it reaches past the hull, the water behind it is
+        /// missing and the pale background shows: the round coracle once carried the lid of the long riverboat.
+        /// </summary>
+        static string CheckLids()
+        {
+            SetLook(TestLook.Normal);
+            foreach (MachineId id in new[] { MachineId.Quffa, MachineId.Airboat })
+            {
+                GameObject root;
+                CarVisual v = Build(TypeOf(VehicleFamily.Boat), id, true, out root);
+                try
+                {
+                    Transform chassis = v.Root.Find("Chassis");
+                    Assert(chassis != null, id + " has no chassis");
+                    var hull = new List<Vector3>();
+                    foreach (CraftedSection part in v.CraftedMachine.Asset.Sections)
+                        foreach (Vector3 p in part.Positions)
+                            hull.Add(v.Root.InverseTransformPoint(chassis.TransformPoint(p)));
+                    foreach (Vector3 edge in CarVisual.LidOf(id))
+                    {
+                        float half = 0f, bow = -9f, stern = 9f;
+                        foreach (Vector3 p in hull)
+                        {
+                            if (Mathf.Abs(p.y - edge.y) > .3f) continue;
+                            if (Mathf.Abs(p.z - edge.z) < .15f) half = Mathf.Max(half, Mathf.Abs(p.x));
+                            bow = Mathf.Max(bow, p.z);
+                            stern = Mathf.Min(stern, p.z);
+                        }
+                        Assert(edge.x <= half && edge.z < bow && edge.z > stern,
+                            F("{0}: lid {1:0.00} m wide at {2:0.00} m, hull {3:0.00} m wide, from {4:0.00} to {5:0.00} m", id, edge.x, edge.z, half, stern, bow));
+                    }
+                }
+                finally { Discard(root); }
+            }
+            return "coracle and airboat";
         }
 
         /// <summary>The meshes in use cannot be read, but the model files keep their points.</summary>

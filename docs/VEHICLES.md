@@ -44,6 +44,8 @@ Models: `Tools/CraftedArt/modern.js`, bolt-on parts `modern_up.js` (own shapes, 
 * Paint: six colours, separate from the vehicle. A paint only recolours.
 * Prices of paints and upgrades.
 
+**Open boats carry an invisible lid** (`CarVisual.LidOf`): it only writes depth, so the sea does not show inside the hull. It must have the outline of its own boat and lie inside it. Where it sticks out, the water behind it is missing and a pale shape shows: until 29 December 2026 the round coracle and the airboat carried the lid of the long riverboat. A new open boat needs its own outline there, and its own edge (`OpenBoatRim`) for staying above the waves. `MachinesCheck` (`lid_inside_the_hull`) compares it with the model.
+
 ## 2. Choosing (`Core/Machines.cs`)
 
 * `enum MachineId`: Roadster 0, Pip 1, Cruiser 2, Buggy 3, Hypercar 4, Scrambler 10, Superbike 11, ClassicBoats 20, Hydrofoil 21, StuntPlane 30, SportJet 31, PaintTank 40, RaceTank 41.
