@@ -3867,11 +3867,12 @@ namespace CartoonRacer
                 else
                 {
                     // Sky Meadow real clear sky cloud deck: warm cream tops, deep cool powder-blue hollows & dark flat undersides.
-                    topBright = new Color(0.95f, 0.96f, 0.98f);
-                    warmCrest = new Color(1.00f, 0.94f, 0.83f);
-                    topMid    = new Color(0.77f, 0.83f, 0.91f);
-                    hollowCol = new Color(0.49f, 0.59f, 0.74f);
-                    rimShade  = new Color(0.46f, 0.56f, 0.71f);
+                    // The noon sun adds a lot: lighter tops than these end as one white area without any shape.
+                    topBright = new Color(0.78f, 0.81f, 0.86f);
+                    warmCrest = new Color(0.84f, 0.81f, 0.76f);
+                    topMid    = new Color(0.61f, 0.69f, 0.80f);
+                    hollowCol = new Color(0.40f, 0.51f, 0.68f);
+                    rimShade  = new Color(0.40f, 0.51f, 0.68f);
                     underCol  = new Color(0.36f, 0.45f, 0.60f);
                 }
             }

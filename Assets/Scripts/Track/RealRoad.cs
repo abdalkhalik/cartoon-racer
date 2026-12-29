@@ -700,10 +700,11 @@ namespace CartoonRacer
                     cfg.LayerMain  = RealLook.Sponge;
                     cfg.LayerSteep = RealLook.Chocolate;
                     cfg.LayerPatch = RealLook.Icing;
-                    cfg.TintNear   = new Color(0.92f, 0.88f, 0.84f);
+                    // Sugar in full sun: any lighter and it turns plain white, without its grains and folds.
+                    cfg.TintNear   = new Color(0.77f, 0.74f, 0.73f);
                     cfg.TintMain   = new Color(0.86f, 0.70f, 0.46f);
                     cfg.TintSteep  = new Color(0.35f, 0.20f, 0.12f);
-                    cfg.TintPatch  = new Color(0.93f, 0.84f, 0.86f);
+                    cfg.TintPatch  = new Color(0.80f, 0.70f, 0.73f);
                     break;
             }
 
