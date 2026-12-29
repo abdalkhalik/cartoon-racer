@@ -119,10 +119,10 @@ namespace CartoonRacer
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
             if (level == GraphicsLevel.Ultra && !DeviceTier.IsAutomatedOrBatch()) return 1f;
 #endif
-            if (!Application.isMobilePlatform)
-                return level == GraphicsLevel.Low ? Mathf.Min(_baseScale, LowMaxScale) : _baseScale;
-
             float screen = (float)Screen.width * Screen.height;
+            if (!Application.isMobilePlatform)
+                return DesktopTier.RenderScale(level, screen, level == GraphicsLevel.Low ? Mathf.Min(_baseScale, LowMaxScale) : _baseScale);
+
             return screen < 1f ? _baseScale : PhoneRenderScale(level, screen);
         }
 
@@ -177,13 +177,17 @@ namespace CartoonRacer
             bool post = level != GraphicsLevel.Low && !light;
             data.renderPostProcessing = post;
             data.antialiasing = post ? AntialiasingMode.FastApproximateAntialiasing : AntialiasingMode.None;
-#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
-            // PC_Renderer already includes ambient occlusion. Only the mobile
-            // pipeline has a separate Ultra renderer in slot 1.
-            data.SetRenderer(0);
-#else
-            data.SetRenderer(level == GraphicsLevel.Ultra ? 1 : 0);
-#endif
+            data.SetRenderer(RendererFor(level, Asset != null ? Asset.name : ""));
+        }
+
+        /// <summary>
+        /// Which renderer of the pipeline draws a level: only Ultra has ambient occlusion, which draws the whole
+        /// world once more. The settings for computers hold that renderer first, those for phones second.
+        /// </summary>
+        public static int RendererFor(GraphicsLevel level, string pipeline)
+        {
+            bool first = pipeline == "PC_RPAsset";
+            return level == GraphicsLevel.Ultra == first ? 0 : 1;
         }
 
         static void SetKeyword(string keyword, bool on)

@@ -5,8 +5,8 @@ using UnityEngine.Rendering.Universal;
 namespace CartoonRacer
 {
     /// <summary>
-    /// Picks the graphics level for Automatic: by the graphics chip once per start, High when the chip is
-    /// not known, and later by the frame times of real races (<see cref="DeviceTierMonitor"/>). What the
+    /// Picks the graphics level for Automatic: by the graphics chip once per start (computers:
+    /// <see cref="DesktopTier"/>), High when the chip is not known, and later by the frame times of real races (<see cref="DeviceTierMonitor"/>). What the
     /// races showed twice is kept until the game is updated or the player picks Automatic again; a phone that
     /// was fast enough and only got hot starts with its normal level the next time.
     /// </summary>
@@ -16,6 +16,7 @@ namespace CartoonRacer
         const string AutoSeenKey = "cr_auto_level_seen";
         const string AutoVersionKey = "cr_auto_level_version";
         const string OldAutoTierKey = "cr_auto_tier"; // until 1.3
+        const string WindowKey = "cr_window"; // 1: the player left the game in a window
 
         // The real world needs about 1 GB for the game alone.
         const int LowMemoryMB = 3400;
@@ -79,17 +80,28 @@ namespace CartoonRacer
                 if (pc >= 0 && QualitySettings.GetQualityLevel() != pc)
                     QualitySettings.SetQualityLevel(pc, true);
 
-                // Use the monitor's desktop size, independent of Unity's saved window size.
+                // Full screen at the monitor's own size, unless the player switched to a window (Alt+Enter).
                 var display = Screen.mainWindowDisplayInfo;
                 int width = display.width > 0 ? display.width : Screen.currentResolution.width;
                 int height = display.height > 0 ? display.height : Screen.currentResolution.height;
-                if (width > 0 && height > 0 && (Screen.width != width || Screen.height != height
+                bool window = PlayerPrefs.GetInt(WindowKey, 0) == 1;
+                if (!window && width > 0 && height > 0 && (Screen.width != width || Screen.height != height
                     || Screen.fullScreenMode != FullScreenMode.FullScreenWindow))
                     Screen.SetResolution(width, height, FullScreenMode.FullScreenWindow);
             }
 #endif
             GraphicsQuality.Apply(LookSettings.Level);
         }
+
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+        internal static void RememberWindow()
+        {
+            int window = Screen.fullScreenMode == FullScreenMode.Windowed ? 1 : 0;
+            if (IsAutomatedOrBatch() || AutoShot.SuppressSaves || PlayerPrefs.GetInt(WindowKey, 0) == window) return;
+            PlayerPrefs.SetInt(WindowKey, window);
+            PlayerPrefs.Save();
+        }
+#endif
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void SpawnMonitor()
@@ -206,8 +218,8 @@ namespace CartoonRacer
         {
             if (!Application.isMobilePlatform)
             {
-                reason = "desktop";
-                return GraphicsLevel.High;
+                return DesktopTier.LevelFor(SystemInfo.graphicsDeviceName, SystemInfo.graphicsMemorySize,
+                    SystemInfo.systemMemorySize, SystemInfo.processorCount, SystemInfo.graphicsShaderLevel, out reason);
             }
             return LevelForPhone(SystemInfo.graphicsDeviceName, SystemInfo.systemMemorySize, SystemInfo.processorCount,
                 SystemInfo.supportsComputeShaders, SystemInfo.graphicsShaderLevel, out reason);
@@ -430,7 +442,14 @@ namespace CartoonRacer
             var asset = GraphicsQuality.Asset;
             Debug.Log($"[WindowsDisplay] desktop={display.width}x{display.height} game={Screen.width}x{Screen.height} " +
                 $"mode={Screen.fullScreenMode} quality={QualitySettings.names[QualitySettings.GetQualityLevel()]} " +
-                $"level={GraphicsQuality.Applied} pipeline={asset?.name} scale={asset?.renderScale:F2}");
+                $"level={GraphicsQuality.Applied} automatic={LookSettings.IsAutomatic} ({DeviceTier.DecisionReason}) pipeline={asset?.name} scale={asset?.renderScale:F2}");
+        }
+#endif
+
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+        void OnApplicationQuit()
+        {
+            DeviceTier.RememberWindow();
         }
 #endif
 

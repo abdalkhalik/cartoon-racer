@@ -31,6 +31,8 @@ namespace CartoonRacerEditor
                 RunCheck("known_chips", CheckKnownChips);
                 RunCheck("unknown_is_high", CheckUnknownIsHigh);
                 RunCheck("weak_phones_low", CheckWeakPhones);
+                RunCheck("computers", CheckComputers);
+                RunCheck("renderers", CheckRenderers);
                 RunCheck("picture_sizes", CheckPictureSizes);
                 RunCheck("old_choices", CheckOldChoices);
                 RunCheck("override_levels", CheckOverrides);
@@ -97,6 +99,105 @@ namespace CartoonRacerEditor
         {
             string reason;
             return DeviceTier.LevelForPhone(gpu, memoryMB, cores, compute, shaderLevel, out reason);
+        }
+
+        static GraphicsLevel Computer(string gpu, int videoMB = 8000, int memoryMB = 16000, int processors = 8, int shaderLevel = 50)
+        {
+            string reason;
+            return DesktopTier.LevelFor(gpu, videoMB, memoryMB, processors, shaderLevel, out reason);
+        }
+
+        static string CheckComputers()
+        {
+            var expected = new Dictionary<string, GraphicsLevel>
+            {
+                { "NVIDIA GeForce RTX 3070 Laptop GPU", GraphicsLevel.Ultra }, // measured: 60 with 10 to 20 % load
+                { "NVIDIA GeForce RTX 5060", GraphicsLevel.Ultra },
+                { "NVIDIA RTX A2000 Laptop GPU", GraphicsLevel.Ultra },
+                { "NVIDIA GeForce GTX 1650", GraphicsLevel.Ultra },
+                { "NVIDIA GeForce GTX 1060 6GB", GraphicsLevel.Ultra },
+                { "NVIDIA GeForce GTX 1050", GraphicsLevel.High },
+                { "NVIDIA GeForce GTX 970", GraphicsLevel.Ultra },
+                { "NVIDIA GeForce GTX 960M", GraphicsLevel.High },
+                { "NVIDIA GeForce GTX 750 Ti", GraphicsLevel.Medium },
+                { "NVIDIA GeForce MX150", GraphicsLevel.Medium },
+                { "NVIDIA GeForce GT 1030", GraphicsLevel.Medium },
+                { "NVIDIA GeForce GT 710", GraphicsLevel.Low },
+                { "NVIDIA GeForce 940MX", GraphicsLevel.Medium },
+                { "NVIDIA GeForce 210", GraphicsLevel.Low },
+                { "Intel(R) UHD Graphics 620", GraphicsLevel.Medium },
+                { "Intel(R) UHD Graphics", GraphicsLevel.Medium },
+                { "Intel(R) HD Graphics 520", GraphicsLevel.Medium },
+                { "Intel(R) HD Graphics 5500", GraphicsLevel.Medium },
+                { "Intel(R) HD Graphics 4000", GraphicsLevel.Low },
+                { "Intel(R) HD Graphics", GraphicsLevel.Low },
+                { "Intel(R) Iris(R) Plus Graphics", GraphicsLevel.Medium },
+                { "Intel(R) Iris(R) Xe Graphics", GraphicsLevel.High },
+                { "Intel(R) Arc(TM) A750 Graphics", GraphicsLevel.Ultra },
+                { "Intel(R) Arc(TM) B580 Graphics", GraphicsLevel.Ultra },
+                { "Intel(R) Arc(TM) A380 Graphics", GraphicsLevel.High },
+                { "Intel(R) Arc(TM) Graphics", GraphicsLevel.High },
+                { "Intel(R) Arc(TM) 140V GPU (16GB)", GraphicsLevel.High },
+                { "AMD Radeon RX 580 Series", GraphicsLevel.Ultra },
+                { "AMD Radeon RX 6600", GraphicsLevel.Ultra },
+                { "AMD Radeon RX 9070 XT", GraphicsLevel.Ultra },
+                { "Radeon RX 560 Series", GraphicsLevel.High },
+                { "Radeon RX Vega", GraphicsLevel.Ultra },
+                { "AMD Radeon(TM) Graphics", GraphicsLevel.Medium },
+                { "AMD Radeon(TM) Vega 8 Graphics", GraphicsLevel.Medium },
+                { "AMD Radeon(TM) R5 Graphics", GraphicsLevel.Medium },
+                { "AMD Radeon(TM) 780M", GraphicsLevel.High },
+                { "AMD Radeon(TM) 780M Graphics", GraphicsLevel.High },
+                { "AMD Radeon(TM) 610M", GraphicsLevel.Medium },
+                { "Qualcomm(R) Adreno(TM) X1-85 GPU", GraphicsLevel.High },
+                { "Qualcomm(R) Adreno(TM) 680 GPU", GraphicsLevel.Medium },
+                { "Microsoft Basic Render Driver", GraphicsLevel.Low },
+                { "Some New Card 9000", GraphicsLevel.High },
+                { "", GraphicsLevel.High },
+            };
+            foreach (KeyValuePair<string, GraphicsLevel> e in expected)
+            {
+                GraphicsLevel got = Computer(e.Key);
+                Must(got == e.Value, e.Key + ": " + got + " instead of " + e.Value);
+            }
+
+            const string strong = "NVIDIA GeForce RTX 3070 Laptop GPU";
+            Must(Computer(strong, 8000, 3000) == GraphicsLevel.Low, "3 GB of memory");
+            Must(Computer(strong, 8000, 16000, 2) == GraphicsLevel.Low, "two processors");
+            Must(Computer(strong, 8000, 16000, 4) == GraphicsLevel.High, "Ultra with a small processor");
+            Must(Computer(strong, 2000) == GraphicsLevel.High, "Ultra with 2 GB on the card");
+            Must(Computer(strong, 8000, 16000, 8, 40) == GraphicsLevel.Low, "old shader model");
+
+            // 1920 x 1080 is drawn in full from Medium on; a 4K screen only at Ultra.
+            const float hd = 1920f * 1080f, fourK = 3840f * 2160f;
+            Must(DesktopTier.RenderScale(GraphicsLevel.Medium, hd, 1f) > 0.99f, "Medium smaller than 1080p");
+            Must(DesktopTier.RenderScale(GraphicsLevel.Low, hd, 0.8f) > 0.79f, "Low smaller than before at 1080p");
+            Must(DesktopTier.RenderScale(GraphicsLevel.Medium, fourK, 1f) < 0.52f, "Medium at 4K too big");
+            Must(DesktopTier.RenderScale(GraphicsLevel.High, fourK, 1f) < 0.70f, "High at 4K too big");
+            Must(DesktopTier.RenderScale(GraphicsLevel.Ultra, fourK, 1f) > 0.99f, "Ultra must be full size");
+            return expected.Count + " cards";
+        }
+
+        static string CheckRenderers()
+        {
+            foreach (string name in new[] { "PC_RPAsset", "Mobile_RPAsset" })
+            {
+                var asset = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>("Assets/Settings/" + name + ".asset");
+                Must(asset != null, name + " missing");
+                ReadOnlySpan<ScriptableRendererData> list = asset.rendererDataList;
+                foreach (GraphicsLevel level in Enum.GetValues(typeof(GraphicsLevel)))
+                {
+                    int slot = GraphicsQuality.RendererFor(level, name);
+                    Must(slot < list.Length && list[slot] != null, name + " has no renderer " + slot);
+                    bool occlusion = false;
+                    foreach (ScriptableRendererFeature feature in list[slot].rendererFeatures)
+                        occlusion |= feature is ScreenSpaceAmbientOcclusion && feature.isActive;
+                    Must(occlusion == (level == GraphicsLevel.Ultra), name + " " + level + ": ambient occlusion " + occlusion);
+                }
+                // No program of the game reads them, and each costs a copy of the whole picture.
+                Must(!asset.supportsCameraDepthTexture && !asset.supportsCameraOpaqueTexture, name + " copies the picture for nothing");
+            }
+            return "ambient occlusion only at Ultra";
         }
 
         static string CheckKnownChips()
