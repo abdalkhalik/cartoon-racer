@@ -274,6 +274,7 @@ namespace CartoonRacer
 
             // 8. Touch driving controls (exact child name "TouchControls" under HUD).
             _touch = gameObject.AddComponent<TouchControls>();
+            _touch.TrickPressed += UseTrick;
             _touch.BuildUI(_hudPanel);
             _touch.ItemPlaced = AfterItemPlaced;
         }
@@ -2048,14 +2049,14 @@ namespace CartoonRacer
         CanvasGroup _splashAlpha;
         int _trickSecond = -1;
         string _trickName;
-        bool _lastTouch;
 
         void BuildVehicleAction()
         {
+            // For keyboard and controller. With touch the controls layer has a round button for it, beside Item and Brake.
             var right = new Vector2(1, .5f);
             var slot = UIFactory.Rect("Vehicle action", _hudPanel, right, right, new Vector2(-206,-31), new Vector2(-28,31));
             _vehicleAction = Glass.PlateButton(slot, "Horn", 22, new Color(.06f,.13f,.19f,.87f), Color.white,
-                () => { if (_playerCar) _playerCar.UseTrick(); });
+                UseTrick);
             _trickLabel = slot.GetComponentInChildren<Text>();
             _trickSecond = -1;
             slot.gameObject.SetActive(false);
@@ -2079,6 +2080,11 @@ namespace CartoonRacer
             _scoopSplash.gameObject.SetActive(false);
         }
 
+        void UseTrick()
+        {
+            if (_playerCar) _playerCar.UseTrick();
+        }
+
         void UpdateVehicleAction(bool touch)
         {
             if (!_vehicleAction) return;
@@ -2091,7 +2097,9 @@ namespace CartoonRacer
             }
             string trick = _playerCar && RaceManager.Instance && RaceManager.Instance.State == RaceState.Racing
                 ? _playerCar.TrickName : null;
-            if (_vehicleAction.gameObject.activeSelf != (trick != null)) _vehicleAction.gameObject.SetActive(trick != null);
+            if (_touch != null) _touch.SetTrick(touch ? trick : null, trick != null ? _playerCar.TrickReady : 1);
+            bool plate = trick != null && !touch;
+            if (_vehicleAction.gameObject.activeSelf != plate) _vehicleAction.gameObject.SetActive(plate);
             if (trick == null) return;
             bool pad = ControlDevices.Last == ControlDevice.Controller;
 #if ENABLE_INPUT_SYSTEM
@@ -2103,14 +2111,13 @@ namespace CartoonRacer
             if (UnityEngine.Input.GetKeyDown(KeyCode.H)) _playerCar.UseTrick();
 #endif
             int seconds = Mathf.CeilToInt(_playerCar.TrickCooldown);
-            if (seconds == _trickSecond && trick == _trickName && touch == _lastTouch && _trickPad == pad) return;
+            if (seconds == _trickSecond && trick == _trickName && _trickPad == pad) return;
             _trickSecond = seconds;
             _trickName = trick;
-            _lastTouch = touch;
             _trickPad = pad;
             _vehicleAction.interactable = seconds == 0;
             _trickLabel.color = seconds > 0 ? SoftWhiteMid : Color.white;
-            _trickLabel.text = seconds > 0 ? trick + "  " + seconds + "s" : touch ? trick : trick + (pad ? "   R3" : "   H");
+            _trickLabel.text = seconds > 0 ? trick + "  " + seconds + "s" : trick + (pad ? "   R3" : "   H");
         }
         bool _trickPad;
 

@@ -184,7 +184,7 @@ One sheet: `Resources/UI/Controls/atlas.png` and `atlas.txt` (`name x y w h bord
 
 Pieces: `gate_pill` (shape 330x126), `gate_cross` (330x240), `gate_round` (radius 124; for the Fire pad scaled to radius 116), `cap` (radius 52), `edge_pill` (ring radius 62), `edge_round` (ring radius 123), `beam` (100x7, bright end right), `horizon` (268x268), `btn_big` (radius 78), `btn_small` (radius 49), `btn_tiny` (radius 31), `tint` and `fill` (radius 78, scale them for smaller buttons), `glow` (radius 83), `smile_big`, `smile_small` (arc for radius 78 and 49), `meter_track`, `meter_fill` (ring radius 55), `fire_ring` (ring radius 78), `speed_track`, `speed_rail`, `speed_fill` (ring radius 74), nine-slice: `plate`, `plate_pill`, `card`, `card_on`, `slab` (white, round ends, 48 high), `bar` (white, thin line with round ends), single: `knob`, `disc` (radius 16), `halo`, `corner` (top left bracket), `shade` (dark at the top, clear at the bottom), icons `i_*` (white; big ones 70: drift slide carve loop gas fire; small ones 46: brake slow flame box pause wheelie noseDown bowUp bowFlat up down left right back check pad move again flag heart gear; `i_hull` 92, `i_star`, `i_star_off` 28, `i_coin` 30 in its own colours), `art_stick`, `art_tilt`, `art_buttons` (280x124).
 
-Colours: amber `FFB734`, red `FF5A4F`, blue `4CB8FF`, green `6BE08F`, violet `B79BFF`, dark text on lit buttons `0B1017`.
+Colours: amber `FFB734`, red `FF5A4F`, blue `4CB8FF`, green `6BE08F`, violet `B79BFF`, pink `FF8CC6`, dark text on lit buttons `0B1017`.
 
 ### Places (right-handed; left-handed mirrors x)
 Buttons are measured from the bottom right corner of the safe area, the stick from the bottom left.
@@ -197,6 +197,7 @@ Buttons are measured from the bottom right corner of the safe area, the stick fr
 | Boost, ring radius 55 around it | (-130, 298) | 47 |
 | With own Gas: Gas | (-130, 130) | 78 |
 | Brake / Drift / Item / Boost | (-295, 147) / (-253, 241) / (-165, 292) / (-62, 282) | 48 / 48 / 48 / 44 |
+| The vehicle's own button (Horn, Scoops, Spin), ring radius 47 around it | (-360, 243); taken: (-404, 128), (-330, 345), (-470, 243), (-404, 46) | 40 |
 | Tank: Fire pad, button radius 70 inside | (-130, 130) | 116 |
 | Tank: Item | (-303, 214) | 49 |
 | Stick at rest: car / bike and boats / plane and tank | (216, 154) / (216, 164) / (186, 168) | |
@@ -224,6 +225,7 @@ Buttons are measured from the bottom right corner of the safe area, the stick fr
 * The Item button belongs to the same panel, so it moves, grows and mirrors with the others.
 * Large buttons never grow past what the screen height allows. While the race is paused the panel takes no touches.
 * Boost: ring = meter. Ready: the button lights up amber and breathes a little (1.00 to 1.04, slowly). Boosting: the ring runs down.
+* The vehicle's own button: only for the tuk-tuk (Horn), the ice-cream van (Scoops) and the river coracle (Spin), pink, icons `i_horn`, `i_scoops`, `i_spin`. After use it is dimmed until its ring is full again. A finger that slides over from another button does not press it. It cannot be moved by the player; when one of the player's own places is in its way, it takes the next free place of the list. With keyboard or controller a plate at the right edge shows the key instead.
 * Fire pad: tap = shot at the target ahead (fires on release). Holding still longer than 0.35 s = keeps firing like today. Dragging more than 14 units = aiming: the button follows the finger up to 34 units, the rim lights up in that direction, `HasAim` with the angle; letting go fires and keeps the aim 0.7 s longer. While loading, `fire_ring` fills up and the button is dimmer.
 
 ## 6. The race screen

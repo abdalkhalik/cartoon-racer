@@ -174,6 +174,7 @@ namespace CartoonRacer
                 _panel.OnBoostPressed -= HandleBoostPressed;
                 _panel.OnItemPressed -= QueuePowerPress;
                 _panel.OnStuntPressed -= HandleStuntPressed;
+                _panel.OnTrickPressed -= HandleTrickPressed;
                 _panel.OnLayoutChanged -= HandlePanelLayoutChanged;
             }
             SetTilt(false);
@@ -224,6 +225,7 @@ namespace CartoonRacer
                 _panel.OnBoostPressed -= HandleBoostPressed;
                 _panel.OnItemPressed -= QueuePowerPress;
                 _panel.OnStuntPressed -= HandleStuntPressed;
+                _panel.OnTrickPressed -= HandleTrickPressed;
                 _panel.OnLayoutChanged -= HandlePanelLayoutChanged;
             }
 
@@ -231,6 +233,7 @@ namespace CartoonRacer
             _panel.OnBoostPressed += HandleBoostPressed;
             _panel.OnItemPressed += QueuePowerPress;
             _panel.OnStuntPressed += HandleStuntPressed;
+            _panel.OnTrickPressed += HandleTrickPressed;
             _panel.OnLayoutChanged += HandlePanelLayoutChanged;
             _panel.SetVehicle(_vehicle);
             _panel.gameObject.SetActive(ShouldShow);
@@ -256,6 +259,20 @@ namespace CartoonRacer
                 _panel.gameObject.SetActive(visible);
 
             SyncTiltActive();
+        }
+
+        /// <summary>The vehicle's own button (Horn, Scoops, Spin) was pressed.</summary>
+        public event System.Action TrickPressed;
+
+        void HandleTrickPressed()
+        {
+            if (TrickPressed != null) TrickPressed();
+        }
+
+        /// <summary>Shows the vehicle's own button under this name (null: it has none), 1 = ready.</summary>
+        public void SetTrick(string trick, float ready01)
+        {
+            if (_panel != null) _panel.SetTrick(trick, ready01);
         }
 
         void QueuePowerPress()

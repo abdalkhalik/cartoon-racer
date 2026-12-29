@@ -82,6 +82,7 @@ namespace CartoonRacer
         float _boostFill;
         bool _boostReady;
         bool _boosting;
+        bool _recharging;
 
         // Tank Fire pad state
         int _firePointerId = int.MinValue;
@@ -168,7 +169,7 @@ namespace CartoonRacer
             if (isBoost)
             {
                 _meterTrack = ControlArt.Image("MeterTrack", _visualRt, "meter_track", Color.white);
-                _meterFill = ControlArt.Image("MeterFill", _visualRt, "meter_fill", ControlArt.Amber);
+                _meterFill = ControlArt.Image("MeterFill", _visualRt, "meter_fill", accent);
                 _meterFill.type = Image.Type.Filled;
                 _meterFill.fillMethod = Image.FillMethod.Radial360;
                 _meterFill.fillOrigin = (int)Image.Origin360.Top;
@@ -347,6 +348,16 @@ namespace CartoonRacer
 
             if (_meterFill != null)
                 _meterFill.fillAmount = _boostFill;
+            ApplyVisualState(false);
+        }
+
+        /// <summary>The ring around the vehicle's own button fills again after use; until then it is dimmed.</summary>
+        public void SetRecharge(float fraction01)
+        {
+            if (_meterFill != null) _meterFill.fillAmount = Mathf.Clamp01(fraction01);
+            bool recharging = fraction01 < 1f;
+            if (recharging == _recharging) return;
+            _recharging = recharging;
             ApplyVisualState(false);
         }
 
@@ -698,6 +709,7 @@ namespace CartoonRacer
                 _smileImg.color = new Color(_accent.r, _accent.g, _accent.b, 0.95f * (1f - lit));
 
             Color fg = Color.Lerp(Color.white, ControlArt.Dark, lit);
+            if (_recharging) fg.a = 0.45f;
             if (_iconImg != null) _iconImg.color = fg;
             if (_captionLabel != null) _captionLabel.color = fg;
 

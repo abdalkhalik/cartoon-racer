@@ -68,3 +68,6 @@ speed_fill 1670 956 287 287 0
 speed_rail 671 911 287 287 0
 speed_track 1670 663 287 287 0
 tint 964 967 277 277 0
+i_horn 3 1948 88 88 0
+i_scoops 101 1948 88 88 0
+i_spin 199 1948 88 88 0

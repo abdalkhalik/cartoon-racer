@@ -17,6 +17,7 @@ namespace CartoonRacer
         public static readonly Color Blue   = new Color32(0x4C, 0xB8, 0xFF, 0xFF);
         public static readonly Color Green  = new Color32(0x6B, 0xE0, 0x8F, 0xFF);
         public static readonly Color Violet = new Color32(0xB7, 0x9B, 0xFF, 0xFF);
+        public static readonly Color Pink   = new Color32(0xFF, 0x8C, 0xC6, 0xFF);
         public static readonly Color Dark   = new Color32(0x0B, 0x10, 0x17, 0xFF);
 
         const string AtlasResourcePath = "UI/Controls/atlas";

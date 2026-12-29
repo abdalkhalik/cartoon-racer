@@ -7,6 +7,10 @@ namespace CartoonRacer
         public string TrickName => Machine == MachineId.TukTuk ? "Horn" :
             Machine == MachineId.IceVan ? "Scoops" : Machine == MachineId.Quffa ? "Spin" : null;
         public float TrickCooldown { get; private set; }
+        /// <summary>Seconds until the vehicle's own ability can be used again.</summary>
+        float TrickRest => Machine == MachineId.TukTuk ? 12 : Machine == MachineId.IceVan ? 10 : 5;
+        /// <summary>1 = ready, 0 = just used.</summary>
+        public float TrickReady => 1 - Mathf.Clamp01(TrickCooldown / TrickRest);
         public float Splashed { get; private set; }
         public float DraftSeconds { get; private set; }
         public float DraftCharge { get; private set; }
@@ -144,7 +148,7 @@ namespace CartoonRacer
             switch (Machine)
             {
                 case MachineId.TukTuk:
-                    TrickCooldown = 12;
+                    TrickCooldown = TrickRest;
                     AudioManager.Play(SfxId.Horn, transform.position);
                     foreach (var r in race.Racers)
                     {
@@ -163,12 +167,12 @@ namespace CartoonRacer
                     return true;
                 case MachineId.Quffa:
                     if (ForwardSpeed < 4 || WaterContact < .15f) return false;
-                    TrickCooldown = 5;
+                    TrickCooldown = TrickRest;
                     _riverSpin = .95f;
                     AudioManager.Play(SfxId.Drop, transform.position);
                     return true;
                 case MachineId.IceVan:
-                    TrickCooldown = 10;
+                    TrickCooldown = TrickRest;
                     AudioManager.Play(SfxId.Drop, transform.position);
                     for (int j = -1; j <= 1; j++) StartCoroutine(Scoop(j, race, TrackRef));
                     return true;

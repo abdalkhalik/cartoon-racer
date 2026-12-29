@@ -27,6 +27,15 @@ namespace CartoonRacer
         static readonly Vector2 StdFirePadPos   = new Vector2(-130f, 130f);
         static readonly Vector2 StdTankItemPos  = new Vector2(-303f, 214f);
 
+        // The vehicle's own button (Horn, Scoops, Spin) stands outside Item and Brake. The other places are for
+        // players who have moved a button of their own there.
+        static readonly Vector2[] TrickPlaces =
+        {
+            new Vector2(-360f, 243f), new Vector2(-404f, 128f), new Vector2(-330f, 345f), new Vector2(-470f, 243f), new Vector2(-404f, 46f)
+        };
+        const float TrickRadius = 40f;
+        const float TrickSpace = 4f;
+
         static readonly Vector2 StdStickCar     = new Vector2(216f, 154f);
         static readonly Vector2 StdStickCross   = new Vector2(216f, 164f);
         static readonly Vector2 StdStickRound   = new Vector2(186f, 168f);
@@ -71,6 +80,7 @@ namespace CartoonRacer
         ControlButton _brakeBtn;      // Brake / Slow
         ControlButton _boostBtn;      // Boost with meter ring
         ControlButton _firePad;       // Tank Fire aiming pad
+        ControlButton _trickBtn;      // The vehicle's own button, only for vehicles that have one; no sliding onto it by accident
         ControlButton _itemBtn;       // Item: touch area only while racing (the HUD draws the slot), full button in the editor
 
         ControlButton _arrowLeft;
@@ -82,6 +92,7 @@ namespace CartoonRacer
         ControlButton[] _slideButtons;
 
         VehicleType _vehicle = VehicleType.Car;
+        string _trick;
         bool _editing;
         bool _leftHanded;
         float _scale = 1f;
@@ -105,6 +116,7 @@ namespace CartoonRacer
         internal event Action OnBoostPressed;
         internal event Action OnItemPressed;
         internal event Action OnStuntPressed;
+        internal event Action OnTrickPressed;
 
         internal Vector2 StickValue { get { return _stick != null ? _stick.Value : Vector2.zero; } }
         internal bool GasHeld { get { return _gasBtn != null && _gasBtn.gameObject.activeSelf && _gasBtn.Held; } }
@@ -181,6 +193,9 @@ namespace CartoonRacer
             _boostBtn = ControlButton.Create(this, _safeArea, "BoostBtn", 47f, ControlArt.Amber, "flame", "Boost", _editing, isBoost: true);
             _firePad = ControlButton.Create(this, _safeArea, "FirePad", 70f, ControlArt.Red, "fire", "Fire", _editing, isFirePad: true);
 
+            _trickBtn = ControlButton.Create(this, _safeArea, "TrickBtn", TrickRadius, ControlArt.Pink, "horn", "Horn", _editing, isBoost: true);
+            _trickBtn.SetRecharge(1f);
+
             // Directional buttons for the Buttons scheme.
             _arrowLeft = ControlButton.Create(this, _safeArea, "ArrowLeft", 66f, ControlArt.Amber, "left", "", _editing);
             _arrowRight = ControlButton.Create(this, _safeArea, "ArrowRight", 66f, ControlArt.Amber, "right", "", _editing);
@@ -199,15 +214,16 @@ namespace CartoonRacer
                 _boostBtn.OnPressed = HandleBoostButtonPressed;
                 _mainBtn.OnPressed = HandleMainButtonPressed;
                 _itemBtn.OnPressed = HandleItemButtonPressed;
+                _trickBtn.OnPressed = HandleTrickButtonPressed;
             }
 
             _allButtons = new[]
             {
                 _mainBtn, _gasBtn, _driftSideBtn, _brakeBtn, _boostBtn, _firePad,
-                _itemBtn, _arrowLeft, _arrowRight, _arrowUp, _arrowDown
+                _itemBtn, _trickBtn, _arrowLeft, _arrowRight, _arrowUp, _arrowDown
             };
 
-            // Sliding handover applies to every button except the Tank Fire pad.
+            // Sliding handover applies to every button except the Tank Fire pad and the vehicle's own button.
             _slideButtons = new[]
             {
                 _mainBtn, _gasBtn, _driftSideBtn, _brakeBtn, _boostBtn, _itemBtn,
@@ -247,6 +263,11 @@ namespace CartoonRacer
         void HandleItemButtonPressed()
         {
             if (OnItemPressed != null) OnItemPressed();
+        }
+
+        void HandleTrickButtonPressed()
+        {
+            if (OnTrickPressed != null) OnTrickPressed();
         }
 
         void HandleMainButtonPressed()
@@ -520,8 +541,37 @@ namespace CartoonRacer
                 SetButtonTransform(_itemBtn, _itemPosInSafe, false);
             }
 
+            // Last, because it goes where the others leave room.
+            SetButtonActive(_trickBtn, _trick != null && !_editing);
+            if (_trick != null && !_editing)
+            {
+                _trickBtn.Configure(TrickRadius, ControlArt.Pink, _trick.ToLowerInvariant(), _trick);
+                SetButtonTransform(_trickBtn, FreeTrickPlace(), false);
+            }
+
             if (OnLayoutChanged != null)
                 OnLayoutChanged();
+        }
+
+        Vector2 FreeTrickPlace()
+        {
+            float r = _trickBtn.OuterRadius;
+            for (int i = 0; i < TrickPlaces.Length; i++)
+            {
+                Vector2 pos = ComputeClampedPos("Trick", TrickPlaces[i], false, new Vector2(r, r));
+                if (Clear(pos, r, _mainBtn) && Clear(pos, r, _gasBtn) && Clear(pos, r, _driftSideBtn)
+                    && Clear(pos, r, _brakeBtn) && Clear(pos, r, _boostBtn) && Clear(pos, r, _itemBtn))
+                    return pos;
+            }
+            return ComputeClampedPos("Trick", TrickPlaces[0], false, new Vector2(r, r));
+        }
+
+        /// <summary>True when a round button at this place does not touch another one on the same side of the screen.</summary>
+        bool Clear(Vector2 pos, float radius, ControlButton other)
+        {
+            if (other == null || !other.gameObject.activeSelf) return true;
+            float apart = (radius + other.OuterRadius + TrickSpace) * _scale;
+            return (other.Rect.anchoredPosition - pos).sqrMagnitude >= apart * apart;
         }
 
         static void SetButtonActive(ControlButton btn, bool active)
@@ -842,6 +892,17 @@ namespace CartoonRacer
                 _boostBtn.SetBoostMeter(fill01, ready, boosting);
         }
 
+        /// <summary>Shows the vehicle's own button under this name (null: it has none) and how far it is ready again.</summary>
+        internal void SetTrick(string trick, float ready01)
+        {
+            if (trick != _trick)
+            {
+                _trick = trick;
+                RefreshLayout();
+            }
+            if (trick != null && _trickBtn != null) _trickBtn.SetRecharge(ready01);
+        }
+
         internal void SetReload(float fraction01, bool ready)
         {
             if (_firePad != null)
@@ -990,6 +1051,7 @@ namespace CartoonRacer
                 || string.Equals(id, "Slow", StringComparison.OrdinalIgnoreCase)) return _brakeBtn;
             if (string.Equals(id, "Boost", StringComparison.OrdinalIgnoreCase)) return _boostBtn;
             if (string.Equals(id, "Item", StringComparison.OrdinalIgnoreCase)) return _itemBtn;
+            if (string.Equals(id, "Trick", StringComparison.OrdinalIgnoreCase)) return _trickBtn;
             if (string.Equals(id, "Left", StringComparison.OrdinalIgnoreCase)) return _arrowLeft;
             if (string.Equals(id, "Right", StringComparison.OrdinalIgnoreCase)) return _arrowRight;
             if (string.Equals(id, "Up", StringComparison.OrdinalIgnoreCase)) return _arrowUp;
