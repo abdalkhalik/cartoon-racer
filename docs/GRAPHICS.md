@@ -70,6 +70,16 @@ choice is kept. The start log names the level and the reason in the line `[Windo
 Low, Medium and High use `PC_Renderer_Light`, which has no ambient occlusion pass; only Ultra uses `PC_Renderer`. Test with
 `-pcFps -autoshotTier 0|medium|1|2`, alone on the computer.
 
+## Distance haze
+
+Every world has its own haze (`WorldLook`, `FogStart` and `FogEnd`), and rain, dust, snow and fog bring it nearer, but never
+nearer than 130 m. The only scene of the project has no fog, so Unity left to itself takes the haze out of all shaders of a
+build without a word: the phone packages 1.2 to 1.5 had none. That is why `ProjectSettings/GraphicsSettings.asset` stands on
+Custom with only the linear kind (`m_FogStripping: 1`). `GraphicsCheck` guards it (`haze_in_builds`).
+
+`-powerAudit -hazePictures -autoshotLevels 0,1,2 -autoshotTier 2` takes the same moment without haze, with it and in the
+strongest weather of the level, and writes to the log how much the haze hides 60 and 100 m ahead (lines `HAZE`).
+
 ## Rules for the short shaders (`Shaders/*Mid.hlsl`)
 
 - Phones calculate `half` with 16 bits: the largest number is 65504, small squares become 0. World places, time and photo

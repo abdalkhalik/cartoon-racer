@@ -164,6 +164,14 @@ namespace CartoonRacer
                     yield return null;
                     continue;
                 }
+                if (HasFlag("-hazePictures"))
+                {
+                    yield return PictureHaze(rm, level);
+                    director.GoToMenu();
+                    yield return null;
+                    yield return null;
+                    continue;
+                }
                 if (HasFlag("-fleetProof"))
                 {
                     yield return ProveMachine(rm, level);

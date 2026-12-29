@@ -33,6 +33,7 @@ namespace CartoonRacerEditor
                 RunCheck("weak_phones_low", CheckWeakPhones);
                 RunCheck("computers", CheckComputers);
                 RunCheck("renderers", CheckRenderers);
+                RunCheck("haze_in_builds", CheckHazeInBuilds);
                 RunCheck("picture_sizes", CheckPictureSizes);
                 RunCheck("old_choices", CheckOldChoices);
                 RunCheck("override_levels", CheckOverrides);
@@ -198,6 +199,18 @@ namespace CartoonRacerEditor
                 Must(!asset.supportsCameraDepthTexture && !asset.supportsCameraOpaqueTexture, name + " copies the picture for nothing");
             }
             return "ambient occlusion only at Ultra";
+        }
+
+        // The only scene has no fog, because the world is built in code. Left to itself Unity therefore takes the haze out
+        // of every program of a build, and it was missing in all phone packages from 1.2 to 1.5.
+        static string CheckHazeInBuilds()
+        {
+            var settings = new SerializedObject(AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset")[0]);
+            Must(settings.FindProperty("m_FogStripping").intValue == 1, "Unity decides about the haze: it must be Custom");
+            Must(settings.FindProperty("m_FogKeepLinear").boolValue, "the linear haze is left out of builds");
+            Must(!settings.FindProperty("m_FogKeepExp").boolValue && !settings.FindProperty("m_FogKeepExp2").boolValue,
+                "two kinds of haze nobody uses are in the build");
+            return "linear haze stays in";
         }
 
         static string CheckKnownChips()

@@ -417,6 +417,13 @@ namespace CartoonRacer
             return ResolvePlan(levelIndex).Kind;
         }
 
+        /// <summary>Strongest scheduled weather of a campaign level (0 if it is always clear).</summary>
+        internal static float PlannedPeakFor(int levelIndex)
+        {
+            WeatherPlan plan = ResolvePlan(levelIndex);
+            return plan.Kind == WeatherKind.Clear ? 0f : plan.PeakIntensity;
+        }
+
         /// <summary>True when a campaign level has scheduled non-clear weather.</summary>
         public static bool HasWeather(int levelIndex)
         {

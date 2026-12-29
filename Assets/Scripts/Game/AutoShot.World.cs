@@ -1,4 +1,5 @@
 #if UNITY_STANDALONE || UNITY_EDITOR
+using System.Collections;
 using UnityEngine;
 
 namespace CartoonRacer
@@ -58,6 +59,43 @@ namespace CartoonRacer
                 (!race.Track.Definition.Vehicle.IsWater() ||
                 Mathf.Approximately(WaterSurface.Amplitude,Levels.WaveAmplitudeFor(race.Track.Definition)));
             Debug.Log($"WORLD {(ok?"RESET":"FAIL RESET")} {race.Mode} {level}");
+        }
+
+        /// <summary>
+        /// Stops the race for a moment and takes the same view without the distance haze, with it, and with it in the
+        /// strongest weather of the level. The log says how much of the picture the haze takes 60 and 100 m ahead.
+        /// </summary>
+        IEnumerator PictureHaze(RaceManager race, int level)
+        {
+            string Share()
+            {
+                float start = RenderSettings.fogStartDistance, end = RenderSettings.fogEndDistance;
+                return $"start={start:F0} end={end:F0} at60={Mathf.InverseLerp(start,end,60):F2} at100={Mathf.InverseLerp(start,end,100):F2}";
+            }
+            string name = race.Track.Definition.Name;
+            while (race.RaceTime < 2.6f) yield return null;
+            Time.timeScale = 0;
+            yield return null;
+            Debug.Log($"HAZE {level} {LookSettings.Current} {name}, start: {Share()}");
+            RenderSettings.fog = false;
+            yield return CaptureProof($"haze-{level}-off.png");
+            RenderSettings.fog = true;
+            yield return CaptureProof($"haze-{level}-on.png");
+            Time.timeScale = 1;
+            var kind = Weather.PlannedKindFor(level);
+            if (kind != WeatherKind.Clear)
+            {
+                Weather.OverrideKind = kind;
+                Weather.OverrideIntensity = Weather.PlannedPeakFor(level);
+                yield return new WaitForSeconds(2.4f);
+                Time.timeScale = 0;
+                yield return null;
+                Debug.Log($"HAZE {level} {LookSettings.Current} {name}, {Weather.Kind} {Weather.Intensity:F2}: {Share()}");
+                yield return CaptureProof($"haze-{level}-weather.png");
+                Time.timeScale = 1;
+                Weather.OverrideKind = null;
+                Weather.OverrideIntensity = 1;
+            }
         }
     }
 }

@@ -16,6 +16,7 @@ namespace CartoonRacer
         const string SkyTemplatePath = "CRMats/CR_Sky";
         const string ProfileTemplatePath = "CRLook/CR_LookProfile";
         const string SkyShaderName = "CartoonRacer/GradientSky";
+        const float ThickestFogEnd = 130f;   // metres; nearer only Croc Creek in its fog bank would come
 
         static readonly int PropTopColor = Shader.PropertyToID("_TopColor");
         static readonly int PropHorizonColor = Shader.PropertyToID("_HorizonColor");
@@ -649,7 +650,8 @@ namespace CartoonRacer
             RenderSettings.fogMode = FogMode.Linear;
             RenderSettings.fogColor = horizonColor;
             RenderSettings.fogStartDistance = Mathf.Max(14f, fogStart);
-            RenderSettings.fogEndDistance = Mathf.Max(RenderSettings.fogStartDistance + 40f, fogEnd);
+            // Even in the thickest weather a driver at full speed sees about four seconds of road.
+            RenderSettings.fogEndDistance = Mathf.Max(ThickestFogEnd, RenderSettings.fogStartDistance + 40f, fogEnd);
             RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
 
             if (_lastCam != null)
