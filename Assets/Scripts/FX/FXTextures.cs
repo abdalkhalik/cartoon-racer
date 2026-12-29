@@ -32,6 +32,8 @@ namespace CartoonRacer
         static Texture2D _realSplashFan;
         static Texture2D _realLensDrop;
         static Texture2D _realSliver;
+        static Texture2D _flame;
+        static Texture2D _softLine;
         static Texture2D _realPuffs;
         static bool _realPuffsLoaded;
 
@@ -74,7 +76,7 @@ namespace CartoonRacer
             Release(ref _vortexRing);
             Release(ref _realDustSheet); Release(ref _realWaterDrop);
             Release(ref _realSplashFan); Release(ref _realLensDrop);
-            Release(ref _realSliver);
+            Release(ref _realSliver); Release(ref _flame); Release(ref _softLine);
             // RealPuffs is a Resources asset, never DestroyImmediate it.
             _realPuffs = null;
             _realPuffsLoaded = false;
@@ -84,6 +86,70 @@ namespace CartoonRacer
         {
             if (tex != null) Object.DestroyImmediate(tex);
             tex = null;
+        }
+
+        /// <summary>The two shapes of an exhaust flame side by side: a soft ball, and a tongue that starts at the bottom.</summary>
+        public static Texture2D Flame
+        {
+            get
+            {
+                if (_flame == null) _flame = BuildFlame();
+                return _flame;
+            }
+        }
+
+        /// <summary>A line that is full in the middle and soft at both edges, for trails.</summary>
+        public static Texture2D SoftLine
+        {
+            get
+            {
+                if (_softLine == null) _softLine = BuildSoftLine();
+                return _softLine;
+            }
+        }
+
+        static Texture2D BuildFlame()
+        {
+            const int res = 128, half = res / 2;
+            var pixels = new Color32[res * res];
+            for (int y = 0; y < res; y++)
+            {
+                float v = (y + .5f) / res;
+                for (int x = 0; x < res; x++)
+                {
+                    float u = ((x % half) + .5f) / half * 2f - 1f;
+                    float a;
+                    if (x < half)
+                    {
+                        float d = Mathf.Sqrt(u * u + (v * 2f - 1f) * (v * 2f - 1f));
+                        a = 1f - SmoothStep(.08f, .92f, d);
+                        a *= a * 1.15f;
+                    }
+                    else
+                    {
+                        // Round at the pipe, widest at a fifth of the length, then thinner and thinner.
+                        float wide = v < .2f ? Mathf.Sqrt(Mathf.Clamp01(1f - (1f - v / .2f) * (1f - v / .2f))) : Mathf.Pow(1f - (v - .2f) / .8f, .8f);
+                        float d = Mathf.Abs(u) / Mathf.Max(.02f, wide * .84f);
+                        a = (1f - SmoothStep(.25f, 1f, d)) * (1f - SmoothStep(.62f, .98f, v)) * SmoothStep(0f, .05f, v);
+                    }
+                    a *= 1f - SmoothStep(.90f, .99f, Mathf.Abs(u)); // nothing of one half in the other
+                    pixels[y * res + x] = new Color32(255, 255, 255, (byte)(Mathf.Clamp01(a) * 255f));
+                }
+            }
+            return MakeSizedTexture("FX_Flame", res, pixels, TextureWrapMode.Clamp, TextureWrapMode.Clamp, 1);
+        }
+
+        static Texture2D BuildSoftLine()
+        {
+            const int res = 32;
+            var pixels = new Color32[res * res];
+            for (int y = 0; y < res; y++)
+            {
+                float d = Mathf.Abs((y + .5f) / res * 2f - 1f);
+                var c = new Color32(255, 255, 255, (byte)((1f - SmoothStep(.15f, .95f, d)) * 255f));
+                for (int x = 0; x < res; x++) pixels[y * res + x] = c;
+            }
+            return MakeSizedTexture("FX_SoftLine", res, pixels, TextureWrapMode.Clamp, TextureWrapMode.Clamp, 1);
         }
 
         /// <summary>Soft round cloud puff with gentle noise-perturbed edges for dust, smoke and powder.</summary>

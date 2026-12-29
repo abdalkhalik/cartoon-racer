@@ -10,8 +10,12 @@ namespace CartoonRacer
             if (car == null) return;
             if (LookSettings.Current == LookTier.Classic)
             {
-                FX.Burst(car.transform.position - car.transform.forward * 2.2f + Vector3.up * 0.7f,
-                         Palette.Boost, 26, 7f, 0.8f, 0.5f);
+                var look = BoostLook.Of(car);
+                for (int i = 0; i < look.Pipes; i++)
+                {
+                    look.PipeEnd(i, out Vector3 pipe, out _, out float size);
+                    FX.Burst(pipe, new Color(1f, .52f, .14f), 6, 3.5f, size * .35f, .3f);
+                }
                 return;
             }
             PowerUpVFX.TurboBurst(car);

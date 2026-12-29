@@ -498,8 +498,7 @@ namespace CartoonRacerEditor
                     Bounds box = BoxOf(v, v.EffectFrame);
                     box.Expand(0.36f);   // 18 cm on every side: smoke starts just behind the pipe
                     Assert(v.EffectFrame == v.Root, m.Key + " leaves its smoke behind when it leans");
-                    var places = new List<Vector3> { v.FlameAt, v.BurstAt };
-                    if (v.HasExhaust) places.Add(v.ExhaustAt);
+                    var places = new List<Vector3>();
                     if (m.Family != VehicleFamily.Boat && m.Family != VehicleFamily.Plane) places.Add(v.SparkAt);
                     foreach (Vector3 p in places)
                         Assert(box.Contains(p), F("{0}: an effect starts at {1} outside {2}", m.Key, p, box));
@@ -507,7 +506,52 @@ namespace CartoonRacerEditor
                 finally { Discard(root); }
             }
             SetLook(TestLook.Normal);
-            return "all inside the models";
+            return "all inside the models; " + CheckPipes();
+        }
+
+        /// <summary>Flames start at the end of a pipe and lines at a lamp: something of the model has to be right there.</summary>
+        static string CheckPipes()
+        {
+            var bad = new List<string>();
+            float most = 0f;
+            foreach (TestLook look in new[] { TestLook.Normal, TestLook.Real })
+            {
+                SetLook(look);
+                foreach (MachineInfo m in Machines.All)
+                {
+                    int kinds = m.Id == MachineId.ClassicBoats ? 2 : 1;
+                    for (int k = 0; k < kinds; k++)
+                    {
+                        VehicleType type = kinds == 2 ? (k == 0 ? VehicleType.Boat : VehicleType.Speedboat) : TypeOf(m.Family);
+                        GameObject root;
+                        CarVisual v = Build(type, m.Id, true, out root);
+                        try
+                        {
+                            BoostLook.Plan plan = BoostLook.PlanFor(m.Id, type, v);
+                            Assert(v.CraftedMachine.Node("body").localPosition == Vector3.zero, m.Key + ": the body of the model does not stand at zero");
+                            float pipe = plan.NoPipe ? 0f : FromModel(v, plan.Pipe);
+                            float line = plan.Kind == BoostLook.LineKind.Water ? 0f : FromModel(v, plan.Line);
+                            most = Mathf.Max(most, pipe, line);
+                            // The flame starts in the middle of the opening, so half a pipe away from the metal (the jet has the widest).
+                            if (pipe > .17f || line > .16f) bad.Add(F("{0} {1} {2}: pipe {3:0.00} m, line {4:0.00} m from the model", look, m.Key, type, pipe, line));
+                        }
+                        finally { Discard(root); }
+                    }
+                }
+            }
+            SetLook(TestLook.Normal);
+            AssertNone(bad, new List<string>());
+            return F("pipes and lamps at most {0:0.00} m from the model", most);
+        }
+
+        /// <summary>The meshes in use cannot be read, but the model files keep their points.</summary>
+        static float FromModel(CarVisual visual, Vector3 place)
+        {
+            float best = 9999f;
+            foreach (CraftedSection part in visual.CraftedMachine.Asset.Sections)
+                foreach (Vector3 p in part.Positions)
+                    best = Mathf.Min(best, (p - place).sqrMagnitude);
+            return Mathf.Sqrt(best);
         }
 
         // ---- 7. brake lamps, landing gear -----------------------------------------------------

@@ -53,35 +53,19 @@ namespace CartoonRacer
             return visual;
         }
 
-        /// <summary>Where smoke, flames and sparks leave the modern vehicles; the old ones keep their places.</summary>
+        /// <summary>Where sparks leave the modern vehicles; the old ones keep their places. The pipes are in BoostLook.</summary>
         static void PlaceEffects(CarVisual visual, MachineId machine)
         {
             switch (machine)
             {
                 case MachineId.Hypercar:
                     visual.HasExhaust = false;
-                    visual.FlameAt = new Vector3(0.42f, 0.62f, -2.42f);
-                    visual.BurstAt = new Vector3(0f, 0.62f, -2.45f);
                     break;
                 case MachineId.Superbike:
-                    visual.OnePipe = true;
-                    visual.ExhaustAt = visual.FlameAt = new Vector3(0.219f, 0.462f, -0.74f);
                     visual.SparkAt = new Vector3(0.10f, 0.10f, -1.18f);
-                    visual.BurstAt = new Vector3(0.219f, 0.462f, -0.80f);
-                    break;
-                case MachineId.Hydrofoil:
-                    visual.ExhaustAt = new Vector3(0.30f, 0.70f, -2.42f);
-                    visual.FlameAt = new Vector3(0.30f, 0.70f, -2.46f);
-                    visual.BurstAt = new Vector3(0f, 0.70f, -2.46f);
-                    break;
-                case MachineId.SportJet:
-                    visual.OnePipe = true;
-                    visual.ExhaustAt = visual.FlameAt = visual.BurstAt = new Vector3(0f, 1.125f, -2.68f);
                     break;
                 case MachineId.RaceTank:
-                    visual.ExhaustAt = visual.FlameAt = new Vector3(0.33f, 0.79f, -2.14f);
                     visual.SparkAt = new Vector3(1.00f, 0.14f, -1.40f);
-                    visual.BurstAt = new Vector3(0f, 0.79f, -2.16f);
                     break;
             }
         }

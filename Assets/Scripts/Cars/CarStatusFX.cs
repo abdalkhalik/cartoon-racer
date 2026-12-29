@@ -14,7 +14,7 @@ namespace CartoonRacer
         const float FadeNear = 0.8f, FadeFar = 2.0f;
 
         CarController _car;
-        ParticleSystem _exhaustL, _exhaustR, _flamesL, _flamesR, _sparksL, _sparksR;
+        ParticleSystem _exhaustL, _exhaustR, _sparksL, _sparksR;
         Transform _shieldBubble;
         Transform _shieldHexShell;
         MeshRenderer _shieldHexRend;
@@ -281,7 +281,7 @@ namespace CartoonRacer
             _builtTier = LookSettings.Current;
             _aiFar = false;
 
-            Vector3 exhaust = new Vector3(0.48f, 0.58f, -2.3f), flame = new Vector3(0.48f, 0.58f, -2.4f);
+            Vector3 exhaust = new Vector3(0.48f, 0.58f, -2.3f);
             Vector3 spark = new Vector3(0.92f, 0.2f, -1.34f);
             bool smokes = true, twoPipes = true;
             Transform frame = visualRoot;
@@ -289,11 +289,18 @@ namespace CartoonRacer
             if (visual != null)
             {
                 exhaust = visual.ExhaustAt;
-                flame = visual.FlameAt;
                 spark = visual.SparkAt;
                 smokes = visual.HasExhaust;
                 twoPipes = !visual.OnePipe;
                 frame = visual.EffectFrame;
+            }
+
+            // The flames and lines of the speed power. The smoke leaves the same pipes.
+            if (BoostLook.Of(_car).Pipe(out Transform body, out Vector3 pipe, out bool two))
+            {
+                frame = body;
+                exhaust = pipe;
+                twoPipes = two;
             }
 
             if (smokes)
@@ -302,13 +309,6 @@ namespace CartoonRacer
                 _exhaustR = FX.Exhaust(frame, exhaust);
             }
 
-            if (twoPipes)
-            {
-                _flamesL = FX.Flames(frame, Mirrored(flame), Palette.Boost);
-                _flamesL.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
-            }
-            _flamesR = FX.Flames(frame, flame, Palette.Boost);
-            _flamesR.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
 
             _sparksL = FX.Sparks(visualRoot, Mirrored(spark), new Color(1f, 0.8f, 0.3f));
             _sparksR = FX.Sparks(visualRoot, spark, new Color(1f, 0.8f, 0.3f));
@@ -323,8 +323,6 @@ namespace CartoonRacer
         {
             DestroyPS(ref _exhaustL);
             DestroyPS(ref _exhaustR);
-            DestroyPS(ref _flamesL);
-            DestroyPS(ref _flamesR);
             DestroyPS(ref _sparksL);
             DestroyPS(ref _sparksR);
             DestroyStatusVisuals();
@@ -386,8 +384,6 @@ namespace CartoonRacer
                           && _smoothedAccel > 3.5f && fwdSpeed > 0.5f && _car.SpeedFactor < 0.65f;
             bool exhaustOn = !boosting && !_car.Frozen && (lowSpeed || hardAccel);
 
-            Toggle(_flamesL, boosting);
-            Toggle(_flamesR, boosting);
             Toggle(_sparksL, _car.IsDrifting);
             Toggle(_sparksR, _car.IsDrifting);
             Toggle(_exhaustL, exhaustOn);

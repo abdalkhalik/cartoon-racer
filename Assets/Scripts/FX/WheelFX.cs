@@ -1073,6 +1073,14 @@ namespace CartoonRacer
                                  bool isBest, bool isSpeedboat, float scaleY, int liveCount, int liveBudget)
         {
             float dt = Mathf.Min(Time.deltaTime, 0.06f);
+            // The speed power: every boat throws up the high tail of a speedboat, a good deal thicker than usual.
+            bool boosted = _car.BoostTimer > 0f && tierScale > 0f;
+            if (boosted)
+            {
+                isSpeedboat = true;
+                speedNorm = Mathf.Max(speedNorm, 0.95f);
+                tierScale *= 1.7f;
+            }
             float jetStrength = isSpeedboat
                 ? Mathf.Pow(Mathf.Clamp01((speedNorm - 0.08f) / 0.92f), 1.15f)
                 : Mathf.Clamp01(speedNorm * 0.62f);
@@ -1081,7 +1089,8 @@ namespace CartoonRacer
             float puffRate = (isSpeedboat ? 28f : 11f) * jetStrength * tierScale;
             float dropRate = (isSpeedboat ? 34f : 13f) * jetStrength * tierScale;
             Vector3 backDir = -flatFwd;
-            Vector3 inherit = flatFwd * (forwardSpeed * 0.14f);
+            // At full speed the usual spray is spread over 20 m behind the boat. The boosted tail stays with it.
+            Vector3 inherit = flatFwd * (forwardSpeed * (boosted ? 0.80f : 0.14f));
 
             // Tall frothy spray plume arching up behind the stern!
             _accumRoosterPuff += puffRate * dt;
@@ -2303,13 +2312,22 @@ namespace CartoonRacer
                                      float forwardSpeed, float speedNorm, float tierScale,
                                      bool isSpeedboat, Color waterTint, float scaleY, float dt)
         {
+            // The speed power: a high, thick tail that stays with the boat.
+            bool boosted = _car.BoostTimer > 0f && tierScale > 0f;
+            if (boosted)
+            {
+                isSpeedboat = true;
+                speedNorm = 1f;
+                tierScale *= 2.2f;
+            }
+            float more = boosted ? 1.45f : 1f;
             float jetStrength = isSpeedboat
                 ? Mathf.Pow(Mathf.Clamp01((speedNorm - 0.06f) / 0.94f), 1.1f)
                 : Mathf.Clamp01(speedNorm * 0.72f);
             if (jetStrength < 0.06f) return;
 
             Vector3 backDir = -flatFwd;
-            Vector3 inherit = flatFwd * (forwardSpeed * 0.42f);
+            Vector3 inherit = flatFwd * (forwardSpeed * (boosted ? 0.80f : 0.42f));
 
             // Splashes behind the stern (tiles 8..11).
             float splashRate = (isSpeedboat ? 24f : 15f) * jetStrength * tierScale;
@@ -2322,7 +2340,7 @@ namespace CartoonRacer
                 for (int i = 0; i < sCount; i++)
                 {
                     float backSpd = isSpeedboat ? Mathf.Lerp(2.2f, 7.2f, jetStrength) : Mathf.Lerp(1.2f, 3.2f, jetStrength);
-                    float upSpd = isSpeedboat ? Mathf.Lerp(1.0f, 2.6f, jetStrength) : Mathf.Lerp(0.5f, 1.4f, jetStrength);
+                    float upSpd = (isSpeedboat ? Mathf.Lerp(1.0f, 2.6f, jetStrength) : Mathf.Lerp(0.5f, 1.4f, jetStrength)) * more;
 
                     var ep = new ParticleSystem.EmitParams();
                     ep.position = sternPos + (backDir * Random.Range(0.05f, 0.40f) + flatRight * Random.Range(-0.32f, 0.32f)) * scaleY;
@@ -2330,11 +2348,11 @@ namespace CartoonRacer
                                 + Vector3.up * (upSpd * Random.Range(0.85f, 1.15f))
                                 + flatRight * Random.Range(-0.85f, 0.85f);
                     ep.startSize = Mathf.Clamp(
-                        Mathf.Lerp(0.55f, isSpeedboat ? 1.15f : 0.90f, jetStrength) * Random.Range(0.75f, 1.25f) * scaleY,
-                        0.45f, 1.70f);
+                        Mathf.Lerp(0.55f, isSpeedboat ? 1.15f : 0.90f, jetStrength) * Random.Range(0.75f, 1.25f) * scaleY * more,
+                        0.45f, 1.70f * more);
                     ep.startLifetime = Random.Range(0.30f, 0.54f);
                     Color c = Vary(waterTint, 0.03f);
-                    c.a = Mathf.Lerp(0.30f, 0.44f, jetStrength);
+                    c.a = Mathf.Lerp(0.30f, 0.44f, jetStrength) * more;
                     ep.startColor = c;
                     ep.rotation = Random.Range(-28f, 28f);
                     ep.angularVelocity = Random.Range(-12f, 12f);
@@ -2355,7 +2373,7 @@ namespace CartoonRacer
                     if (_realWaterDropBurstPS != null)
                     {
                         float backSpd = isSpeedboat ? Mathf.Lerp(3.0f, 8.8f, jetStrength) : Mathf.Lerp(1.6f, 4.0f, jetStrength);
-                        float upSpd = isSpeedboat ? Mathf.Lerp(1.5f, 3.4f, jetStrength) : Mathf.Lerp(0.9f, 2.0f, jetStrength);
+                        float upSpd = (isSpeedboat ? Mathf.Lerp(1.5f, 3.4f, jetStrength) : Mathf.Lerp(0.9f, 2.0f, jetStrength)) * more;
 
                         var epD = new ParticleSystem.EmitParams();
                         epD.position = sternPos + (backDir * Random.Range(0.10f, 0.45f) + flatRight * Random.Range(-0.28f, 0.28f) + Vector3.up * 0.22f) * scaleY;
@@ -2365,7 +2383,7 @@ namespace CartoonRacer
                         epD.startSize = Mathf.Lerp(0.42f, 0.88f, jetStrength) * Random.Range(0.75f, 1.20f) * scaleY;
                         epD.startLifetime = Random.Range(0.32f, 0.56f);
                         Color dc = Vary(waterTint, 0.03f);
-                        dc.a = Mathf.Lerp(0.40f, 0.55f, jetStrength);
+                        dc.a = Mathf.Lerp(0.40f, 0.55f, jetStrength) * more;
                         epD.startColor = dc;
                         epD.rotation = Random.Range(0f, 360f);
                         epD.angularVelocity = Random.Range(-50f, 50f);

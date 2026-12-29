@@ -74,17 +74,15 @@ namespace CartoonRacer
         public float BarrelRecoilDist = 0.28f;
         public float BarrelRecoilReturnRate = 7f;
 
-        // Which vehicle this is, and where its smoke, flames and sparks come out. The places are on the
-        // right side and mirrored to the left, unless the vehicle has only one pipe.
+        // Which vehicle this is, and where its sparks come out. Smoke and flames leave the pipes that BoostLook lists;
+        // ExhaustAt is only for vehicles without one there. The places are mirrored to the left, unless there is only one.
         public MachineId Machine;
         public bool HasExhaust = true;        // electric cars have none
         public bool OnePipe;
         public Vector3 ExhaustAt = new Vector3(0.48f, 0.58f, -2.3f);
-        public Vector3 FlameAt = new Vector3(0.48f, 0.58f, -2.4f);
         public Vector3 SparkAt = new Vector3(0.92f, 0.2f, -1.34f);
-        public Vector3 BurstAt = new Vector3(0f, 0.60f, -2.35f);
 
-        /// <summary>Modern vehicles carry smoke and flames on the body that leans and rises, the others on the upright frame.</summary>
+        /// <summary>Modern vehicles carry smoke and sparks on the body that leans and rises, the others on the upright frame.</summary>
         public Transform EffectFrame { get { return Root != null && Machines.Info(Machine).IsModern ? Root : transform; } }
         public Transform LandingGear;         // the jet's wheels: out on the ground, away in the air
         public bool Foils;                    // hydrofoil: the hull rises out of the water at speed

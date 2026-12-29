@@ -35,6 +35,9 @@ namespace CartoonRacer
             if (water) PowerSurfaces.Storm(Child(root)); // the relay flies its last leg
             Build.MeshObject("Ice", Child(root), PowerUpMeshes.IceShell(), PowerSurfaces.WheelIce, false);
             PowerUpEffects.MineModel(Child(root), out _);
+            Build.MeshObject("Flame", Child(root), FX.QuadMesh(), BoostLook.FlameMaterial, false);
+            Build.MeshObject("Lamp line", Child(root), FX.QuadMesh(), BoostLook.LineMaterial(BoostLook.LineKind.Lamp), false);
+            Build.MeshObject("Air line", Child(root), FX.QuadMesh(), BoostLook.LineMaterial(BoostLook.LineKind.Air), false);
             if (land && LookSettings.Current != LookTier.Classic)
             {
                 PowerUpEffects.PeelModel(Child(root));

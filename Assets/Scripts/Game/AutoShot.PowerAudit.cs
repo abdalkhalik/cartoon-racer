@@ -37,6 +37,13 @@ namespace CartoonRacer
                 UnityEngine.Random.InitState(seed + level);
                 Debug.Log($"AUDIT seed {level} {seed + level}");
                 if (HasFlag("-fleetAudit")) Machines.Force(FleetKey(level));
+                string boosted = null;
+                if (TryGetArg("-boostPictures", out var rides))
+                {
+                    var keys = rides.Split(',');
+                    boosted = keys[_boostShots++ % keys.Length];
+                    Machines.Force(boosted);
+                }
                 SelectLevelForShot(director, level);
                 yield return null;
                 bool cross = HasFlag("-crossAudit");
@@ -144,6 +151,14 @@ namespace CartoonRacer
                 if (HasFlag("-slowFrames"))
                 {
                     yield return ListSlowFrames(rm, level);
+                    director.GoToMenu();
+                    yield return null;
+                    yield return null;
+                    continue;
+                }
+                if (boosted != null)
+                {
+                    yield return PictureBoost(rm, boosted + "-" + level);
                     director.GoToMenu();
                     yield return null;
                     yield return null;
@@ -406,6 +421,62 @@ namespace CartoonRacer
             RenderTexture.active = previous;
             RenderTexture.ReleaseTemporary(copy);
             System.IO.File.WriteAllBytes(System.IO.Path.Combine(_outDir, $"sample-{level}.jpg"), texture.EncodeToJPG(90));
+            Destroy(texture);
+        }
+
+        int _boostShots;
+
+        /// <summary>
+        /// The speed power on one vehicle: the start, the middle and the end as the player sees them, and the middle from
+        /// close by. "-boostPictures scrambler,superbike" with "-autoshotLevels 2,9": one vehicle for each level.
+        /// </summary>
+        IEnumerator PictureBoost(RaceManager race, string name)
+        {
+            var car = race.PlayerProgress.Car;
+            foreach (var r in race.Racers)
+            {
+                r.GetComponent<AICarController>().enabled = false;
+                r.Car.Input = default;
+                if (r != race.PlayerProgress) r.Car.Teleport(r.Car.transform.position + Vector3.down * 400f, Quaternion.identity);
+            }
+            car.IsPlayer = true;
+            car.Input = new CarInput { Throttle = 1f };
+            yield return new WaitForSeconds(1.2f);
+            car.AddBoost(2.4f);
+            PowerUpEffects.SpawnBoostFlames(car);
+            yield return new WaitForSeconds(.08f);
+            yield return CaptureProof(name + "-start.png");
+            yield return new WaitForSeconds(.8f);
+            yield return CaptureProof(name + "-middle.png");
+            foreach (float side in new[] { 1f, -1f })
+            {
+                var eye = new GameObject("Eye").AddComponent<Camera>();
+                eye.CopyFrom(Camera.main);
+                eye.fieldOfView = 42f;
+                Transform t = car.transform;
+                eye.transform.position = t.position - t.forward * 5.2f + t.right * (3.4f * side) + Vector3.up * 1.9f;
+                eye.transform.LookAt(t.position - t.forward * 1.1f + Vector3.up * .7f);
+                SavePicture(eye, name + (side > 0f ? "-right.png" : "-left.png"));
+                Destroy(eye.gameObject);
+            }
+            while (car.BoostTimer > .12f) yield return null;
+            yield return CaptureProof(name + "-end.png");
+        }
+
+        void SavePicture(Camera eye, string name)
+        {
+            var target = RenderTexture.GetTemporary(1280, 720, 24, RenderTextureFormat.ARGB32);
+            eye.targetTexture = target;
+            eye.Render();
+            var previous = RenderTexture.active;
+            RenderTexture.active = target;
+            var texture = new Texture2D(1280, 720, TextureFormat.RGB24, false);
+            texture.ReadPixels(new Rect(0, 0, 1280, 720), 0, 0);
+            texture.Apply();
+            RenderTexture.active = previous;
+            eye.targetTexture = null;
+            RenderTexture.ReleaseTemporary(target);
+            System.IO.File.WriteAllBytes(System.IO.Path.Combine(_outDir, name), texture.EncodeToPNG());
             Destroy(texture);
         }
 

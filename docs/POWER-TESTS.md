@@ -102,3 +102,7 @@ Use the same steering assist for each comparison. The player trials start on a s
 For pictures, omit `-batchmode` and `-nographics` in the proof run. Use `-autoshotTier 1` for the Balanced look. The staged images show the warning, hit banner and twister. They do not measure phone frame rate or vibration.
 
 Validate the Android build separately. Use a test phone for held and tapped item input, vibration, audio, smoothness, background/resume and save continuity before release.
+
+## Pictures of the speed power
+
+`-powerAudit -boostPictures scrambler,superbike -autoshotLevels 2,9 -autoshotTier 2` takes one vehicle for each track: start, middle and end as the player sees them, and the middle from close by on both sides.

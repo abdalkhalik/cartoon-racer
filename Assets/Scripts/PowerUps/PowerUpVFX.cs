@@ -53,8 +53,6 @@ namespace CartoonRacer
             public float Duration;
             public CarController Car;
             public Transform Root;
-            public Transform FlashQuad;
-            public MeshRenderer FlashRend;
             public ParticleSystem SpeedLines;
             public ParticleSystem ExhaustBurst;
         }
@@ -502,7 +500,7 @@ namespace CartoonRacer
         }
 
         // =====================================================================================
-        //  2. TURBO — speed-line streak burst around the car + blue-white exhaust flash
+        //  2. TURBO: speed-line streak burst around the car + sparks at the pipes (the flame is BoostLook)
         // =====================================================================================
 
         public static void TurboBurst(CarController car)
@@ -522,11 +520,6 @@ namespace CartoonRacer
             e.Root.rotation = ct.rotation;
             e.Root.gameObject.SetActive(true);
 
-            e.FlashQuad.gameObject.SetActive(true);
-            e.FlashQuad.position = TurboPoint(car);
-            e.FlashQuad.localScale = Vector3.one * 0.7f;
-            SetRendererColor(e.FlashRend, new Color(0.75f, 0.96f, 1f, 0.85f));
-
             e.SpeedLines.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             var slEm = e.SpeedLines.emission;
             slEm.rateOverTime = IsBest ? 38f : 24f;
@@ -535,28 +528,18 @@ namespace CartoonRacer
             e.SpeedLines.Play();
 
             e.ExhaustBurst.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
-            e.ExhaustBurst.transform.localPosition = IsModern(car)
-                ? e.Root.InverseTransformPoint(e.FlashQuad.position)
-                : new Vector3(0f, 0.60f, -2.35f);
-            var exEm = e.ExhaustBurst.emission;
-            _singleBurst[0] = new ParticleSystem.Burst(0f, (short)(IsBest ? 20 : 14));
-            exEm.SetBursts(_singleBurst);
-            e.ExhaustBurst.Play();
+            // The engine pops at every pipe; the flash belongs to the flame (BoostLook). Vehicles without a pipe only get the wind.
+            var look = BoostLook.Of(car);
+            int pipes = look.Pipes;
+            if (pipes > 0) e.ExhaustBurst.Play();
+            for (int i = 0; i < pipes; i++)
+            {
+                look.PipeEnd(i, out Vector3 at, out Vector3 outward, out _);
+                e.ExhaustBurst.transform.SetPositionAndRotation(at, Quaternion.LookRotation(outward));
+                e.ExhaustBurst.Emit((IsBest ? 14 : 9) / pipes);
+            }
 
             _turboPool[slot] = e;
-        }
-
-        static bool IsModern(CarController car)
-        {
-            return car.Visual != null && Machines.Info(car.Visual.Machine).IsModern;
-        }
-
-        /// <summary>Where the turbo flash leaves the vehicle: its own nozzle on the modern ones, the tail on the rest.</summary>
-        static Vector3 TurboPoint(CarController car)
-        {
-            if (IsModern(car)) return car.Visual.EffectFrame.TransformPoint(car.Visual.BurstAt);
-            Transform ct = car.transform;
-            return ct.position - ct.forward * 2.35f + ct.up * 0.62f;
         }
 
         static int AcquireTurboSlot()
@@ -592,11 +575,6 @@ namespace CartoonRacer
         {
             var rootGo = new GameObject("PU_Turbo_Pooled");
             rootGo.transform.SetParent(EnsurePoolRoot(), false);
-
-            // Blue-white exhaust flash billboard (positioned at tailpipes each frame during first 0.22s).
-            var flashGo = MakeFXMesh("ExhaustFlash", rootGo.transform, FX.QuadMesh(),
-                MatFactory.TransparentSurface(FXTextures.SoftPuff, Color.white, true, true, 7, 1.8f, 3.6f));
-            var flashRend = flashGo.GetComponent<MeshRenderer>();
 
             // Hollow ring of stretched cyan-white speed-line streaks streaming around the car.
             var lines = CreatePS("SpeedLines", rootGo.transform);
@@ -637,7 +615,7 @@ namespace CartoonRacer
             lRend.shadowCastingMode = ShadowCastingMode.Off;
             lRend.receiveShadows = false;
 
-            // Blue-white exhaust ignition spark kick.
+            // Sparks of the ignition.
             var exBurst = CreatePS("ExhaustKick", rootGo.transform);
             exBurst.transform.localPosition = new Vector3(0f, 0.60f, -2.35f);
             exBurst.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
@@ -645,11 +623,11 @@ namespace CartoonRacer
             eMain.loop = false;
             eMain.duration = 0.35f;
             eMain.startLifetime = new ParticleSystem.MinMaxCurve(0.14f, 0.26f);
-            eMain.startSpeed = new ParticleSystem.MinMaxCurve(9f, 16f);
-            eMain.startSize = new ParticleSystem.MinMaxCurve(0.16f, 0.32f);
+            eMain.startSpeed = new ParticleSystem.MinMaxCurve(5f, 11f);
+            eMain.startSize = new ParticleSystem.MinMaxCurve(0.05f, 0.11f);
             eMain.startColor = new ParticleSystem.MinMaxGradient(
-                new Color(0.42f, 0.88f, 1.00f, 0.90f),
-                new Color(0.95f, 0.99f, 1.00f, 0.96f));
+                new Color(1.00f, 0.62f, 0.20f, 0.90f),
+                new Color(1.00f, 0.93f, 0.72f, 0.96f));
             eMain.gravityModifier = 0f;
             eMain.simulationSpace = ParticleSystemSimulationSpace.World;
             eMain.playOnAwake = false;
@@ -660,8 +638,8 @@ namespace CartoonRacer
             var eShape = exBurst.shape;
             eShape.enabled = true;
             eShape.shapeType = ParticleSystemShapeType.Cone;
-            eShape.angle = 20f;
-            eShape.radius = 0.35f;
+            eShape.angle = 24f;
+            eShape.radius = 0.06f;
             var eSize = exBurst.sizeOverLifetime;
             eSize.enabled = true;
             eSize.size = new ParticleSystem.MinMaxCurve(1f, _curveTaper);
@@ -682,8 +660,6 @@ namespace CartoonRacer
             return new TurboEntry
             {
                 Root = rootGo.transform,
-                FlashQuad = flashGo.transform,
-                FlashRend = flashRend,
                 SpeedLines = lines,
                 ExhaustBurst = exBurst
             };
@@ -2034,7 +2010,7 @@ namespace CartoonRacer
             Camera cam = Camera.main;
             Quaternion camRot = cam != null ? cam.transform.rotation : Quaternion.identity;
 
-            TickTurbos(dt, camRot);
+            TickTurbos(dt);
             TickExplosions(dt, camRot);
             TickShockwaves(dt);
             TickGiants(dt);
@@ -2042,7 +2018,7 @@ namespace CartoonRacer
             TickPortals(dt);
         }
 
-        static void TickTurbos(float dt, Quaternion camRot)
+        static void TickTurbos(float dt)
         {
             for (int i = 0; i < _turboPool.Length; i++)
             {
@@ -2056,25 +2032,6 @@ namespace CartoonRacer
                     Transform ct = e.Car.transform;
                     e.Root.position = ct.position;
                     e.Root.rotation = ct.rotation;
-                    if (e.FlashQuad.gameObject.activeSelf)
-                    {
-                        e.FlashQuad.position = TurboPoint(e.Car);
-                        e.FlashQuad.rotation = camRot;
-                    }
-                }
-
-                float flashT = e.Age / 0.22f;
-                if (flashT < 1f)
-                {
-                    float s = Mathf.Lerp(0.8f, 2.15f, 1f - (1f - flashT) * (1f - flashT));
-                    e.FlashQuad.localScale = Vector3.one * s;
-                    float camFade = CameraProximityFade(e.FlashQuad.position, 2.0f, 3.6f);
-                    float a = (1f - flashT) * (1f - flashT) * 0.85f * camFade;
-                    SetRendererColor(e.FlashRend, new Color(0.74f, 0.96f, 1f, a));
-                }
-                else if (e.FlashQuad.gameObject.activeSelf)
-                {
-                    e.FlashQuad.gameObject.SetActive(false);
                 }
 
                 if (e.Age >= e.Duration && !e.SpeedLines.IsAlive(true) && !e.ExhaustBurst.IsAlive(true))

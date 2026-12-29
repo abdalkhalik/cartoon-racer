@@ -242,43 +242,12 @@ namespace CartoonRacer
     public partial class PowerUpUser
     {
         // Reuse attached effects over the full race, including successive pickups.
-        LineRenderer[] _jets, _fieldArcs;
+        LineRenderer[] _fieldArcs;
         Transform _rime;
-        static readonly Color JetBlue=new Color(.12f,.64f,1);
         static readonly Color Flux=new Color(.07f,.9f,1);
         void UpdatePowerVisuals()
         {
             if (!_car) return;
-            if (_car.BoostTimer > 0 && _car.Visual)
-            {
-                var v=_car.Visual;
-                if (_jets==null || !_jets[0])
-                {
-                    _jets=new LineRenderer[v.OnePipe?2:4];
-                    for(int i=0;i<_jets.Length;i++)
-                    {
-                        var jet=ImpactFX.Line(v.EffectFrame,i%2==0?JetBlue:new Color(.92f,.98f,1),i%2==0?.39f:.18f,3);
-                        var origin=v.FlameAt;
-                        if(i>=2)origin.x=-origin.x;
-                        jet.transform.localPosition=origin;
-                        _jets[i]=jet;
-                    }
-                }
-                float strength=Mathf.Min(1,_car.BoostTimer*3);
-                for(int i=0;i<_jets.Length;i++)
-                {
-                    var l=_jets[i];
-                    l.enabled=true;
-                    float length=strength*(2.4f+.26f*Mathf.Sin(53*Time.time+i/2))*(i%2==0?1:.72f);
-                    l.widthMultiplier=strength;
-                    l.SetPosition(0,Vector3.zero);
-                    l.SetPosition(1,Vector3.back*length*.45f);
-                    l.SetPosition(2,Vector3.back*length + Vector3.up*.065f);
-                }
-            }
-            else if (_jets!=null && _jets[0] && _jets[0].enabled)
-                foreach(var l in _jets) l.enabled=false;
-
             if (_car.MagnetTimer>0)
             {
                 if (_fieldArcs==null)

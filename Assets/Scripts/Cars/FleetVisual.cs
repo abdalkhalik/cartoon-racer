@@ -98,7 +98,7 @@ namespace CartoonRacer
             }
             exhaust = t.localPosition + exhaust * scale;
             v.OnePipe = id == MachineId.Kart || id == MachineId.Quffa || id == MachineId.Snowmobile;
-            v.ExhaustAt = v.FlameAt = v.BurstAt = exhaust;
+            v.ExhaustAt = exhaust;
             v.SparkAt = new Vector3(.23f,.13f,-1.18f) * scale;
             MachineKit.BindVisualRenderers(v, model, key, color, hi);
             v.CacheCraftedRestPose();
