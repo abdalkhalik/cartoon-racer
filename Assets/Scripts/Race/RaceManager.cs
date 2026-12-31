@@ -274,7 +274,18 @@ namespace CartoonRacer
                     r.StalledTime = 0f;
                     r.StallAnchor = position;
                 }
-                else PutBack(r);
+                else
+                {
+                    // A car pulling clear of a wall can still be turning through 45 degrees.
+                    // Allow at most three more half-second samples while closing the gap.
+                    // Keep the original anchor and deadline for cars that stop or turn back.
+                    bool turningOut = r.StalledTime < stallLimit + 1.5f &&
+                        r.Car.Vehicle == VehicleType.Car && r.Car.IsGrounded &&
+                        Mathf.Abs(Vector3.Dot(position - wp.Point(i), wp.Right(i))) < wp.Width * .5f &&
+                        Vector3.Dot(r.Car.Body.linearVelocity, ahead) > 3f &&
+                        Vector3.Dot(r.Car.transform.forward, ahead) > .4f;
+                    if (!turningOut) PutBack(r);
+                }
             }
 
             CheckOutOfBounds(r, wp, step, onOutOfBounds);

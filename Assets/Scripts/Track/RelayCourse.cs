@@ -86,7 +86,10 @@ namespace CartoonRacer
                 // The raised deck otherwise blocks every lane at wheel height.
                 Build.MeshObject(solid ? "Road" : "Stripe", root, mesh, MatFactory.Solid(col), solid);
             }
-            Ribbon(-half, half, DeckHeight, new Color(.21f,.25f,.30f), true);
+            // Guard rails sit 2 m outside the painted lanes. A slide must never drop the
+            // suspension onto the water mesh below the pier and pin a car against its edge.
+            const float shoulder = 2.25f;
+            Ribbon(-half-shoulder, half+shoulder, DeckHeight, new Color(.21f,.25f,.30f), true);
             Ribbon(-half+.35f,-half+.68f,DeckHeight+.025f,aqua,false);
             Ribbon(half-.68f,half-.35f,DeckHeight+.025f,aqua,false);
             for (int i = 0; i < track.StartGrid.Count; i++)

@@ -59,6 +59,7 @@ namespace CartoonRacer
             {
                 if (!f || f._spent) continue;
                 f._shot.Handover(old, next);
+                f.fire?.Handover(old, next);
                 if (f._target == old.Car) f._target = next.Car;
                 if (f._carried == old.Car) f._carried = null;
             }

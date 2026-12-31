@@ -59,6 +59,8 @@ namespace CartoonRacer
             {
                 def.ControlPoints = (Vector3[])def.ControlPoints.Clone();
                 System.Array.Reverse(def.ControlPoints,1,def.ControlPoints.Length-1);
+                // Authored one-way scenery triggers refer to indices on the original route.
+                if (Rules.World < 0) def.Name += " (reverse)";
             }
         }
 

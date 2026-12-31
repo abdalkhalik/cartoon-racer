@@ -24,14 +24,14 @@ namespace CartoonRacer
             UiKit.Plate(_stylePanel,UiKit.Ink,22);
             var parent = _stylePanel.Find("Body");
             var head = UiKit.Box("Head",parent,new Vector2(.5f,1),0,14,328,48);
-            UiKit.Label("Title",head,"Custom shop",32,UiKit.White);
+            UiKit.Label("Title",head,"Custom shop",32,UiKit.White,TextAnchor.MiddleCenter);
             for (int i = 0; i < choices.Length; ++i)
             {
                 int index = i;
                 var row = UiKit.Box(Styles[i,0],parent,new Vector2(.5f,1),0,76+76*i,324,60);
                 var b = UiKit.PlateButton(row, "Part",22,UiKit.Row,UiKit.Ink,() => {
                     if (_garageFamily != VehicleFamily.Car) return;
-                    Livery.Save(_garageMachine,index,(Livery.Part(_garageMachine,index)+1)%(index == 1 && Career.Gold ? 4 : 3));
+                    if (!IsAutomatedRun()) Livery.Save(_garageMachine,index,(Livery.Part(_garageMachine,index)+1)%(index == 1 && Career.Gold ? 4 : 3));
                     EnsureStage().Refit = true;
                     ShowStage(GarageStage.Scene.Garage, VehicleType.Car);
                     RefreshStyle(Machines.Info(_garageMachine));

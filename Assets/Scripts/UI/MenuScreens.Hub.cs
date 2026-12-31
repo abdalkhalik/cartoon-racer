@@ -57,6 +57,8 @@ namespace CartoonRacer
         {
             var box = UiKit.Box("Line",page,Top,x,y,width,height);
             var t = UiKit.Label("Value",box,title,font,color,TextAnchor.MiddleCenter,true);
+            t.horizontalOverflow=HorizontalWrapMode.Wrap;
+            t.verticalOverflow=VerticalWrapMode.Truncate;
             t.resizeTextForBestFit = true;
             t.resizeTextMinSize = 16;
             t.resizeTextMaxSize = font;
@@ -81,7 +83,7 @@ namespace CartoonRacer
             int wins = RivalProfiles.DuelsWon(r.Id);
             ActionButton("<",-384,216,86,()=>{driver=(driver+count-1)%count; OpenCareer();},UiKit.Row);
             ActionButton(">",384,216,86,()=>{driver=(driver+1)%count; OpenCareer();},UiKit.Row);
-            Heading(r.DisplayName+"    /    "+wins+" duels won",0,198,650,28,ControlArt.Blue);
+            Heading(r.DisplayName+"    /    "+wins+(wins==1 ? " duel won" : " duels won"),0,198,650,28,ControlArt.Blue);
             Heading((wins>0 ? AfterDuel : BeforeDuel)[driver],0,248,642,23,UiKit.White,94);
             int level = Career.Course(Career.Week);
             Heading("WEEKLY MEDAL     /     "+Levels.All[level].Name,0,365,842,26,UiKit.Yellow);

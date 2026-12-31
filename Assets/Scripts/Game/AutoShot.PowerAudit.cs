@@ -22,6 +22,16 @@ namespace CartoonRacer
             if (TryGetArg("-auditSeed", out var seedText) && !int.TryParse(seedText, out seed))
                 throw new ArgumentException("Expected an integer after -auditSeed.");
             _safetyDeadline = Time.realtimeSinceStartup + 300f * levels.Count;
+            if (HasFlag("-eventAudit"))
+            {
+                yield return EventAudit(director,levels);
+                yield break;
+            }
+            if (HasFlag("-phase6Audit"))
+            {
+                yield return FeatureAudit(director);
+                yield break;
+            }
             if (HasFlag("-bossAudit"))
             {
                 yield return AuditBoss(director,levels,seed);
@@ -513,7 +523,18 @@ namespace CartoonRacer
             yield return null;
             if (!Application.isBatchMode) yield return new WaitForEndOfFrame();
             Canvas.ForceUpdateCanvases();
-            cam.Render();
+            // Screen-space overlays normally ignore the garage camera's off-axis projection.
+            // Compensate only while drawing a hidden menu capture through that camera.
+            var menus=HasFlag("-phase6Audit") ? GameObject.Find("MenuScreens")?.GetComponent<RectTransform>() : null;
+            Vector2 offset=Vector2.zero;
+            if (menus)
+            {
+                Matrix4x4 lens=cam.projectionMatrix;
+                offset=new Vector2(lens.m02*menus.rect.width,lens.m12*menus.rect.height)*.5f;
+                menus.anchoredPosition+=offset;
+            }
+            try { cam.Render(); }
+            finally { if (menus) menus.anchoredPosition-=offset; }
             var previous = RenderTexture.active;
             RenderTexture.active = target;
             var texture = new Texture2D(1280, 720, TextureFormat.RGB24, false);

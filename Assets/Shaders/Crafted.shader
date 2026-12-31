@@ -380,6 +380,17 @@ Shader "CartoonRacer/Crafted"
                 return lightCol * (diffuseColor * diffTerm) + directSpec + extra;
             }
 
+            // The full and Medium paths share the exact same edges and colours.
+            half3 PanelPaint(float3 panel)
+            {
+                float d = (_Livery < 1.5h || _Livery > 2.5h) ? abs(abs(panel.x) - 0.18) - 0.083
+                    : abs(abs(panel.z - panel.y * 0.38) - 0.82) - 0.105;
+                float aa = max(fwidth(d), 0.001);
+                half3 trim = _Livery > 2.5h ? half3(1,0.53,0.045) : _Livery < 1.5h ?
+                    half3(1,0.96,0.86) : half3(0.014,0.021,0.038);
+                return lerp(_PaintColor.rgb, trim, 1 - smoothstep(-aa, aa, d));
+            }
+
 #if defined(_CR_MID)
             #include "CraftedMid.hlsl"
 #else
@@ -435,15 +446,7 @@ Shader "CartoonRacer/Crafted"
                 half fogFactor  = input.normalOSFog.w;
 
                 half3 lacquer = _PaintColor.rgb;
-                if (_Livery > 0.5h && paintMask > 0.01h)
-                {
-                    float3 panel = input.positionOSSlice.xyz;
-                    float d = (_Livery < 1.5h || _Livery > 2.5h) ? abs(abs(panel.x) - 0.18) - 0.083
-                        : abs(abs(panel.z - panel.y * 0.38) - 0.82) - 0.105;
-                    float aa = max(fwidth(d), 0.001);
-                    lacquer = lerp(lacquer, _Livery > 2.5h ? half3(1,0.53,0.045) : _Livery < 1.5h ? half3(1,0.96,0.86) : half3(0.014,0.021,0.038),
-                        1 - smoothstep(-aa, aa, d));
-                }
+                if (_Livery > 0.5h) lacquer = PanelPaint(input.positionOSSlice.xyz);
                 half3 albedo = vertAlbedo * lerp(half3(1.0h, 1.0h, 1.0h), lacquer, paintMask);
                 half3 normalWS = SafeNormalize(input.normalWS);
                 half3 viewDirWS = half3(GetWorldSpaceNormalizeViewDir(input.positionWS));

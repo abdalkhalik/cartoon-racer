@@ -24,7 +24,9 @@ Game code is in `Assets/Scripts`, build entry points are in `Assets/Editor` and 
 
 ## Phase 6
 
-The first milestone is a smaller Android download and smoother racing with the same art, track layouts, saves and offline content. [Read the plan and measurement rules](docs/PHASE6.md). Review the results for all 28 tracks before starting garage customization.
+The local Phase 6 candidate preserves the 28 campaign slots. It adds a custom shop, career medals, eight new gadgets and eight World Tour circuits in both directions. Open **Events** for the tour, pursuit, survival, drag, custom races and the experimental local Wi-Fi duel. Pause during a race for Photo mode.
+
+Read the [feature guide](docs/PHASE6-GUIDE.md), [plan](docs/PHASE6.md), [size and performance baseline](docs/PHASE6-RESULTS.md) and [release checks](docs/PHASE6-CHECKS.md).
 
 See [courses](docs/COURSES.md), [graphics](docs/GRAPHICS.md), [art direction](docs/REAL.md), [vehicles](docs/VEHICLES.md) and the [original design notes](plan.md).
 

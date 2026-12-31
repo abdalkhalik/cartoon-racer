@@ -58,7 +58,9 @@ Varyings vert(Attributes input)
     vc = vc * (vc * (vc * 0.305306011h + 0.682171111h) + 0.0125222878h);
 #endif
     half3 paint = photoLook > 0.5h ? RealEnamelPaint(_PaintColor.rgb) : _PaintColor.rgb;
-    output.color = half4(vc * lerp(half3(1.0h, 1.0h, 1.0h), paint, extra.y), saturate(input.color.a));
+    // Keep the stock path vertex-lit. A selected decal needs unpainted vertex
+    // colour so its edges can be evaluated between vertices on the hood.
+    output.color = half4(_Livery > 0.5h ? vc : vc * lerp(half3(1.0h, 1.0h, 1.0h), paint, extra.y), saturate(input.color.a));
 
     float id = input.surfUV.z;
     output.place = float4(input.positionOS.xz * 6.0 + input.positionOS.y * float2(4.7, -3.9),
@@ -127,6 +129,13 @@ half4 frag(Varyings i) : SV_Target
     half smooth = i.color.a;
     half metal = i.extra.x, paint = i.extra.y, open = i.extra.z, glow = i.extra.w;
     bool photoLook = _RealDetail > 0.5h;
+    UNITY_BRANCH
+    if (_Livery > 0.5h)
+    {
+        half3 lacquer = PanelPaint(TransformWorldToObject(i.positionWS));
+        if (photoLook) lacquer = RealEnamelPaint(lacquer);
+        albedo *= lerp(half3(1.0h, 1.0h, 1.0h), lacquer, paint);
+    }
 
 #if defined(_CRAFTED_GLASS)
     half3 r = reflect(-viewDir, normal);

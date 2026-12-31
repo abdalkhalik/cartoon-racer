@@ -6,7 +6,9 @@ namespace CartoonRacer
     internal static class Livery
     {
         static string Key(MachineId id, int slot) => "style1." + Machines.Info(id).Key + "." + slot;
-        internal static int Part(MachineId id, int slot) => Mathf.Clamp(PlayerPrefs.GetInt(Key(id, slot)), 0, slot == 1 && Career.Gold ? 3 : 2);
+        internal static int Part(MachineId id, int slot) => AutoShot.Active && Sample ? 1 :
+            Mathf.Clamp(PlayerPrefs.GetInt(Key(id, slot)), 0, slot == 1 && Career.Gold ? 3 : 2);
+        internal static bool Sample;
         internal static int Paint(MachineId id, int fallback)
         {
             int i = PlayerPrefs.GetInt(Key(id, 5), fallback);
@@ -16,6 +18,21 @@ namespace CartoonRacer
         {
             PlayerPrefs.SetInt(Key(id, slot), value);
             PlayerPrefs.Save();
+        }
+
+        // One draw per wheel. Keep the original wheel visible through the open spokes.
+        static Mesh ForgedWheel()
+        {
+            var rim = MeshKit.TorusRing(.58f,.045f,32);
+            var spokes = MeshKit.SpokedWheelHub(.115f,.57f,.071f,.06f,7);
+            var cap = MeshKit.Rim(.16f,-.08f,.067f,16,true);
+            var mesh = new Mesh {name="Seven-spoke alloy"};
+            mesh.CombineMeshes(new[] { new CombineInstance {mesh=rim}, new CombineInstance {mesh=spokes},
+                                        new CombineInstance {mesh=cap} }, true, false);
+            Build.SafeDestroy(rim);
+            Build.SafeDestroy(spokes);
+            Build.SafeDestroy(cap);
+            return mesh;
         }
 
         internal static void Fit(CarVisual v, MachineId id)
@@ -53,8 +70,10 @@ namespace CartoonRacer
                     face = Mathf.Max(face, Mathf.Abs(p.x) + b.extents.x);
                 }
                 var metal = MatFactory.Solid(rims == 1 ? new Color(.98f,.62f,.18f) : new Color(.26f,.36f,.48f), .83f, .78f);
-                Build.Part("Forged hub", PrimitiveType.Cylinder, w,
-                    Vector3.right * (face * Mathf.Sign(pos.x)), new Vector3(radius, .014f, radius), metal, new Vector3(0,0,90));
+                var hub=Build.MeshObject("Forged hub",w,MeshKit.GetOrCreateShared("Style_Alloy7",ForgedWheel),metal,false).transform;
+                hub.localPosition=Vector3.right*((face-.025f*radius)*Mathf.Sign(pos.x));
+                hub.localRotation=pos.x<0 ? Quaternion.Euler(0,180,0) : Quaternion.identity;
+                hub.localScale=Vector3.one*radius;
             }
             var alloy = MatFactory.Solid(new Color(.16f,.19f,.24f), .82f, .79f);
             float z = back - .53f;

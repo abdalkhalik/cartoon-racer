@@ -1,6 +1,6 @@
 # Phase 6 plan
 
-Start from version 1.5 (7). Preserve existing progress, course IDs, offline play, mystery boxes and vehicle handling. The phases after 6B are proposals, subject to review.
+Start from version 1.5 (7). Preserve existing progress, course IDs, offline play, mystery boxes and vehicle handling. Phases 6C through 6J were authorized together after the first measurements.
 
 ## 6A · Smaller downloads
 
@@ -17,11 +17,13 @@ Look for repeated per-frame work, unnecessary allocations and load stalls. Reuse
 - Record the baseline revision, hardware, resolution, graphics preset, frame limit, warm-up and sample length. Repeat the same route and settings on the candidate. Use a single background worker at reduced priority for each run and avoid overlapping builds or games.
 - Render every standard track, including the water and flight variants. Report per-track average FPS and 95th percentile frame time, any failures and the slowest tracks. Retest outliers. Distinguish rendered samples from complete race simulations.
 - Check representative frames, including night lighting, spray and effects. Keep Android download estimates separate from Windows frame timings. Confirm on physical phones before release.
-- **Stop after 6B.** Show before and after measurements, visual checks and limitations. Wait for approval before 6C. There is no store release in this milestone.
+- The 6B review is complete. Local builds and measurements do not constitute a store release.
 
 The [6A and 6B results](PHASE6-RESULTS.md) include both devices, the full races and the test limitations.
 
-## Proposed follow-up
+## Follow-up scope
+
+See the [feature guide](PHASE6-GUIDE.md) and [release checks](PHASE6-CHECKS.md) for the implementation choices and outstanding validation.
 
 | Phase | Player experience | First check |
 | --- | --- | --- |

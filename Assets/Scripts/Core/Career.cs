@@ -50,7 +50,9 @@ namespace CartoonRacer
                 if (BossBattles.Cleared(i)) bosses++;
             }
             for (int i=0; i<Cups.All.Length; i++) if (Cups.BestPlace(i)==1) cups++;
-            return wins+" wins     /     "+bosses+" bosses     /     "+cups+" cups     /     "+Medals+" medals";
+            string Count(int n,string singular,string plural) => n+" "+(n==1 ? singular : plural);
+            return Count(wins,"win","wins")+"     /     "+Count(bosses,"boss","bosses")+"     /     "+
+                   Count(cups,"cup","cups")+"     /     "+Count(Medals,"medal","medals");
         }
     }
 }

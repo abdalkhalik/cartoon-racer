@@ -159,6 +159,8 @@ namespace CartoonRacer
         /// <summary>The same kind of power in the form this vehicle can use.</summary>
         internal static PowerUpType Suited(PowerUpType power, VehicleType vehicle)
         {
+            if (power == PowerUpType.Ignition && (vehicle == VehicleType.Plane || vehicle.IsWater()))
+                return PowerUpType.WaterCannon;
             // Ground traps make no sense at flight height — swap them for air powers.
             if (vehicle == VehicleType.Plane)
             {
