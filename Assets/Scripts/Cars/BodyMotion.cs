@@ -154,6 +154,13 @@ namespace CartoonRacer
         public float BumpRollDeg { get; private set; }
 
         /// <summary>Resets all spring states, velocities and filters to rest.</summary>
+        internal void Strike(Vector3 normal, float force)
+        {
+            _heaveVel = Mathf.Clamp(_heaveVel - force * .64f, -1, 1);
+            _rollVel = Mathf.Clamp(_rollVel - normal.x * force * 62, -80, 80);
+            _pitchVel = Mathf.Clamp(_pitchVel + normal.z * force * 44, -60, 60);
+        }
+
         public void Reset()
         {
             _heave = 0f;

@@ -554,6 +554,7 @@ namespace CartoonRacer
         {
             float dt = Time.deltaTime;
 
+            if (IsPlayer && dt > 0) SurfaceResponse(dt);
             float bankSteer;
             float bankRollDeg;
             float bankVertVel = 0f;
@@ -2354,6 +2355,8 @@ namespace CartoonRacer
                 {
                     pushDir = collision.GetContact(0).normal;
                     hitSpeed = Mathf.Abs(Vector3.Dot(collision.relativeVelocity, pushDir));
+                    if (IsPlayer && impact > 6 && Mathf.Abs(pushDir.y) < .78f)
+                        PanelStrike(collision.GetContact(0), impact, hitSpeed);
                 }
                 else
                 {

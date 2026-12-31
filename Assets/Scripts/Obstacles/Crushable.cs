@@ -9,6 +9,22 @@ namespace CartoonRacer
         Collider _core;
         internal bool Broken { get; private set; }
 
+        // At racing speed ordinary tyres can snap a marker, never a rock or a barrier.
+        void OnCollisionEnter(Collision hit)
+        {
+            if (Broken || !hit.rigidbody || hit.relativeVelocity.sqrMagnitude < 324 ||
+                !TryGetComponent<CapsuleCollider>(out var cone) || cone.isTrigger ||
+                !hit.rigidbody.TryGetComponent<CarController>(out _)) return;
+            Broken = true;
+            var b = cone.bounds;
+            gameObject.SetActive(false);
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null) return;
+            var saved = Random.state;
+            HazardDebrisPool.SpawnBarrierDebris(b.center,transform.rotation,b.size.x,
+                new Color(1,.34f,.08f),Color.white,b.min.y);
+            Random.state = saved;
+        }
+
         internal void Bind(Collider[] chassis)
         {
             foreach (var other in GetComponentsInChildren<Collider>())

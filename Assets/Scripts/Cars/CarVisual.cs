@@ -210,6 +210,8 @@ namespace CartoonRacer
         }
 
         /// <summary>Resets sprung body motion state (e.g. after teleport or respawn).</summary>
+        internal void Jolt(Vector3 normal, float force) => _bodyMotion?.Strike(normal, force);
+
         public void ResetBodyMotion()
         {
             if (_bodyMotion != null) _bodyMotion.Reset();

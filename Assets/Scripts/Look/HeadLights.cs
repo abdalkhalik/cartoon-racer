@@ -239,7 +239,7 @@ namespace CartoonRacer
                     : WarmHeadlightSrgb;
 
                 Vector3 p = pt.position;
-                Shader.SetGlobalVector(PropHeadPos, new Vector4(p.x, p.y, p.z, strength));
+                Shader.SetGlobalVector(PropHeadPos, new Vector4(p.x, p.y, p.z, strength * player.LampOutput));
                 Shader.SetGlobalVector(PropHeadDir, new Vector4(fwd.x, fwd.y, fwd.z, halfWidth));
                 Shader.SetGlobalVector(PropHeadRight, new Vector4(right.x, right.y, right.z, tailGlow));
                 Shader.SetGlobalVector(PropHeadColor, new Vector4(headCol.r, headCol.g, headCol.b, isBike ? 0f : 1f));
