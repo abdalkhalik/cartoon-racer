@@ -154,6 +154,7 @@ namespace CartoonRacer
 
         public void HideAll()
         {
+            CloseHub();
             CloseSettingsImmediate();
             HideStage();
             SetActiveScreen(ScreenKind.None);
@@ -162,6 +163,7 @@ namespace CartoonRacer
         /// <summary>Android / Escape back navigation. Returns true when this screen consumed the press.</summary>
         public bool HandleBack()
         {
+            if (hub) { CloseHub(); return true; }
             if (_settingsOpen)
             {
                 CloseSettings();
@@ -435,6 +437,7 @@ namespace CartoonRacer
 
             // Full-screen transparent drag catcher behind plates to spin the 3D machine.
             BuildStageDragCatcher(_menuRoot);
+            BuildHub();
 
             // Top-left stacked game title: two separate labels so Baloo's tall line height never
             // pushes "Racer" onto the Race card, keeping clear separation above the card.

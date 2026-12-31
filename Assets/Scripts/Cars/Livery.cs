@@ -6,7 +6,7 @@ namespace CartoonRacer
     internal static class Livery
     {
         static string Key(MachineId id, int slot) => "style1." + Machines.Info(id).Key + "." + slot;
-        internal static int Part(MachineId id, int slot) => Mathf.Clamp(PlayerPrefs.GetInt(Key(id, slot)), 0, 2);
+        internal static int Part(MachineId id, int slot) => Mathf.Clamp(PlayerPrefs.GetInt(Key(id, slot)), 0, slot == 1 && Career.Gold ? 3 : 2);
         internal static int Paint(MachineId id, int fallback)
         {
             int i = PlayerPrefs.GetInt(Key(id, 5), fallback);

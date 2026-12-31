@@ -405,6 +405,7 @@ namespace CartoonRacer
 
         internal void StartSelectedRace(MachineId? pick)
         {
+            Career.Begin();
             _racePick = pick;
             Mode = RaceMode.Single;
             _cupRaceRecorded = false;
@@ -1407,6 +1408,8 @@ namespace CartoonRacer
 
         void PublishReport(RaceReport report)
         {
+            if (!IsAutomatedRun() && Career.Award(report))
+                _ui.Toast("Weekly medal earned  /  Gold decals available", ControlArt.Amber, 3f);
             LastReport = report;
             Action<RaceReport> handler = OnReport;
             if (handler != null) handler(report);

@@ -31,7 +31,7 @@ namespace CartoonRacer
                 var row = UiKit.Box(Styles[i,0],parent,new Vector2(.5f,1),0,76+76*i,324,60);
                 var b = UiKit.PlateButton(row, "Part",22,UiKit.Row,UiKit.Ink,() => {
                     if (_garageFamily != VehicleFamily.Car) return;
-                    Livery.Save(_garageMachine,index,(Livery.Part(_garageMachine,index)+1)%3);
+                    Livery.Save(_garageMachine,index,(Livery.Part(_garageMachine,index)+1)%(index == 1 && Career.Gold ? 4 : 3));
                     EnsureStage().Refit = true;
                     ShowStage(GarageStage.Scene.Garage, VehicleType.Car);
                     RefreshStyle(Machines.Info(_garageMachine));
@@ -53,7 +53,7 @@ namespace CartoonRacer
             }
             if (car)
                 for (int i = 0; i < choices.Length; ++i)
-                    choices[i].text = Styles[i,0] + "   /   " + Styles[i,1+Livery.Part(m.Id,i)] + "   >";
+                    choices[i].text = Styles[i,0] + "   /   " + (Livery.Part(m.Id,i)==3 ? "Gold" : Styles[i,1+Livery.Part(m.Id,i)]) + "   >";
         }
     }
 }
