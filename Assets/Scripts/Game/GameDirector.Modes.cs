@@ -37,6 +37,7 @@ namespace CartoonRacer
         void LeaveSpecialRace()
         {
             if (!IsSpecialRace) return;
+            Rules?.Link?.Dispose();
             bool restore = Mode == RaceMode.Event || Mode == RaceMode.Relay || CurrentLevel != _returnLevel;
             Mode = RaceMode.Single;
             CurrentLevel = _returnLevel;

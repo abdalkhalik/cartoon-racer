@@ -18,6 +18,7 @@ namespace CartoonRacer
                 Kind=EventKind.Lava,Level=14,Opponents=0}),ControlArt.Amber);
             ActionButton("Custom & reverse",-207,292,380,CustomEvent,UiKit.White);
             ActionButton("World tour",207,292,380,WorldTour,UiKit.Green);
+            ActionButton("Local Wi-Fi",0,382,380,LocalRace,UiKit.Yellow);
             Heading("Practice events have their own standings.",0,487,820,23,UiKit.White);
             Heading("Pause during a race to open Photo mode.",0,531,820,21,UiKit.Yellow);
         }

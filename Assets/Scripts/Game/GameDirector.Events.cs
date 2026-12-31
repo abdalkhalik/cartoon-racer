@@ -2,18 +2,19 @@ using UnityEngine;
 
 namespace CartoonRacer
 {
-    internal enum EventKind { Pursuit, Flood, Lava, Drag, Custom }
+    internal enum EventKind { Pursuit, Flood, Lava, Drag, Custom, Local }
 
     internal sealed class EventRules
     {
+        internal LanRace Link;
         internal int World = -1;
         internal EventKind Kind;
         internal int Level, Opponents = 4, Laps = 1;
         internal bool Reverse, Boxes = true, Hazards = true;
-        internal string Title => Kind == EventKind.Pursuit ? "Night pursuit" : Kind == EventKind.Lava ?
+        internal string Title => Kind==EventKind.Local ? "Wi-Fi duel" : Kind == EventKind.Pursuit ? "Night pursuit" : Kind == EventKind.Lava ?
             "Lava rush" : Kind == EventKind.Flood ? "High water" : Kind == EventKind.Drag ?
             "300 m sprint" : Reverse ? "Reverse race" : "Custom race";
-        internal string Hint => Kind == EventKind.Pursuit ? "Beat both patrols to the line. Stay clear to lose heat." :
+        internal string Hint => Kind==EventKind.Local ? "Fastest lap wins. Race the blue ghost." : Kind == EventKind.Pursuit ? "Beat both patrols to the line. Stay clear to lose heat." :
             Rising ? "Cross the finish before the course floods" : Kind == EventKind.Drag ?
             "Beat your rival to the striped gate" : "First across the line wins";
         internal bool Rising => Kind == EventKind.Flood || Kind == EventKind.Lava;
@@ -165,6 +166,23 @@ namespace CartoonRacer
 
         void SettleEvent(RaceReport report)
         {
+            if (LocalDuel)
+            {
+                var link=Rules.Link;
+                bool both=link.State==3 && report.PlayerFinished;
+                EventVerdict=!both ? "Solo finish" : Mathf.Abs(link.TimeOnTrack-report.PlayerTime)<.005f ?
+                    "Dead heat!" : report.PlayerTime<link.TimeOnTrack ? "Victory!" : "Rival wins";
+                if(both)
+                {
+                    bool ahead=report.PlayerTime<=link.TimeOnTrack;
+                    report.PlayerPlace=ahead?1:2;
+                    var own=report.Order[0]; own.Place=report.PlayerPlace; report.Order[0]=own;
+                    report.Order.Insert(ahead?1:0,new RaceFinishEntry {Place=ahead?2:1,Name="Wi-Fi rival",Time=link.TimeOnTrack});
+                }
+                report.Points=default;
+                link.Dispose();
+                return;
+            }
             bool win = report.PlayerFinished && !failed && (Rules.Rising || report.PlayerPlace==1);
             EventVerdict = Rules.Kind==EventKind.Pursuit ? win ? "Escaped!" : "Caught by patrol" :
                 Rules.Rising ? win ? "Made it to safety!" : "Time ran out" : win ? "Victory!" : "Try again";

@@ -193,6 +193,7 @@ namespace CartoonRacer
             if (boss) BossPrizePanel(panel, report);
             ModeText(panel,$"+{report.Points.Total} points   /   {report.CoinsCollected} coins collected",21,UiKit.Yellow,170,690);
             UiKit.PlateButton(ModeBox(panel,"Menu",-168,249,310,62),"Main menu",23,ModeSlate,Color.white,()=>OnBackToMenu?.Invoke());
+            if (GameDirector.Instance.LocalDuel) return;
             UiKit.PlateButton(ModeBox(panel,"Retry",168,249,310,62),"Race again",23,UiKit.Yellow,UiKit.Ink,()=>OnRestart?.Invoke());
         }
 

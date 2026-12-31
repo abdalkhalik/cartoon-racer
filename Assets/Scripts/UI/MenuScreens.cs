@@ -200,6 +200,7 @@ namespace CartoonRacer
 
         void OnDestroy()
         {
+            pending?.Dispose();
             RemoteFlags.Changed -= HandleRemoteFlagsChanged;
             HideStage();
         }
@@ -214,6 +215,7 @@ namespace CartoonRacer
 
         void Update()
         {
+            LobbyTick();
             if (_active == ScreenKind.None) return;
 
             ApplyResponsiveLayout(false);

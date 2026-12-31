@@ -34,6 +34,8 @@ namespace CartoonRacer
 
         void CloseHub()
         {
+            pending?.Dispose();
+            pending=null;
             if (!hub) return;
             hub.gameObject.SetActive(false);
             Destroy(hub.gameObject);

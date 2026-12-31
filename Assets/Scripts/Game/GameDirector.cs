@@ -33,7 +33,7 @@ namespace CartoonRacer
         public GarageStage GarageStage { get { return _stage; } }
         public int PlayerCarIndex { get { return _playerCarIndex; } }
         public bool IsCupRaceRecorded { get { return _cupRaceRecorded; } }
-        public bool CanRestartCurrentRace { get { return Mode != RaceMode.Cup || !_cupRaceRecorded; } }
+        public bool CanRestartCurrentRace { get { return !LocalDuel && (Mode != RaceMode.Cup || !_cupRaceRecorded); } }
 
         /// <summary>Raised once at the end of every race and battle, before the results screen opens.</summary>
         public event Action<RaceReport> OnReport;
@@ -151,6 +151,7 @@ namespace CartoonRacer
 
         void OnDestroy()
         {
+            Rules?.Link?.Dispose();
             UnhookPlayerTrackers();
             CancelPresentation();
             Weather.End();
@@ -527,7 +528,7 @@ namespace CartoonRacer
             _playerRespawns = 0;
             HookRaceEvents();
 
-            bool automated = IsAutomatedRun();
+            bool automated = IsAutomatedRun() || LocalDuel;
             LevelDef level = Levels.All[CurrentLevel];
             VehicleType vehicle = Mode == RaceMode.Relay ? VehicleType.Car : Track.Definition.Vehicle;
             bool boss = Mode == RaceMode.Boss;
@@ -542,7 +543,7 @@ namespace CartoonRacer
             _activePlayerRiderId = ResolveActivePlayerRiderId(automated);
             IReadOnlyList<string> rivalGrid = RivalProfiles.Grid(_activePlayerRiderId);
 
-            MachineId playerMachine = cross ? _racePick.Value : Machines.ForPlayer(vehicle, _playerCarIndex);
+            MachineId playerMachine = LocalDuel ? MachineId.Roadster : cross ? _racePick.Value : Machines.ForPlayer(vehicle, _playerCarIndex);
             UpgradeEffects playerUpgrades = automated ? UpgradeEffects.Neutral : Upgrades.Effects(playerMachine);
             UpgradeEffects rivalUpgrades = stockRivals ? UpgradeEffects.Neutral : Upgrades.RivalEffects(tuning);
             int pEng = automated ? 0 : Upgrades.Level(playerMachine, UpgradeKind.Engine);
@@ -698,7 +699,8 @@ namespace CartoonRacer
             PowerWarmup.Begin(vehicle, Mode == RaceMode.Relay, Track);
             Screen = GameScreen.Racing;
             Weather.Begin(Mode == RaceMode.Relay ? RelayCourse.ThemeLevel(RelayIndex) : CurrentLevel);
-            _race.BeginCountdown();
+            if (LocalDuel) StartLink();
+            else _race.BeginCountdown();
         }
 
         void ShowPreRaceInfo()
@@ -1095,6 +1097,7 @@ namespace CartoonRacer
             {
                 if (!racer.IsPlayer) return;
                 _playerCrossedFinish = true;
+                if (LocalDuel) _race.DeferFinish();
                 if (PlayerStunt != null) PlayerStunt.BankChain();
                 AudioManager.Play(SfxId.Finish);
                 if (Track != null)
@@ -1483,6 +1486,7 @@ namespace CartoonRacer
         void Update()
         {
             HandleHotkeys();
+            if (LocalDuel && Screen == GameScreen.Racing) LinkTick();
 
             if (Screen == GameScreen.Racing && _race != null && _race.State == RaceState.Racing)
             {
