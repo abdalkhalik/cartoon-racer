@@ -17,8 +17,23 @@ namespace CartoonRacer
             ActionButton("Lava rush",207,202,380,()=>PlayEvent(new EventRules {
                 Kind=EventKind.Lava,Level=14,Opponents=0}),ControlArt.Amber);
             ActionButton("Custom & reverse",-207,292,380,CustomEvent,UiKit.White);
+            ActionButton("World tour",207,292,380,WorldTour,UiKit.Green);
             Heading("Practice events have their own standings.",0,487,820,23,UiKit.White);
             Heading("Pause during a race to open Photo mode.",0,531,820,21,UiKit.Yellow);
+        }
+
+        bool returnRoute;
+        void WorldTour()
+        {
+            OpenPage("World tour");
+            for (int i=0;i<Expedition.Names.Length;i++)
+            {
+                int route=i;
+                ActionButton(Expedition.Names[i],i%2==0?-206:206,108+87*(i/2),385,
+                    ()=>PlayEvent(Expedition.Route(route,returnRoute)),i%2==0?UiKit.White:UiKit.Sky);
+            }
+            ActionButton(returnRoute ? "Reverse" : "Forward",0,477,360,()=>{returnRoute=!returnRoute;WorldTour();},UiKit.Yellow);
+            Heading("Cut inside the green markers for a boost",0,550,792,22,UiKit.White);
         }
 
         void PlayEvent(EventRules rules)

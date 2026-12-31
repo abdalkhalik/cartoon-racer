@@ -6,6 +6,7 @@ namespace CartoonRacer
 
     internal sealed class EventRules
     {
+        internal int World = -1;
         internal EventKind Kind;
         internal int Level, Opponents = 4, Laps = 1;
         internal bool Reverse, Boxes = true, Hazards = true;
@@ -42,6 +43,7 @@ namespace CartoonRacer
 
         void PrepareEvent(TrackDefinition def)
         {
+            if (Rules.World >= 0) Expedition.Shape(def, Rules.World);
             if (Rules.Kind == EventKind.Drag)
             {
                 def.Name = "Launch strip";
@@ -68,6 +70,11 @@ namespace CartoonRacer
             EventVerdict="";
             var road = Track.Waypoints;
             var root = Track.Root;
+            if (Rules.World >= 0)
+            {
+                if (root.TryGetComponent<Expedition>(out var tour)) tour.ResetCut();
+                else root.gameObject.AddComponent<Expedition>().Dress(road, Rules.World);
+            }
             if (Rules.Kind == EventKind.Pursuit)
             {
                 int i=0;

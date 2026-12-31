@@ -63,6 +63,11 @@ namespace CartoonRacer
                     }
                     else director.StartSelectedRace(extra);
                 }
+                else if (HasFlag("-tourAudit"))
+                {
+                    director.StartEvent(Expedition.Route(level % 8, level >= 8));
+                    Debug.Log($"TOUR {level} {director.Track.Definition.Name} reverse={level>=8}");
+                }
                 else director.StartRace();
                 float timeout = Time.time + 15;
                 while (RaceManager.Instance == null || RaceManager.Instance.State != RaceState.Racing)
