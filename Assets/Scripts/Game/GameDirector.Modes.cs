@@ -5,7 +5,7 @@ namespace CartoonRacer
     public partial class GameDirector
     {
         public int RelayIndex { get; private set; }
-        public bool IsSpecialRace => Mode == RaceMode.Relay || Mode == RaceMode.Knockout || Mode == RaceMode.Boss;
+        public bool IsSpecialRace => Mode == RaceMode.Event || Mode == RaceMode.Relay || Mode == RaceMode.Knockout || Mode == RaceMode.Boss;
         int _returnLevel;
 
         MachineId? _racePick;
@@ -37,7 +37,7 @@ namespace CartoonRacer
         void LeaveSpecialRace()
         {
             if (!IsSpecialRace) return;
-            bool restore = Mode == RaceMode.Relay || CurrentLevel != _returnLevel;
+            bool restore = Mode == RaceMode.Event || Mode == RaceMode.Relay || CurrentLevel != _returnLevel;
             Mode = RaceMode.Single;
             CurrentLevel = _returnLevel;
             Laps = Levels.All[CurrentLevel].Laps;
@@ -66,6 +66,7 @@ namespace CartoonRacer
             bool completed = Mode == RaceMode.Knockout ? player.Position == 1 : _playerCrossedFinish;
             var report = BuildAndRecordReport(_race.FinishOrder,player,false,completed,player.FinishTime,
                 player.GetComponent<PowerUpUser>().Coins,false,false,out _);
+            if (Mode == RaceMode.Event) SettleEvent(report);
             if (_camera != null && _race.FinishOrder.Count > 0)
                 _camera.StartOrbit(_race.FinishOrder[0].transform.position,14f);
             PublishReport(report);

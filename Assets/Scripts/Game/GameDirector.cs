@@ -278,6 +278,7 @@ namespace CartoonRacer
 
             var level = Levels.All[CurrentLevel];
             var def = Mode == RaceMode.Relay ? RelayCourse.Create(RelayIndex) : level.MakeDef();
+            if (Mode == RaceMode.Event) PrepareEvent(def);
             DeviceTier.CommitPending(); // the last race asked for a lower graphics level
             _worldTier = LookSettings.Current;
             RealLook.Begin(def);
@@ -514,8 +515,9 @@ namespace CartoonRacer
             RealLook.Begin(_currentDef);
 
             ClearCars();
-            _powerUps.BuildFor(Track);
-            if (Mode == RaceMode.Relay) _obstacles.Clear();
+            if (Mode == RaceMode.Event && !Rules.Boxes) _powerUps.Clear();
+            else _powerUps.BuildFor(Track);
+            if (Mode == RaceMode.Relay || (Mode == RaceMode.Event && !Rules.Hazards)) _obstacles.Clear();
             else _obstacles.BuildFor(Track);
 
             _race.Setup(Track, Mode == RaceMode.Relay ? 1 : Laps, Mode);
@@ -556,7 +558,7 @@ namespace CartoonRacer
             float fastRivalBoost = hasDailyFastRival ? DailyChallenge.Today.RivalSpeedBoost : 1f;
 
             int gridCount = Track.StartGrid.Count;
-            int playerSlot = Mathf.Clamp(boss ? 1 : AICount, 0, gridCount - 1);
+            int playerSlot = Mathf.Clamp(Mode == RaceMode.Event ? Rules.Opponents : boss ? 1 : AICount, 0, gridCount - 1);
 
             var usedColors = new List<int> { _playerCarIndex };
             int rivalIndex = 0;
@@ -565,7 +567,7 @@ namespace CartoonRacer
             {
                 Pose pose = Track.StartGrid[slot];
                 bool isPlayer = slot == playerSlot;
-                if (boss && isPlayer)
+                if ((boss || (Mode == RaceMode.Event && Rules.Kind == EventKind.Drag)) && isPlayer)
                 {
                     // Mirror pole across the centre line for an even start.
                     pose = Track.StartGrid[0];
@@ -686,7 +688,8 @@ namespace CartoonRacer
             _ui.SetTrack(Track);
             _ui.ShowHud();
             _ui.SetVehicle(pilotType);
-            _ui.SetHint(boss ? "Hit " + _race.Duel.Champion.Name + " during the charge to stop the boost" :
+            if (Mode == RaceMode.Event) BeginEvent();
+            _ui.SetHint(Mode == RaceMode.Event ? Rules.Hint : boss ? "Hit " + _race.Duel.Champion.Name + " during the charge to stop the boost" :
                 IsSpecialRace ? Mode == RaceMode.Relay ? "Drive through the blue gate to switch to a boat" :
                 "Every 30 seconds the last racer drops out" : HintFor(pilotType));
             _ui.SetLiveLevelGoals(IsSpecialRace ? -1 : CurrentLevel, false);
@@ -1240,7 +1243,7 @@ namespace CartoonRacer
                 coinPts = coins * 5;
                 unlockPts = unlockedNew ? 100 : 0;
                 int baseEarned = Wallet.RaceReward(player.Position, coins, unlockedNew);
-                if (!automated && Mode != RaceMode.Boss) Wallet.Add(baseEarned);
+                if (!automated && Mode != RaceMode.Boss && Mode != RaceMode.Event) Wallet.Add(baseEarned);
             }
 
             if (IsSpecialRace)
@@ -1483,6 +1486,7 @@ namespace CartoonRacer
 
             if (Screen == GameScreen.Racing && _race != null && _race.State == RaceState.Racing)
             {
+                if (Mode == RaceMode.Event) TickEvent();
                 if (Mode == RaceMode.Relay) UpdateRelay();
                 Weather.TickWorld(Track.World,Time.deltaTime);
             }

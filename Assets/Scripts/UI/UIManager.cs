@@ -379,7 +379,7 @@ namespace CartoonRacer
         void HandleDirectorReport(RaceReport report)
         {
             if (report == null) return;
-            if (report.Mode == RaceMode.Knockout || report.Mode == RaceMode.Relay || report.Mode == RaceMode.Boss)
+            if (report.Mode == RaceMode.Event || report.Mode == RaceMode.Knockout || report.Mode == RaceMode.Relay || report.Mode == RaceMode.Boss)
                 ShowModeResults(report);
             else ShowResults(report);
         }
@@ -555,6 +555,8 @@ namespace CartoonRacer
                 new Vector2(20f, -76f), new Vector2(-20f, -18f));
             Glass.Label("Text", titleRt, "Paused", 40, Color.white, TextAnchor.MiddleCenter);
 
+            var shot = UiKit.Box("Photo",_pauseOverlay,new Vector2(.5f,.5f),0,-264,300,66);
+            UiKit.PlateButton(shot,"Photo mode",24,UiKit.Yellow,UiKit.Ink,OpenPhoto);
             var resumeRt = UIFactory.Rect("Resume", _pauseCard, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
                 Vector2.zero, Vector2.zero);
             resumeRt.pivot = new Vector2(0.5f, 1f);
@@ -760,6 +762,7 @@ namespace CartoonRacer
                 CloseControlsIfOpen();
             }
 
+            if (!paused && photoPanel) ClosePhoto();
             if (_paused == paused)
             {
                 if (!paused && _pauseOverlay != null && _pauseOverlay.gameObject.activeSelf)

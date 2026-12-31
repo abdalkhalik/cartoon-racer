@@ -171,9 +171,10 @@ namespace CartoonRacer
             var panel = ModePanel(true);
             bool ko = report.Mode == RaceMode.Knockout;
             bool boss = report.Mode == RaceMode.Boss;
-            ModeText(panel,(ko ? "Knockout" : boss ? "Boss Battle" : "Relay") + "   /   " + report.CourseName,22,ModeMuted,-272,760);
+            ModeText(panel,(report.Mode == RaceMode.Event ? GameDirector.Instance.Rules.Title : ko ? "Knockout" : boss ? "Boss Battle" : "Relay") + "   /   " + report.CourseName,22,ModeMuted,-272,760);
             string title = report.PlayerPlace == 1 ? "Victory!" : "You placed " + report.PlayerPlace +
                 RaceManager.Instance.PositionSuffix(report.PlayerPlace);
+            if (report.Mode == RaceMode.Event) title = GameDirector.Instance.EventVerdict;
             if (boss) title = report.PlayerPlace == 1 ? "Boss defeated!" : BossBattles.For(report.LevelIndex).Name + " wins";
             ModeText(panel,title,44,Color.white,-214,740);
             for (int i=0; i<report.Order.Count; i++)
@@ -212,6 +213,19 @@ namespace CartoonRacer
             var duel = manager.Duel;
             bool notice = world != null && manager.RaceTime < world.NoticeUntil &&
                 manager.State == RaceState.Racing && (!ko || manager.UntilCut > 5f);
+            if (manager.Mode == RaceMode.Event)
+            {
+                var director = GameDirector.Instance;
+                if (!_modeChip) {
+                    _modeChip = UiKit.Box("Mode clock",_hudPanel,new Vector2(.5f,1),0,22,284,50);
+                    UiKit.Plate(_modeChip,ModeNavy,23,false);
+                    _modeClock = UiKit.Label("Clock",_modeChip,"",21,Color.white,TextAnchor.MiddleCenter);
+                }
+                _modeChip.gameObject.SetActive(true);
+                _modeClock.text = director.EventClock;
+                _modeClock.color = UiKit.Yellow;
+                return false;
+            }
             if (!special && !notice && duel == null)
             {
                 if (_modeChip && _modeChip.gameObject.activeSelf) _modeChip.gameObject.SetActive(false);

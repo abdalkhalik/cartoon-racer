@@ -457,6 +457,15 @@ namespace CartoonRacer
             FinalizeRace();
         }
 
+        internal void EventFinish(RacerProgress racer)
+        {
+            if (Mode == RaceMode.Event && State == RaceState.Racing && !racer.Finished) FinishRacer(racer);
+        }
+        internal void EventTimeout()
+        {
+            if (Mode == RaceMode.Event && State == RaceState.Racing) FinalizeRace();
+        }
+
         void FinalizeRace()
         {
             if (State == RaceState.Finished) return;

@@ -10,7 +10,8 @@ namespace CartoonRacer
         Daily = 2,
         Knockout = 3,
         Relay = 4,
-        Boss = 5
+        Boss = 5,
+        Event = 6
     }
 
     /// <summary>One row in the finishing order of a completed race or battle.</summary>

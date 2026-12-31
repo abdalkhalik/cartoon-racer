@@ -26,6 +26,8 @@ namespace CartoonRacer
 
         void BuildHub()
         {
+            var events = UiKit.Box("Events",_menuRoot,Vector2.one,244,108,206,68);
+            UiKit.PlateButton(events,"Events",28,UiKit.Yellow,UiKit.Ink,OpenEvents);
             var career = UiKit.Box("Career",_menuRoot,Vector2.one,32,108,198,68);
             UiKit.PlateButton(career,"Career",28,UiKit.White,UiKit.Ink,OpenCareer);
         }
