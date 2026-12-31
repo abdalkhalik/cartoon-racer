@@ -25,7 +25,8 @@ namespace CartoonRacer
         SwordGuard,
         Whirlpool,
         Thundercloud,
-        FoamWall
+        FoamWall,
+        EMP, Grapple, Pulse, Smoke, Gravity, Ignition, WaterCannon, Theft
     }
 
     /// <summary>Driving flavour for the AI racers so they do not all feel identical.</summary>

@@ -144,7 +144,16 @@ namespace CartoonRacer
             else if (t < 0.7f) table = Middle;
             else table = Back;
 
-            return Suited(table[Random.Range(0, table.Length)], vehicle);
+            // Keep comeback and defensive draws. A single roll also chooses the new gadgets.
+            int roll = Random.Range(0,table.Length*40);
+            if (roll % 40 < 8)
+            {
+                var item = (PowerUpType)((int)PowerUpType.EMP + roll%40);
+                if (item == PowerUpType.Ignition && (vehicle.IsWater() || vehicle == VehicleType.Plane))
+                    item = PowerUpType.WaterCannon;
+                return item;
+            }
+            return Suited(table[roll/40], vehicle);
         }
 
         /// <summary>The same kind of power in the form this vehicle can use.</summary>

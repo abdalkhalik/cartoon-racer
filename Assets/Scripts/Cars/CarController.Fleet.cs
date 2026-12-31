@@ -11,6 +11,7 @@ namespace CartoonRacer
         float TrickRest => Machine == MachineId.TukTuk ? 12 : Machine == MachineId.IceVan ? 10 : 5;
         /// <summary>1 = ready, 0 = just used.</summary>
         public float TrickReady => 1 - Mathf.Clamp01(TrickCooldown / TrickRest);
+        internal void Obscure(float seconds) => Splashed = Mathf.Max(Splashed,seconds);
         public float Splashed { get; private set; }
         public float DraftSeconds { get; private set; }
         public float DraftCharge { get; private set; }

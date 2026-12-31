@@ -27,6 +27,23 @@ namespace CartoonRacer
             var buffer = new Color32[Size * Size];
             switch (type)
             {
+                case PowerUpType.EMP: Ring(buffer,32,32,28,25); Turbo(buffer); break;
+                case PowerUpType.Grapple:
+                    Ring(buffer,32,22,16,9); Line(buffer,32,34,32,59,7); Line(buffer,18,55,46,55,6); break;
+                case PowerUpType.Pulse: Magnet(buffer); Ring(buffer,32,32,31,29); break;
+                case PowerUpType.Smoke:
+                    for(int i=0;i<4;i++) Circle(buffer,18+7*i,15+10*i,9+i);
+                    break;
+                case PowerUpType.Gravity:
+                    for(int i=6;i<31;i+=10) Ring(buffer,32,32,i,i-4);
+                    break;
+                case PowerUpType.Ignition:
+                    Tri(buffer,12,20,36,60,52,20); Circle(buffer,32,22,20); Circle(buffer,32,19,9,false); break;
+                case PowerUpType.WaterCannon:
+                    for(int i=-1;i<=1;i++) Line(buffer,8,32+i*6,56,32+i*21,6); break;
+                case PowerUpType.Theft:
+                    Line(buffer,10,20,53,20,6); Line(buffer,10,44,53,44,6);
+                    Tri(buffer,7,20,23,30,23,10); Tri(buffer,57,44,41,54,41,34); break;
                 case PowerUpType.Turbo: Turbo(buffer); break;
                 case PowerUpType.Shield: Shield(buffer); break;
                 case PowerUpType.Rocket: Rocket(buffer); break;

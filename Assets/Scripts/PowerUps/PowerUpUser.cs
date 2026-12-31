@@ -166,6 +166,12 @@ namespace CartoonRacer
             bool fighting = BattleManager.Instance != null && BattleManager.Instance.Fighting;
             if (!racing && !fighting) return false;
 
+            if (racing && Held >= PowerUpType.EMP && !CanFireGadget(Held))
+            {
+                if (_car.IsPlayer) GameDirector.Instance.GetComponent<UIManager>()?.Toast(
+                    Held == PowerUpType.Theft ? "Need a rival carrying an item" : "No rival in range",ControlArt.Amber);
+                return false;
+            }
             PowerUpType type = Held;
             SpendRound();
             if (!racing || !UseRacePower(type, throwForward)) Activate(type);
@@ -317,6 +323,7 @@ namespace CartoonRacer
         /// <summary>Simple heuristics so AI power use looks intentional.</summary>
         public bool ShouldAIUseNow(AICarController ai)
         {
+            if (Held >= PowerUpType.EMP) return OnRoad && CanFireGadget(Held);
             switch (Held)
             {
                 case PowerUpType.Giant:
@@ -399,6 +406,14 @@ namespace CartoonRacer
             switch (type)
             {
                 case PowerUpType.Turbo: return "Turbo";
+                case PowerUpType.EMP: return "EMP";
+                case PowerUpType.Grapple: return "Grapple";
+                case PowerUpType.Pulse: return "Magnetic pulse";
+                case PowerUpType.Smoke: return "Smoke";
+                case PowerUpType.Gravity: return "Gravity well";
+                case PowerUpType.Ignition: return "Oil ignition";
+                case PowerUpType.WaterCannon: return "Water cannon";
+                case PowerUpType.Theft: return "Power theft";
                 case PowerUpType.Shield: return "Shield";
                 case PowerUpType.Rocket: return "Rocket";
                 case PowerUpType.Banana: return "Banana";
@@ -427,6 +442,14 @@ namespace CartoonRacer
             switch (type)
             {
                 case PowerUpType.Turbo: return Palette.Boost;
+                case PowerUpType.EMP: return new Color(.27f,.61f,1);
+                case PowerUpType.Grapple: return new Color(1,.56f,.21f);
+                case PowerUpType.Pulse: return new Color(.12f,.9f,.76f);
+                case PowerUpType.Smoke: return new Color(.54f,.61f,.73f);
+                case PowerUpType.Gravity: return new Color(.67f,.32f,1);
+                case PowerUpType.Ignition: return new Color(1,.27f,.04f);
+                case PowerUpType.WaterCannon: return new Color(.04f,.83f,1);
+                case PowerUpType.Theft: return new Color(1,.36f,.59f);
                 case PowerUpType.Shield: return Palette.Shield;
                 case PowerUpType.Rocket: return new Color(1f, 0.35f, 0.25f);
                 case PowerUpType.Banana: return new Color(1f, 0.87f, 0.20f);

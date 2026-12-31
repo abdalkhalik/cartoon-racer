@@ -75,6 +75,7 @@ namespace CartoonRacer
             if (type == PowerUpType.Shield || type == PowerUpType.Turbo ||
                 type == PowerUpType.Ghost || type == PowerUpType.Magnet) return false;
             var shot = new RaceAttack(this, type);
+            if (type >= PowerUpType.EMP) { FireGadget(shot); return true; }
             switch (type)
             {
                 case PowerUpType.Giant:
@@ -305,6 +306,8 @@ namespace CartoonRacer
             if (!OnRoad || !shot.Owner || _progress.Finished || shot.Cancelled) { shot.Miss("cancelled"); yield break; }
             if (shot.Dodged || _car.IsGhost || _car.IsInManoeuvre) { shot.Miss("evaded"); yield break; }
             Vector3 incoming = transform.position - shot.Owner.transform.position;
+            if (shot.Type >= PowerUpType.EMP && !shot.Owner.InReach(this,shot.Type,true))
+            { shot.Miss("escaped"); yield break; }
             if (Block(shot, incoming)) yield break;
             LandHit(shot, 1, incoming, Time.time - start);
         }
@@ -326,6 +329,7 @@ namespace CartoonRacer
         internal void ApplyRaceHit(RaceAttack shot, float strength, Vector3 incoming = default)
         {
             if (incoming == Vector3.zero) incoming = transform.position - shot.Owner.transform.position;
+            if (shot.Type >= PowerUpType.EMP) { ReceiveGadget(shot,incoming); return; }
             switch (shot.Type)
             {
                 case PowerUpType.Freeze:

@@ -342,11 +342,33 @@ namespace CartoonRacer
             return 0;
         }
 
+        RaceAttack fire;
+        internal static void LightOil(RaceAttack source)
+        {
+            // The strip reuses the road film footprint. A driver only burns while over the flames.
+            var slick = Deploy(new RaceAttack(source.Owner, PowerUpType.Oil), source.Owner.Progress);
+            slick.fire = source;
+            slick._life = 5;
+            float mid = (slick._left + slick._right)*.5f;
+            for (int i = 0; i < 10; i++)
+            {
+                int k = Offset(slick._road, slick._index, -i*4);
+                var at = Ground(slick._road,k,mid+(i%2==0?-1:1));
+                FX.Flames(slick.transform,slick.transform.InverseTransformPoint(at),new Color(1,.24f,.03f)).Play();
+            }
+        }
+
         internal void TouchStrip(RacerProgress r, PowerUpUser user)
         {
             var car = r.Car;
             if (r == Owner.Progress || _spent || !Inside(r) || car.IsGhost || car.IsInManoeuvre ||
                 car.ShieldActive || car.Body.isKinematic) return;
+            if (fire != null)
+            {
+                if (_age >= .45f) user.TouchSurface(fire,r.transform.position-transform.position);
+                else user.Approach(PowerUpType.Ignition);
+                return;
+            }
             if (Type == PowerUpType.Oil && _shot.Marked(user))
             {
                 car.HoldFilm(Type);
