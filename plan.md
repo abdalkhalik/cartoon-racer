@@ -1,5 +1,7 @@
 # Cartoonish Car Racing Game Plan
 
+The [Phase 6 roadmap and test plan](docs/PHASE6.md) covers work after version 1.5. The notes below preserve the original design and early test history.
+
 ## 1. Core Game Concept
 
 A colorful arcade racing game where the player races against AI competitors on fun tracks filled with obstacles and power-ups.
@@ -518,6 +520,6 @@ Unity throttles play mode to a few frames per second while its window is in the 
 left running unfocused looks frozen, and any timing measured that way is meaningless. Keep the
 editor focused when play-testing.
 
-## 15. Still Open (from the "Later Additions" list)
+## 15. Early wishlist
 
-Not built yet: time trial, tournament mode, split-screen multiplayer, deeper car customisation and boss races.
+The original wishlist included time trial, tournament mode, split-screen multiplayer, deeper car customisation and boss races. See the [current overview](README.md) for shipped features.
