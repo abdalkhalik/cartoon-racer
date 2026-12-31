@@ -40,6 +40,7 @@ namespace CartoonRacer
     public sealed class CraftedAsset
     {
         const int Magic = 0x54465243; // 'CRFT' little-endian
+        const int DeltaMagic = 0x44465243; // 'CRFD', same layout with per-section index deltas
         const int MinVersion = 1;
         const int MaxVersion = 2;
         const float Inv255 = 1f / 255f;
@@ -128,6 +129,41 @@ namespace CartoonRacer
 
         /// <summary>Parses a raw CRFT v1/v2 byte buffer into a <see cref="CraftedAsset"/>.</summary>
         public static CraftedAsset Parse(byte[] bytes, string name = "")
+            => ParseBuffer(bytes, name, null);
+
+#if UNITY_EDITOR
+        // Reuse the reader's section boundaries. Never rewrite the raw model on disk.
+        public static byte[] PackForImport(byte[] source, string name)
+        {
+            var packed = (byte[])source.Clone();
+            var raw = ParseBuffer(source, name, (offset, indices, wide) =>
+            {
+                int previous = 0;
+                foreach (int index in indices)
+                {
+                    int delta = unchecked(index - previous);
+                    previous = index;
+                    packed[offset++] = unchecked((byte)delta);
+                    packed[offset++] = unchecked((byte)(delta >> 8));
+                    if (!wide) continue;
+                    packed[offset++] = unchecked((byte)(delta >> 16));
+                    packed[offset++] = unchecked((byte)(delta >> 24));
+                }
+            });
+            if (raw == null || BitConverter.ToInt32(source, 0) != Magic)
+                throw new System.IO.InvalidDataException("Expected CRFT source: " + name);
+            packed[3] = (byte)'D';
+            var decoded = Parse(packed, name);
+            if (decoded == null || decoded.Sections.Length != raw.Sections.Length)
+                throw new System.IO.InvalidDataException("Invalid imported model: " + name);
+            for (int s = 0; s < raw.Sections.Length; s++)
+                if (!raw.Sections[s].Indices.AsSpan().SequenceEqual(decoded.Sections[s].Indices))
+                    throw new System.IO.InvalidDataException("Index mismatch: " + name);
+            return packed;
+        }
+#endif
+
+        static CraftedAsset ParseBuffer(byte[] bytes, string name, Action<int, int[], bool> onIndices)
         {
             if (bytes == null || bytes.Length < 16)
             {
@@ -138,7 +174,7 @@ namespace CartoonRacer
             var cursor = new ByteCursor(bytes);
 
             int magic, version;
-            if (!cursor.ReadInt32(out magic) || magic != Magic)
+            if (!cursor.ReadInt32(out magic) || (magic != Magic && magic != DeltaMagic))
             {
                 Debug.LogWarning("[CraftedAsset] Bad CRFT magic in " + name);
                 return null;
@@ -335,6 +371,7 @@ namespace CartoonRacer
                     return null;
                 }
 
+                int indexOffset = cursor.Offset;
                 var indices = new int[indexCount];
                 if (wideByte != 0)
                 {
@@ -343,8 +380,13 @@ namespace CartoonRacer
                         Debug.LogWarning("[CraftedAsset] Truncated uint32 indices in " + name + "/" + secName);
                         return null;
                     }
+                    uint previous = 0;
                     for (int i = 0; i < indexCount; i++)
-                        indices[i] = (int)cursor.ReadUInt32Unchecked();
+                    {
+                        uint value = cursor.ReadUInt32Unchecked();
+                        if (magic == DeltaMagic) value = previous = unchecked(previous + value);
+                        indices[i] = unchecked((int)value);
+                    }
                 }
                 else
                 {
@@ -353,9 +395,15 @@ namespace CartoonRacer
                         Debug.LogWarning("[CraftedAsset] Truncated uint16 indices in " + name + "/" + secName);
                         return null;
                     }
+                    int previous = 0;
                     for (int i = 0; i < indexCount; i++)
-                        indices[i] = cursor.ReadUInt16Unchecked();
+                    {
+                        int value = cursor.ReadUInt16Unchecked();
+                        if (magic == DeltaMagic) value = previous = (previous + value) & 0xffff;
+                        indices[i] = value;
+                    }
                 }
+                onIndices?.Invoke(indexOffset, indices, wideByte != 0);
 
                 sections[s] = new CraftedSection
                 {

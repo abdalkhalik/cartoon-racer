@@ -928,9 +928,10 @@ namespace CartoonRacer
             if (_sharedMoving.Length == 0 || track == null || track.Count == 0) return;
 
             float totalLen = Mathf.Max(1f, track.TotalLength);
+            Vector3 ownPos = car.transform.position;
             float ownAlong = track.DistanceAlong(ownWp)
-                           + Vector3.Dot(car.transform.position - track.Point(ownWp), track.Forward(ownWp));
-            float ownY = car.transform.position.y;
+                           + Vector3.Dot(ownPos - track.Point(ownWp), track.Forward(ownWp));
+            float ownY = ownPos.y;
             bool isWater = car.Vehicle.IsWater();
 
             for (int i = 0; i < _sharedMoving.Length; i++)
@@ -1911,7 +1912,9 @@ namespace CartoonRacer
             var racers = PowerUpUser.ActiveRacers();
             if (racers == null) return;
 
-            float ownAlong = track.DistanceAlong(ownWp);
+            Vector3 ownPos = ownCar.transform.position;
+            float ownProjAlong = track.DistanceAlong(ownWp)
+                               + Vector3.Dot(ownPos - track.Point(ownWp), track.Forward(ownWp));
             float totalLen = Mathf.Max(1f, track.TotalLength);
             float maxCheckDist = planSpeed * horizon + 18f;
             float maxCheckSq = maxCheckDist * maxCheckDist;
@@ -1923,7 +1926,7 @@ namespace CartoonRacer
                 if (r.Car.IsGhost) continue;
 
                 Vector3 otherPos = r.transform.position;
-                if ((otherPos - ownCar.transform.position).sqrMagnitude > maxCheckSq) continue;
+                if ((otherPos - ownPos).sqrMagnitude > maxCheckSq) continue;
 
                 int otherWp = track.NearestIndex(otherPos, ownWp, 30);
                 Vector3 wpCenter = track.Point(otherWp);
@@ -1932,7 +1935,6 @@ namespace CartoonRacer
 
                 float otherLat = Vector3.Dot(otherPos - wpCenter, wpRight);
                 float otherAlong = track.DistanceAlong(otherWp) + Vector3.Dot(otherPos - wpCenter, wpFwd);
-                float ownProjAlong = ownAlong + Vector3.Dot(ownCar.transform.position - track.Point(ownWp), track.Forward(ownWp));
 
                 float longGap = otherAlong - ownProjAlong;
                 if (longGap > totalLen * 0.5f) longGap -= totalLen;

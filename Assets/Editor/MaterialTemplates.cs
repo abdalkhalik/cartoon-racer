@@ -15,6 +15,21 @@ namespace CartoonRacerEditor
         [MenuItem("Cartoon Racer/Create Material Templates", false, 10)]
         public static void EnsureTemplates()
         {
+            EnsureBaseTemplates();
+            RealLookSetup.Ensure();
+            AssetDatabase.SaveAssets();
+        }
+
+        // LookSetup.EnsureAssets also calls RealLookSetup.Ensure. Running both menu
+        // commands back to back can reimport every surface and vehicle skin twice.
+        internal static void PrepareForBuild()
+        {
+            EnsureBaseTemplates();
+            LookSetup.EnsureAssets();
+        }
+
+        static void EnsureBaseTemplates()
+        {
             if (!AssetDatabase.IsValidFolder("Assets/Resources"))
                 AssetDatabase.CreateFolder("Assets", "Resources");
             if (!AssetDatabase.IsValidFolder(Dir))
@@ -141,8 +156,6 @@ namespace CartoonRacerEditor
                 if (m.HasProperty("_NoiseStrength")) m.SetFloat("_NoiseStrength", 0f);
                 m.EnableKeyword("_CR_RICH");
             });
-
-            RealLookSetup.Ensure();
 
             AssetDatabase.SaveAssets();
             Debug.Log("[MaterialTemplates] Templates ready in " + Dir);

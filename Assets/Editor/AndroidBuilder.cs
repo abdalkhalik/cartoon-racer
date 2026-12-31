@@ -38,8 +38,7 @@ namespace CartoonRacerEditor
         private static void BuildAndroidApk(string output, BuildOptions options, bool arm64Il2cpp = false)
         {
             // Template materials must exist before the build so their shader variants ship.
-            MaterialTemplates.EnsureTemplates();
-            LookSetup.EnsureAssets();
+            MaterialTemplates.PrepareForBuild();
 
             // Apply the same launcher artwork as the Play bundle.
             IconBuilder.EnsureIcons();
@@ -109,8 +108,7 @@ namespace CartoonRacerEditor
         /// </summary>
         public static void BuildPlayBundle()
         {
-            MaterialTemplates.EnsureTemplates();
-            LookSetup.EnsureAssets();
+            MaterialTemplates.PrepareForBuild();
             IconBuilder.EnsureIcons();
 
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
@@ -130,6 +128,8 @@ namespace CartoonRacerEditor
             PlayerSettings.Android.targetSdkVersion = AndroidSdkVersions.AndroidApiLevelAuto;
             PlayerSettings.SetIl2CppCompilerConfiguration(NamedBuildTarget.Android,
                 Il2CppCompilerConfiguration.Release);
+            // Trim unreachable managed code in Play builds. Leave IL2CPP optimized for speed.
+            PlayerSettings.SetManagedStrippingLevel(NamedBuildTarget.Android, ManagedStrippingLevel.Medium);
             PlayerSettings.stripEngineCode = true;
 
             // Every upload needs a higher versionCode than the last one Play has seen.
@@ -187,8 +187,7 @@ namespace CartoonRacerEditor
         /// </summary>
         public static void BuildWindowsShots()
         {
-            MaterialTemplates.EnsureTemplates();
-            LookSetup.EnsureAssets();
+            MaterialTemplates.PrepareForBuild();
 
             ScriptingImplementation prevBackend = PlayerSettings.GetScriptingBackend(NamedBuildTarget.Standalone);
             bool removedMobileExclusion = false;

@@ -1,5 +1,10 @@
 fileFormatVersion: 2
 guid: 57b15543ac23bc34db37f49366bc2802
+importerOverride:
+  nativeImporterType: 2089858483
+  scriptedImporterType:
+    serializedVersion: 2
+    Hash: 4defd996308e3c29fd32eda8f388db55
 TextScriptImporter:
   externalObjects: {}
   userData: 

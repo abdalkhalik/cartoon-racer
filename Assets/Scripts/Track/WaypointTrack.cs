@@ -17,14 +17,17 @@ namespace CartoonRacer
         public bool FlightGrades;
 
         readonly List<float> _cumulative = new List<float>();
+        Vector3[] _forwards;
 
         public int Count { get { return Points.Count; } }
 
         public int Wrap(int index)
         {
             int n = Points.Count;
+            if ((uint)index < (uint)n) return index;
             if (n == 0) return 0;
-            return ((index % n) + n) % n;
+            int wrapped = index % n;
+            return wrapped < 0 ? wrapped + n : wrapped;
         }
 
         public Vector3 Point(int index) { return Points[Wrap(index)]; }
@@ -33,9 +36,14 @@ namespace CartoonRacer
 
         public Vector3 Forward(int index)
         {
-            Vector3 a = Point(index);
-            Vector3 b = Point(index + 1);
-            Vector3 d = b - a;
+            int i = Wrap(index);
+            if (_forwards != null && _forwards.Length == Points.Count) return _forwards[i];
+            return SegmentForward(i);
+        }
+
+        Vector3 SegmentForward(int i)
+        {
+            Vector3 d = Points[i + 1 == Points.Count ? 0 : i + 1] - Points[i];
             return d.sqrMagnitude > 0.0001f ? d.normalized : Vector3.forward;
         }
 
@@ -46,13 +54,17 @@ namespace CartoonRacer
             return Point(index) + Right(index) * Mathf.Clamp(lateral, -half, half);
         }
 
+        /// <summary>Call after editing the course to refresh distances and segment directions together.</summary>
         public void Rebuild()
         {
             _cumulative.Clear();
+            if (_forwards == null || _forwards.Length != Points.Count)
+                _forwards = new Vector3[Points.Count];
             TotalLength = 0f;
             for (int i = 0; i < Points.Count; i++)
             {
                 _cumulative.Add(TotalLength);
+                _forwards[i] = SegmentForward(i);
                 TotalLength += Vector3.Distance(Points[i], Points[(i + 1) % Points.Count]);
             }
         }
@@ -75,21 +87,18 @@ namespace CartoonRacer
             int best = 0;
             float bestSqr = float.MaxValue;
 
-            if (hint >= 0 && window > 0 && window * 2 < n)
+            // Walk the same indices in the same order, including ties at the start line.
+            // Avoid two integer divisions per candidate on every AI and camera query.
+            bool local = hint >= 0 && window > 0 && window <= (n - 1) / 2;
+            int i = local ? Wrap(hint - window) : 0;
+            int count = local ? window * 2 + 1 : n;
+            for (int remaining = count; remaining > 0; remaining--)
             {
-                for (int k = -window; k <= window; k++)
-                {
-                    int i = Wrap(hint + k);
-                    float d = (Points[i] - position).sqrMagnitude;
-                    if (d < bestSqr) { bestSqr = d; best = i; }
-                }
-                return best;
-            }
-
-            for (int i = 0; i < n; i++)
-            {
-                float d = (Points[i] - position).sqrMagnitude;
+                Vector3 p = Points[i];
+                float x = p.x - position.x, y = p.y - position.y, z = p.z - position.z;
+                float d = x * x + y * y + z * z;
                 if (d < bestSqr) { bestSqr = d; best = i; }
+                if (++i == n) i = 0;
             }
             return best;
         }

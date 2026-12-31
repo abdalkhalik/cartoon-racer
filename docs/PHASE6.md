@@ -19,6 +19,8 @@ Look for repeated per-frame work, unnecessary allocations and load stalls. Reuse
 - Check representative frames, including night lighting, spray and effects. Keep Android download estimates separate from Windows frame timings. Confirm on physical phones before release.
 - **Stop after 6B.** Show before and after measurements, visual checks and limitations. Wait for approval before 6C. There is no store release in this milestone.
 
+The [6A and 6B results](PHASE6-RESULTS.md) include both devices, the full races and the test limitations.
+
 ## Proposed follow-up
 
 | Phase | Player experience | First check |

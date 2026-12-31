@@ -34,8 +34,7 @@ namespace CartoonRacerEditor
                     throw new InvalidOperationException("iOS Build Support is not installed in this Unity Editor.");
 
                 // Template materials must exist before the build so their shader variants ship.
-                MaterialTemplates.EnsureTemplates();
-                LookSetup.EnsureAssets();
+                MaterialTemplates.PrepareForBuild();
                 IconBuilder.EnsureIcons();
 
                 string version = Environment.GetEnvironmentVariable("CR_VERSION_NAME");
