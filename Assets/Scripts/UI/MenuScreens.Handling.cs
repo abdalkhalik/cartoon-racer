@@ -43,8 +43,9 @@ namespace CartoonRacer
             _trackTip.resizeTextForBestFit = true;
             _trackTip.resizeTextMinSize = 15;
             _trackTip.resizeTextMaxSize = 19;
-            var upgrades = UiKit.Box("Upgrades", body, new Vector2(.5f, 0), 0, 16, 328, 60);
+            var upgrades = UiKit.Box("Upgrades", body, new Vector2(.5f, 0), -86, 16, 158, 60);
             UiKit.PlateButton(upgrades, "Upgrades", 25, UiKit.Yellow, UiKit.Ink, () => SetStats(false));
+            BuildStylePanel(body);
             _statsButton = UiKit.Box("ShowStats", _garageRoot, topLeft, 160, 185, 218, 58);
             UiKit.PlateButton(_statsButton, "Vehicle stats", 22, UiKit.Yellow, UiKit.Ink, () => SetStats(true));
             SetStats(true);
@@ -52,6 +53,7 @@ namespace CartoonRacer
 
         void SetStats(bool show)
         {
+            _stylePanel.gameObject.SetActive(false);
             _showRatings = show;
             _garageUpgradesRt.gameObject.SetActive(!show);
             _statsPanel.gameObject.SetActive(show);
@@ -64,6 +66,8 @@ namespace CartoonRacer
             if (!_statsPanel) return;
             _garageUpgCaption.text = _showRatings ? "Base ratings out of 10" : Machines.Owns(info.Id) ? info.Name + " upgrades" : "Unlock " + info.Name + " first";
             _statsName.text = info.Name;
+            RefreshStyle(info);
+            RefreshGaragePaints();
             _terrainLabel.text = info.Family == VehicleFamily.Boat ? "Waves" :
                 info.Family == VehicleFamily.Plane ? "Wind" : "Loose ground";
             int[] scores = BaseRatings(info);

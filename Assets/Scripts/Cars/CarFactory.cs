@@ -51,6 +51,7 @@ namespace CartoonRacer
                 ? machine.Value
                 : Machines.DefaultFor(vehicle, colorIndex);
 
+            if (isPlayer) color = Palette.BodyColor(Livery.Paint(drives, colorIndex));
             CarVisual visual;
             try
             {
@@ -77,6 +78,7 @@ namespace CartoonRacer
                 if (visual.Rider != null && visual.SteeringWheel != null && !visual.CraftedSteeringWheel)
                     visual.Rider.BindSteeringWheel(visual.SteeringWheel);
                 UpgradeParts.Apply(visual, engineUpgrade, tyresUpgrade, springsUpgrade, bodyUpgrade);
+                if (isPlayer) Livery.Fit(visual, drives);
                 if (LookSettings.Current == LookTier.Classic && vehicle != VehicleType.Plane)
                     visual.AttachLightBlobShadow(vehicle);
             }

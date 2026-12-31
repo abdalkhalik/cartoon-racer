@@ -2,6 +2,7 @@ Shader "CartoonRacer/Crafted"
 {
     Properties
     {
+        _Livery ("Livery", Float) = 0
         _PaintColor   ("Paint Color", Color) = (1, 1, 1, 1)
         _GlassTint    ("Glass Tint", Color) = (0.10, 0.16, 0.24, 0.52)
         _RimColor     ("Rim Color", Color) = (0.88, 0.94, 1.0, 1.0)
@@ -35,6 +36,7 @@ Shader "CartoonRacer/Crafted"
 
         CBUFFER_START(UnityPerMaterial)
             half4 _PaintColor;
+            half _Livery;
             half4 _GlassTint;
             half4 _RimColor;
             half  _RimStrength;
@@ -432,7 +434,17 @@ Shader "CartoonRacer/Crafted"
                 half glow       = saturate(input.extra.w);
                 half fogFactor  = input.normalOSFog.w;
 
-                half3 albedo = vertAlbedo * lerp(half3(1.0h, 1.0h, 1.0h), _PaintColor.rgb, paintMask);
+                half3 lacquer = _PaintColor.rgb;
+                if (_Livery > 0.5h && paintMask > 0.01h)
+                {
+                    float3 panel = input.positionOSSlice.xyz;
+                    float d = _Livery < 1.5h ? abs(abs(panel.x) - 0.18) - 0.083
+                        : abs(abs(panel.z - panel.y * 0.38) - 0.82) - 0.105;
+                    float aa = max(fwidth(d), 0.001);
+                    lacquer = lerp(lacquer, _Livery < 1.5h ? half3(1,0.96,0.86) : half3(0.014,0.021,0.038),
+                        1 - smoothstep(-aa, aa, d));
+                }
+                half3 albedo = vertAlbedo * lerp(half3(1.0h, 1.0h, 1.0h), lacquer, paintMask);
                 half3 normalWS = SafeNormalize(input.normalWS);
                 half3 viewDirWS = half3(GetWorldSpaceNormalizeViewDir(input.positionWS));
                 half ndotv = saturate(dot(normalWS, viewDirWS));
@@ -588,7 +600,7 @@ Shader "CartoonRacer/Crafted"
                     return half4(glassColor, glassAlpha);
                 #else
                     // Deepen toy paint into real enamel on painted vertices only (leaves white discs, cream & unpainted untouched).
-                    half3 realPaint = RealEnamelPaint(_PaintColor.rgb);
+                    half3 realPaint = RealEnamelPaint(lacquer);
                     albedo = vertAlbedo * lerp(half3(1.0h, 1.0h, 1.0h), realPaint, paintMask);
 
                     float2 photoUV = input.surfUV.xy;

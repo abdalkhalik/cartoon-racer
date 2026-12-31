@@ -423,6 +423,8 @@ namespace CartoonRacer
             _garageUpgradesRt.sizeDelta = new Vector2(upgW, 4f * cardH + 3f * cardGap);
             _statsPanel.anchoredPosition = _garageUpgradesRt.anchoredPosition;
             _statsPanel.sizeDelta = _garageUpgradesRt.sizeDelta;
+            _stylePanel.anchoredPosition = _statsPanel.anchoredPosition;
+            _stylePanel.sizeDelta = _statsPanel.sizeDelta;
             float textColW = Mathf.Max(184f, upgW - 18f - 156f);
             float pipGap = 8f;
             float pipW = Mathf.Clamp(Mathf.Floor((textColW - pipGap * 2f) / 3f), 44f, 56f);
@@ -572,6 +574,7 @@ namespace CartoonRacer
                 ClearGarageNote();
             }
 
+            if (!IsAutomatedRun()) Livery.Save(_garageMachine, 5, index);
             SavePaintIndex(index);
             UiKit.Pop(_garagePaintRts[index], 0.12f);
             RefreshGarageCoinsLeft();
@@ -712,7 +715,7 @@ namespace CartoonRacer
             for (int i = 0; i < Palette.CarBody.Length; i++)
             {
                 bool owned = Garage.Owns(i);
-                bool selected = i == _paintIndex;
+                bool selected = i == Livery.Paint(_garageMachine, _paintIndex);
                 Color bodyCol = Palette.BodyColor(i);
 
                 if (_garagePaintFills[i] != null) _garagePaintFills[i].color = bodyCol;

@@ -158,6 +158,7 @@ namespace CartoonRacer
         VehicleType _vehicle;
         int _paintIndex;
         MachineId _machine;
+        internal bool Refit;
         string _riderId;
         int _engine;
         int _tyres;
@@ -359,6 +360,7 @@ namespace CartoonRacer
         public void Show(Scene scene, VehicleType vehicle, MachineId machine, int paintIndex, string riderId,
                          int engine, int tyres, int springs, int body)
         {
+            paintIndex = Livery.Paint(machine, paintIndex);
             RealLook.BeginMenu();
 
             string normRider = RiderCatalog.NormalizeId(riderId);
@@ -373,7 +375,8 @@ namespace CartoonRacer
             bool tierChanged = !wasVisible || tier != _builtTier || realActive != _builtReal;
             bool sceneChanged = !wasVisible || scene != _scene || tierChanged;
             bool vehicleChanged = !wasVisible || vehicle != _vehicle || tierChanged;
-            bool machineNeedsRebuild = vehicleChanged || machine != _machine;
+            bool machineNeedsRebuild = Refit || vehicleChanged || machine != _machine;
+            Refit = false;
             bool paintChanged = !wasVisible || paintIndex != _paintIndex;
             bool upgradesChanged = !wasVisible || eng != _engine || tyr != _tyres || spr != _springs || bod != _body;
             bool riderChanged = !wasVisible || tierChanged || !string.Equals(normRider, _riderId, StringComparison.Ordinal);
@@ -1681,6 +1684,7 @@ namespace CartoonRacer
             for (int i = 0; i < strayRigs.Length; i++)
                 if (strayRigs[i] != null) DetachAndDestroy(strayRigs[i].gameObject);
 
+            Livery.Fit(_machineVisual, machine);
             // Strip colliders, audio and any stray FX renderers defensively.
             var cols = _machineHolder.GetComponentsInChildren<Collider>(true);
             for (int i = 0; i < cols.Length; i++) Build.SafeDestroy(cols[i]);
