@@ -41,7 +41,7 @@ namespace CartoonRacer
             PlayerPrefs.Save();
             return true;
         }
-        internal static string Collection()
+        internal static (int wins,int bosses,int cups) Counts()
         {
             int wins=0, bosses=0, cups=0;
             for (int i=0; i<Levels.All.Length; i++)
@@ -50,6 +50,12 @@ namespace CartoonRacer
                 if (BossBattles.Cleared(i)) bosses++;
             }
             for (int i=0; i<Cups.All.Length; i++) if (Cups.BestPlace(i)==1) cups++;
+            return (wins,bosses,cups);
+        }
+
+        internal static string Collection()
+        {
+            var (wins,bosses,cups)=Counts();
             string Count(int n,string singular,string plural) => n+" "+(n==1 ? singular : plural);
             return Count(wins,"win","wins")+"     /     "+Count(bosses,"boss","bosses")+"     /     "+
                    Count(cups,"cup","cups")+"     /     "+Count(Medals,"medal","medals");

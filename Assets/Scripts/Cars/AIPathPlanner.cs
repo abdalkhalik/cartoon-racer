@@ -1923,7 +1923,8 @@ namespace CartoonRacer
             {
                 var r = racers[i];
                 if (r == null || r.Car == null || r.Car == ownCar) continue;
-                if (r.Car.IsGhost) continue;
+                // Patrols still avoid each other but must be able to close on their target.
+                if (r.Car.IsGhost || (ownCar.Patrol!=null && r.IsPlayer)) continue;
 
                 Vector3 otherPos = r.transform.position;
                 if ((otherPos - ownPos).sqrMagnitude > maxCheckSq) continue;

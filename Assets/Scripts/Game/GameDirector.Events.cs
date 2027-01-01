@@ -15,7 +15,7 @@ namespace CartoonRacer
         internal string Title => Studio!=null ? "My track" : Kind==EventKind.Split ? "Split screen" : Kind==EventKind.Pass ? PassRoutes.Names[Route] : Kind==EventKind.Local ? "Wi-Fi duel" : Kind == EventKind.Pursuit ? "Night pursuit" : Kind == EventKind.Lava ?
             "Lava rush" : Kind == EventKind.Flood ? "High water" : Kind == EventKind.Drag ?
             "300 m sprint" : Reverse ? "Reverse race" : "Custom race";
-        internal string Hint => Kind==EventKind.Split ? "P1 arrows / P2 WASD. Touch either half to steer." : Kind==EventKind.Pass ? "Race to the last gate. No laps." : Kind==EventKind.Local ? "Fastest lap wins. Race the blue ghost." : Kind == EventKind.Pursuit ? "Beat both patrols to the line. Stay clear to lose heat." :
+        internal string Hint => Kind==EventKind.Split ? "P1 arrows / P2 WASD. Touch either half to steer." : Kind==EventKind.Pass ? "Race to the last gate. No laps." : Kind==EventKind.Local ? "Fastest lap wins. Race the blue ghost." : Kind == EventKind.Pursuit ? PursuitRun.Brief :
             Rising ? "Cross the finish before the course floods" : Kind == EventKind.Drag ?
             "Beat your rival to the striped gate" : "First across the line wins";
         internal bool Rising => Kind == EventKind.Flood || Kind == EventKind.Lava;
@@ -26,7 +26,7 @@ namespace CartoonRacer
         internal EventRules Rules { get; private set; }
         internal string EventClock { get; private set; }
         internal string EventVerdict { get; private set; }
-        float danger, deadline, lastClock, floor, ceiling;
+        float deadline, lastClock, floor, ceiling;
         Transform surge;
         readonly Renderer[] lamps = new Renderer[4];
         bool failed;
@@ -71,7 +71,6 @@ namespace CartoonRacer
         {
             failed=false;
             lastClock=-1;
-            danger=0;
             EventClock=Rules.Title;
             EventVerdict="";
             var road = Track.Waypoints;
@@ -150,13 +149,7 @@ namespace CartoonRacer
             if (refresh) lastClock=t;
             if (Rules.Kind == EventKind.Pursuit)
             {
-                bool close=false;
-                foreach (var r in _race.Racers)
-                    if (!r.IsPlayer && !r.Finished && (r.transform.position-PlayerCar.transform.position).sqrMagnitude<64) close=true;
                 for(int i=0;i<lamps.Length;i++) if(lamps[i]) lamps[i].enabled=((int)(t*5)+i)%2==0;
-                danger = Mathf.Clamp01(danger+Time.deltaTime*(close && t>4 ? .10f : -.07f));
-                if(refresh) EventClock="Patrol heat   "+Mathf.RoundToInt(danger*100)+"%";
-                failed = danger>=1;
             }
             else if (Rules.Rising)
             {
@@ -211,7 +204,7 @@ namespace CartoonRacer
                 return;
             }
             bool win = report.PlayerFinished && !failed && (Rules.Rising || report.PlayerPlace==1);
-            EventVerdict = Rules.Kind==EventKind.Pursuit ? win ? "Escaped!" : "Caught by patrol" :
+            EventVerdict = Rules.Kind==EventKind.Pursuit ? _race.Chase.Verdict :
                 Rules.Rising ? win ? "Made it to safety!" : "Time ran out" : win ? "Victory!" : "Try again";
             report.Points=default;
         }

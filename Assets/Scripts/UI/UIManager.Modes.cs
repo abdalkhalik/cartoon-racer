@@ -34,6 +34,7 @@ namespace CartoonRacer
             }
             _showingStandings = false;
             _clockKey = -1;
+            if (_chaseHud) _chaseHud.gameObject.SetActive(false);
             if (_modeChip != null) _modeChip.gameObject.SetActive(false);
             if (_spectating)
             {
@@ -190,6 +191,8 @@ namespace CartoonRacer
                 string result = ko ? r.Place==1 ? "Survivor" : $"Out at {Mathf.RoundToInt(r.Time)}s" : time;
                 if (GameDirector.Instance.SplitDuel && r.Place==2 && !bothDuelFinished) result="DNF";
                 if (boss && r.Place==2 && !report.BossRunnerUpFinished) result = "Behind at finish";
+                if (RaceManager.Instance?.Chase!=null)
+                    result=r.IsPlayer ? RaceManager.Instance.Chase.Health+" HP" : "Patrol";
                 ModeText(line,result,19,ink,0,218,182,TextAnchor.MiddleRight,true);
             }
             if (boss) BossPrizePanel(panel, report);
@@ -197,6 +200,43 @@ namespace CartoonRacer
             UiKit.PlateButton(ModeBox(panel,"Menu",-168,249,310,62),"Main menu",23,ModeSlate,Color.white,()=>OnBackToMenu?.Invoke());
             if (GameDirector.Instance.LocalDuel) return;
             UiKit.PlateButton(ModeBox(panel,"Retry",168,249,310,62),"Race again",23,UiKit.Yellow,UiKit.Ink,()=>OnRestart?.Invoke());
+        }
+
+        RectTransform _chaseHud;
+        Image _healthFill;
+        Text _chaseStatus;
+        int _chaseHp=-1, _chaseLead=-1;
+        bool _chaseFlash;
+
+        void ShowChase(RaceManager manager)
+        {
+            var run=manager.Chase;
+            if(!_chaseHud)
+            {
+                _chaseHud=UiKit.Box("Escape",_hudPanel,new Vector2(.5f,1),0,20,346,61);
+                UiKit.SolidRect(_chaseHud,new Color(.035f,.06f,.11f,.91f),18);
+                var corner=new Vector2(0,1);
+                var heart=UiKit.Box("Health",_chaseHud,corner,13,11,38,38).gameObject.AddComponent<Image>();
+                heart.sprite=ControlArt.Get("i_heart");
+                heart.color=ControlArt.Red;
+                heart.raycastTarget=false;
+                _chaseStatus=UiKit.Label("Pursuit",UiKit.Box("Status",_chaseHud,corner,57,1,273,31),"",20,UiKit.White,TextAnchor.MiddleCenter);
+                var bar=UiKit.Box("Rail",_chaseHud,corner,57,37,270,12);
+                UiKit.SolidRect(bar,new Color(.24f,.28f,.35f),6);
+                _healthFill=UiKit.SolidRect(UiKit.Box("Remaining",bar,corner,0,0,270,12),ControlArt.Green,6);
+                _chaseHp=_chaseLead=-1;
+            }
+            if(!_chaseHud.gameObject.activeSelf) _chaseHud.gameObject.SetActive(true);
+            int lead=Mathf.CeilToInt(Mathf.Max(0,PursuitRun.Lead-manager.RaceTime));
+            bool flash=manager.RaceTime-run.HitAt<.65f;
+            if(_chaseHp==run.Health && lead==_chaseLead && flash==_chaseFlash) return;
+            _chaseHp=run.Health;
+            _chaseLead=lead;
+            _chaseFlash=flash;
+            _chaseStatus.text=lead>0?"Head start   "+lead+"s":flash?"Ram hit!":"Reach the finish";
+            _chaseStatus.color=flash?ControlArt.Red:lead>0?UiKit.Yellow:Color.white;
+            _healthFill.rectTransform.sizeDelta=new Vector2(run.Health*2.7f,12);
+            _healthFill.color=flash || run.Health<=25?ControlArt.Red:run.Health<=50?UiKit.Yellow:ControlArt.Green;
         }
 
         bool UpdateModeDisplay(RaceManager manager)
@@ -216,6 +256,13 @@ namespace CartoonRacer
             var duel = manager.Duel;
             bool notice = world != null && manager.RaceTime < world.NoticeUntil &&
                 manager.State == RaceState.Racing && (!ko || manager.UntilCut > 5f);
+            if(manager.Chase!=null)
+            {
+                if (_modeChip && _modeChip.gameObject.activeSelf) _modeChip.gameObject.SetActive(false);
+                ShowChase(manager);
+                return false;
+            }
+            if (_chaseHud && _chaseHud.gameObject.activeSelf) _chaseHud.gameObject.SetActive(false);
             if (manager.Mode == RaceMode.Event)
             {
                 var director = GameDirector.Instance;

@@ -151,6 +151,10 @@ namespace CartoonRacer
 
         void OnDestroy()
         {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (_alternateFrames && UnityEngine.Rendering.OnDemandRendering.renderFrameInterval == 2)
+                UnityEngine.Rendering.OnDemandRendering.renderFrameInterval = 1;
+#endif
             StopSplit();
             Rules?.Link?.Dispose();
             UnhookPlayerTrackers();
@@ -567,8 +571,9 @@ namespace CartoonRacer
 
             for (int slot = 0; slot <= playerSlot; slot++)
             {
-                Pose pose = Track.StartGrid[slot];
                 bool isPlayer = slot == playerSlot;
+                bool chase = Mode==RaceMode.Cup || Mode==RaceMode.Event && Rules.Kind==EventKind.Pursuit;
+                Pose pose = Track.StartGrid[chase ? (isPlayer ? 0 : slot+1) : slot];
                 if ((boss || SplitDuel || (Mode == RaceMode.Event && Rules.Kind == EventKind.Drag)) && isPlayer)
                 {
                     // Mirror pole across the centre line for an even start.
@@ -690,8 +695,10 @@ namespace CartoonRacer
             _ui.SetTrack(Track);
             _ui.ShowHud();
             _ui.SetVehicle(pilotType);
+            if (Mode==RaceMode.Cup || Mode==RaceMode.Event && Rules.Kind==EventKind.Pursuit)
+                _race.BeginChase(CurrentLevel);
             if (Mode == RaceMode.Event) BeginEvent();
-            _ui.SetHint(Mode == RaceMode.Event ? Rules.Hint : boss ? "Hit " + _race.Duel.Champion.Name + " during the charge to stop the boost" :
+            _ui.SetHint(_race.Chase!=null ? PursuitRun.Brief : Mode == RaceMode.Event ? Rules.Hint : boss ? "Hit " + _race.Duel.Champion.Name + " during the charge to stop the boost" :
                 IsSpecialRace ? Mode == RaceMode.Relay ? "Drive through the blue gate to switch to a boat" :
                 "Every 30 seconds the last racer drops out" : HintFor(pilotType));
             _ui.SetLiveLevelGoals(IsSpecialRace ? -1 : CurrentLevel, false);
@@ -1487,8 +1494,36 @@ namespace CartoonRacer
         // ==============================================================================
         float _fullscreenTimer;
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+        // On phones, leave the GPU idle between frames at the starting grid and
+        // behind idle menus. Keep the simulation and touch sampling at full rate.
+        bool _alternateFrames;
+        float _activeMenuUntil;
+        void UpdateMenuRendering()
+        {
+            bool waiting = Screen == GameScreen.MainMenu || Screen == GameScreen.Results ||
+                (Screen == GameScreen.Racing && Arena == null && _race != null && _race.State == RaceState.Countdown);
+#if ENABLE_INPUT_SYSTEM
+            if (waiting && Touchscreen.current != null && Touchscreen.current.primaryTouch.press.isPressed)
+                _activeMenuUntil = Time.unscaledTime + .7f;
+#endif
+            bool idle = waiting && Time.unscaledTime >= _activeMenuUntil && Application.targetFrameRate == 60;
+            if (_alternateFrames == idle) return;
+            // Respect a renderer owned by a capture or test session.
+            if (UnityEngine.Rendering.OnDemandRendering.renderFrameInterval == (_alternateFrames ? 2 : 1))
+            {
+                UnityEngine.Rendering.OnDemandRendering.renderFrameInterval = idle ? 2 : 1;
+                _alternateFrames = idle;
+            }
+            else _alternateFrames = false;
+        }
+#endif
+
         void Update()
         {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            UpdateMenuRendering();
+#endif
             HandleHotkeys();
             if (LocalDuel && Screen == GameScreen.Racing) LinkTick();
 

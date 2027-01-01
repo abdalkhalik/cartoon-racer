@@ -259,6 +259,8 @@ namespace CartoonRacer
             _wallRevCooldown = 0f;
             _wallDriveOffTimer = 0f;
             _postKnockTimer = 0f;
+            _stuckTimer = _reverseTimer = 0f;
+            _stuckAttempts = 0;
             if (track != null)
             {
                 EnsureTrackCache();
@@ -270,6 +272,7 @@ namespace CartoonRacer
         public void NotifyHazardKnock()
         {
             _postKnockTimer = 0.85f;
+            _stuckAttempts=0;
             _stuckTimer = 0f;
             _reverseTimer = 0f;
             _wallNoseTimer = 0f;
@@ -443,6 +446,21 @@ namespace CartoonRacer
             if (_wallDriveOffTimer > 0f) _wallDriveOffTimer = Mathf.Max(0f, _wallDriveOffTimer - dt);
             if (_postKnockTimer > 0f) _postKnockTimer = Mathf.Max(0f, _postKnockTimer - dt);
 
+            if (_progress != null && _progress.StalledTime >= 4.5f && _car.Vehicle == VehicleType.Car &&
+                _car.IsGrounded && !_car.Body.isKinematic && !_car.Frozen && _postKnockTimer <= 0f &&
+                _car.SpinTimer <= 0f && _car.SlipperyTimer <= 0f && _car.SpeedKmh < 15f &&
+                !_wallRevActive && _reverseTimer <= 0f && Mathf.Abs(lateralPos) > Track.Width * .35f &&
+                Vector3.Dot(transform.forward, wpRight) * Mathf.Sign(lateralPos) >= -.15f)
+            {
+                // A car can keep rolling along the rail just fast enough to miss the
+                // low-speed detector. Unload the side facing the rail while it turns.
+                // The normal watchdog still requires actual progress down the course.
+                Vector3 inward = Vector3.ProjectOnPlane(-Mathf.Sign(lateralPos) * wpRight, Vector3.up).normalized;
+                float away = Vector3.Dot(_car.Body.linearVelocity, inward);
+                float acceleration = Mathf.Clamp((3f - away) * 3f, 0f, 9f);
+                _car.Body.AddForce(inward * acceleration, ForceMode.Acceleration);
+            }
+
             if (usesSurface && _car.Vehicle != VehicleType.Tank && _car.IsGrounded)
             {
                 float revThrottle;
@@ -478,6 +496,10 @@ namespace CartoonRacer
                 float pivotSteer;
                 if (StepTankWallPivot(dt, lateralPos, safeHalf, out pivotThrottle, out pivotSteer))
                 {
+                    // Pivoting deliberately stops forward motion. Never resume a stale
+                    // backup manoeuvre after the tracks have finished turning.
+                    _reverseTimer=_stuckTimer=0;
+                    _stuckAttempts=0;
                     TargetSpeed = 0f;
                     _car.Input = new CarInput
                     {
@@ -653,6 +675,11 @@ namespace CartoonRacer
             var world = RaceManager.Instance?.Track?.World;
             if (world != null && !plan.UrgentDodge)
                 targetLateral = world.Guide(_waypoint,targetLateral,safeHalf,_car);
+            if (_car.Patrol!=null && !plan.UrgentDodge && _postKnockTimer<=0)
+            {
+                _car.Patrol.Intercept(_car,Track,_waypoint,safeHalf,ref desired,ref targetLateral);
+                TargetSpeed=desired;
+            }
             Vector3 target = SampleTrackOffset(lookDist, targetLateral);
 
             // 6. Model-based steering for ALL vehicles:
@@ -1679,6 +1706,7 @@ namespace CartoonRacer
                         _wallRevWallSide = wallSide;
                         _wallRevTimer = 0f;
                         _wallRevStartPos = transform.position;
+                        _stuckAttempts = 0;
                         _wallNoseTimer = 0f;
                         _stuckTimer = 0f;
                         _reverseTimer = 0f;
@@ -1720,6 +1748,8 @@ namespace CartoonRacer
             // front tyres sliding sideways against the rail on loose ground.
             steer = _car.Vehicle == VehicleType.Car && revDist < 0.85f
                 ? 0f : (headingErrDeg >= 0f ? 1f : -1f);
+            if (_wallRevTimer > .55f && revDist < 1f)
+                HelpBackOut(lateralPos, wpRight);
             return true;
         }
 
@@ -1925,13 +1955,52 @@ namespace CartoonRacer
             return 1f - Mathf.Clamp01(hit.distance / distance);
         }
 
+        // A stationary tyre turned across the road can stay loaded against a rail.
+        // Use the existing drive-off assist in reverse, only while pinned. Never
+        // move the transform or move a vehicle that is still affected by a power.
+        void HelpBackOut(float lateralPos, Vector3 right)
+        {
+            if (_car.Vehicle != VehicleType.Car || !_car.IsGrounded || _car.Frozen ||
+                _car.Body.isKinematic || _car.SpinTimer > 0f || _postKnockTimer > 0f ||
+                _car.SlipperyTimer > 0f || _car.SpeedKmh > 10f) return;
+
+            Vector3 back = -FlatForward();
+            float side = Mathf.Sign(lateralPos);
+            if (Mathf.Abs(lateralPos) > Track.Width * .35f)
+            {
+                Vector3 inward = -side * right;
+                back = (back + inward * (.8f + Mathf.Max(0f, -Vector3.Dot(back, inward)))).normalized;
+            }
+            float away = Vector3.Dot(_car.Body.linearVelocity, back);
+            float pull = Mathf.Clamp((3.5f - away) * 2f, 0f, 7f);
+            _car.Body.AddForce(back * pull, ForceMode.Acceleration);
+        }
+
         void HandleStuck(float dt, float lateralPos, float lowGripT, ref float throttle, ref float steer)
         {
+            // Ignore temporary loss of control. Restart detection at the current
+            // position after a spin or power hit instead of counting it as a jam.
+            if (_car.Frozen || _car.Body.isKinematic || _car.SpinTimer>0 || _postKnockTimer>0)
+            {
+                _stuckTimer=_reverseTimer=0;
+                _stuckAttempts=0;
+                return;
+            }
+            if (_stuckAttempts>0 && (transform.position-_escapeAnchor).sqrMagnitude>36f)
+                _stuckAttempts=0;
+
             if (_reverseTimer > 0f)
             {
                 _reverseTimer -= dt;
                 throttle = -Mathf.Lerp(1f, 0.55f, lowGripT);
                 steer = _escapeSteer;
+                if (_car.Vehicle == VehicleType.Car)
+                {
+                    float travel = (transform.position - _reverseStart).sqrMagnitude;
+                    if (travel < .64f) steer = 0f;
+                    if (travel < 1f && _stuckAttempts >= 2 && Track != null)
+                        HelpBackOut(lateralPos, Track.Right(_waypoint));
+                }
                 if (_reverseTimer <= 0f)
                 {
                     _plannedLateral = 0f;
@@ -1940,7 +2009,6 @@ namespace CartoonRacer
                 return;
             }
 
-            if (_car.Frozen || _car.Body.isKinematic) { _stuckTimer = 0; return; }
             if (_car.SpeedKmh < 6f)
             {
                 _stuckTimer += dt;
@@ -1954,6 +2022,7 @@ namespace CartoonRacer
             if (_stuckTimer > 0.90f)
             {
                 _stuckTimer = 0f;
+                if (_stuckAttempts==0) _escapeAnchor=transform.position;
                 _stuckAttempts++;
 
                 // Back up and swing the nose back toward the open road centreline.
@@ -1964,21 +2033,30 @@ namespace CartoonRacer
                 else
                     _escapeSteer = lateralPos >= 0f ? 1f : -1f;
 
+                _reverseStart = transform.position;
                 _reverseTimer = 0.85f;
                 _plannedLateral = 0f;
                 _planner.SnapLateral(0f);
 
-                // Two failed attempts in a row means something is really wedged: pop back
-                // to the last checkpoint rather than sit there for the rest of the race.
-                if (_stuckAttempts >= 2)
+                // Try the other lock on the second attempt. Only two *completed*
+                // reverses followed by another stop in the same spot count as stuck.
+                if (_stuckAttempts==1) _firstLock=_escapeSteer;
+                else if (_stuckAttempts==2)
+                {
+                    _escapeSteer=-_firstLock;
+                    _reverseTimer=1.05f;
+                }
+                else
                 {
                     _stuckAttempts = 0;
                     _reverseTimer = 0f;
-                    _car.RespawnAtLastSafePoint();
+                    _car.Rescue("jammed");
                 }
             }
         }
 
+        Vector3 _escapeAnchor, _reverseStart;
+        float _firstLock;
         int _stuckAttempts;
         float _escapeSteer = 1f;
 
@@ -2042,7 +2120,7 @@ namespace CartoonRacer
                     return;
             }
 
-            if (_power.ShouldAIUseNow(this)) _power.TryUse();
+            if (_car.Patrol==null && _power.ShouldAIUseNow(this)) _power.TryUse();
         }
 
         public Transform PlayerTransform { get { return _playerTransform; } }

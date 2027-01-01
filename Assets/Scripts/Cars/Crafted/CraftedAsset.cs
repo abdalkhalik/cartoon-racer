@@ -622,6 +622,9 @@ namespace CartoonRacer
                 mesh.SetTriangles(glassTris, 1, false);
 
             mesh.RecalculateBounds();
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (!hasGlass) OptimizeOpaqueIndices(mesh);
+#endif
             mesh.UploadMeshData(true);
 
             _combinedCache[cacheKey] = mesh;
@@ -675,6 +678,9 @@ namespace CartoonRacer
             mesh.subMeshCount = 1;
             mesh.SetTriangles(section.Indices, 0, false);
             mesh.RecalculateBounds();
+#if UNITY_ANDROID && !UNITY_EDITOR
+            OptimizeOpaqueIndices(mesh);
+#endif
             mesh.UploadMeshData(true);
 
             _staticOpaqueGlassCache[section] = mesh;
@@ -699,6 +705,16 @@ namespace CartoonRacer
                 dstExtras[dstOffset + i] = new Vector4(0.28f, 0f, Mathf.Max(0.75f, e.z), e.w);
             }
         }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+        // Once per cached mesh. Keep every vertex and skin weight in place, but let
+        // adjacent opaque triangles reuse recently transformed vertices. Transparent
+        // sections must retain their original draw order.
+        static void OptimizeOpaqueIndices(Mesh mesh)
+        {
+            if (mesh.vertexCount >= 512) mesh.OptimizeIndexBuffers();
+        }
+#endif
 
         /// <summary>Builds and caches a single-submesh static (unskinned) Mesh for the named section.</summary>
         public Mesh BuildStatic(string sectionName)
@@ -745,6 +761,9 @@ namespace CartoonRacer
             mesh.subMeshCount = 1;
             mesh.SetTriangles(section.Indices, 0, false);
             mesh.RecalculateBounds();
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (!section.Glass) OptimizeOpaqueIndices(mesh);
+#endif
             mesh.UploadMeshData(true);
 
             _staticCache[section] = mesh;

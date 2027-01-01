@@ -65,14 +65,13 @@ namespace CartoonRacer
         Color32[] _colors;
         byte[] _baseAlpha;
         int[] _triangles;
-        // One degenerate triangle stands in for an empty mark buffer: a zero-length dynamic
-        // index buffer makes D3D12 crash while the player shuts down after a level change.
-        static readonly int[] EmptyTriangles = new int[3];
+        TrailBuffer _buffer;
+
 
         int _head;
         int _count;
         bool _dirty;
-        bool _trianglesDirty;
+        int _pending;
         object _lastTrackRef;
 
         public static int Generation { get { return _generation; } }
@@ -203,12 +202,7 @@ namespace CartoonRacer
 
             _mesh = new Mesh { name = "CR_SkidMarks_Mesh" };
             _mesh.MarkDynamic();
-            _mesh.SetVertices(_vertices);
-            _mesh.SetNormals(_normals);
-            _mesh.SetUVs(0, _uvs);
-            _mesh.SetColors(_colors);
-            _mesh.SetTriangles(EmptyTriangles, 0, false);
-            _mesh.bounds = new Bounds(Vector3.zero, new Vector3(12000f, 4000f, 12000f));
+            _buffer = new TrailBuffer(_mesh,MaxSegments,_triangles);
 
             var mf = gameObject.AddComponent<MeshFilter>();
             mf.sharedMesh = _mesh;
@@ -228,9 +222,7 @@ namespace CartoonRacer
             _head = 0;
             _count = 0;
             _dirty = false;
-            _trianglesDirty = false;
-            if (_mesh != null)
-                _mesh.SetTriangles(EmptyTriangles, 0, false);
+            _pending = 0;
             if (_renderer != null)
                 _renderer.enabled = false;
         }
@@ -498,11 +490,11 @@ namespace CartoonRacer
             _baseAlpha[v + 2] = cColor.a;
             _baseAlpha[v + 3] = cColor.a;
 
+            _pending = Mathf.Min(MaxSegments,_pending+1);
             _head = (_head + 1) % MaxSegments;
             if (_count < MaxSegments)
             {
                 _count++;
-                _trianglesDirty = true;
             }
             else
             {
@@ -544,16 +536,19 @@ namespace CartoonRacer
 
             if (!_dirty || _mesh == null) return;
 
-            _mesh.SetVertices(_vertices);
-            _mesh.SetNormals(_normals);
-            _mesh.SetUVs(0, _uvs);
-            _mesh.SetColors(_colors);
-            if (_trianglesDirty)
+            // New samples and the dissolving tail form one circular range.
+            int start = (_head - _pending + MaxSegments) % MaxSegments;
+            int changed = Mathf.Min(MaxSegments,_pending + (_count == MaxSegments ? TailFadeSegments : 0));
+            for (int i=0;i<changed;i++)
             {
-                if (_count > 0) _mesh.SetTriangles(_triangles, 0, _count * 6, 0, false);
-                else _mesh.SetTriangles(EmptyTriangles, 0, false);
-                _trianglesDirty = false;
+                int at=((start+i)%MaxSegments)*4;
+                _buffer.Write(at,at,_vertices,_normals,_colors,_uvs);
             }
+            int first=Mathf.Min(changed,MaxSegments-start);
+            _buffer.Send(start,first);
+            _buffer.Send(0,changed-first);
+            _buffer.Draw(_count);
+            _pending=0;
 
             if (_renderer != null && !_renderer.enabled && _count > 0)
                 _renderer.enabled = true;

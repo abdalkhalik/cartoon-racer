@@ -7,22 +7,37 @@ namespace CartoonRacer
         readonly EventRules custom = new EventRules { Kind = EventKind.Custom };
         void OpenEvents()
         {
-            OpenPage("Events");
-            ActionButton("Night pursuit",-207,112,380,()=>PlayEvent(new EventRules {
-                Kind=EventKind.Pursuit,Level=23,Opponents=2,Hazards=false}),UiKit.Sky);
-            ActionButton("300 m sprint",207,112,380,()=>PlayEvent(new EventRules {
-                Kind=EventKind.Drag,Level=0,Opponents=1,Boxes=false,Hazards=false}),UiKit.Yellow);
-            ActionButton("High water",-207,202,380,()=>PlayEvent(new EventRules {
-                Kind=EventKind.Flood,Level=18,Opponents=0}),ControlArt.Blue);
-            ActionButton("Lava rush",207,202,380,()=>PlayEvent(new EventRules {
-                Kind=EventKind.Lava,Level=14,Opponents=0}),ControlArt.Amber);
-            ActionButton("Custom & reverse",-207,292,380,CustomEvent,UiKit.White);
-            ActionButton("World tour",207,292,380,WorldTour,UiKit.Green);
-            ActionButton("Point to point",-207,382,380,PassMenu,UiKit.Sky);
-            ActionButton("Local Wi-Fi",207,382,380,LocalRace,UiKit.Yellow);
-            ActionButton("Split screen",-207,470,380,()=>DuelPicker(),UiKit.Green);
-            ActionButton("Track builder",207,470,380,()=>OpenStudio(),UiKit.Sky);
-            Heading("Pause during a race to open Photo mode.",0,531,820,21,UiKit.Yellow);
+            OpenBoard("Events","Choose a race or play together");
+            Caption(page,"Challenges",27,81,535,39,24,UiKit.Yellow);
+            Caption(page,"Create & play",599,81,536,39,24,ControlArt.Blue);
+            void Card(int column,int row,int level,string title,string hint,System.Action start,string icon)
+            {
+                var rect=UiKit.Box(title,page,Corner,24+column*571,130+row*106,557,96);
+                var accent=column==0?UiKit.Yellow:ControlArt.Blue;
+                UiKit.PlateButtonWithRadius(rect,"",24,HubCard,UiKit.White,start,17,false);
+                var art=UiKit.Box("Scene",rect,Corner,6,6,142,84);
+                UiKit.Picture(art,UiKit.LevelPicture(level),12);
+                Tile(rect,"Disc",13,47,36,36,new Color32(11,20,39,239),18);
+                Mark(rect,icon,19,53,24,accent);
+                Caption(rect,title,164,7,334,39,27,UiKit.White);
+                Caption(rect,hint,164,49,334,34,19,HubPale,true);
+                Mark(rect,"i_right",514,34,26,accent);
+            }
+
+            Card(0,0,23,"Night pursuit","Escape two patrols before time runs out",
+                ()=>PlayEvent(new EventRules {Kind=EventKind.Pursuit,Level=23,Opponents=2,Hazards=false}),"i_heart");
+            Card(0,1,0,"300 m sprint","Beat one rival in a straight dash",
+                ()=>PlayEvent(new EventRules {Kind=EventKind.Drag,Level=0,Opponents=1,Boxes=false,Hazards=false}),"i_gas");
+            Card(0,2,18,"High water","Reach the line before the flood",
+                ()=>PlayEvent(new EventRules {Kind=EventKind.Flood,Level=18,Opponents=0}),"i_hull");
+            Card(0,3,14,"Lava rush","Outrun the rising lava",
+                ()=>PlayEvent(new EventRules {Kind=EventKind.Lava,Level=14,Opponents=0}),"i_flame");
+            Card(0,4,16,"Point to point","Follow the gates in a one-way race",PassMenu,"i_flag");
+            Card(1,0,1,"World tour","Find shortcuts on eight routes",WorldTour,"i_move");
+            Card(1,1,13,"Custom & reverse","Pick a track, laps and rivals",CustomEvent,"i_again");
+            Card(1,2,19,"Track builder","Build, race and share a track",()=>OpenStudio(),"i_gear");
+            Card(1,3,9,"Split screen","Two drivers on one screen",()=>DuelPicker(),"i_pad");
+            Card(1,4,8,"Local Wi-Fi","Two devices on the same network",LocalRace,"i_loop");
         }
 
         int splitCourse;

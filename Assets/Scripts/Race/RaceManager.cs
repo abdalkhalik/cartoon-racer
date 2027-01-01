@@ -32,6 +32,7 @@ namespace CartoonRacer
         public event Action<RacerProgress> OnRacerFinished;
         public event Action OnRaceEnded;
 
+        readonly List<RacerProgress> _rankBuffer = new List<RacerProgress>(5);
         int _checkpointCount = 1;
         float _positionTimer;
         float _stallTimer;
@@ -48,10 +49,14 @@ namespace CartoonRacer
             if (Instance == this) Instance = null;
         }
 
+        internal PursuitRun Chase { get; private set; }
+        internal void BeginChase(int level) => Chase=new PursuitRun(this,level);
+
         internal BossDuel Duel { get; private set; }
 
         public void Setup(BuiltTrack track, int laps, RaceMode mode = RaceMode.Single)
         {
+            Chase=null;
             Track = track;
             Mode = mode;
             PlayerProgress = null;
@@ -127,6 +132,8 @@ namespace CartoonRacer
             if (OnCountdownTick != null) OnCountdownTick(0);   // GO!
             State = RaceState.Racing;
             SetControlsEnabled(true);
+            if (Chase!=null)
+                foreach (var r in Racers) if(!r.IsPlayer) r.Car.ControlsEnabled=false;
 
             for (int i = 0; i < Racers.Count; i++)
                 Racers[i].CurrentLapStartTime = 0f;
@@ -147,7 +154,13 @@ namespace CartoonRacer
         {
             if (State == RaceState.Racing)
             {
+                if(Chase!=null && PlayerProgress.Finished) return;
                 RaceTime += Time.deltaTime;
+                if(Chase!=null)
+                {
+                    Chase.Step();
+                    if(Chase.Failed) { FinalizeRace(); return; }
+                }
                 Duel?.Step(RaceTime);
                 if (Mode == RaceMode.Knockout && RaceTime >= _nextCut)
                 {
@@ -226,6 +239,7 @@ namespace CartoonRacer
             {
                 var r = Racers[i];
                 if (r == null || r.Finished || r.Car == null) continue;
+                if (Chase!=null && !r.IsPlayer && !Chase.Released) continue;
                 WatchRacer(r, Track.Waypoints, step, OnOutOfBounds);
             }
         }
@@ -264,7 +278,8 @@ namespace CartoonRacer
                 // real forward travel AND a moving, aligned car before re-arming.
                 int i = r.PlaceOn(wp);
                 var ahead = wp.Forward(i);
-                bool recovering = r.Car.Vehicle == VehicleType.Car && r.Car.IsGrounded &&
+                bool roadVehicle = r.Car.Vehicle==VehicleType.Car || r.Car.Vehicle==VehicleType.Tank;
+                bool recovering = roadVehicle && r.Car.IsGrounded &&
                     Mathf.Abs(Vector3.Dot(position - wp.Point(i), wp.Right(i))) < wp.Width * .5f &&
                     Vector3.Dot(position - r.StallAnchor, ahead) > 8f &&
                     Vector3.Dot(r.Car.Body.linearVelocity, ahead) > 5f &&
@@ -280,11 +295,11 @@ namespace CartoonRacer
                     // Allow at most three more half-second samples while closing the gap.
                     // Keep the original anchor and deadline for cars that stop or turn back.
                     bool turningOut = r.StalledTime < stallLimit + 1.5f &&
-                        r.Car.Vehicle == VehicleType.Car && r.Car.IsGrounded &&
+                        roadVehicle && r.Car.IsGrounded &&
                         Mathf.Abs(Vector3.Dot(position - wp.Point(i), wp.Right(i))) < wp.Width * .5f &&
                         Vector3.Dot(r.Car.Body.linearVelocity, ahead) > 3f &&
                         Vector3.Dot(r.Car.transform.forward, ahead) > .4f;
-                    if (!turningOut) PutBack(r);
+                    if (!turningOut) PutBack(r,"stalled");
                 }
             }
 
@@ -292,9 +307,9 @@ namespace CartoonRacer
         }
 
         /// <summary>Back on the road, and all clocks start anew: nobody is put back twice in a row.</summary>
-        static void PutBack(RacerProgress r)
+        static void PutBack(RacerProgress r,string reason)
         {
-            r.Car.RespawnAtLastSafePoint();
+            r.Car.Rescue(reason);
             r.StalledTime = 0f;
             r.StallAnchor = r.Car.transform.position;
             r.OutOfBoundsTime = 0f;
@@ -339,13 +354,14 @@ namespace CartoonRacer
             }
 
             float limit = underground ? 1.5f : (plane ? 3.5f : 2.5f);
-            if (r.OutOfBoundsTime >= limit) PutBack(r);
+            if (r.OutOfBoundsTime >= limit) PutBack(r,underground?"under-road":"outside");
         }
 
         // -------------------------------------------------------------------------------
         public void OnCheckpointPassed(RacerProgress racer, Checkpoint checkpoint)
         {
             if (State != RaceState.Racing || racer.Finished) return;
+            if (Chase!=null && (Chase.Failed || PlayerProgress.Finished)) return;
             if (checkpoint.Index != racer.NextCheckpointIndex) return;   // ignore out-of-order gates
 
             racer.CheckpointsPassed++;
@@ -363,7 +379,7 @@ namespace CartoonRacer
             racer.LastLapTime = lapTime;
             if (lapTime > 1f && lapTime < racer.BestLapTime) racer.BestLapTime = lapTime;
 
-            if (Mode == RaceMode.Knockout)
+            if (Mode == RaceMode.Knockout || Chase!=null && !racer.IsPlayer)
             {
                 // The line still counts distance, but survival decides the winner.
                 racer.Lap++;
@@ -522,7 +538,11 @@ namespace CartoonRacer
                 r.SortKey = r.CheckpointsPassed * 1000f - dist;
             }
 
-            var ordered = new List<RacerProgress>(Racers);
+            if (Chase!=null)
+                foreach (var racer in Racers) racer.SortKey=Chase.Score(racer);
+            var ordered = _rankBuffer;
+            ordered.Clear();
+            ordered.AddRange(Racers);
             ordered.Sort((a, b) => a.SortKey == b.SortKey
                 ? a.GridSlot.CompareTo(b.GridSlot) : b.SortKey.CompareTo(a.SortKey));
             for (int i = 0; i < ordered.Count; i++)

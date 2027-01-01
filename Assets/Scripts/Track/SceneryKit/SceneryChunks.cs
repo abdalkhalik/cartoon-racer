@@ -31,7 +31,15 @@ namespace CartoonRacer
         // Large terrain and dense decoration batches can straddle both sides of the
         // camera. Cull smaller cells on phones while retaining the original triangles.
         static bool TightCells => _light && Application.isMobilePlatform;
+#if UNITY_ANDROID && !UNITY_EDITOR
+        // Denser cells are expensive on a tile GPU when only a thin strip is visible.
+        // Bound their footprint without changing a mesh, shadow flag or draw distance.
+        const float DenseOuterCell = 56f;
+        static float HorizonCell => TightCells ? 112f : FarSquare;
+#else
+        const float DenseOuterCell = 72f;
         static float HorizonCell => TightCells ? 160f : FarSquare;
+#endif
         const float SmallDetail = 1.7f;  // metres from the middle; tufts, flowers and pebbles that weak phones drop far away
         const float FarSquare = 260f;    // the mountain ring and other things as wide as the world
         const float NearRoad = 80f;      // the shadows end 70 m from the camera at most
@@ -265,8 +273,16 @@ namespace CartoonRacer
             else if (cast != ShadowCastingMode.ShadowsOnly && !IsNearRoad(c, size))
             {
                 cast = ShadowCastingMode.Off;
-                square = TightCells && (mesh.vertexCount >= 300 || small) ? 72f : _light ? OuterSquareLight : OuterSquare;
+                square = TightCells && (mesh.vertexCount >= 300 || small) ? DenseOuterCell : _light ? OuterSquareLight : OuterSquare;
             }
+#if UNITY_ANDROID && !UNITY_EDITOR
+            else if (TightCells && mesh.vertexCount >= 300)
+            {
+                // Keep cheap posts batched. Split heavy trees and buildings so that
+                // objects outside the camera or shadow frustum can be skipped.
+                square = cast == ShadowCastingMode.Off ? 32f : 20f;
+            }
+#endif
             int layer = small ? GraphicsQuality.SmallScenery : mr.gameObject.layer;
             var key = new Key
             {

@@ -22,6 +22,12 @@ Open the repository root with the Unity version in [ProjectVersion.txt](ProjectS
 
 Game code is in `Assets/Scripts`, build entry points are in `Assets/Editor` and local builds go in `Builds`. Keep signing credentials and personal data outside source control.
 
+## Pursuit update
+
+Open **Events → Night pursuit** for a one-lap escape, or enter **Cups** for four timed chases. Start four seconds ahead and cross the line with health and time left. The [pursuit guide and test results](docs/PURSUIT.md) cover the controls, rules, course times and device checks.
+
+**Career** now shows the weekly course, driver portraits and progress toward gold stripes. **Events** groups the ten modes by activity and explains each goal next to a course picture.
+
 ## Phase 10
 
 The [local 1.6 (8) release report](docs/PHASE10.md) covers download sizes, signature checks and the Windows and Redmi results. Phase 9 was skipped. The track builder and course codes work offline.

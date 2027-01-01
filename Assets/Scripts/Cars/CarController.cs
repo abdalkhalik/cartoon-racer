@@ -132,6 +132,9 @@ namespace CartoonRacer
 
         // ---- runtime state -------------------------------------------------------------
         public CarInput Input;
+        internal PursuitRun Patrol;
+        internal int PatrolSlot;
+        internal float PatrolPace=1;
         public bool ControlsEnabled = true;
         public CarVisual Visual;
         public Rigidbody Body { get; private set; }
@@ -2034,14 +2037,14 @@ namespace CartoonRacer
             else if (Vector3.Dot(transform.up, Vector3.up) < 0.15f && Body.linearVelocity.magnitude < 4f)
             {
                 _flipTimer += dt;
-                if (_flipTimer > 2.2f) RespawnAtLastSafePoint();
+                if (_flipTimer > 2.2f) Rescue("inverted");
             }
             else
             {
                 _flipTimer = 0f;
             }
 
-            if (transform.position.y < -25f) RespawnAtLastSafePoint();
+            if (transform.position.y < -25f) Rescue("fall");
         }
 
         // -------------------------------------------------------------------------------
@@ -2049,6 +2052,7 @@ namespace CartoonRacer
         {
             float m = _offRoadSpeed * Surface.TopSpeed * (UpgradeEffects.TopSpeed > 0f ? UpgradeEffects.TopSpeed : 1f);
 
+            if (Patrol!=null) m*=PatrolPace;
             if (Vehicle == VehicleType.Plane) m = ApplyFlightSpeedMultiplier(m);
             if (BoostTimer > 0f) m *= BoostMultiplier;
             if (SlowTimer > 0f) m *= SlowMultiplier;
@@ -2129,9 +2133,16 @@ namespace CartoonRacer
             return progress != null ? progress.PlaceOn(road) : road.NearestIndex(transform.position);
         }
 
-        public void RespawnAtLastSafePoint()
+        public void RespawnAtLastSafePoint() => Rescue("manual");
+
+        internal string LastRescueReason { get; private set; }
+
+        internal void Rescue(string reason)
         {
             if (_respawnCooldown > 0f) return;
+            LastRescueReason = reason;
+            if (AutoShot.Active || Debug.isDebugBuild)
+                Debug.Log($"RESCUE {reason} {Vehicle} at={transform.position} speed={SpeedKmh:F1} grounded={IsGrounded}");
             _respawnCooldown = 1.5f;
             StopBody();
 
@@ -2375,6 +2386,7 @@ namespace CartoonRacer
 
             // Car-on-car contact throws sparks so a bump reads as a bump.
             var otherCar = collision.rigidbody != null ? collision.rigidbody.GetComponent<CarController>() : null;
+            if (IsPlayer && otherCar!=null) otherCar.Patrol?.Contact(this,otherCar,collision);
             if (otherCar != null && impact > 3f && collision.contactCount > 0)
             {
                 Vector3 hitPoint = collision.GetContact(0).point;

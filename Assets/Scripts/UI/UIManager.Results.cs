@@ -384,7 +384,9 @@ namespace CartoonRacer
 
             if (_resSubLabel != null)
             {
-                if (report.IsCupRace && report.CupFinished)
+                if (report.IsCupRace && RaceManager.Instance?.Chase!=null)
+                    _resSubLabel.text=RaceManager.Instance.Chase.Verdict+"   "+report.CupName;
+                else if (report.IsCupRace && report.CupFinished)
                     _resSubLabel.text = report.CupName;
                 else if (report.IsCupRace)
                     _resSubLabel.text = report.CupName + ", Race " + (report.CupRaceIndex + 1)

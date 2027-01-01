@@ -1747,6 +1747,15 @@ namespace CartoonRacer
         {
             if (_playerProgress == null) return;
 
+            if(manager.Chase!=null)
+            {
+                int hp=manager.Chase.Health;
+                _posNumLabel.fontSize=36;
+                _posNumLabel.text=CachedInt(hp);
+                _posSuffixLabel.text="HP";
+                _posTotalLabel.text="";
+                return;
+            }
             int pos = Mathf.Max(1, _playerProgress.Position);
             int total = Mathf.Max(1, manager.Racers.Count);
 
@@ -1954,7 +1963,8 @@ namespace CartoonRacer
 
         void UpdateTimers(RaceManager manager)
         {
-            float raceTime = Mathf.Max(0f, manager.RaceTime);
+            float raceTime = manager.Chase!=null ? manager.Chase.Remaining : Mathf.Max(0f, manager.RaceTime);
+            if(_timeLabel) _timeLabel.color=manager.Chase==null?Color.white:raceTime<15?ControlArt.Red:UiKit.Yellow;
             int centis = Mathf.FloorToInt(raceTime * 100f);
             if (centis != _lastTimeCentis)
             {

@@ -33,7 +33,7 @@ namespace CartoonRacer
                 bool pass=director.Screen==GameScreen.Results && !string.IsNullOrEmpty(verdict)
                     && wallet==Wallet.Points && stars==Stars.Total && medals==Career.Medals
                     && (park ? !crossed && verdict=="Time ran out" :
-                        rules.Kind==EventKind.Pursuit ? crossed || verdict=="Caught by patrol" : crossed);
+                        rules.Kind==EventKind.Pursuit ? (crossed ? verdict=="Escaped!" : verdict=="Wrecked!" || verdict=="Time ran out") : crossed);
                 if (rules.Kind==EventKind.Pass)
                     pass &= race.PlayerProgress.CheckpointsPassed==19 && race.PlayerProgress.Lap==1
                         && director.Track.Definition.FinishPoint>0 && resets==0;

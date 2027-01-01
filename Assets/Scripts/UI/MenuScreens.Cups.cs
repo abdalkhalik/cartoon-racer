@@ -50,6 +50,7 @@ namespace CartoonRacer
         Text[] _cupRowPointsLabels;
 
         RectTransform _cupActionAreaRt;
+        readonly Text[] _cupTimers=new Text[Cups.RacesPerCup];
         Text _cupPrizeLabel;
         RectTransform _cupStartBtnRt;
         Image _cupStartBtnFill;
@@ -183,6 +184,9 @@ namespace CartoonRacer
                 selYellow.gameObject.SetActive(false);
                 selInk.gameObject.SetActive(false);
 
+                var timer = UiKit.Box("Deadline",picRt,new Vector2(0f,0f),8,8,73,31);
+                UiKit.SolidRect(timer,new Color(.03f,.06f,.11f,.90f),10);
+                _cupTimers[r]=UiKit.Label("Limit",timer,"",19,UiKit.Yellow,TextAnchor.MiddleCenter);
                 var placeBadgeRt = UiKit.Box("PlaceBadge", picRt, new Vector2(1f, 1f), 10f, 10f, 62f, 36f);
                 UiKit.SolidRect(placeBadgeRt, UiKit.Ink, 12f);
                 var placeLbl = UiKit.Label("Text", placeBadgeRt, "1st", 21, UiKit.White, TextAnchor.MiddleCenter, false);
@@ -570,6 +574,8 @@ namespace CartoonRacer
                 string lvlName = (Levels.All != null && lvlIdx >= 0 && lvlIdx < Levels.All.Length)
                     ? Levels.All[lvlIdx].Name
                     : "";
+                int seconds=PursuitRun.CupLimit(lvlIdx);
+                _cupTimers[r].text=$"{seconds/60}:{seconds%60:00}";
                 _cupRaceNameLabels[r].text = lvlName;
                 _cupRaceNameLabels[r].color = selOpen ? UiKit.Ink : UiKit.Muted;
 

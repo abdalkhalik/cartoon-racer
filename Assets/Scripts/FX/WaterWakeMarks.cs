@@ -152,12 +152,12 @@ namespace CartoonRacer
         static int _lastSideFrame = -1;
         static Vector3 _lastSidePos;
 
-        static readonly int[] EmptyTriangles = new int[3];
+        TrailBuffer _buffer;
+
 
         int _head;
         int _count;
         int _aliveCount;
-        bool _trianglesDirty;
         object _lastTrackRef;
         bool _appearanceSynced;
         bool _realWakeActive;
@@ -865,12 +865,7 @@ namespace CartoonRacer
 
             _mesh = new Mesh { name = "CR_WaterWakeMarks_Mesh" };
             _mesh.MarkDynamic();
-            _mesh.SetVertices(_vertices);
-            _mesh.SetNormals(_normals);
-            _mesh.SetUVs(0, _uvs);
-            _mesh.SetColors(_colors);
-            _mesh.SetTriangles(EmptyTriangles, 0, false);
-            _mesh.bounds = new Bounds(Vector3.zero, new Vector3(12000f, 4000f, 12000f));
+            _buffer = new TrailBuffer(_mesh,MaxSegments,_triangles);
 
             var mf = gameObject.AddComponent<MeshFilter>();
             mf.sharedMesh = _mesh;
@@ -893,14 +888,11 @@ namespace CartoonRacer
             _head = 0;
             _count = 0;
             _aliveCount = 0;
-            _trianglesDirty = false;
             if (_segAlive != null)
             {
                 for (int i = 0; i < _segAlive.Length; i++)
                     _segAlive[i] = false;
             }
-            if (_mesh != null)
-                _mesh.SetTriangles(EmptyTriangles, 0, false);
             if (_renderer != null)
                 _renderer.enabled = false;
         }
@@ -1165,11 +1157,6 @@ namespace CartoonRacer
             _baseWaterY[v + 2] = cLeft.y;
             _baseWaterY[v + 3] = cRight.y;
 
-            float waveNow = WaterSurface.Now;
-            _vertices[v + 0] = LiftOnWave(pLeft, pLeft.y, waveNow);
-            _vertices[v + 1] = LiftOnWave(pRight, pRight.y, waveNow);
-            _vertices[v + 2] = LiftOnWave(cLeft, cLeft.y, waveNow);
-            _vertices[v + 3] = LiftOnWave(cRight, cRight.y, waveNow);
 
             _prevSideDir[seg] = prevSideDir;
             _segSideDir[seg] = sideDir;
@@ -1226,7 +1213,6 @@ namespace CartoonRacer
             if (_count < MaxSegments)
             {
                 _count++;
-                _trianglesDirty = true;
             }
         }
 
@@ -1401,18 +1387,14 @@ namespace CartoonRacer
                 _vertices[v + 1] = LiftOnWave(v1, _baseWaterY[v + 1], waveTime);
                 _vertices[v + 2] = LiftOnWave(v2, _baseWaterY[v + 2], waveTime);
                 _vertices[v + 3] = LiftOnWave(v3, _baseWaterY[v + 3], waveTime);
+                // Pack live quads in the original draw order, including at ring wrap.
+                _buffer.Write(v,(remainingAlive-1)*4,_vertices,_normals,_colors,_uvs);
             }
 
             _aliveCount = remainingAlive;
 
-            _mesh.SetVertices(_vertices);
-            _mesh.SetUVs(0, _uvs);
-            _mesh.SetColors(_colors);
-            if (_trianglesDirty)
-            {
-                _mesh.SetTriangles(_triangles, 0, _count * 6, 0, false);
-                _trianglesDirty = false;
-            }
+            _buffer.Send(0,remainingAlive);
+            _buffer.Draw(remainingAlive);
 
             if (_renderer != null)
                 _renderer.enabled = _aliveCount > 0;
