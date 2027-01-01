@@ -20,7 +20,8 @@ namespace CartoonRacer
             ActionButton("World tour",207,292,380,WorldTour,UiKit.Green);
             ActionButton("Point to point",-207,382,380,PassMenu,UiKit.Sky);
             ActionButton("Local Wi-Fi",207,382,380,LocalRace,UiKit.Yellow);
-            ActionButton("Split screen",0,470,380,()=>DuelPicker(),UiKit.Green);
+            ActionButton("Split screen",-207,470,380,()=>DuelPicker(),UiKit.Green);
+            ActionButton("Track builder",207,470,380,()=>OpenStudio(),UiKit.Sky);
             Heading("Pause during a race to open Photo mode.",0,531,820,21,UiKit.Yellow);
         }
 

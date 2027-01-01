@@ -37,11 +37,32 @@ namespace CartoonRacer
                 if (rules.Kind==EventKind.Pass)
                     pass &= race.PlayerProgress.CheckpointsPassed==19 && race.PlayerProgress.Lap==1
                         && director.Track.Definition.FinishPoint>0 && resets==0;
+                if(rules.Studio!=null)
+                {
+                    var active=director.Track.Root.GetComponent<StudioFeatures>();
+                    pass &= active && active.Bridges==rules.Studio.Parts.Split('B').Length-1 &&
+                        active.Launches>=rules.Studio.Parts.Split('J').Length-1;
+                    Debug.Log($"STUDIO launch={active.Launches} bridge={active.Bridges}");
+                }
                 if (!pass) errors++;
                 Debug.Log($"EVENT {(pass?"PASS":"FAIL")} {rules.Kind} {rules.Level} park={park} crossed={crossed} resets={resets} time={race.RaceTime:F2} verdict={verdict}");
                 director.GoToMenu();
                 yield return null;
                 yield return null;
+            }
+            if(HasFlag("-studioAudit"))
+            {
+                foreach(var pattern in new[]{"SLJRBLSR","LLLLLLLL","RRRRRRRR","JJJJJJJJ","BBBBBBBB","LRLRLRLR","SSSSSSSS","BLRJJBSL"})
+                {
+                    var plan=new StudioRoute{Parts=pattern,Theme=errors==0 && pattern[0]=='B'?2:pattern[0]=='L'?1:0};
+                    if(!StudioRoute.TryRead(plan.Code.ToLowerInvariant(),out var decoded) || decoded.Parts!=pattern ||
+                        decoded.Theme!=plan.Theme || StudioRoute.TryRead(plan.Code.Substring(0,plan.Code.Length-1)+"!",out _) ||
+                        StudioRoute.TryRead("CR8-1SSS",out _)) errors++;
+                    Debug.Log("STUDIO "+pattern+" "+plan.Code);
+                    yield return Race(plan.Race());
+                }
+                Debug.Log("STUDIO COMPLETE failures="+errors);
+                yield break;
             }
             if(HasFlag("-passAudit"))
             {
@@ -97,6 +118,11 @@ namespace CartoonRacer
             menu.HandleBack();
             Click("Events");
             yield return CaptureProof("events.png");
+            Click("Track builder");
+            Click("Bridge");
+            yield return CaptureProof("studio.png");
+            menu.HandleBack();
+            Click("Events");
             Click("World tour");
             yield return CaptureProof("world-tour.png");
             menu.HandleBack();

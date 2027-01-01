@@ -7,11 +7,12 @@ namespace CartoonRacer
     internal sealed class EventRules
     {
         internal LanRace Link;
+        internal StudioRoute Studio;
         internal int World = -1, Route;
         internal EventKind Kind;
         internal int Level, Opponents = 4, Laps = 1;
         internal bool Reverse, Boxes = true, Hazards = true;
-        internal string Title => Kind==EventKind.Split ? "Split screen" : Kind==EventKind.Pass ? PassRoutes.Names[Route] : Kind==EventKind.Local ? "Wi-Fi duel" : Kind == EventKind.Pursuit ? "Night pursuit" : Kind == EventKind.Lava ?
+        internal string Title => Studio!=null ? "My track" : Kind==EventKind.Split ? "Split screen" : Kind==EventKind.Pass ? PassRoutes.Names[Route] : Kind==EventKind.Local ? "Wi-Fi duel" : Kind == EventKind.Pursuit ? "Night pursuit" : Kind == EventKind.Lava ?
             "Lava rush" : Kind == EventKind.Flood ? "High water" : Kind == EventKind.Drag ?
             "300 m sprint" : Reverse ? "Reverse race" : "Custom race";
         internal string Hint => Kind==EventKind.Split ? "P1 arrows / P2 WASD. Touch either half to steer." : Kind==EventKind.Pass ? "Race to the last gate. No laps." : Kind==EventKind.Local ? "Fastest lap wins. Race the blue ghost." : Kind == EventKind.Pursuit ? "Beat both patrols to the line. Stay clear to lose heat." :
@@ -44,7 +45,8 @@ namespace CartoonRacer
 
         void PrepareEvent(TrackDefinition def)
         {
-            if (Rules.Kind==EventKind.Pass) PassRoutes.Shape(def,Rules.Route);
+            if (Rules.Studio!=null) Rules.Studio.Shape(def);
+            else if (Rules.Kind==EventKind.Pass) PassRoutes.Shape(def,Rules.Route);
             if (Rules.World >= 0) Expedition.Shape(def, Rules.World);
             if (Rules.Kind == EventKind.Drag)
             {
@@ -74,6 +76,12 @@ namespace CartoonRacer
             EventVerdict="";
             var road = Track.Waypoints;
             var root = Track.Root;
+            if (Rules.Studio!=null)
+            {
+                if(!root.TryGetComponent<StudioFeatures>(out var studio))
+                    studio=root.gameObject.AddComponent<StudioFeatures>();
+                studio.Configure(Rules.Studio,road);
+            }
             if (Rules.World >= 0)
             {
                 if (root.TryGetComponent<Expedition>(out var tour)) tour.ResetCut();
