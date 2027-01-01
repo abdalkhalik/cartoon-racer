@@ -48,6 +48,11 @@ namespace CartoonRacer
             bool waves = !needsWaves || w.PeakWaves > Levels.WaveAmplitudeFor(race.Track.Definition) * 1.1f;
             bool weather = Weather.PlannedKindFor(Weather.LevelIndex) == WeatherKind.Clear || w.PeakWeather > .65f;
             bool pass = stages && bridge && tide && waves && weather;
+            if (expected>=2 && (level==16 || level==19 || level==20) && race.Mode!=RaceMode.Event)
+            {
+                pass &= events && events.StormPeak>.95f && events.TriggerMask!=0;
+                Debug.Log($"FRONT {level} peak={events?.StormPeak} applications={events?.StormHits}");
+            }
             Debug.Log($"WORLD {(pass?"PASS":"FAIL")} {race.Mode} {level} stages={w.Stage}/{expected} seen={w.Seen} light={w.PeakLightChange:F2} weather={w.PeakWeather:F2} waves={w.PeakWaves:F2} tide={w.TideOpen} bridge={b?.Settled ?? false} crossed={b?.Crossings ?? 0} contacts={b?.Contacts ?? 0} events={events?.TriggerMask ?? 0}");
         }
 

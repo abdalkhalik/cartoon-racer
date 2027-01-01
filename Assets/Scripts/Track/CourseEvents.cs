@@ -21,7 +21,7 @@ namespace CartoonRacer
         {
             _lap = LapMask = TriggerMask = Steps = Choices = 0;
             _lapStart = 0;
-            _caught = false;
+            ResetStorm();
             if (_cover)
             {
                 _cover.SetActive(true);
@@ -35,7 +35,6 @@ namespace CartoonRacer
         }
         Transform _weather;
         float _lapStart;
-        bool _caught;
         const int ForkSpan = 16;
         int _lap;
         internal int[] Signs { get; private set; }
@@ -165,6 +164,7 @@ namespace CartoonRacer
                 bool snow = _kind == Event.Snow;
                 _weather = Build.Empty(Caption, transform).transform;
                 Mist(_weather,snow,false);
+                if (snow) BuildSnowFront();
                 _weather.gameObject.SetActive(false);
             }
             if (_kind == Event.Lights && def.StreetLights == null)
@@ -188,6 +188,9 @@ namespace CartoonRacer
             {
                 GroundPatch(p,i,Finish.Silt,-half-.08f,.45f);
                 GroundPatch(p,i,Finish.Ford,-half,-.18f);
+                _flood=Build.Empty("Floodplain",transform).transform;
+                GroundPatch(_flood,i,Finish.Ford,-half,.39f*half);
+                _flood.gameObject.SetActive(false);
                 return;
             }
 
@@ -312,9 +315,10 @@ namespace CartoonRacer
                 }
             }
             if (_kind == Event.Lights) return;
+            if (_kind == Event.Ford && lap>=2) RaiseRiver(now-_lapStart);
             if (_kind == Event.Snow || _kind == Event.Dust)
             {
-                if (lap == (_track.World?.Stages ?? race.TotalLaps)) Weather(race, last, now - _lapStart);
+                if (lap == (_track.World?.Stages ?? race.TotalLaps)) StormFront(race, last, now - _lapStart);
                 return;
             }
             for (int j = 0; j < Signs.Length; j++)
@@ -359,7 +363,17 @@ namespace CartoonRacer
             int dist = Mathf.Abs(delta);
             if (Fork)
             {
-                if (dist > ForkSpan || side > -.25f) return false;
+                if (dist > ForkSpan) return false;
+                if (_kind==Event.Ford && _floodDepth>.12f && side<_road.Width*.19f && !car.LandAirboat)
+                {
+                    if(!car.IsGhost && car.IsGrounded) {
+                        car.ApplySlow(.28f,Mathf.Lerp(.92f,.64f,_floodDepth));
+                        car.Body.AddForce(_road.Right(racer.RoadIndex)*(1.35f*_floodDepth),ForceMode.Acceleration);
+                        StormHits++;
+                    }
+                    return true;
+                }
+                if (side > -.25f) return false;
                 if (car.LandAirboat && (_kind == Event.Ford || _kind == Event.Tide))
                 {
                     if (_kind == Event.Ford || !LowTide) car.EnterFord();
@@ -406,40 +420,6 @@ namespace CartoonRacer
                     break;
             }
             return true;
-        }
-
-        void Weather(RaceManager race, RacerProgress last, float elapsed)
-        {
-            if (_kind == Event.Snow)
-            {
-                bool visible = elapsed < 11.2f;
-                if (_weather.gameObject.activeSelf != visible) _weather.gameObject.SetActive(visible);
-                if (!visible || last.RoadIndex < 0) return;
-                float q = last.RoadIndex - Mathf.Max(0, 10f - elapsed) * 2.4f;
-                int i = Mathf.FloorToInt(q);
-                _weather.SetPositionAndRotation(Vector3.Lerp(_road.Point(i), _road.Point(i + 1), q - i),
-                    Quaternion.LookRotation(_road.Forward(i)));
-                if (!_caught && elapsed >= 10f)
-                {
-                    _caught = true;
-                    TriggerMask |= 1;
-                    if (!last.Car.IsGhost) last.Car.ApplySlow(1.1f, .66f);
-                    Steps++;
-                }
-                return;
-            }
-            if (!_weather.gameObject.activeSelf) _weather.gameObject.SetActive(true);
-            TriggerMask |= 1;
-            var focus = race.PlayerProgress != null && !race.PlayerProgress.Finished ? race.PlayerProgress : last;
-            int ahead = focus.RoadIndex + 4;
-            _weather.SetPositionAndRotation(_road.Point(ahead) + _road.Right(ahead) * (Mathf.Sin(elapsed) * 5),
-                Quaternion.LookRotation(_road.Forward(ahead)));
-            foreach (var r in race.Racers)
-            {
-                if (r == null || r.Finished || r.RoadIndex < 0 || r.Car == null || r.Car.Body.isKinematic || r.Car.Frozen) continue;
-                r.Car.Body.AddForce(_road.Right(r.RoadIndex) * (Mathf.Sin(elapsed * 1.4f) * 1.7f), ForceMode.Acceleration);
-                Steps++;
-            }
         }
     }
 }

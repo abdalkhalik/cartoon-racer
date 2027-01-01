@@ -689,3 +689,5 @@ Code copied=تم نسخ الرمز
 Check the track code=تحقق من رمز المسار
 Race track=ابدأ السباق
 Pick a section, then choose a piece.=حدد مقطعًا ثم اختر نوعه.
+Flash flood / Keep right=فيضان مفاجئ / الزم اليمين
+Avalanche / Keep right=انهيار ثلجي / الزم اليمين

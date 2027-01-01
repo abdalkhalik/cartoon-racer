@@ -27,6 +27,7 @@ namespace CartoonRacer
         readonly bool _nightCourse;
         float _targetLight, _targetWaves;
         bool _warnedApproach;
+        float stormAge;
 
         internal TrackWorld(BuiltTrack track)
         {
@@ -57,6 +58,7 @@ namespace CartoonRacer
             Stages = race.Mode == RaceMode.Relay || race.Mode == RaceMode.Knockout ? 3 : race.TotalLaps;
             Progress = ChangedAt = NoticeUntil = Light = PeakLightChange = _targetLight = 0;
             _warnedApproach = false;
+            stormAge=0;
             PeakWeather = 0;
             Notice = null;
             NoticeId = 0;
@@ -93,7 +95,8 @@ namespace CartoonRacer
                     case "Candy Bay": label = "Low tide  /  Keep right"; break;
                     case "Palm Cove": label = "Low tide  /  Beach open"; break;
                     case "Ember Ridge": label = "Lava rising  /  Stay central"; break;
-                    case "Frost Peak": label = "Avalanche behind"; break;
+                    case "Croc Creek": label = "Flash flood  /  Keep right"; break;
+                    case "Frost Peak": label = "Avalanche  /  Keep right"; break;
                     case "Sun Dunes": label = "Sandstorm ahead"; break;
                     case "Neon Downtown": label = "Street lights out"; break;
                     default:
@@ -128,6 +131,7 @@ namespace CartoonRacer
             }
             stage = Mathf.Min(stage,Stages);
             if (stage > Stage) Change(stage,race);
+            stormAge=Mathf.Max(0,race.RaceTime-ChangedAt);
             Light = Mathf.MoveTowards(Light,_targetLight,dt * .16f);
             PeakLightChange = Mathf.Max(PeakLightChange,Light);
             if (_waves > 0 && !Mathf.Approximately(WaterSurface.Amplitude,_targetWaves))
@@ -156,7 +160,15 @@ namespace CartoonRacer
         // overrides. Anchor the crest of each storm to the second stage.
         internal void ShapeWeather(WeatherKind planned, ref WeatherKind kind, ref float intensity)
         {
-            if (planned == WeatherKind.Clear || Stages < 2) return;
+            if (Stages < 2) return;
+            if (Stage>=2 && (_name=="Sun Dunes" || _name=="Frost Peak" || _name=="Croc Creek"))
+            {
+                kind=_name=="Sun Dunes"?WeatherKind.Dust:_name=="Frost Peak"?WeatherKind.Snow:WeatherKind.Storm;
+                float swells=CourseEvents.FrontStrength(stormAge);
+                intensity=Mathf.Lerp(.29f,.96f,swells);
+                return;
+            }
+            if (planned == WeatherKind.Clear) return;
             if (Stage == 1)
                 intensity = Mathf.Min(intensity,.46f);
             else if (Stage == 2)
