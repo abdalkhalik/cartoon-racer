@@ -544,7 +544,7 @@ namespace CartoonRacer
             _activePlayerRiderId = ResolveActivePlayerRiderId(automated);
             IReadOnlyList<string> rivalGrid = RivalProfiles.Grid(_activePlayerRiderId);
 
-            MachineId playerMachine = (LocalDuel || SplitDuel) ? MachineId.Roadster : cross ? _racePick.Value : Machines.ForPlayer(vehicle, _playerCarIndex);
+            MachineId playerMachine = LocalDuel ? Rules.Link.Ride : SplitDuel ? MachineId.Roadster : cross ? _racePick.Value : Machines.ForPlayer(vehicle, _playerCarIndex);
             UpgradeEffects playerUpgrades = automated ? UpgradeEffects.Neutral : Upgrades.Effects(playerMachine);
             UpgradeEffects rivalUpgrades = stockRivals ? UpgradeEffects.Neutral : Upgrades.RivalEffects(tuning);
             int pEng = automated ? 0 : Upgrades.Level(playerMachine, UpgradeKind.Engine);

@@ -22,6 +22,11 @@ namespace CartoonRacer
             if (TryGetArg("-auditSeed", out var seedText) && !int.TryParse(seedText, out seed))
                 throw new ArgumentException("Expected an integer after -auditSeed.");
             _safetyDeadline = Time.realtimeSinceStartup + 300f * levels.Count;
+            if (HasFlag("-wifiAudit"))
+            {
+                yield return WifiAudit();
+                yield break;
+            }
             if (HasFlag("-dualAudit"))
             {
                 yield return DualAudit(director,levels);

@@ -10,7 +10,21 @@ namespace CartoonRacer
     // No discovery broadcasts. A listener exists only while the local race is open.
     internal sealed class LanRace : IDisposable
     {
-        const int Port=36716, Protocol=0x43523631, Length=48;
+        const int Port=36716, Protocol=0x43523731, Length=56;
+        internal int Course {get;private set;}
+        internal MachineId Ride {get;private set;}
+        readonly bool hostSide;
+
+        internal static bool Valid(int level, MachineId ride)
+        {
+            if(level<0 || level>=Levels.All.Length || Levels.All[level].Battle) return false;
+            var info=Machines.Info(ride);
+            return info.Id==ride && info.Price==0 && Machines.Fits(ride,Levels.All[level].Vehicle);
+        }
+
+        internal EventRules Rules() => new EventRules {
+            Kind=EventKind.Local, Level=Course, Opponents=0, Boxes=false, Hazards=false, Link=this
+        };
         readonly UdpClient client;
         IPEndPoint peer;
         readonly int room;
@@ -43,9 +57,14 @@ namespace CartoonRacer
             return "See Wi-Fi settings";
         }
 
-        internal LanRace(IPAddress host,int code,float now,bool loopbackOnly=false)
+        internal LanRace(IPAddress host,int code,float now,bool loopbackOnly=false,
+            int level=0,MachineId ride=MachineId.Roadster)
         {
             if (host!=null && !Local(host)) throw new ArgumentException("Local IPv4 only");
+            if(code<1000 || code>9999 || host==null && !Valid(level,ride)) throw new ArgumentException("Invalid room or race");
+            hostSide=host==null;
+            Course=hostSide?level:-1;
+            Ride=hostSide?ride:MachineId.Roadster;
             room=code;
             writer=new BinaryWriter(packet);
             client=new UdpClient(new IPEndPoint(loopbackOnly ? IPAddress.Loopback : IPAddress.Any, host==null ? Port : 0));
@@ -68,17 +87,24 @@ namespace CartoonRacer
                     if(reader.ReadInt32()!=Protocol || reader.ReadInt32()!=room) continue;
                     int seq=reader.ReadInt32(), stage=reader.ReadInt32();
                     if(seq<=received || stage<0 || stage>3 || stage<State) continue;
+                    int course=reader.ReadInt32();
+                    var ride=(MachineId)reader.ReadInt32();
+                    // Only a joining peer can send the empty lobby selection. Freeze the
+                    // host choice on first contact and reject mismatches for the whole race.
+                    if(hostSide && stage==0 && course==-1) { if(State>0) continue; }
+                    else if (!Valid(course,ride) || Course>=0 && (Course!=course || Ride!=ride)) continue;
                     float t=reader.ReadSingle();
                     var pos=new Vector3(reader.ReadSingle(),reader.ReadSingle(),reader.ReadSingle());
                     var rot=new Quaternion(reader.ReadSingle(),reader.ReadSingle(),reader.ReadSingle(),reader.ReadSingle());
                     float size=Quaternion.Dot(rot,rot);
                     if(!(t>=0 && t<86400 && pos.sqrMagnitude<100000000 && size>.95f && size<1.05f)) continue;
+                    if(!hostSide && Course<0) { Course=course; Ride=ride; }
                     peer=from;
                     received=seq;
                     lastPacket=now;
                     Point=pos;
                     Rotation=rot.normalized;
-                    TimeOnTrack=t;
+                    TimeOnTrack=State==3?TimeOnTrack:t;
                     State=stage;
                 }
                 if(now-lastPacket>(State<2 ? 50 : 8)) { Dispose(); return; }
@@ -86,6 +112,7 @@ namespace CartoonRacer
                 nextPacket=now+.05f;
                 packet.Position=0;
                 writer.Write(Protocol); writer.Write(room); writer.Write(++sent); writer.Write(state);
+                writer.Write(Course); writer.Write((int)Ride);
                 writer.Write(seconds);
                 writer.Write(p.x); writer.Write(p.y); writer.Write(p.z);
                 writer.Write(q.x); writer.Write(q.y); writer.Write(q.z); writer.Write(q.w);

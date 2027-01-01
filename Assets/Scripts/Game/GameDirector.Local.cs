@@ -13,7 +13,7 @@ namespace CartoonRacer
             waitingSince=bothSince=-1;
             started=false;
             peer=Build.Empty("Wi-Fi rival",Track.Root).transform;
-            var v=MachineVisuals.Create(peer,Color.cyan,VehicleType.Car,MachineId.Roadster);
+            var v=MachineVisuals.Create(peer,Color.cyan,Track.Definition.Vehicle,Rules.Link.Ride);
             foreach(var c in peer.GetComponentsInChildren<Collider>()) c.enabled=false;
             var mat=MatFactory.GhostBody(new Color(.16f,.8f,1,.48f));
             foreach(var mesh in v.GetComponentsInChildren<Renderer>()) mesh.sharedMaterial=mat;
