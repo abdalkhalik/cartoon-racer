@@ -512,3 +512,7 @@ materials of the 28 levels in both looks before and after.
 
 **Limits.** At most 1.2 million vertices in the scene of one level on Best (count of all mesh renderers),
 and no level slower than 1.3 on the Light tier, which never shows the real look.
+
+## Arabic interface font
+
+Racer Arabic is a renamed subset of [Noto Sans Arabic](https://github.com/google/fonts/tree/main/ofl/notosansarabic) by The Noto Project Authors. The game embeds a static weight of 700 at normal width with Arabic presentation forms for Unity's legacy text renderer. See the [SIL Open Font License](../Assets/Resources/UI/Fonts/OFL-Arabic.txt) distributed with the font.

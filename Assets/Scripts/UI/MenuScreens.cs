@@ -712,6 +712,9 @@ namespace CartoonRacer
             var headerRt = UiKit.Box("Header", body, new Vector2(0f, 1f), 30f, 20f, 340f, 56f);
             UiKit.Label("Text", headerRt, "Settings", 44, UiKit.Ink, TextAnchor.MiddleLeft, false);
 
+            var language = UiKit.Box("Language", body, new Vector2(1f,1f), 110f, 16f, 210f, 64f);
+            UiKit.PlateButton(language,"Language",26,UiKit.Yellow,UiKit.Ink,
+                ()=>RacerLabel.Choose(!RacerLabel.Enabled));
             var closeRt = UiKit.Box("Close", body, new Vector2(1f, 1f), 20f, 16f, 64f, 64f);
             UiKit.PlateButtonWithRadius(closeRt, "", 28, UiKit.Row, UiKit.Ink, CloseSettings, 18f, true);
             var closeIconRt = UiKit.Box("X", closeRt.Find("Body"), new Vector2(0.5f, 0.5f), 0f, 0f, 28f, 28f);

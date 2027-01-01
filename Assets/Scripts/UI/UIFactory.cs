@@ -106,7 +106,7 @@ namespace CartoonRacer
             float shift = UiKit.BalooShift(size, alignment, _fontIsBaloo);
             var rt = Rect(name, parent, Vector2.zero, Vector2.one,
                 new Vector2(0f, -shift), new Vector2(0f, -shift));
-            var label = rt.gameObject.AddComponent<Text>();
+            var label = rt.gameObject.AddComponent<RacerLabel>();
             label.font = font;
             label.text = text;
             label.fontSize = size;

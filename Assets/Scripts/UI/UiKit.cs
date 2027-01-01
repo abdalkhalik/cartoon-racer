@@ -266,7 +266,7 @@ namespace CartoonRacer
                 rt.offsetMax = new Vector2(0f, -shift);
             }
 
-            var label = rt.gameObject.AddComponent<Text>();
+            var label = rt.gameObject.AddComponent<RacerLabel>();
             label.font = font;
             label.fontStyle = FontStyle.Normal; // dynamic Baloo fonts must never use FontStyle.Bold
             label.text = text ?? "";

@@ -72,6 +72,17 @@ namespace CartoonRacer
             director.GoToMenu();
             yield return new WaitForSeconds(.8f);
             yield return CaptureProof("home.png");
+            if(HasFlag("-arabicAudit"))
+            {
+                Check(RacerLabel.Visual("وقت 1:23.45").StartsWith("1:23.45"),"clock direction");
+                foreach(var course in Levels.All)
+                    Check(!string.IsNullOrEmpty(RacerLabel.Translate(course.Name)),course.Name);
+                Click("SettingsButton");
+                yield return new WaitForSeconds(.5f);
+                yield return CaptureProof("settings.png");
+                menu.HandleBack();
+                yield return new WaitForSeconds(.4f);
+            }
             Click("Career");
             yield return CaptureProof("career.png");
             menu.HandleBack();

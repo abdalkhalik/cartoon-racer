@@ -29,7 +29,9 @@ namespace CartoonRacer
             }
             if (HasFlag("-phase6Audit"))
             {
+                if(HasFlag("-arabicAudit")) RacerLabel.Choose(true,false);
                 yield return FeatureAudit(director);
+                if(HasFlag("-arabicAudit")) RacerLabel.Choose(false,false);
                 yield break;
             }
             if (HasFlag("-bossAudit"))
