@@ -22,6 +22,10 @@ Open the repository root with the Unity version in [ProjectVersion.txt](ProjectS
 
 Game code is in `Assets/Scripts`, build entry points are in `Assets/Editor` and local builds go in `Builds`. Keep signing credentials and personal data outside source control.
 
+## Phase 7
+
+Open **Settings → العربية** to use the Arabic interface. **Events** now has point-to-point routes and split-screen racing. In **Local Wi-Fi** the host picks a course and both devices use the same stock vehicle. See the [Phase 7 guide](docs/PHASE7.md) and [track results](docs/PHASE7-RESULTS.md).
+
 ## Phase 6
 
 The local Phase 6 candidate preserves the 28 campaign slots. It adds a custom shop, career medals, eight new gadgets and eight World Tour circuits in both directions. Open **Events** for the tour, pursuit, survival, drag, custom races and the experimental local Wi-Fi duel. Pause during a race for Photo mode.
