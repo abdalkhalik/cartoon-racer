@@ -10,9 +10,7 @@ Local test builds compared with Phase 6J. Track numbers start at 1. FPS values c
 | Full races | All five finished | Finishers | Automatic resets |
 | --- | ---: | ---: | ---: |
 | Windows | 28/28 | 140/140 | 0 |
-| Redmi | 7/7 | 35/35 | 0 |
-
-All 28 tracks have FPS samples on both devices. The Redmi reached 10% charge after 7 full races on the 500 mA connection, so the remaining 21 phone races are pending. A dash in the table means the race was not run.
+| Redmi | 28/28 | 140/140 | 1 |
 
 ## How to interpret the numbers
 
@@ -22,7 +20,7 @@ Windows used a Core i7-11800H and RTX 3070 Laptop GPU with Direct3D 11. A hidden
 
 The physical Redmi Note 8 Pro used OpenGL ES 3 at 2340 × 1080 with Medium render scale 0.70. Each timed drive used six seconds of warm-up followed by nine seconds of sampling. The FPS build preceded a text buffer and shop caption fix. The complete race tests and the local bundle include that fix. Android tests used a separate app ID.
 
-The full races used computer control in the player slot and four rivals. Windows used 20 ms steps with rendering disabled. The phone used 40 ms per update, normal fixed physics ticks and a render every tenth update. The test deferred the end screen and skipped the player replay so all five could cross. These accelerated passes measure completion and recovery only.
+The full races used computer control in the player slot and four rivals. Windows used 20 ms steps with rendering disabled. The phone used 40 ms per update, normal fixed physics ticks and a render every tenth update. For tracks 8 through 28 the Android runner also requested a 0.30 render scale to conserve charge during finish checks. The separate FPS pass retained Medium scale 0.70 on all 28 tracks. The test deferred the end screen and skipped the player replay so all five could cross. These accelerated passes measure completion and recovery only.
 
 ## Download size
 
@@ -48,27 +46,27 @@ The four speed columns are FPS. For the last two columns the Windows result come
 | 5 | Robot Factory | 60.05 | 60.06 | 45.0 | 43.5 | 5/5 · 5/5 | 0 · 0 |
 | 6 | Candy Bay | 60.07 | 60.07 | 55.5 | 54.0 | 5/5 · 5/5 | 0 · 0 |
 | 7 | Thunder Bay | 60.05 | 60.06 | 48.6 | 46.5 | 5/5 · 5/5 | 0 · 0 |
-| 8 | Sunny Meadow GP | 60.06 | 60.06 | 53.7 | 52.1 | 5/5 · - | 0 · - |
-| 9 | Sky Factory | 60.06 | 60.06 | 60.0 | 60.0 | 5/5 · - | 0 · - |
-| 10 | Neon Moto GP | 60.08 | 60.07 | 41.8 | 42.3 | 5/5 · - | 0 · - |
-| 11 | Choco Rapids | 60.07 | 60.07 | 48.5 | 48.8 | 5/5 · - | 0 · - |
-| 12 | Sugar Sprint | 60.05 | 60.06 | 49.8 | 51.0 | 5/5 · - | 0 · - |
-| 13 | Candy Canyon GP | 60.07 | 60.06 | 50.9 | 51.9 | 5/5 · - | 0 · - |
-| 14 | Robot Factory GP | 60.05 | 60.06 | 41.5 | 42.5 | 5/5 · - | 0 · - |
-| 15 | Ember Ridge | 60.06 | 60.06 | 15.5 | 44.4 | 5/5 · - | 0 · - |
-| 16 | Pine Hollow | 60.06 | 60.05 | 44.2 | 45.2 | 5/5 · - | 0 · - |
-| 17 | Sun Dunes | 60.05 | 60.06 | 56.4 | 54.1 | 5/5 · - | 0 · - |
-| 18 | Harvest Fields | 60.07 | 60.07 | 50.9 | 53.7 | 5/5 · - | 0 · - |
-| 19 | Palm Cove | 60.06 | 60.05 | 57.3 | 52.4 | 5/5 · - | 0 · - |
-| 20 | Frost Peak | 60.06 | 60.06 | 39.1 | 39.8 | 5/5 · - | 0 · - |
-| 21 | Croc Creek | 60.07 | 60.07 | 28.4 | 39.4 | 5/5 · - | 0 · - |
-| 22 | Red Mesa | 60.08 | 60.06 | 32.7 | 45.9 | 5/5 · - | 0 · - |
-| 23 | Deep Delve | 60.06 | 60.07 | 33.7 | 45.8 | 5/5 · - | 0 · - |
-| 24 | Neon Downtown | 60.07 | 60.07 | 31.5 | 43.0 | 5/5 · - | 0 · - |
-| 25 | Iron Valley | 60.06 | 60.08 | 38.5 | 50.8 | 5/5 · - | 0 · - |
-| 26 | Steel Yard | 60.05 | 60.06 | 34.1 | 47.0 | 5/5 · - | 0 · - |
-| 27 | Ash Battalion | 60.08 | 60.05 | 35.7 | 47.8 | 5/5 · - | 0 · - |
-| 28 | Tigris Riverside | 60.06 | 60.08 | 48.2 | 60.0 | 5/5 · - | 0 · - |
+| 8 | Sunny Meadow GP | 60.06 | 60.06 | 53.7 | 52.1 | 5/5 · 5/5 | 0 · 0 |
+| 9 | Sky Factory | 60.06 | 60.06 | 60.0 | 60.0 | 5/5 · 5/5 | 0 · 0 |
+| 10 | Neon Moto GP | 60.08 | 60.07 | 41.8 | 42.3 | 5/5 · 5/5 | 0 · 0 |
+| 11 | Choco Rapids | 60.07 | 60.07 | 48.5 | 48.8 | 5/5 · 5/5 | 0 · 0 |
+| 12 | Sugar Sprint | 60.05 | 60.06 | 49.8 | 51.0 | 5/5 · 5/5 | 0 · 0 |
+| 13 | Candy Canyon GP | 60.07 | 60.06 | 50.9 | 51.9 | 5/5 · 5/5 | 0 · 0 |
+| 14 | Robot Factory GP | 60.05 | 60.06 | 41.5 | 42.5 | 5/5 · 5/5 | 0 · 0 |
+| 15 | Ember Ridge | 60.06 | 60.06 | 15.5 | 44.4 | 5/5 · 5/5 | 0 · 0 |
+| 16 | Pine Hollow | 60.06 | 60.05 | 44.2 | 45.2 | 5/5 · 5/5 | 0 · 0 |
+| 17 | Sun Dunes | 60.05 | 60.06 | 56.4 | 54.1 | 5/5 · 5/5 | 0 · 0 |
+| 18 | Harvest Fields | 60.07 | 60.07 | 50.9 | 53.7 | 5/5 · 5/5 | 0 · 0 |
+| 19 | Palm Cove | 60.06 | 60.05 | 57.3 | 52.4 | 5/5 · 5/5 | 0 · 0 |
+| 20 | Frost Peak | 60.06 | 60.06 | 39.1 | 39.8 | 5/5 · 5/5 | 0 · 0 |
+| 21 | Croc Creek | 60.07 | 60.07 | 28.4 | 39.4 | 5/5 · 5/5 | 0 · 0 |
+| 22 | Red Mesa | 60.08 | 60.06 | 32.7 | 45.9 | 5/5 · 5/5 | 0 · 0 |
+| 23 | Deep Delve | 60.06 | 60.07 | 33.7 | 45.8 | 5/5 · 5/5 | 0 · 0 |
+| 24 | Neon Downtown | 60.07 | 60.07 | 31.5 | 43.0 | 5/5 · 5/5 | 0 · 0 |
+| 25 | Iron Valley | 60.06 | 60.08 | 38.5 | 50.8 | 5/5 · 5/5 | 0 · 0 |
+| 26 | Steel Yard | 60.05 | 60.06 | 34.1 | 47.0 | 5/5 · 5/5 | 0 · 0 |
+| 27 | Ash Battalion | 60.08 | 60.05 | 35.7 | 47.8 | 5/5 · 5/5 | 0 · 0 |
+| 28 | Tigris Riverside | 60.06 | 60.08 | 48.2 | 60.0 | 5/5 · 5/5 | 0 · 1 |
 
 ## Follow-up drives
 
@@ -84,6 +82,8 @@ The last eight phone tracks averaged 35.35 FPS in 6J and 47.46 FPS in Phase 7. T
 The phone averaged 9.9% more FPS across this set, with higher readings on 20 of 28 tracks. The margin shrinks when excluding the unusually slow 6J Ember Ridge sample. Across the other 27, the phone averaged 45.52 FPS in 6J and 49.00 FPS in Phase 7. Thunder Bay, Sun Dunes and Palm Cove each lost more than 2 FPS. This comparison does not isolate the effect of the rendering changes.
 
 Windows stayed near the cap. The longest Windows frame rose from 21.30 to 26.97 ms on this pass. The 26.97 ms frame occurred on Red Mesa. Two repeat drives there averaged 60.10 and 60.08 FPS, with longest frames of 22.05 and 18.02 ms. The Redmi recorded a 33.8 ms worst frame on the main pass and a 50 ms frame during a repeat. The test APK also logged the same missing Play asset pack manager class at startup as 6J. All 28 courses loaded from local assets.
+
+On Tigris Riverside a single Redmi racer in grid slot 3 reset 18.76 seconds into the full race. All five crossed the finish. An isolated repeat finished 5/5 with no reset. The original reset is retained above. No other course recorded a reset on either device.
 
 ## Phase 7 implementation commits
 
