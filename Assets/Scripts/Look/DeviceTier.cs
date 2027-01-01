@@ -459,6 +459,15 @@ namespace CartoonRacer
             _second = 0f;
             _frames = 0;
             _watch.StartRace();
+            // Each paced race gets the normal resolution for its tier, even if the
+            // previous race ended during a temporary, unproven reduction.
+            if (Application.targetFrameRate == 30)
+            {
+                var asset = GraphicsQuality.Asset;
+                float full = GraphicsQuality.StartRenderScale(LookSettings.Level);
+                if (asset != null && Mathf.Abs(asset.renderScale - full) > .002f)
+                    asset.renderScale = full;
+            }
         }
 
         int _pixels;
@@ -551,7 +560,8 @@ namespace CartoonRacer
             GraphicsLevel level = LookSettings.Level;
             float scale = urp.renderScale;
 
-            _watch.Second(ms, level, scale, GraphicsQuality.StartRenderScale(level));
+            _watch.Second(ms, level, scale, GraphicsQuality.StartRenderScale(level),
+                steady30: Application.targetFrameRate == 30);
             if (_watch.Lower.HasValue)
             {
                 DeviceTier.StepDown(_watch.Lower.Value, !_watch.RanWell);
@@ -560,7 +570,8 @@ namespace CartoonRacer
             if (Mathf.Abs(_watch.Scale - scale) > 0.002f)
             {
                 urp.renderScale = _watch.Scale;
-                GraphicsQuality.RememberScale(level, _watch.Scale);
+                if (Application.targetFrameRate != 30)
+                    GraphicsQuality.RememberScale(level, _watch.Scale);
             }
         }
     }

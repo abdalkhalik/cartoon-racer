@@ -1,6 +1,6 @@
 # Pursuit update for Cartoon Racer
 
-**Local candidate only.** The Redmi has 21 full races left to check after the last recovery change. The 28-course FPS tests are complete. The phone still has intermittent slowdowns. Hold publication for review.
+**Local candidate only.** This report covers the pursuit revision before the [Redmi frame-rate and recovery update](REDMI.md). All 28 races finished on both devices. The phone recorded one reset on Tigris Riverside and intermittent slowdowns at the 60 FPS target.
 
 ## How to escape
 
@@ -37,9 +37,10 @@ Full races tested completion independently of the short FPS samples. Windows ran
 | Windows, final build | 28/28 | 140/140 | 0 |
 | Windows, five extra seeds on each of Sun Dunes, Palm Cove and Ash Battalion | 15 runs | 75/75 | 0 |
 | Redmi, first revision | 28/28 | 140/140 | 1 |
-| Redmi, final revision | 7/28 | 35/35 tested | 0 in completed races |
+| Redmi, pursuit revision | 28/28 | 140/140 | 1 |
+| Redmi, repeat of Sun Dunes, Palm Cove and Ash Battalion | 3 runs | 15/15 | 0 |
 
-The Redmi stopped before course 8 when the device was needed for other use. Courses 8 through 28, including the three recovery targets, await full races on the final revision. The initial Redmi checks do not count toward those final race totals. The latest Android menu test opened Career, advanced to another rival, opened Events and Night pursuit, and checked the English and Arabic pages. Two patrols were present and the test recorded their release after the head start.
+The last 21 races finished after the phone became available. The only reset in the complete set occurred on Tigris Riverside, grid slot 3, at 14.60 seconds. The racer had stalled for eight seconds near waypoint 46. All five racers finished. The latest Android menu test opened Career, advanced to another rival, opened Events and Night pursuit, and checked the English and Arabic pages. Two patrols were present and the test recorded their release after the head start.
 
 The Windows automated driver escaped on 17 Cup courses and ran out of health on 11. All 28 rounds ended normally, with no automatic resets. This checks each course independently and does not write saved Cup standings. The separate Night pursuit test escaped in 98.1 seconds. A contact test reduced health from 100 to 68. Tests also covered release timing, pausing, shield protection, slow contact, hit cooldown, a stopped player reaching the deadline, losing all health in both modes and a patrol crossing all the gates without winning. The broader UI and gameplay suite passed 40 checks in English and 69 in Arabic.
 
@@ -76,7 +77,7 @@ The local AAB SHA-256 is `3F3AC129B86CBA8F1ECFFFCD82349DF2CEA5163C59BC72EE9AB607
 
 ## Per-course results
 
-Redmi FPS columns compare the previous 1.6 test package with the updated one in order. The two reset counts belong to the latest builds. Pending means that a complete Redmi race has yet to be tested on that revision. The Cup result is the automated Windows driver's outcome.
+Redmi FPS columns compare the previous 1.6 test package with the pursuit update in order. Reset counts cover the complete pursuit tests. The Cup result is the automated Windows driver’s outcome.
 
 | Course | Windows FPS | Redmi cool FPS | Redmi warm FPS | Final resets Windows / Redmi | Cup |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -87,24 +88,24 @@ Redmi FPS columns compare the previous 1.6 test package with the updated one in 
 | 5. Robot Factory | 60.05 | 42.5 to 42.9 | 31.8 to 45.4 | 0 / 0 | Wrecked |
 | 6. Candy Bay | 60.01 | 57.3 to 53.0 | 40.3 to 55.9 | 0 / 0 | Escaped |
 | 7. Thunder Bay | 60.05 | 50.5 to 50.2 | 35.2 to 46.5 | 0 / 0 | Escaped |
-| 8. Sunny Meadow GP | 60.07 | 53.2 to 48.1 | 38.7 to 48.2 | 0 / pending | Wrecked |
-| 9. Sky Factory | 60.05 | 60.0 to 60.0 | 60.1 to 60.0 | 0 / pending | Escaped |
-| 10. Neon Moto GP | 59.90 | 42.3 to 45.1 | 30.8 to 31.5 | 0 / pending | Escaped |
-| 11. Choco Rapids | 60.06 | 50.2 to 49.3 | 38.2 to 34.9 | 0 / pending | Escaped |
-| 12. Sugar Sprint | 60.05 | 51.0 to 50.4 | 36.4 to 36.4 | 0 / pending | Escaped |
-| 13. Candy Canyon GP | 60.07 | 52.1 to 53.0 | 38.0 to 39.4 | 0 / pending | Escaped |
-| 14. Robot Factory GP | 60.06 | 41.0 to 41.2 | 31.1 to 30.2 | 0 / pending | Wrecked |
-| 15. Ember Ridge | 60.07 | 44.3 to 14.4 | 34.4 to 27.0 | 0 / pending | Escaped |
-| 16. Pine Hollow | 60.07 | 44.5 to 15.4 | 34.1 to 33.8 | 0 / pending | Wrecked |
-| 17. Sun Dunes | 60.06 | 54.0 to 18.6 | 41.8 to 41.5 | 0 / pending | Escaped |
-| 18. Harvest Fields | 60.06 | 49.4 to 53.3 | 40.8 to 39.7 | 0 / pending | Escaped |
-| 19. Palm Cove | 60.06 | 55.9 to 55.7 | 42.9 to 42.7 | 0 / pending | Wrecked |
-| 20. Frost Peak | 60.05 | 39.1 to 36.7 | 28.9 to 29.5 | 0 / pending | Wrecked |
-| 21. Croc Creek | 60.08 | 39.8 to 37.3 | 26.7 to 19.6 | 0 / pending | Escaped |
-| 22. Red Mesa | 60.07 | 46.7 to 44.4 | 35.3 to 19.6 | 0 / pending | Wrecked |
-| 23. Deep Delve | 60.07 | 46.6 to 15.6 | 34.5 to 19.7 | 0 / pending | Escaped |
-| 24. Neon Downtown | 60.08 | 44.0 to 14.8 | 31.7 to 19.7 | 0 / pending | Wrecked |
-| 25. Iron Valley | 60.06 | 37.2 to 19.3 | 37.5 to 51.7 | 0 / pending | Escaped |
-| 26. Steel Yard | 60.06 | 36.6 to 14.2 | 36.0 to 43.1 | 0 / pending | Escaped |
-| 27. Ash Battalion | 59.90 | 34.8 to 46.9 | 34.8 to 38.4 | 0 / pending | Wrecked |
-| 28. Tigris Riverside | 60.06 | 51.5 to 59.7 | 48.9 to 52.6 | 0 / pending | Wrecked |
+| 8. Sunny Meadow GP | 60.07 | 53.2 to 48.1 | 38.7 to 48.2 | 0 / 0 | Wrecked |
+| 9. Sky Factory | 60.05 | 60.0 to 60.0 | 60.1 to 60.0 | 0 / 0 | Escaped |
+| 10. Neon Moto GP | 59.90 | 42.3 to 45.1 | 30.8 to 31.5 | 0 / 0 | Escaped |
+| 11. Choco Rapids | 60.06 | 50.2 to 49.3 | 38.2 to 34.9 | 0 / 0 | Escaped |
+| 12. Sugar Sprint | 60.05 | 51.0 to 50.4 | 36.4 to 36.4 | 0 / 0 | Escaped |
+| 13. Candy Canyon GP | 60.07 | 52.1 to 53.0 | 38.0 to 39.4 | 0 / 0 | Escaped |
+| 14. Robot Factory GP | 60.06 | 41.0 to 41.2 | 31.1 to 30.2 | 0 / 0 | Wrecked |
+| 15. Ember Ridge | 60.07 | 44.3 to 14.4 | 34.4 to 27.0 | 0 / 0 | Escaped |
+| 16. Pine Hollow | 60.07 | 44.5 to 15.4 | 34.1 to 33.8 | 0 / 0 | Wrecked |
+| 17. Sun Dunes | 60.06 | 54.0 to 18.6 | 41.8 to 41.5 | 0 / 0 | Escaped |
+| 18. Harvest Fields | 60.06 | 49.4 to 53.3 | 40.8 to 39.7 | 0 / 0 | Escaped |
+| 19. Palm Cove | 60.06 | 55.9 to 55.7 | 42.9 to 42.7 | 0 / 0 | Wrecked |
+| 20. Frost Peak | 60.05 | 39.1 to 36.7 | 28.9 to 29.5 | 0 / 0 | Wrecked |
+| 21. Croc Creek | 60.08 | 39.8 to 37.3 | 26.7 to 19.6 | 0 / 0 | Escaped |
+| 22. Red Mesa | 60.07 | 46.7 to 44.4 | 35.3 to 19.6 | 0 / 0 | Wrecked |
+| 23. Deep Delve | 60.07 | 46.6 to 15.6 | 34.5 to 19.7 | 0 / 0 | Escaped |
+| 24. Neon Downtown | 60.08 | 44.0 to 14.8 | 31.7 to 19.7 | 0 / 0 | Wrecked |
+| 25. Iron Valley | 60.06 | 37.2 to 19.3 | 37.5 to 51.7 | 0 / 0 | Escaped |
+| 26. Steel Yard | 60.06 | 36.6 to 14.2 | 36.0 to 43.1 | 0 / 0 | Escaped |
+| 27. Ash Battalion | 59.90 | 34.8 to 46.9 | 34.8 to 38.4 | 0 / 0 | Wrecked |
+| 28. Tigris Riverside | 60.06 | 51.5 to 59.7 | 48.9 to 52.6 | 0 / 1 | Wrecked |

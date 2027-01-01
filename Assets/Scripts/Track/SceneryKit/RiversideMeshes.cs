@@ -16,16 +16,16 @@ namespace CartoonRacer
 
         /// <summary>
         /// Z coordinate of the Tigris near (north) riverbank as a function of world X.
-        /// Hugs the south embankment straight (-115..+110) just outside Wall_R (Z = -64.75),
-        /// then bends gently northeast and northwest clear of the inland old-town lanes.
+        /// The straight runs from X=-250 to 180 at Z=-70, with its outside edge at -77.5.
+        /// Bend the river beyond the turns so the bank, bridge and pier colliders all stay outside.
         /// </summary>
         public static float NearBankZ(float x)
         {
-            float eastT = SceneryNoise.SmoothStep(102f, 280f, x);
-            float eastWave = Mathf.Sin((x - 105f) * 0.0065f) * SceneryNoise.SmoothStep(180f, 380f, x);
-            float westT = 1f - SceneryNoise.SmoothStep(-265f, -112f, x);
-            float westWave = Mathf.Sin((x + 115f) * 0.0070f) * (1f - SceneryNoise.SmoothStep(-390f, -185f, x));
-            return -67.0f + 22f * eastT + 10f * eastWave + 14f * westT - 8f * westWave;
+            float east = SceneryNoise.SmoothStep(180f, 350f, x);
+            float west = 1f - SceneryNoise.SmoothStep(-410f, -250f, x);
+            float eastWave = Mathf.Sin((x - 105f) * 0.0065f);
+            float westWave = Mathf.Sin((x + 115f) * 0.0070f);
+            return -80f + (35f + 10f * eastWave) * east + (27f - 8f * westWave) * west;
         }
 
         public static float RiverWidth(float x)

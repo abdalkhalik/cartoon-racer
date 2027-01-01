@@ -24,6 +24,34 @@ namespace CartoonRacer
             return race.RaceTime - p.CurrentLapStartTime > 8 && p.CheckpointsPassed % race.Track.Checkpoints.Count >= 3;
         }
 
+        // Bound each solid pier by a horizontal disc. Test the full road segments,
+        // including the closing segment, even when this seed never hit a support.
+        static bool CheckRiverClearance(BuiltTrack track)
+        {
+            int count = 0;
+            float clearance = float.PositiveInfinity;
+            var points = track.Waypoints.Points;
+            foreach (var box in track.Root.GetComponentsInChildren<BoxCollider>(true))
+            {
+                if (box.name != "BridgePier" || !box.enabled || box.isTrigger) continue;
+                count++;
+                Vector3 size = Vector3.Scale(box.size, box.transform.lossyScale);
+                float radius = new Vector2(size.x, size.z).magnitude * .5f;
+                Vector3 center = box.transform.TransformPoint(box.center);
+                for (int i = 0; i < points.Count; i++)
+                {
+                    Vector3 delta = points[(i + 1) % points.Count] - points[i];
+                    Vector3 offset = center - points[i];
+                    offset.y = delta.y = 0f;
+                    float t = Mathf.Clamp01(Vector3.Dot(offset, delta) / Mathf.Max(.0001f, delta.sqrMagnitude));
+                    float gap = (offset - delta * t).magnitude - radius - track.Definition.Width * .5f;
+                    clearance = Mathf.Min(clearance, gap);
+                }
+            }
+            Debug.Log($"RIVER piers={count} clearance={clearance:F2}m");
+            return count == RiversideMeshes.BridgePierLocalZs.Length && clearance > 0f;
+        }
+
         static void CheckWorld(RaceManager race, int level)
         {
             var w = race.Track.World;
@@ -48,6 +76,8 @@ namespace CartoonRacer
             bool waves = !needsWaves || w.PeakWaves > Levels.WaveAmplitudeFor(race.Track.Definition) * 1.1f;
             bool weather = Weather.PlannedKindFor(Weather.LevelIndex) == WeatherKind.Clear || w.PeakWeather > .65f;
             bool pass = stages && bridge && tide && waves && weather;
+            if (race.Track.Definition.Theme == TrackTheme.Riverside)
+                pass &= CheckRiverClearance(race.Track);
             if (expected>=2 && (level==16 || level==19 || level==20) && race.Mode!=RaceMode.Event)
             {
                 pass &= events && events.StormPeak>.95f && events.TriggerMask!=0;

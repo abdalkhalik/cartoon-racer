@@ -17,6 +17,7 @@ namespace CartoonRacer
         const float SmoothMs = 17.8f; // 60 pictures a second with a little room
         const float SlowMs = 26f;     // fewer than 38
         const float HardlyMs = 35f;   // fewer than 29 (some phones hold games at 30 to save power)
+        const float PacedLimitMs = 40f; // Allow brief dips to 25 FPS at the 30 FPS target.
         const float CrawlMs = 45f;    // fewer than 22
 
         const int CrawlSeconds = 2;
@@ -76,8 +77,12 @@ namespace CartoonRacer
         /// One more second of the race. <paramref name="ms"/> is its mean frame time, <paramref name="scale"/>
         /// the picture size it was drawn with and <paramref name="fullScale"/> the normal one of the level.
         /// </summary>
-        public void Second(float ms, GraphicsLevel level, float scale, float fullScale)
+        public void Second(float ms, GraphicsLevel level, float scale, float fullScale, bool steady30 = false)
         {
+            // A deliberately paced 33.3 ms frame is on time. Do not shrink its
+            // render target to try to reach 60, but still react to real overload.
+            float smoothLimit = steady30 ? PacedLimitMs : SmoothMs;
+            float slowLimit = steady30 ? PacedLimitMs : SlowMs;
             Scale = scale;
             Lower = null;
             if (level != _level)
@@ -87,11 +92,11 @@ namespace CartoonRacer
                 _level = level;
                 _fine = 0;
             }
-            if (ms <= SlowMs && ++_fine >= FineSeconds && !RanWell) _proved = level;
+            if (ms <= slowLimit && ++_fine >= FineSeconds && !RanWell) _proved = level;
 
             // Low is another world and comes with the next race anyway, so there is no hurry.
             bool small = scale < ComfortScale + 0.01f || _noSmaller;
-            _hopeless = ms > HardlyMs && small ? _hopeless + 1 : Mathf.Max(0, _hopeless - 1);
+            _hopeless = ms > (steady30 ? PacedLimitMs : HardlyMs) && small ? _hopeless + 1 : Mathf.Max(0, _hopeless - 1);
             if (level == GraphicsLevel.Medium && _hopeless >= HopelessSeconds) Lower = GraphicsLevel.Low;
 
             if (_tryLeft > 0)
@@ -102,10 +107,10 @@ namespace CartoonRacer
 
             _recent = _recent > 0f ? Mathf.Lerp(_recent, ms, 0.3f) : ms;
             _crawl = ms > CrawlMs ? _crawl + 1 : 0;
-            _slow = ms > SlowMs ? _slow + 1 : 0;
-            _smooth = ms <= SmoothMs ? _smooth + 1 : 0;
+            _slow = ms > slowLimit ? _slow + 1 : 0;
+            _smooth = ms <= smoothLimit ? _smooth + 1 : 0;
             // One smooth second in between does not make a race smooth: it only takes one of the others away.
-            _nearly = ms > SmoothMs ? _nearly + 1 : Mathf.Max(0, _nearly - 1);
+            _nearly = ms > smoothLimit ? _nearly + 1 : Mathf.Max(0, _nearly - 1);
 
             int patience = _fine >= KnownFineSeconds ? PatientSeconds : 0;
             if (_crawl >= CrawlSeconds + patience || _slow >= SlowSeconds + patience)

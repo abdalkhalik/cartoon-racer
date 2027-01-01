@@ -22,6 +22,10 @@ Open the repository root with the Unity version in [ProjectVersion.txt](ProjectS
 
 Game code is in `Assets/Scripts`, build entry points are in `Assets/Editor` and local builds go in `Builds`. Keep signing credentials and personal data outside source control.
 
+## Android frame rate and Tigris Riverside
+
+Open **Settings > Frame rate** to choose **Steady 30 FPS** or **Up to 60 FPS**. The Redmi Note 8 Pro starts at 30 FPS. Other Android devices keep the 60 FPS target. The [device and race report](docs/REDMI.md) covers the frame-time measurements and the relocated bridge supports.
+
 ## Pursuit update
 
 Open **Events → Night pursuit** for a one-lap escape, or enter **Cups** for four timed chases. Start four seconds ahead and cross the line with health and time left. The [pursuit guide and test results](docs/PURSUIT.md) cover the controls, rules, course times and device checks.

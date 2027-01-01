@@ -40,6 +40,7 @@ namespace CartoonRacerEditor
                 RunCheck("override_levels", CheckOverrides);
                 RunCheck("levels_set_and_reset", CheckApply);
                 RunCheck("watch_smooth_phone", CheckSmoothPhone);
+                RunCheck("watch_steady_30", CheckSteady30);
                 RunCheck("watch_unknown_weak_phone", CheckUnknownWeakPhone);
                 RunCheck("watch_nearly_smooth", CheckNearlySmooth);
                 RunCheck("watch_processor_limit", CheckProcessorLimit);
@@ -468,6 +469,36 @@ namespace CartoonRacerEditor
                 return Level + " at " + N(Scale) + ", " + N(Ms) + " ms, " + LevelChanges + " level and " + SizeChanges
                     + " size changes, the last after " + LastChange + " s" + (NextRace.HasValue ? ", next race " + NextRace.Value : "");
             }
+        }
+
+        public static string CheckSteady30()
+        {
+            var watch = new FrameTimeWatch();
+            const float full = .7f;
+            watch.StartRace();
+            for (int i = 0; i < 180; i++)
+            {
+                watch.Second(i % 2 == 0 ? 33.3f : 34f, GraphicsLevel.Medium, full, full, steady30: true);
+                Must(watch.Scale == full && !watch.Lower.HasValue, "30 FPS caused a quality change at " + i);
+            }
+            // The Redmi briefly averaged 35.3 ms on Croc Creek. A small miss
+            // must not start a 0.70 to 0.50 resolution probe or lower the tier.
+            for (int i = 0; i < 20; i++)
+            {
+                watch.Second(i < 10 ? 35.3f : 39f, GraphicsLevel.Medium, full, full, steady30: true);
+                Must(watch.Scale == full && !watch.Lower.HasValue, "Shortfall shrank the picture at " + i);
+            }
+            var slow = new FrameTimeWatch();
+            slow.StartRace();
+            for (int i = 0; i < 2; i++)
+                slow.Second(60f, GraphicsLevel.Medium, full, full, steady30: true);
+            Must(slow.Scale < full, "Real overload was ignored");
+            var original = new FrameTimeWatch();
+            original.StartRace();
+            for (int i = 0; i < 4; i++)
+                original.Second(33.3f, GraphicsLevel.Medium, full, full);
+            Must(original.Scale < full, "The 60 FPS watch changed");
+            return "Steady 30 kept full scale for 180 seconds and 20 seconds of dips, genuine overload still detected";
         }
 
         static string CheckSmoothPhone()

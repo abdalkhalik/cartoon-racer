@@ -75,6 +75,10 @@ namespace CartoonRacer
         Image[] _gfxBtnFills;
         Text[] _gfxBtnLabels;
         static readonly string[] GfxNames = { "Auto", "Low", "Medium", "High", "Ultra" }; // GraphicsChoice + 1
+#if UNITY_ANDROID && !UNITY_EDITOR
+        readonly Image[] _rateFills = new Image[2];
+        readonly Text[] _rateLabels = new Text[2];
+#endif
         Image[] _driveBtnFills;
         Text[] _driveBtnLabels;
         Image _ghostToggleFill;
@@ -687,6 +691,9 @@ namespace CartoonRacer
             bool showQuit = ShowQuitButton();
             const float rowStep = 76f;
             float plateH = (showQuit ? 576f : 494f) + rowStep;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            plateH += rowStep;
+#endif
             const float plateW = 740f;
 
             _settingsRoot = UiKit.Stretch("SettingsOverlay", _root);
@@ -758,6 +765,24 @@ namespace CartoonRacer
                 rightCursor += w + gfxGap;
             }
             y += rowStep;
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+            AddSettingsRowLabel(body, y, "Frame rate");
+            for (int i = 0; i < 2; i++)
+            {
+                int fps = i == 0 ? 30 : 60;
+                var rt = UiKit.Box("FrameRate" + fps, body, new Vector2(1f, 1f), 26f + (1 - i) * 196f, y, 188f, 64f);
+                UiKit.PlateButtonWithRadius(rt, i == 0 ? "Steady 30 FPS" : "Up to 60 FPS", 22, UiKit.Row, UiKit.Ink, () =>
+                {
+                    GameDirector.SetFrameRate(fps);
+                    RefreshSettings();
+                }, 16f, true);
+                var button = rt.Find("Body");
+                _rateFills[i] = button.GetComponent<Image>();
+                _rateLabels[i] = button.GetComponentInChildren<Text>();
+            }
+            y += rowStep;
+#endif
 
             // Row 2: Driving (New, Classic)
             AddSettingsRowLabel(body, y, "Driving");
@@ -881,6 +906,14 @@ namespace CartoonRacer
                     ? "Auto\n<size=16>" + GfxNames[(int)LookSettings.Level + 1] + "</size>"
                     : "Auto";
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+            for (int i = 0; i < 2; i++)
+            {
+                bool selected = Application.targetFrameRate == (i == 0 ? 30 : 60);
+                _rateFills[i].color = selected ? UiKit.Yellow : UiKit.Row;
+                _rateLabels[i].color = selected ? UiKit.Ink : UiKit.Muted;
+            }
+#endif
             bool newDriving = PhysicsSettings.UseTyreModel;
             for (int i = 0; i < 2; i++)
             {

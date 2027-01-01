@@ -90,6 +90,29 @@ namespace CartoonRacer
             return false;
         }
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+        const string FrameRateKey = "cr_android_fps";
+
+        static int PreferredFrameRate()
+        {
+            int saved = PlayerPrefs.GetInt(FrameRateKey, 0);
+            if (saved == 30 || saved == 60) return saved;
+
+            // Only change the default on hardware tested over consecutive full tours.
+            return SystemInfo.deviceModel.EndsWith("Redmi Note 8 Pro", StringComparison.OrdinalIgnoreCase) ? 30 : 60;
+        }
+
+        internal static void SetFrameRate(int fps)
+        {
+            if (fps != 30 && fps != 60) throw new ArgumentOutOfRangeException(nameof(fps));
+            Application.targetFrameRate = fps;
+            GraphicsQuality.ForgetScale();
+            if (AutoShot.SuppressSaves) return;
+            PlayerPrefs.SetInt(FrameRateKey, fps);
+            PlayerPrefs.Save();
+        }
+#endif
+
         void Awake()
         {
             Instance = this;
@@ -99,7 +122,11 @@ namespace CartoonRacer
             CurrentLevel = Levels.HighestUnlocked;
             Laps = Levels.All[CurrentLevel].Laps;
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+            Application.targetFrameRate = PreferredFrameRate();
+#else
             Application.targetFrameRate = 60;
+#endif
             if (Application.isMobilePlatform)
             {
                 // Phone-friendly defaults: no screen dimming mid-race, cheaper shadows.
