@@ -22,6 +22,10 @@ Open the repository root with the Unity version in [ProjectVersion.txt](ProjectS
 
 Game code is in `Assets/Scripts`, build entry points are in `Assets/Editor` and local builds go in `Builds`. Keep signing credentials and personal data outside source control.
 
+## Phase 10
+
+The [local 1.6 (8) release report](docs/PHASE10.md) covers download sizes, signature checks and the Windows and Redmi results. Phase 9 was skipped. The track builder and course codes work offline.
+
 ## Phase 8
 
 Open **Events > Track builder** to create a course, race it and copy a code for a friend. A hard crash can dent a vehicle and break off parts. Watch for floods on Croc Creek, sandstorms on Sun Dunes and avalanches on Frost Peak. See the [Phase 8 guide](docs/PHASE8.md) and [device results](docs/PHASE8-RESULTS.md).
@@ -96,7 +100,7 @@ Unity.exe -batchmode -nographics -quit -projectPath . -executeMethod CartoonRace
 `HandlingAudit.Run` checks each vehicle's handling, `AIRaceAudit.Run` races the rivals and counts
 flips, respawns and wall hits, and `FunSystemsCheck.Run` checks stars, cups, coins and the daily race.
 `GraphicsCheck.Run` checks which graphics level a phone gets and how Auto reacts to slow and hot phones.
-A build started with `-autoshot <folder> -autoshotLevels 0,2 -autoshotScreens` takes its own screenshots.
+Start a Windows build with `-autoshot <folder> -autoshotLevels 0,2 -autoshotScreens` to take screenshots. On Android, use a development build or enable the `CR_CAPTURE_TOOLS` scripting symbol for a dedicated capture build. Leave it off for release builds.
 
 ## Building
 

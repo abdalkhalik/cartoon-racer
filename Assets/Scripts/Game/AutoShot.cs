@@ -20,6 +20,13 @@ namespace CartoonRacer
     /// </summary>
     public partial class AutoShot : MonoBehaviour
     {
+#if UNITY_ANDROID && !UNITY_EDITOR && !DEVELOPMENT_BUILD && !CR_CAPTURE_TOOLS
+        // Keep the gameplay gates, but leave the capture runner and its startup hooks
+        // out of Android releases. Dedicated capture builds can opt in explicitly.
+        public static bool Active => false;
+        public static bool RaceAudit => false;
+        public static bool SuppressSaves => false;
+#else
         const string ArgFolder = "-autoshot";
         const string ArgLevels = "-autoshotLevels";
         const string ArgPowerups = "-autoshotPowerups"; // fire every race power-up on the first level and capture each
@@ -1647,5 +1654,6 @@ namespace CartoonRacer
             Application.Quit();
 #endif
         }
+#endif
     }
 }
