@@ -151,6 +151,7 @@ namespace CartoonRacer
 
         void OnDestroy()
         {
+            StopSplit();
             Rules?.Link?.Dispose();
             UnhookPlayerTrackers();
             CancelPresentation();
@@ -528,7 +529,7 @@ namespace CartoonRacer
             _playerRespawns = 0;
             HookRaceEvents();
 
-            bool automated = IsAutomatedRun() || LocalDuel;
+            bool automated = IsAutomatedRun() || LocalDuel || SplitDuel;
             LevelDef level = Levels.All[CurrentLevel];
             VehicleType vehicle = Mode == RaceMode.Relay ? VehicleType.Car : Track.Definition.Vehicle;
             bool boss = Mode == RaceMode.Boss;
@@ -543,7 +544,7 @@ namespace CartoonRacer
             _activePlayerRiderId = ResolveActivePlayerRiderId(automated);
             IReadOnlyList<string> rivalGrid = RivalProfiles.Grid(_activePlayerRiderId);
 
-            MachineId playerMachine = LocalDuel ? MachineId.Roadster : cross ? _racePick.Value : Machines.ForPlayer(vehicle, _playerCarIndex);
+            MachineId playerMachine = (LocalDuel || SplitDuel) ? MachineId.Roadster : cross ? _racePick.Value : Machines.ForPlayer(vehicle, _playerCarIndex);
             UpgradeEffects playerUpgrades = automated ? UpgradeEffects.Neutral : Upgrades.Effects(playerMachine);
             UpgradeEffects rivalUpgrades = stockRivals ? UpgradeEffects.Neutral : Upgrades.RivalEffects(tuning);
             int pEng = automated ? 0 : Upgrades.Level(playerMachine, UpgradeKind.Engine);
@@ -568,7 +569,7 @@ namespace CartoonRacer
             {
                 Pose pose = Track.StartGrid[slot];
                 bool isPlayer = slot == playerSlot;
-                if ((boss || (Mode == RaceMode.Event && Rules.Kind == EventKind.Drag)) && isPlayer)
+                if ((boss || SplitDuel || (Mode == RaceMode.Event && Rules.Kind == EventKind.Drag)) && isPlayer)
                 {
                     // Mirror pole across the centre line for an even start.
                     pose = Track.StartGrid[0];
@@ -604,9 +605,9 @@ namespace CartoonRacer
                     carGo = CarFactory.Spawn(colorIndex, prof.DisplayName, false, PersonalityFromProfile(prof),
                         pose, _carRoot, vehicle, riderId,
                         engineUpgrade: rStep, tyresUpgrade: rStep, springsUpgrade: rStep, bodyUpgrade: rStep,
-                        machine: boss ? BossBattles.Prize(CurrentLevel) :
+                        machine: SplitDuel ? playerMachine : boss ? BossBattles.Prize(CurrentLevel) :
                             Machines.ForRival(vehicle, colorIndex, rivalIndex - 1, playerSlot, CurrentLevel),
-                        fixedPerformance: boss);
+                        fixedPerformance: boss || SplitDuel);
                 }
 
                 _cars.Add(carGo);
@@ -699,6 +700,7 @@ namespace CartoonRacer
             PowerWarmup.Begin(vehicle, Mode == RaceMode.Relay, Track);
             Screen = GameScreen.Racing;
             Weather.Begin(Mode == RaceMode.Relay ? RelayCourse.ThemeLevel(RelayIndex) : CurrentLevel);
+            if (SplitDuel) StartSplit();
             if (LocalDuel) StartLink();
             else _race.BeginCountdown();
         }
@@ -1058,6 +1060,7 @@ namespace CartoonRacer
 
         void ClearCars()
         {
+            StopSplit();
             UnhookPlayerTrackers();
             for (int i = 0; i < _cars.Count; i++)
                 if (_cars[i] != null) Build.SafeDestroy(_cars[i]);
@@ -1095,6 +1098,7 @@ namespace CartoonRacer
             };
             _race.OnRacerFinished += racer =>
             {
+                if (SplitDuel) _race.DeferFinish();
                 if (!racer.IsPlayer) return;
                 _playerCrossedFinish = true;
                 if (LocalDuel) _race.DeferFinish();

@@ -177,6 +177,7 @@ namespace CartoonRacer
             if (report.Mode == RaceMode.Event) title = GameDirector.Instance.EventVerdict;
             if (boss) title = report.PlayerPlace == 1 ? "Boss defeated!" : BossBattles.For(report.LevelIndex).Name + " wins";
             ModeText(panel,title,44,Color.white,-214,740);
+            bool bothDuelFinished=!GameDirector.Instance.SplitDuel || GameDirector.Instance.DuelBothFinished;
             for (int i=0; i<report.Order.Count; i++)
             {
                 var r = report.Order[i];
@@ -184,9 +185,10 @@ namespace CartoonRacer
                 UiKit.Plate(line,r.IsPlayer ? UiKit.Yellow : ModeSlate,14,false);
                 Color ink = r.IsPlayer ? ModeNavy : Color.white;
                 ModeText(line,""+r.Place,23,ink,0,44,-279);
-                ModeText(line,r.IsPlayer ? "You" : r.Name,22,ink,0,310,-88,TextAnchor.MiddleLeft);
+                ModeText(line,GameDirector.Instance.SplitDuel ? (r.IsPlayer?"Player 1":"Player 2") : r.IsPlayer ? "You" : r.Name,22,ink,0,310,-88,TextAnchor.MiddleLeft);
                 string time = $"{(int)r.Time/60}:{r.Time%60:00.00}";
                 string result = ko ? r.Place==1 ? "Survivor" : $"Out at {Mathf.RoundToInt(r.Time)}s" : time;
+                if (GameDirector.Instance.SplitDuel && r.Place==2 && !bothDuelFinished) result="DNF";
                 if (boss && r.Place==2 && !report.BossRunnerUpFinished) result = "Behind at finish";
                 ModeText(line,result,19,ink,0,218,182,TextAnchor.MiddleRight,true);
             }

@@ -20,8 +20,27 @@ namespace CartoonRacer
             ActionButton("World tour",207,292,380,WorldTour,UiKit.Green);
             ActionButton("Point to point",-207,382,380,PassMenu,UiKit.Sky);
             ActionButton("Local Wi-Fi",207,382,380,LocalRace,UiKit.Yellow);
-            Heading("Practice events have their own standings.",0,487,820,23,UiKit.White);
+            ActionButton("Split screen",0,470,380,()=>DuelPicker(),UiKit.Green);
             Heading("Pause during a race to open Photo mode.",0,531,820,21,UiKit.Yellow);
+        }
+
+        int splitCourse;
+        void DuelPicker()
+        {
+            OpenPage("Split screen");
+            void Move(int dir)
+            {
+                do splitCourse=(splitCourse+dir+Levels.All.Length)%Levels.All.Length;
+                while(Levels.All[splitCourse].Vehicle!=VehicleType.Car || !Levels.IsUnlocked(splitCourse));
+                DuelPicker();
+            }
+            ActionButton("<",-370,131,90,()=>Move(-1),UiKit.White);
+            ActionButton(">",370,131,90,()=>Move(1),UiKit.White);
+            Heading(Levels.All[splitCourse].Name,0,132,600,34,UiKit.Yellow);
+            Heading("P1 arrows / P2 WASD. Touch either half to steer.",0,247,840,25,UiKit.White,92);
+            Heading("Same track and stock vehicle for both drivers",0,360,840,23,UiKit.Sky);
+            ActionButton("Start duel",0,470,454,()=>PlayEvent(new EventRules
+                {Kind=EventKind.Split,Level=splitCourse,Opponents=1,Hazards=false,Boxes=false}),UiKit.Yellow);
         }
 
         void PassMenu()

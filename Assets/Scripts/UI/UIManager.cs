@@ -772,7 +772,10 @@ namespace CartoonRacer
 
             _paused = paused;
             Time.timeScale = paused ? 0f : 1f;
-            if (_touch != null) _touch.SetTouchable(!paused);
+            if (_touch != null) _touch.SetTouchable(!paused && !duelHud);
+            var photoButton=_pauseOverlay.Find("Photo");
+            if(photoButton) photoButton.gameObject.SetActive(!duelHud);
+            if(duelHud) foreach(var key in keys) key.Release();
 
             if (paused)
             {
@@ -1001,6 +1004,7 @@ namespace CartoonRacer
 
             if (_paused) return;
 
+            if(duelHud) { RefreshDuel(); return; }
             UpdateResultsResponsiveLayout();
             UpdateHud();
         }

@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace CartoonRacer
 {
-    internal enum EventKind { Pursuit, Flood, Lava, Drag, Custom, Local, Pass }
+    internal enum EventKind { Pursuit, Flood, Lava, Drag, Custom, Local, Pass, Split }
 
     internal sealed class EventRules
     {
@@ -11,10 +11,10 @@ namespace CartoonRacer
         internal EventKind Kind;
         internal int Level, Opponents = 4, Laps = 1;
         internal bool Reverse, Boxes = true, Hazards = true;
-        internal string Title => Kind==EventKind.Pass ? PassRoutes.Names[Route] : Kind==EventKind.Local ? "Wi-Fi duel" : Kind == EventKind.Pursuit ? "Night pursuit" : Kind == EventKind.Lava ?
+        internal string Title => Kind==EventKind.Split ? "Split screen" : Kind==EventKind.Pass ? PassRoutes.Names[Route] : Kind==EventKind.Local ? "Wi-Fi duel" : Kind == EventKind.Pursuit ? "Night pursuit" : Kind == EventKind.Lava ?
             "Lava rush" : Kind == EventKind.Flood ? "High water" : Kind == EventKind.Drag ?
             "300 m sprint" : Reverse ? "Reverse race" : "Custom race";
-        internal string Hint => Kind==EventKind.Pass ? "Race to the last gate. No laps." : Kind==EventKind.Local ? "Fastest lap wins. Race the blue ghost." : Kind == EventKind.Pursuit ? "Beat both patrols to the line. Stay clear to lose heat." :
+        internal string Hint => Kind==EventKind.Split ? "P1 arrows / P2 WASD. Touch either half to steer." : Kind==EventKind.Pass ? "Race to the last gate. No laps." : Kind==EventKind.Local ? "Fastest lap wins. Race the blue ghost." : Kind == EventKind.Pursuit ? "Beat both patrols to the line. Stay clear to lose heat." :
             Rising ? "Cross the finish before the course floods" : Kind == EventKind.Drag ?
             "Beat your rival to the striped gate" : "First across the line wins";
         internal bool Rising => Kind == EventKind.Flood || Kind == EventKind.Lava;
@@ -135,6 +135,7 @@ namespace CartoonRacer
 
         void TickEvent()
         {
+            if (SplitDuel) { TickSplit(); return; }
             if (_race.PlayerProgress.Finished || failed || Time.deltaTime<=0) return;
             float t=_race.RaceTime;
             bool refresh = t-lastClock >= .12f;
@@ -177,6 +178,13 @@ namespace CartoonRacer
 
         void SettleEvent(RaceReport report)
         {
+            if(SplitDuel)
+            {
+                EventVerdict=_race.FinishOrder[0].IsPlayer ? "Player 1 wins" : "Player 2 wins";
+                report.Points=default;
+                StopSplit();
+                return;
+            }
             if (LocalDuel)
             {
                 var link=Rules.Link;
