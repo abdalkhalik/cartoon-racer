@@ -47,6 +47,7 @@ namespace CartoonRacer
 
             try
             {
+                CourseLandmarks.Place(track,root,centers,rights);
                 if (def.Vehicle == VehicleType.Plane)
                 {
                     // Sky races get clouds, not ground scenery — trees under a plane read as a mistake.

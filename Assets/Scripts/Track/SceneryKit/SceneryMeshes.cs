@@ -18,7 +18,7 @@ namespace CartoonRacer
             Cache.Clear();
         }
 
-        static Mesh GetOrCreate(string key, Func<Mesh> builder)
+        internal static Mesh GetOrCreate(string key, Func<Mesh> builder)
         {
             string cacheKey = SceneryMeshBuilder.BakeSurfaces ? (key + "|R") : key;
             Mesh mesh;
