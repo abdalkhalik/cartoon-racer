@@ -54,6 +54,7 @@ namespace CartoonRacer
         void SetStats(bool show)
         {
             _stylePanel.gameObject.SetActive(false);
+            _garageUpgCaptionRt.gameObject.SetActive(true);
             _showRatings = show;
             _garageUpgradesRt.gameObject.SetActive(!show);
             _statsPanel.gameObject.SetActive(show);

@@ -18,6 +18,7 @@ namespace CartoonRacer
             var button = UiKit.Box("Style", body, new Vector2(.5f,0),86,16,158,60);
             UiKit.PlateButton(button, "Style", 25, UiKit.Sky, UiKit.Ink, () => {
                 _statsPanel.gameObject.SetActive(false);
+                _garageUpgCaptionRt.gameObject.SetActive(false);
                 _stylePanel.gameObject.SetActive(true);
             });
             _stylePanel = UiKit.Box("Workshop",_garageRoot,Vector2.one,32,118,404,544);
@@ -49,6 +50,7 @@ namespace CartoonRacer
             if (!car && _stylePanel.gameObject.activeSelf)
             {
                 _stylePanel.gameObject.SetActive(false);
+                _garageUpgCaptionRt.gameObject.SetActive(true);
                 _statsPanel.gameObject.SetActive(true);
             }
             if (car)

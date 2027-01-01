@@ -205,6 +205,9 @@ namespace CartoonRacer
             {
                 var gen=cachedTextGenerator;
                 gen.Populate(Lines(localized,limit),settings);
+                // A dynamic font atlas update can rebuild another label during Populate.
+                // All UGUI graphics share this helper, so clear any nested label now.
+                target.Clear();
                 var list=gen.verts;
                 if(list.Count==0) return;
                 float unit=1/pixelsPerUnit;
