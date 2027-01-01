@@ -41,6 +41,7 @@ namespace CartoonRacer
     {
         const int Magic = 0x54465243; // 'CRFT' little-endian
         const int DeltaMagic = 0x44465243; // 'CRFD', same layout with per-section index deltas
+        const int PlaneMagic = 0x50465243; // CRFP, selected float streams grouped by byte
         const int MinVersion = 1;
         const int MaxVersion = 2;
         const float Inv255 = 1f / 255f;
@@ -118,7 +119,7 @@ namespace CartoonRacer
 
             byte[] bytes = textAsset.bytes;
             Resources.UnloadAsset(textAsset);   // everything needed is in the copy; all files together are 60 MB
-            CraftedAsset parsed = Parse(bytes, name);
+            CraftedAsset parsed = ParseBuffer(bytes, name, null, owned:true);
             if (parsed != null)
                 AssetCache[name] = parsed;
             else if (Application.isPlaying)
@@ -149,21 +150,28 @@ namespace CartoonRacer
                     packed[offset++] = unchecked((byte)(delta >> 16));
                     packed[offset++] = unchecked((byte)(delta >> 24));
                 }
-            });
+            }, encode:packed);
             if (raw == null || BitConverter.ToInt32(source, 0) != Magic)
                 throw new System.IO.InvalidDataException("Expected CRFT source: " + name);
-            packed[3] = (byte)'D';
-            var decoded = Parse(packed, name);
+            packed[3] = (byte)'P';
+            var check = (byte[])packed.Clone();
+            var decoded = ParseBuffer(check, name, null, owned:true);
             if (decoded == null || decoded.Sections.Length != raw.Sections.Length)
                 throw new System.IO.InvalidDataException("Invalid imported model: " + name);
             for (int s = 0; s < raw.Sections.Length; s++)
                 if (!raw.Sections[s].Indices.AsSpan().SequenceEqual(decoded.Sections[s].Indices))
                     throw new System.IO.InvalidDataException("Index mismatch: " + name);
+            // Undo the index filter separately. Check vertex attributes, skin and metadata byte for byte.
+            check[3] = (byte)'T';
+            ParseBuffer(source, name, (offset, indices, wide) =>
+                Buffer.BlockCopy(source,offset,check,offset,indices.Length*(wide?4:2)));
+            if (!source.AsSpan().SequenceEqual(check))
+                throw new System.IO.InvalidDataException("Vertex mismatch: " + name);
             return packed;
         }
 #endif
 
-        static CraftedAsset ParseBuffer(byte[] bytes, string name, Action<int, int[], bool> onIndices)
+        static CraftedAsset ParseBuffer(byte[] bytes, string name, Action<int, int[], bool> onIndices, bool owned=false, byte[] encode=null)
         {
             if (bytes == null || bytes.Length < 16)
             {
@@ -174,7 +182,7 @@ namespace CartoonRacer
             var cursor = new ByteCursor(bytes);
 
             int magic, version;
-            if (!cursor.ReadInt32(out magic) || (magic != Magic && magic != DeltaMagic))
+            if (!cursor.ReadInt32(out magic) || (magic != Magic && magic != DeltaMagic && magic != PlaneMagic))
             {
                 Debug.LogWarning("[CraftedAsset] Bad CRFT magic in " + name);
                 return null;
@@ -185,6 +193,8 @@ namespace CartoonRacer
                 return null;
             }
 
+            if (magic == PlaneMagic && !owned) bytes = (byte[])bytes.Clone();
+            if (magic == PlaneMagic) cursor = new ByteCursor(bytes) { Offset = cursor.Offset };
             int nodeCount;
             if (!cursor.ReadInt32(out nodeCount) || nodeCount < 0 || nodeCount > 4096)
             {
@@ -218,7 +228,7 @@ namespace CartoonRacer
             {
                 string secName;
                 int vCount;
-                if (!cursor.ReadAsciiString(out secName) || !cursor.ReadInt32(out vCount) || vCount < 0 || vCount > 2000000)
+                if (!cursor.ReadAsciiString(out secName) || !cursor.ReadInt32(out vCount) || !ReadLayout(magic, version, cursor.Offset, ref vCount, bytes, encode))
                 {
                     Debug.LogWarning("[CraftedAsset] Invalid section header " + s + " in " + name);
                     return null;
@@ -384,7 +394,7 @@ namespace CartoonRacer
                     for (int i = 0; i < indexCount; i++)
                     {
                         uint value = cursor.ReadUInt32Unchecked();
-                        if (magic == DeltaMagic) value = previous = unchecked(previous + value);
+                        if (magic != Magic) value = previous = unchecked(previous + value);
                         indices[i] = unchecked((int)value);
                     }
                 }
@@ -399,7 +409,7 @@ namespace CartoonRacer
                     for (int i = 0; i < indexCount; i++)
                     {
                         int value = cursor.ReadUInt16Unchecked();
-                        if (magic == DeltaMagic) value = previous = (previous + value) & 0xffff;
+                        if (magic != Magic) value = previous = (previous + value) & 0xffff;
                         indices[i] = value;
                     }
                 }
@@ -770,6 +780,93 @@ namespace CartoonRacer
             if (sectionNames.Length == 1) return sectionNames[0] ?? string.Empty;
             return string.Join("|", sectionNames);
         }
+
+        // The low 21 bits store the count. Bits 21..26 specify independent reversible
+        // transforms for position, normal and UV buffers. Leave short or noisy sections raw.
+        static bool ReadLayout(int magic,int version,int start,ref int count,byte[] bytes,byte[] encode)
+        {
+            int flags = magic == PlaneMagic ? count >> 21 : 0;
+            if (magic == PlaneMagic) count &= 0x1fffff;
+            if (count < 0 || count > 2000000 || flags < 0 || flags >= (version==2?64:16)
+                || (bytes.Length-start) < count*(version==2?42:32)) return false;
+            if (encode == null && flags == 0) return true;
+            for (int stream=0; stream<(version==2?3:2); stream++)
+            {
+                int width = stream==2?8:12;
+                int at = start + count*(stream==2?32:stream*12);
+                int shift = 2*stream;
+#if UNITY_EDITOR
+                if (encode != null)
+                {
+                    if (count>=200) flags |= BestLayout(bytes,encode,at,count,width)<<shift;
+                    continue;
+                }
+#endif
+                int mode = (flags>>shift)&3;
+                if (mode == 0) continue;
+                byte[] scratch = System.Buffers.ArrayPool<byte>.Shared.Rent(count*width);
+                try
+                {
+                    Buffer.BlockCopy(bytes,at,scratch,0,count*width);
+                    int n=0;
+                    for (int col=0; col<width; col++)
+                    {
+                        byte prev=0;
+                        for(int i=0,pos=at+col;i<count;i++,pos+=width)
+                        {
+                            byte b=scratch[n++];
+                            bytes[pos]=prev=mode==1?b:mode==2?unchecked((byte)(prev+b)):(byte)(prev^b);
+                        }
+                    }
+                }
+                finally { System.Buffers.ArrayPool<byte>.Shared.Return(scratch); }
+            }
+            if (flags!=0)
+            {
+                byte[] target=encode??bytes;
+                int header=encode!=null ? count | (flags<<21) : count;
+                target[start-2]=(byte)(header>>16);
+                target[start-1]=(byte)(header>>24);
+            }
+            return true;
+        }
+
+#if UNITY_EDITOR
+        static int BestLayout(byte[] input,byte[] output,int at,int count,int width)
+        {
+            int size=count*width;
+            using var temp = new System.IO.MemoryStream(size);
+            int Cost(byte[] data,int start)
+            {
+                temp.SetLength(0);
+                using (var zip=new System.IO.Compression.DeflateStream(temp,System.IO.Compression.CompressionLevel.Fastest,true))
+                    zip.Write(data,start,size);
+                return (int)temp.Length;
+            }
+            int best=Cost(input,at)-64, chosen=0;
+            var copy=new byte[size];
+            for(int mode=1;mode<=3;mode++)
+            {
+                int n=0;
+                for (int col=0;col<width;col++)
+                {
+                    byte prev=0;
+                    for(int i=0,pos=at+col;i<count;i++,pos+=width)
+                    {
+                        byte b=input[pos];
+                        copy[n++]=mode==1?b:mode==2?unchecked((byte)(b-prev)):(byte)(b^prev);
+                        prev=b;
+                    }
+                }
+                int cost=Cost(copy,0);
+                if (cost>=best) continue;
+                best=cost;
+                chosen=mode;
+                Buffer.BlockCopy(copy,0,output,at,size);
+            }
+            return chosen;
+        }
+#endif
 
         struct ByteCursor
         {

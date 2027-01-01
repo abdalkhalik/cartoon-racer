@@ -8,7 +8,7 @@ using UnityEngine;
 namespace CartoonRacerEditor
 {
     // Opt in only our meshes. Other .bytes files retain Unity's standard TextAsset importer.
-    [ScriptedImporter(1, new string[] { }, new[] { "bytes" })]
+    [ScriptedImporter(2, new string[] { }, new[] { "bytes" })]
     public sealed class CraftedModelImporter : ScriptedImporter
     {
         public override void OnImportAsset(AssetImportContext ctx)

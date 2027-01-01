@@ -27,7 +27,11 @@ namespace CartoonRacer
         const float Square = 48f;        // metres; pieces that cast no shadow
         const float ShadowSquare = 32f;  // casters in smaller squares: a whole square goes into the shadow map
         const float OuterSquare = 96f;   // the land behind, where no shadow is ever seen
-        const float OuterSquareLight = 144f; // the same for phones that suffer more from many pieces than from more points
+        const float OuterSquareLight = 144f;
+        // Large terrain and dense decoration batches can straddle both sides of the
+        // camera. Cull smaller cells on phones while retaining the original triangles.
+        static bool TightCells => _light && Application.isMobilePlatform;
+        static float HorizonCell => TightCells ? 160f : FarSquare;
         const float SmallDetail = 1.7f;  // metres from the middle; tufts, flowers and pebbles that weak phones drop far away
         const float FarSquare = 260f;    // the mountain ring and other things as wide as the world
         const float NearRoad = 80f;      // the shadows end 70 m from the camera at most
@@ -257,11 +261,11 @@ namespace CartoonRacer
             ShadowCastingMode cast = mr.shadowCastingMode;
             float square = cast != ShadowCastingMode.Off ? ShadowSquare : Square;
             bool small = _detail && !worldWide && size < SmallDetail && cast == ShadowCastingMode.Off;
-            if (worldWide) square = FarSquare;
+            if (worldWide) square = HorizonCell;
             else if (cast != ShadowCastingMode.ShadowsOnly && !IsNearRoad(c, size))
             {
                 cast = ShadowCastingMode.Off;
-                square = _light ? OuterSquareLight : OuterSquare;
+                square = TightCells && (mesh.vertexCount >= 300 || small) ? 72f : _light ? OuterSquareLight : OuterSquare;
             }
             int layer = small ? GraphicsQuality.SmallScenery : mr.gameObject.layer;
             var key = new Key
@@ -309,7 +313,7 @@ namespace CartoonRacer
         static void Cut(MeshRenderer mr, Mesh mesh, int sub, Material mat, float across)
         {
             bool worldWide = across > WorldPiece;
-            float square = worldWide ? FarSquare : mr.shadowCastingMode != ShadowCastingMode.Off ? ShadowSquare : Square;
+            float square = worldWide ? HorizonCell : mr.shadowCastingMode != ShadowCastingMode.Off ? ShadowSquare : Square;
             Matrix4x4 place = mr.localToWorldMatrix;
             mesh.GetVertices(Points);
             mesh.GetTriangles(Corners, sub);
@@ -402,6 +406,7 @@ namespace CartoonRacer
             var mesh = new Mesh { name = "SceneryChunk", indexFormat = chunk.Points > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
             mesh.CombineMeshes(parts, true, true, false);
             mesh.RecalculateBounds();
+            if (TightCells && mesh.vertexCount >= 1024) mesh.OptimizeIndexBuffers();
             mesh.UploadMeshData(true);
 
             var go = new GameObject("Chunk_" + chunk.Name);
