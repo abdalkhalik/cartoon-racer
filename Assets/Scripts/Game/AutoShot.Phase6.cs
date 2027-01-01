@@ -34,11 +34,20 @@ namespace CartoonRacer
                     && wallet==Wallet.Points && stars==Stars.Total && medals==Career.Medals
                     && (park ? !crossed && verdict=="Time ran out" :
                         rules.Kind==EventKind.Pursuit ? crossed || verdict=="Caught by patrol" : crossed);
+                if (rules.Kind==EventKind.Pass)
+                    pass &= race.PlayerProgress.CheckpointsPassed==19 && race.PlayerProgress.Lap==1
+                        && director.Track.Definition.FinishPoint>0 && resets==0;
                 if (!pass) errors++;
                 Debug.Log($"EVENT {(pass?"PASS":"FAIL")} {rules.Kind} {rules.Level} park={park} crossed={crossed} resets={resets} time={race.RaceTime:F2} verdict={verdict}");
                 director.GoToMenu();
                 yield return null;
                 yield return null;
+            }
+            if(HasFlag("-passAudit"))
+            {
+                for(int i=0;i<PassRoutes.Names.Length;i++) yield return Race(PassRoutes.Race(i));
+                Debug.Log("PASS ROUTES COMPLETE failures="+errors);
+                yield break;
             }
             yield return Race(new EventRules { Kind=EventKind.Drag,Level=0,Opponents=1,Boxes=false,Hazards=false });
             yield return Race(new EventRules { Kind=EventKind.Pursuit,Level=23,Opponents=2,Hazards=false });

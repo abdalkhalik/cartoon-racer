@@ -368,14 +368,19 @@ namespace CartoonRacer
             // ---- start / finish -----------------------------------------------------------
             GameObject bridge = crossing?.AddStructure(surfaces, rights, def);
             VariantFeatures.BuildFor(result);
-            BuildStartLine(result, centers, rights, 0, def);
+            if(def.FinishControl>=0)
+            {
+                def.FinishPoint=wp.NearestIndex(def.ControlPoints[def.FinishControl]);
+                if(def.FinishPoint<CheckpointCount) throw new System.InvalidOperationException("Finish gate too close");
+            }
+            BuildStartLine(result, centers, rights, Mathf.Max(0,def.FinishPoint), def);
 
             // ---- checkpoints ---------------------------------------------------------------
             var cpRoot = Build.Empty("Checkpoints", result.Root).transform;
             int stride = Mathf.Max(1, n / CheckpointCount);
             for (int c = 0; c < CheckpointCount; c++)
             {
-                int idx = (c * stride) % n;
+                int idx = def.FinishPoint>=0 ? c*def.FinishPoint/(CheckpointCount-1) : (c * stride) % n;
                 Vector3 pos = centers[idx] + Vector3.up * 2.6f;
                 Quaternion rot = Quaternion.LookRotation(Vector3.Cross(rights[idx], Vector3.up), Vector3.up);
                 Vector3 triggerSize = new Vector3(def.Width + 8f, sky ? 28f : 6f, 2.5f);
@@ -391,7 +396,7 @@ namespace CartoonRacer
                 var cp = go.AddComponent<Checkpoint>();
                 cp.Index = c;
                 cp.WaypointIndex = idx;
-                cp.IsFinishLine = c == 0;
+                cp.IsFinishLine = def.FinishPoint>=0 ? c==CheckpointCount-1 : c == 0;
                 result.Checkpoints.Add(cp);
             }
 

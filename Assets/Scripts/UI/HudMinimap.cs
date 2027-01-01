@@ -143,6 +143,9 @@ namespace CartoonRacer
             _hasTrack = false;
             TrackForwardSign = 1f;
             ExtractPoints(track, _points);
+            bool open = track?.Definition != null && track.Definition.FinishPoint>=0;
+            if(open && _points.Count>track.Definition.FinishPoint+1)
+                _points.RemoveRange(track.Definition.FinishPoint+1,_points.Count-track.Definition.FinishPoint-1);
 
             if (_points.Count < 3 || _tex == null)
             {
@@ -175,8 +178,9 @@ namespace CartoonRacer
             Array.Clear(_pixels, 0, _pixels.Length);
 
             int n = _points.Count;
+            int segments=open?n-1:n;
             // Pass 1: dark casing under the track loop so the line reads over any background.
-            for (int i = 0; i < n; i++)
+            for (int i = 0; i < segments; i++)
             {
                 Vector2 a = WorldToTex(_points[i], texScale);
                 Vector2 b = WorldToTex(_points[(i + 1) % n], texScale);
@@ -184,7 +188,7 @@ namespace CartoonRacer
             }
 
             // Pass 2: crisp bright white track ribbon.
-            for (int i = 0; i < n; i++)
+            for (int i = 0; i < segments; i++)
             {
                 Vector2 a = WorldToTex(_points[i], texScale);
                 Vector2 b = WorldToTex(_points[(i + 1) % n], texScale);
@@ -192,8 +196,8 @@ namespace CartoonRacer
             }
 
             // Pass 3: amber start/finish marker across point 0 with a dark edge.
-            Vector2 pStart = WorldToTex(_points[0], texScale);
-            Vector2 pNext = WorldToTex(_points[1 % n], texScale);
+            Vector2 pStart = WorldToTex(_points[open?n-1:0], texScale);
+            Vector2 pNext = WorldToTex(_points[open?n-2:1], texScale);
             Vector2 dir = pNext - pStart;
             if (dir.sqrMagnitude > 0.001f)
             {

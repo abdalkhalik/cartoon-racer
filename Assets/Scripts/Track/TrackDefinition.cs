@@ -15,6 +15,8 @@ namespace CartoonRacer
         public Vector3[] ControlPoints;
         public int RelayIndex = -1;
         public bool AuthoredStart;
+        internal int FinishControl = -1;
+        internal int FinishPoint = -1;
         public bool CloseGrid;
         public bool NightFactory;
         internal GameObject StreetLights;

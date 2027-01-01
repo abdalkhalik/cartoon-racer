@@ -2,19 +2,19 @@ using UnityEngine;
 
 namespace CartoonRacer
 {
-    internal enum EventKind { Pursuit, Flood, Lava, Drag, Custom, Local }
+    internal enum EventKind { Pursuit, Flood, Lava, Drag, Custom, Local, Pass }
 
     internal sealed class EventRules
     {
         internal LanRace Link;
-        internal int World = -1;
+        internal int World = -1, Route;
         internal EventKind Kind;
         internal int Level, Opponents = 4, Laps = 1;
         internal bool Reverse, Boxes = true, Hazards = true;
-        internal string Title => Kind==EventKind.Local ? "Wi-Fi duel" : Kind == EventKind.Pursuit ? "Night pursuit" : Kind == EventKind.Lava ?
+        internal string Title => Kind==EventKind.Pass ? PassRoutes.Names[Route] : Kind==EventKind.Local ? "Wi-Fi duel" : Kind == EventKind.Pursuit ? "Night pursuit" : Kind == EventKind.Lava ?
             "Lava rush" : Kind == EventKind.Flood ? "High water" : Kind == EventKind.Drag ?
             "300 m sprint" : Reverse ? "Reverse race" : "Custom race";
-        internal string Hint => Kind==EventKind.Local ? "Fastest lap wins. Race the blue ghost." : Kind == EventKind.Pursuit ? "Beat both patrols to the line. Stay clear to lose heat." :
+        internal string Hint => Kind==EventKind.Pass ? "Race to the last gate. No laps." : Kind==EventKind.Local ? "Fastest lap wins. Race the blue ghost." : Kind == EventKind.Pursuit ? "Beat both patrols to the line. Stay clear to lose heat." :
             Rising ? "Cross the finish before the course floods" : Kind == EventKind.Drag ?
             "Beat your rival to the striped gate" : "First across the line wins";
         internal bool Rising => Kind == EventKind.Flood || Kind == EventKind.Lava;
@@ -44,6 +44,7 @@ namespace CartoonRacer
 
         void PrepareEvent(TrackDefinition def)
         {
+            if (Rules.Kind==EventKind.Pass) PassRoutes.Shape(def,Rules.Route);
             if (Rules.World >= 0) Expedition.Shape(def, Rules.World);
             if (Rules.Kind == EventKind.Drag)
             {
@@ -153,6 +154,14 @@ namespace CartoonRacer
                 SetWater(t/deadline);
                 if(refresh) EventClock=Rules.Title+"   "+Mathf.CeilToInt(deadline-t)+"s";
                 failed=t>=deadline;
+            }
+            else if(Rules.Kind==EventKind.Pass && refresh)
+            {
+                var wp=Track.Waypoints;
+                int at=_race.PlayerProgress.PlaceOn(wp);
+                if(at>Track.Definition.FinishPoint+2) at=0;
+                int metres=Mathf.Max(0,Mathf.RoundToInt((Track.Definition.FinishPoint-at)*wp.TotalLength/wp.Points.Count));
+                EventClock=Rules.Title+"  /  "+metres+" m";
             }
             else if(Rules.Kind==EventKind.Drag)
             {

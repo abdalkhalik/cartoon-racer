@@ -1101,7 +1101,7 @@ namespace CartoonRacer
                 if (PlayerStunt != null) PlayerStunt.BankChain();
                 AudioManager.Play(SfxId.Finish);
                 if (Track != null)
-                    FX.Confetti(Track.Waypoints.Point(0) + Vector3.up * 2f,
+                    FX.Confetti(Track.Waypoints.Point(Mathf.Max(0,Track.Definition.FinishPoint)) + Vector3.up * 2f,
                                 new Color(1f, 0.8f, 0.2f), new Color(0.4f, 0.8f, 1f));
 
                 if (!IsSpecialRace && !IsAutomatedRun() && _replay != null && PlayerCar != null && _camera != null)

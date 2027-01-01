@@ -372,6 +372,9 @@ namespace CartoonRacer
                 ? Levels.All[report.LevelIndex].Name
                 : "Race";
 
+            if (GameDirector.Instance && GameDirector.Instance.Mode==RaceMode.Event &&
+                GameDirector.Instance.Rules?.Kind==EventKind.Pass)
+                levelName=GameDirector.Instance.Rules.Title;
             int headlinePlace = (report.IsCupRace && report.CupFinished && report.CupResult.Place > 0)
                 ? report.CupResult.Place
                 : report.PlayerPlace;

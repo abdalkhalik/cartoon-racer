@@ -18,9 +18,22 @@ namespace CartoonRacer
                 Kind=EventKind.Lava,Level=14,Opponents=0}),ControlArt.Amber);
             ActionButton("Custom & reverse",-207,292,380,CustomEvent,UiKit.White);
             ActionButton("World tour",207,292,380,WorldTour,UiKit.Green);
-            ActionButton("Local Wi-Fi",0,382,380,LocalRace,UiKit.Yellow);
+            ActionButton("Point to point",-207,382,380,PassMenu,UiKit.Sky);
+            ActionButton("Local Wi-Fi",207,382,380,LocalRace,UiKit.Yellow);
             Heading("Practice events have their own standings.",0,487,820,23,UiKit.White);
             Heading("Pause during a race to open Photo mode.",0,531,820,21,UiKit.Yellow);
+        }
+
+        void PassMenu()
+        {
+            OpenPage("Point to point");
+            Heading("Race to the last gate. No laps.",0,105,820,24,UiKit.Yellow);
+            for(int i=0;i<PassRoutes.Names.Length;i++)
+            {
+                int route=i;
+                ActionButton(PassRoutes.Names[i],0,200+99*i,630,()=>PlayEvent(PassRoutes.Race(route)),
+                    i==0?UiKit.Sky:i==1?UiKit.Yellow:UiKit.Green);
+            }
         }
 
         bool returnRoute;
