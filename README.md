@@ -22,6 +22,10 @@ Open the repository root with the Unity version in [ProjectVersion.txt](ProjectS
 
 Game code is in `Assets/Scripts`, build entry points are in `Assets/Editor` and local builds go in `Builds`. Keep signing credentials and personal data outside source control.
 
+## Phase 8
+
+Open **Events > Track builder** to create a course, race it and copy a code for a friend. A hard crash can dent a vehicle and break off parts. Watch for floods on Croc Creek, sandstorms on Sun Dunes and avalanches on Frost Peak. See the [Phase 8 guide](docs/PHASE8.md) and [device results](docs/PHASE8-RESULTS.md).
+
 ## Phase 7
 
 Open **Settings → العربية** to use the Arabic interface. **Events** now has point-to-point routes and split-screen racing. In **Local Wi-Fi** the host picks a course and both devices use the same stock vehicle. See the [Phase 7 guide](docs/PHASE7.md) and [track results](docs/PHASE7-RESULTS.md).
