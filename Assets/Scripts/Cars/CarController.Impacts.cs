@@ -152,6 +152,7 @@ namespace CartoonRacer
             if (lift > 0)
             {
                 RecordHitLocal(shove.normalized, .7f);
+                Crumple(shove.normalized,.7f);
                 OnCrash?.Invoke(.7f);
             }
         }

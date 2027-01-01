@@ -758,7 +758,7 @@ namespace CartoonRacer
                 || (sec.Surf != null && sec.Surf.Length >= sec.VertexCount * 2);
         }
 
-        static void WriteSectionSurfaceUV(CraftedSection sec, Vector4[] dst, int dstOffset)
+        internal static void WriteSectionSurfaceUV(CraftedSection sec, Vector4[] dst, int dstOffset)
         {
             int vc = sec.VertexCount;
             Vector2[] uv = sec.Uv != null && sec.Uv.Length >= vc ? sec.Uv : null;

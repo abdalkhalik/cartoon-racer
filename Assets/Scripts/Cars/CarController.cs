@@ -2168,10 +2168,12 @@ namespace CartoonRacer
             _tyreWheelSpinBonus = 0f;
             _landImpact = 0f;
             _hitLocal = Vector3.zero;
+            if (panels) panels.Restore();
             FrontCompression = 0f;
             RearCompression = 0f;
             _filmTime = _slideTime = _impactLeft = IcyUntil = 0;
             ResetVehicleState();
+            if (panels) panels.Restore();
             if (OnRespawned != null) OnRespawned();
         }
 
@@ -2286,6 +2288,7 @@ namespace CartoonRacer
             if (spin) SpinTimer = 1.1f;
             float strength = Mathf.Clamp01(effForce / 14f);
             RecordHitLocal(normDir, strength);
+            Crumple(normDir,strength);
             if (OnCrash != null) OnCrash(strength);
         }
 
@@ -2355,6 +2358,8 @@ namespace CartoonRacer
                 {
                     pushDir = collision.GetContact(0).normal;
                     hitSpeed = Mathf.Abs(Vector3.Dot(collision.relativeVelocity, pushDir));
+                    if (hitSpeed>7 && Mathf.Abs(pushDir.y)<.78f)
+                        Crumple(pushDir,Mathf.Clamp01(hitSpeed/20f),collision.GetContact(0).point);
                     if (IsPlayer && impact > 6 && Mathf.Abs(pushDir.y) < .78f)
                         PanelStrike(collision.GetContact(0), impact, hitSpeed);
                 }
